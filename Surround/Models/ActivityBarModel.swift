@@ -120,12 +120,17 @@ enum RootConnectionLineCarrier: Equatable {
     /// - Parameters:
     ///   - root: The tab whose stack's root this is; nil off a tab's root.
     ///   - theme: The theme the root's screen wears.
-    init(placement: ActivityHostPolicy.ConnectionStatus, root: RootView?, theme: SurroundTheme) {
+    ///   - isVerticalToolbar: The root's bars are vertical, as on the closed
+    ///     Duo, where the system draws the scene's title and so its line too
+    ///     (`SurroundTheme.drawsSceneLargeTitle`).
+    init(placement: ActivityHostPolicy.ConnectionStatus, root: RootView?, theme: SurroundTheme,
+         isVerticalToolbar: Bool) {
         guard let root, placement == .rootSubtitle else {
             self = .none
             return
         }
-        self = root.titleIsThemeScene && theme.showsSceneArt ? .sceneTitle : .navigationSubtitle
+        self = root.titleIsThemeScene && theme.drawsSceneLargeTitle(isVerticalToolbar: isVerticalToolbar)
+            ? .sceneTitle : .navigationSubtitle
     }
 }
 

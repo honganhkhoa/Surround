@@ -120,6 +120,115 @@ final class ThemedScreensUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    /// Game history, whose title is the scene's, pushed from a scrolled Home.
+    /// Where the bars are vertical, on the closed Duo, a custom large title
+    /// beside a collapsed bar never settled: the app hung in the push's
+    /// layout, so every step after the tap would time out here. There the
+    /// system draws the title (`SurroundTheme.drawsSceneLargeTitle`). Other
+    /// phones run the same journey with the scene's own title.
+    func testGameHistoryOpensFromAScrolledHomeAndGoesBack() throws {
+        let app = try launchSceneTitleJourney()
+        // Home's history link is below its games, so reaching it scrolls
+        // Home, and its bar collapses.
+        let newGame = element(ID.homeNewGame, in: app, matching: .button)
+        let showsAccountButton = app.buttons[ID.accountMenu].firstMatch.exists(within: 5)
+        let viewAll = elementAfterScrolling(ID.homeHistoryViewAll, in: app, matching: .button)
+        scrollIntoTappableArea(viewAll, in: app)
+        collapseBarOfScrolledScreen(in: app)
+        if showsAccountButton {
+            // The open Duo's Home fits the link without scrolling this far.
+            XCTAssertFalse(newGame.isHittable, "Home must be scrolled past its top for its bar to collapse.")
+        }
+        tap(viewAll, description: "Open the full game history from a scrolled Home", in: app)
+        let history = element(ID.screenGameHistory, in: app)
+        element(ID.homeHistoryGame(SurroundUITestContract.screenshotHistoryGameIDs[0]), in: app)
+        keepScreenshot("Scene title – game history pushed from a scrolled Home", in: app)
+        goBack(from: history, to: ID.screenHome, in: app)
+    }
+
+    /// See all games in the own Profile, where the hang was first seen, and
+    /// then Back to Home from a scrolled Profile, which hung the same way:
+    /// Home's title is the scene's too.
+    func testGameHistoryOpensFromAScrolledProfileAndGoesBack() throws {
+        let app = try launchSceneTitleJourney()
+        // Phones push the own Profile from the avatar menu. The open Duo
+        // reaches it from the sidebar (`DuoProfileSidebarUITests`).
+        let account = app.buttons[ID.accountMenu].firstMatch
+        guard account.exists(within: 5), account.isHittable else {
+            throw XCTSkip("This journey pushes the own Profile from the compact avatar menu.")
+        }
+        tap(account, description: "Open the account menu", in: app)
+        tap(requiredMenuButton(ID.accountMenuProfile, title: "Profile", in: app),
+            description: "Open the own Profile", in: app)
+        element(ID.profileLoaded, in: app)
+        let profile = element(ID.screenPlayerProfile, in: app, matching: .scrollView)
+        let seeAll = elementAfterScrolling(ID.profileAllHistory, in: app, within: profile, matching: .button)
+        collapseBarOfScrolledScreen(in: app)
+        tap(seeAll, description: "See all games from a scrolled Profile", in: app)
+        let history = element(ID.screenProfileGameHistory, in: app)
+        keepScreenshot("Scene title – game history pushed from a scrolled Profile", in: app)
+        goBack(from: history, to: ID.screenPlayerProfile, in: app)
+
+        // Back shows Profile's bar again; collapse it before returning to
+        // Home.
+        collapseBarOfScrolledScreen(in: app)
+        goBack(from: profile, to: ID.screenHome, in: app)
+        keepScreenshot("Scene title – Home after Back from a scrolled Profile", in: app)
+    }
+
+    /// Home with the profile fixtures and a theme that shows scene art, on
+    /// a phone.
+    private func launchSceneTitleJourney() throws -> XCUIApplication {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("The Mac's title bars don't collapse.")
+        #else
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone,
+                      "The hang needs a phone's collapsing bars; the Duo's vertical bars showed it.")
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.compatibilityScreenshotLaunchArgument,
+            SurroundUITestContract.compatibilitySceneLaunchArgument, "home",
+            SurroundUITestContract.profileContentLaunchArgument,
+            SurroundUITestContract.themeLaunchArgument, "rakedGarden",
+        ], orientation: .portrait)
+        element(ID.screenHome, in: app)
+        return app
+        #endif
+    }
+
+    /// Leaves a scrolled screen where it is with its bar collapsed: pulls
+    /// the content down a little and pushes it back up, slowly and holding
+    /// before lifting. A fling that reaches the content's end bounces back,
+    /// which shows the bar again, and a push from a shown bar never hung.
+    private func collapseBarOfScrolledScreen(in app: XCUIApplication) {
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.4))
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.6))
+        upper.press(forDuration: 0.05, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0.2)
+        lower.press(forDuration: 0.05, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+
+    /// Taps the visible Back and waits for the screen under it. The Duo can
+    /// keep an unusable copy in its navigation bar while the usable Back is
+    /// in the vertical bar, so the first hittable one is the screen's.
+    private func goBack(from screen: XCUIElement, to destinationID: String, in app: XCUIApplication,
+                        file: StaticString = #filePath, line: UInt = #line) {
+        let candidates = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == %@", "BackButton", "Back"
+        ))
+        var back: XCUIElement?
+        let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            back = candidates.allElementsBoundByIndex.first(where: { $0.isHittable })
+            return back != nil
+        }, object: nil)
+        XCTAssertEqual(waitWithFinalCheck(for: [visible], timeout: 10), .completed,
+                       "A pushed screen must keep a usable Back.", file: file, line: line)
+        guard let back else { return }
+        tap(back, description: "Back to \(destinationID)", in: app, file: file, line: line)
+        element(destinationID, in: app, file: file, line: line)
+        let left = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: screen)
+        XCTAssertEqual(waitWithFinalCheck(for: [left], timeout: 10), .completed,
+                       "Back must leave the pushed screen.", file: file, line: line)
+    }
+
     #if DEBUG
     func testSakuraStreamWholeAppScreensShowCanopies() throws {
         #if targetEnvironment(macCatalyst)
