@@ -1304,24 +1304,37 @@ extension ActivityBarModelTests {
 
     /// Only a tab's root on iPhones and the Duo from iOS 26 has a line under
     /// its title; a root whose title is the theme's scene title draws it
-    /// under that title, and every other root in the subtitle's text.
+    /// under that title, and every other root in the subtitle's text. Where
+    /// the bars are vertical the system draws the scene's title, so the
+    /// line is the subtitle's text there too.
     func testOnlyRootsOnIPhonesAndTheDuoFromIOS26DrawTheLine() {
         for root in RootView.allCases {
             for theme in [SurroundTheme.standard, .rakedGarden, .flowingInkPlain] {
-                XCTAssertEqual(Carrier(placement: .floatingBar, root: root, theme: theme), .none,
-                               "The custom bar before iOS 26 and the iPad's bar carry it: \(root) \(theme)")
-                XCTAssertEqual(Carrier(placement: .nowSectionFirstRow, root: root, theme: theme), .none,
-                               "The Now section carries it: \(root) \(theme)")
-                XCTAssertEqual(Carrier(placement: .rootSubtitle, root: nil, theme: theme), .none,
-                               "Off a tab's root, as in a sheet: \(theme)")
-                let drawsItsOwn = root.titleIsThemeScene && theme.showsSceneArt
-                XCTAssertEqual(Carrier(placement: .rootSubtitle, root: root, theme: theme),
-                               drawsItsOwn ? .sceneTitle : .navigationSubtitle, "\(root) \(theme)")
+                for vertical in [false, true] {
+                    XCTAssertEqual(Carrier(placement: .floatingBar, root: root, theme: theme,
+                                           isVerticalToolbar: vertical), .none,
+                                   "The custom bar before iOS 26 and the iPad's bar carry it: \(root) \(theme)")
+                    XCTAssertEqual(Carrier(placement: .nowSectionFirstRow, root: root, theme: theme,
+                                           isVerticalToolbar: vertical), .none,
+                                   "The Now section carries it: \(root) \(theme)")
+                    XCTAssertEqual(Carrier(placement: .rootSubtitle, root: nil, theme: theme,
+                                           isVerticalToolbar: vertical), .none,
+                                   "Off a tab's root, as in a sheet: \(theme)")
+                    let drawsItsOwn = root.titleIsThemeScene && theme.showsSceneArt && !vertical
+                    XCTAssertEqual(Carrier(placement: .rootSubtitle, root: root, theme: theme,
+                                           isVerticalToolbar: vertical),
+                                   drawsItsOwn ? .sceneTitle : .navigationSubtitle,
+                                   "\(root) \(theme) vertical bars: \(vertical)")
+                }
             }
         }
         XCTAssertEqual(RootView.allCases.filter(\.titleIsThemeScene), [.home, .publicGames, .settings])
         XCTAssertTrue(SurroundTheme.rakedGarden.showsSceneArt)
         XCTAssertFalse(SurroundTheme.flowingInkPlain.showsSceneArt, "A plain theme keeps the system's line.")
+        XCTAssertTrue(SurroundTheme.rakedGarden.drawsSceneLargeTitle(isVerticalToolbar: false))
+        XCTAssertFalse(SurroundTheme.rakedGarden.drawsSceneLargeTitle(isVerticalToolbar: true),
+                       "A custom large title beside vertical bars hangs a push from a collapsed bar.")
+        XCTAssertFalse(SurroundTheme.standard.drawsSceneLargeTitle(isVerticalToolbar: false))
 
         func placement(_ platform: Policy.Platform, _ container: Policy.Container, _ release: Policy.Release,
                        sdk: Bool = true, sidebar: Policy.Sidebar = .unavailable) -> Policy.ConnectionStatus {
@@ -1331,20 +1344,25 @@ extension ActivityBarModelTests {
         for (container, release) in [(Policy.Container.swiftUITabView, Policy.Release.iOS26_0),
                                       (.swiftUITabView, .iOS26_1), (.duoTabContainer, .iOS27_0),
                                       (.duoTabContainer, .iOS27_2)] {
-            XCTAssertEqual(Carrier(placement: placement(.iPhone, container, release), root: .home, theme: .standard),
+            XCTAssertEqual(Carrier(placement: placement(.iPhone, container, release), root: .home, theme: .standard,
+                                   isVerticalToolbar: false),
                            .navigationSubtitle, "\(container) \(release)")
         }
-        XCTAssertEqual(Carrier(placement: placement(.iPhone, .swiftUITabView, .iOS18), root: .home, theme: .standard),
+        XCTAssertEqual(Carrier(placement: placement(.iPhone, .swiftUITabView, .iOS18), root: .home, theme: .standard,
+                               isVerticalToolbar: false),
                        .none)
         XCTAssertEqual(Carrier(placement: placement(.iPhone, .swiftUITabView, .iOS26_1, sdk: false), root: .home,
-                               theme: .standard), .none, "Built without the iOS 26.2 SDK, as on iOS 18.")
+                               theme: .standard, isVerticalToolbar: false), .none,
+                       "Built without the iOS 26.2 SDK, as on iOS 18.")
         for release in Policy.Release.allCases {
             for sidebar in Policy.Sidebar.allCases {
                 XCTAssertEqual(Carrier(placement: placement(.iPad, .iPadTabContainer, release, sidebar: sidebar),
-                                       root: .home, theme: .standard), .none, "No iPad: \(release) \(sidebar)")
+                                       root: .home, theme: .standard, isVerticalToolbar: false), .none,
+                               "No iPad: \(release) \(sidebar)")
             }
         }
-        XCTAssertEqual(Carrier(placement: placement(.mac, .swiftUITabView, .iOS27_2), root: .home, theme: .standard),
+        XCTAssertEqual(Carrier(placement: placement(.mac, .swiftUITabView, .iOS27_2), root: .home, theme: .standard,
+                               isVerticalToolbar: false),
                        .none, "The Mac's window titles never change.")
     }
 

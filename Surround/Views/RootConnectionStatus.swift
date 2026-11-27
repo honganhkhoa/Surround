@@ -10,10 +10,12 @@
 //  title still, until the root leaves the screen with a push or a tab
 //  switch; and it is empty again for the root's next visit. A root whose
 //  title is the theme's scene title draws the same line under that title
-//  instead (`ThemeSceneNavigationTitle`). The words are the window's bar
-//  state's (`ActivityBarState.connection`), which the bar and the Now
-//  section say too, so a root never shows two statuses in different words;
-//  Retry is the bar's. The line comes from container facts, never geometry,
+//  instead (`ThemeSceneNavigationTitle`), but where the bars are vertical,
+//  as on the closed Duo, the system draws that title and the line stays its
+//  subtitle. The words are the window's bar state's
+//  (`ActivityBarState.connection`), which the bar and the Now section say
+//  too, so a root never shows two statuses in different words; Retry is
+//  the bar's. The line comes from container facts, never geometry,
 //  and a change redraws the line alone, never the root. No line on iPad,
 //  the Mac, iPhones before iOS 26, pushed screens, Game Detail or a
 //  conversation's title area.
@@ -45,13 +47,15 @@ extension View {
 }
 
 /// Decides who draws the root's line from the window's container, platform,
-/// OS and SDK, and the theme: values that stay the same for the window's
-/// life, but the theme, which the person changes in Settings. So the root
-/// keeps one identity.
+/// OS and SDK, the theme and whether the bars are vertical: values that stay
+/// the same for the window's life, but the theme, which the person changes
+/// in Settings, and the bars, which a Duo's fold turns. Neither changes
+/// whether there is a line, so the root keeps one identity.
 private struct RootConnectionStatus: ViewModifier {
     let root: RootView?
     @EnvironmentObject private var nav: NavigationService
     @Environment(\.iPadTabContext) private var iPadTabContext
+    @Environment(\.isVerticalToolbar) private var isVerticalToolbar
     #if os(iOS) && !targetEnvironment(macCatalyst) && canImport(SwiftUI, _version: 8.0)
     @Environment(\.duoTabContext) private var duoTabContext
     #endif
@@ -75,7 +79,8 @@ private struct RootConnectionStatus: ViewModifier {
         let placement = ActivityHostPolicy.hosts(for: facts, overrides: ActivityBarHosting.overrides(afterLaunch: true))
             .connectionStatus
         let theme = SurroundTheme.current(storedID: gameThemeID, appliesToWholeApp: themeAppliesToWholeApp)
-        return RootConnectionLineCarrier(placement: placement, root: root, theme: theme)
+        return RootConnectionLineCarrier(placement: placement, root: root, theme: theme,
+                                         isVerticalToolbar: isVerticalToolbar)
     }
 
     func body(content: Content) -> some View {

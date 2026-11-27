@@ -1954,6 +1954,16 @@ extension SurroundTheme {
     /// Whether the scene includes decorative artwork behind its surfaces.
     var showsSceneArt: Bool { hasScene && self != .flowingInkJadePlain && self != .flowingInkPlain }
 
+    /// Whether a screen that wears the theme draws its own large title over
+    /// the scene art, from iOS 26 (`ThemeSceneNavigationTitle`). Where the
+    /// bars are vertical, as on the closed Duo, the system draws the title:
+    /// a custom large title there never settles when its screen is pushed or
+    /// popped beside a collapsed bar, and the app hangs in that transition's
+    /// layout.
+    func drawsSceneLargeTitle(isVerticalToolbar: Bool) -> Bool {
+        showsSceneArt && !isVerticalToolbar
+    }
+
     /// Native glass is available to the scene's controls. Frost clocks/chips
     /// use pine plates and Christmas uses painted ornaments; their main actions
     /// keep glass.

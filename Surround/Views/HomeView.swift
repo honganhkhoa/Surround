@@ -1158,12 +1158,22 @@ struct ThemeSceneBackdrop: View {
 /// under root titles beneath itself, with the same backing, since the
 /// system's subtitle would push it over the account button or draw plain
 /// grey on the art (`RootConnectionLineCarrier.sceneTitle`).
+/// Where the bars are vertical, as on the closed Duo, the system draws the
+/// large title and that line, in the theme's ink over a halo of the page
+/// color (`SurroundTheme.drawsSceneLargeTitle`).
 struct ThemeSceneNavigationTitle: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
     /// The root's line where this title draws it; nil elsewhere.
     @Environment(\.sceneTitleConnectionLine) private var connectionLine
+    @Environment(\.isVerticalToolbar) private var isVerticalToolbar
     let title: Text
     let theme: SurroundTheme
+
+    /// The title is this modifier's own large-title item; otherwise, on a
+    /// scene, the system's.
+    private var drawsOwnLargeTitle: Bool {
+        theme.drawsSceneLargeTitle(isVerticalToolbar: isVerticalToolbar)
+    }
 
     private var displayMode: ToolbarTitleDisplayMode {
         if #available(iOS 26.0, *) { return theme.showsSceneArt ? .large : .automatic }
@@ -1206,14 +1216,16 @@ struct ThemeSceneNavigationTitle: ViewModifier {
             .toolbar {
                 if theme.showsSceneArt {
                     if #available(iOS 26.0, *) {
-                        ToolbarItem(placement: .largeTitle) {
-                            VStack(alignment: .leading, spacing: 0) {
-                                legibleTitle(font: .largeTitle.bold())
-                                if let connectionLine {
-                                    legibleLine(connectionLine)
+                        if drawsOwnLargeTitle {
+                            ToolbarItem(placement: .largeTitle) {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    legibleTitle(font: .largeTitle.bold())
+                                    if let connectionLine {
+                                        legibleLine(connectionLine)
+                                    }
                                 }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     } else {
                         ToolbarItem(placement: .principal) {
@@ -1224,11 +1236,12 @@ struct ThemeSceneNavigationTitle: ViewModifier {
             }
             .background {
                 if #available(iOS 26.0, *) {
-                    ThemeNativeInlineTitleStyle(
+                    ThemeNativeTitleStyle(
                         enabled: theme.showsSceneArt,
                         foreground: theme.foreground,
                         backdrop: theme.pageBackground,
-                        colorScheme: theme.colorScheme ?? colorScheme
+                        colorScheme: theme.colorScheme ?? colorScheme,
+                        stylesLargeTitle: !drawsOwnLargeTitle
                     )
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -1240,15 +1253,19 @@ struct ThemeSceneNavigationTitle: ViewModifier {
 /// A custom inline toolbar title can remain visible beside the expanded title.
 /// Keep UIKit's native fade and style only its text with a local
 /// shadow; the expanded SwiftUI title retains HomeSceneLegibility's backing.
-private struct ThemeNativeInlineTitleStyle: UIViewControllerRepresentable {
+/// Where the system draws the large title too, that title and the line
+/// under it get the same ink over a wider halo.
+private struct ThemeNativeTitleStyle: UIViewControllerRepresentable {
     let enabled: Bool
     let foreground: Color
     let backdrop: Color
     let colorScheme: ColorScheme
+    let stylesLargeTitle: Bool
 
     struct Style: Equatable {
         let foreground: UIColor
         let backdrop: UIColor
+        let stylesLargeTitle: Bool
     }
 
     func makeUIViewController(context: Context) -> Controller { Controller() }
@@ -1257,7 +1274,8 @@ private struct ThemeNativeInlineTitleStyle: UIViewControllerRepresentable {
         let traits = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
         controller.style = enabled ? Style(
             foreground: UIColor(foreground).resolvedColor(with: traits),
-            backdrop: UIColor(backdrop).resolvedColor(with: traits)
+            backdrop: UIColor(backdrop).resolvedColor(with: traits),
+            stylesLargeTitle: stylesLargeTitle
         ) : nil
     }
 
@@ -1270,16 +1288,28 @@ private struct ThemeNativeInlineTitleStyle: UIViewControllerRepresentable {
         private static let slots: [ReferenceWritableKeyPath<UINavigationItem, UINavigationBarAppearance?>] = [
             \.standardAppearance, \.compactAppearance, \.scrollEdgeAppearance, \.compactScrollEdgeAppearance
         ]
+        /// A text shadow is the only backing the system's title takes, so it
+        /// is wider than the inline title's: it stands in for the patch of
+        /// page color behind the scene's own large title.
+        private static let largeTitleHaloRadius: CGFloat = 8
         private weak var styledItem: UINavigationItem?
         private var originals: [UINavigationBarAppearance?] = []
         private var installed: [UINavigationBarAppearance?] = []
         private var inherited: [UINavigationBarAppearance?] = []
         private var appliedStyle: Style?
+        private var appliedSizeCategory: UIContentSizeCategory?
         private var applying = false
 
         override func loadView() {
             view = UIView()
             view.isUserInteractionEnabled = false
+        }
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: Controller, _: UITraitCollection) in
+                controller.apply()
+            }
         }
 
         override func didMove(toParent parent: UIViewController?) {
@@ -1318,7 +1348,10 @@ private struct ThemeNativeInlineTitleStyle: UIViewControllerRepresentable {
             let sources: [UINavigationBarAppearance?] = [
                 bar.standardAppearance, bar.compactAppearance, bar.scrollEdgeAppearance, bar.compactScrollEdgeAppearance
             ]
-            if appliedStyle == style, installed.count == current.count,
+            // The line's font is fixed once its appearance is built, so a
+            // change of text size builds it again.
+            let sizeCategory = traitCollection.preferredContentSizeCategory
+            if appliedStyle == style, appliedSizeCategory == sizeCategory, installed.count == current.count,
                zip(current, installed).allSatisfy({ $0 === $1 }),
                zip(sources, inherited).allSatisfy({ $0 === $1 }) { return }
 
@@ -1339,11 +1372,39 @@ private struct ThemeNativeInlineTitleStyle: UIViewControllerRepresentable {
                 shadow.shadowOffset = .zero
                 appearance.titleTextAttributes[.foregroundColor] = style.foreground
                 appearance.titleTextAttributes[.shadow] = shadow
+                if style.stylesLargeTitle {
+                    let halo = NSShadow()
+                    halo.shadowColor = style.backdrop
+                    halo.shadowBlurRadius = Self.largeTitleHaloRadius
+                    halo.shadowOffset = .zero
+                    appearance.largeTitleTextAttributes[.foregroundColor] = style.foreground
+                    appearance.largeTitleTextAttributes[.shadow] = halo
+                    if #available(iOS 26.0, *) {
+                        // The root's line. Without the patch behind the
+                        // scene's own line, it keeps the title's full ink
+                        // and a heavier weight to stay readable on the art.
+                        appearance.subtitleTextAttributes[.foregroundColor] = style.foreground
+                        appearance.subtitleTextAttributes[.shadow] = shadow
+                        appearance.largeSubtitleTextAttributes[.foregroundColor] = style.foreground
+                        appearance.largeSubtitleTextAttributes[.shadow] = halo
+                        appearance.largeSubtitleTextAttributes[.font] = Self.lineFont(for: sizeCategory)
+                    }
+                }
                 item[keyPath: Self.slots[index]] = appearance
             }
             installed = Self.slots.map { item[keyPath: $0] }
             inherited = sources
             appliedStyle = style
+            appliedSizeCategory = sizeCategory
+        }
+
+        /// The system's subheadline, emphasized, at a text size.
+        private static func lineFont(for sizeCategory: UIContentSizeCategory) -> UIFont {
+            let descriptor = UIFontDescriptor.preferredFontDescriptor(
+                withTextStyle: .subheadline,
+                compatibleWith: UITraitCollection(preferredContentSizeCategory: sizeCategory)
+            )
+            return UIFont(descriptor: descriptor.withSymbolicTraits(.traitBold) ?? descriptor, size: 0)
         }
 
         func restore() {
@@ -1357,6 +1418,7 @@ private struct ThemeNativeInlineTitleStyle: UIViewControllerRepresentable {
             installed = []
             inherited = []
             appliedStyle = nil
+            appliedSizeCategory = nil
         }
     }
 }
