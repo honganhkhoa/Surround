@@ -83,7 +83,7 @@ readonly continuity_test_case="${test_target}/${continuity_test_class}"
 # only its share of SurroundUITests: that share holds the own-game navigation
 # journey, which took 9 to 14 minutes on hosted iPads at four cycles.
 readonly main_part_classes=(
-  LocalizationUITests:2
+  ThemedScreensUITests:2
 )
 readonly keyboard_preflight_test_name="testKeyboardPreflightSupportsComposerInput"
 
