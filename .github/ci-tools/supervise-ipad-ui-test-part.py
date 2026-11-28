@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run one CI UI-test step under a deadline and rerun only simulator-crash and query-timeout victims.
+"""Run one CI UI-test step under a deadline and rerun only the simulator's and XCTest's own victims.
 
 Usage: supervise-ipad-ui-test-part.py --simulator UUID --deadline-seconds 2760 \
     --diagnostics DIR -- xcodebuild test-without-building ... -resultBundlePath NAME.xcresult
@@ -9,14 +9,16 @@ SIGKILL, so xcodebuild can still finish its result bundle inside the CI step
 limit. When the first run fails, DIR keeps its console, the crash reports and
 CoreSimulator.log lines written during it, and status.json with the rerun
 decision; a failed rerun adds its own under a rerun- prefix. Tests are rerun
-once, into NAME-Rerun.xcresult, only when every failure is either a test
-crashed by SIGTERM or SIGKILL, or XCTest timing out while it evaluated a UI
-query; neither the app nor its test runner left a crash report; and, for a
-crash, a SimRenderServer crash report or CoreSimulator's rendering-service
-recovery appeared during the run; for a query timeout, XCTest never reported
-the app failing to go idle during that test. Before the rerun, the simulator must read
-Booted and `simctl bootstatus` must report its boot finished. Python 3.9+;
-macOS xcrun.
+once, into NAME-Rerun.xcresult, only when every failure is a test crashed by
+SIGTERM or SIGKILL, XCTest timing out while it evaluated a UI query, or a
+failure of a test during which the simulator cancelled a synthesized touch;
+neither the app nor its test runner left a crash report; and, for a crash, a
+SimRenderServer crash report or CoreSimulator's rendering-service recovery
+appeared during the run; for a query timeout, XCTest never reported the app
+failing to go idle during that test; for a cancelled touch, the simulator's
+own log shows it between that test's start and its end. Before the rerun, the
+simulator must read Booted and `simctl bootstatus` must report its boot
+finished. Python 3.9+; macOS xcrun.
 """
 
 import argparse
@@ -50,6 +52,37 @@ FAILED_TEST_CASE = re.compile(r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' failed \((\d
 STARTED_TEST_CASE = re.compile(r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' started")
 ENDED_TEST_CASE = re.compile(r"Test Case '-\[[^]]+\]' (?:passed|failed|skipped)")
 WAIT_FOR_IDLE = re.compile(r"Wait for (\S+) to idle")
+# XCTest's first line of a UI test, in the simulator's time zone, which is the host's.
+START_TEST_AT = re.compile(r"Start Test at (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)")
+# XCTest plays each tap, press or drag through a virtual touchscreen that
+# testmanagerd attaches for that one event. On hosted runners backboardd now and
+# then receives the first touch before it has registered the touchscreen: it
+# logs "*** unknown digitizer", starts a second touch state for the same
+# sender, drops the events after the touch-down ("didn't see a previous touch
+# down or range-in event for pathIndex:2; skipping event"), and cancels the
+# contact when the touchscreen detaches ("cancel -- digitizer did disappear",
+# its state still listing the contact as touching). The app gets a touch that
+# began and was cancelled, so a button dims and its action never runs, while
+# XCTest still reports the event confirmed. Whatever the test then waits for
+# never comes. In the hosted runs of November 14-28, 2026 this was 16 of the 40
+# failed UI tests whose step logs were read, on iPadOS 18.6, iPadOS 26.5 and an
+# iOS 26.5 iPhone, 0.16 to 0.19 s from the first line to the second. None of the
+# query timeouts, service errors and other failures among them had it. Neither
+# line alone is the fault: twice an unknown digitizer's touch was lifted and
+# its test passed, and a system gesture that takes a touch over cancels it too
+# ("canceling paths contacts ... -- Soft"), with the touchscreen still attached.
+UNKNOWN_DIGITIZER = "*** unknown digitizer"
+DIGITIZER_DISAPPEARED = "digitizer did disappear"
+STILL_TOUCHING = "touching;"
+SENDER_ID = re.compile(r"senderID: (0x[0-9A-Fa-f]+)")
+TOUCH_LOG_PREDICATE = ('process == "backboardd" AND subsystem == "com.apple.BackBoard" '
+                       'AND category == "TouchEvents" AND (eventMessage CONTAINS "unknown digitizer" '
+                       'OR (eventMessage CONTAINS "digitizer did disappear" '
+                       'AND eventMessage CONTAINS "touching;"))')
+# The touchscreen detaches when its gesture has played: a tap's goes after
+# 0.2 s, a drag's or a long press's later.
+DISAPPEARS_WITHIN_SECONDS = 30
+TOUCH_LOG_LIMIT_SECONDS = 60
 # XCTest's notes that a wait for the app to go idle gave up. In CI, the one
 # query timeout that matched a hang (continuity, where another run of the same
 # step failed with "process main thread busy") came right after such a note
@@ -148,26 +181,52 @@ def summarize_failures(summary):
             for failure in summary.get("testFailures") or []]
 
 
-def rerun_candidates(summary):
-    """Return ({selector: causes}, None) when every failure is a signal crash or
-    a UI query timeout, else (None, reason). A cause is "crash" or "queryTimeout"."""
+def selector_of(failure):
+    """The failure's test as xcodebuild selects it, or None when the summary does not name it."""
+    target = failure.get("targetName")
+    identifier = failure.get("testIdentifierString")
+    if not target or not identifier:
+        return None
+    return target + "/" + re.sub(r"\(\)$", "", identifier)
+
+
+def cause_of(text):
+    """The rerun cause a failure's own text names: "crash", "queryTimeout" or None."""
+    if CRASH_FAILURE.fullmatch(text):
+        return "crash"
+    if QUERY_TIMEOUT_FAILURE.fullmatch(text):
+        return "queryTimeout"
+    return None
+
+
+def tests_needing_touch_evidence(summary):
+    """The failed tests with a failure whose text names no cause: only a
+    touch the simulator cancelled during the test can still have one rerun."""
+    return sorted({selector_of(failure) for failure in summary.get("testFailures") or []
+                   if selector_of(failure) and cause_of((failure.get("failureText") or "").strip()) is None})
+
+
+def rerun_candidates(summary, cancelled=()):
+    """Return ({selector: causes}, None) when every failure is a signal crash,
+    a UI query timeout, or in one of the `cancelled` tests, during which the
+    simulator cancelled a touch; else (None, reason). A cause is "crash",
+    "queryTimeout" or "cancelledTouch"."""
     failures = summary.get("testFailures") or []
     if not failures:
         return None, "the result bundle records no test failure"
     tests = {}
     for failure in failures:
-        target = failure.get("targetName")
+        selector = selector_of(failure)
         identifier = failure.get("testIdentifierString")
         text = (failure.get("failureText") or "").strip()
-        if not target or not identifier:
+        if not selector:
             return None, "a failure has no test identifier"
-        if CRASH_FAILURE.fullmatch(text):
-            cause = "crash"
-        elif QUERY_TIMEOUT_FAILURE.fullmatch(text):
-            cause = "queryTimeout"
-        else:
-            return None, "{} failed with: {}".format(identifier, text[:200])
-        tests.setdefault(target + "/" + re.sub(r"\(\)$", "", identifier), set()).add(cause)
+        cause = cause_of(text)
+        if cause is None:
+            if selector not in cancelled:
+                return None, "{} failed with: {}".format(identifier, text[:200])
+            cause = "cancelledTouch"
+        tests.setdefault(selector, set()).add(cause)
     if summary.get("failedTests") != len(tests):
         return None, "{} failed tests but {} can be rerun".format(summary.get("failedTests"), len(tests))
     if len(tests) > MAX_RERUN_TESTS:
@@ -178,12 +237,12 @@ def rerun_candidates(summary):
 def rerun_seconds(tests, durations, min_rerun):
     """The time a rerun of `tests` ({selector: causes}) needs before the deadline.
 
-    A query-timeout rerun needs xcodebuild's overhead plus the time each test
-    ran in the first attempt, until it failed. A long journey that failed early
-    can take longer to pass; the deadline then stops the rerun, and the step
-    fails as it would have without one. A crash rerun follows a reboot, and a
-    crashed test's duration is cut short, so a rerun with a crash or an unknown
-    duration needs at least `min_rerun`.
+    A rerun after a query timeout or a cancelled touch needs xcodebuild's
+    overhead plus the time each test ran in the first attempt, until it failed.
+    A long journey that failed early can take longer to pass; the deadline then
+    stops the rerun, and the step fails as it would have without one. A crash
+    rerun follows a reboot, and a crashed test's duration is cut short, so a
+    rerun with a crash or an unknown duration needs at least `min_rerun`.
     """
     timed_out = [test for test, causes in tests.items() if "crash" not in causes]
     needed = RERUN_OVERHEAD_SECONDS + sum(durations.get(test, 0) for test in timed_out) if timed_out else 0
@@ -285,6 +344,75 @@ def scan_core_simulator_log(path, start):
     return recovered, "".join(line for _, line in lines), counts
 
 
+def local_seconds(text):
+    """Epoch seconds of a time XCTest printed in this host's time zone, or None."""
+    try:
+        return datetime.strptime(text, "%Y-%m-%d %H:%M:%S.%f").timestamp()
+    except ValueError:
+        return None
+
+
+def cancelled_touches(lines):
+    """Epoch seconds of each touch the simulator cancelled, from `log show --style ndjson` lines.
+
+    A touch counts when backboardd called its touchscreen an unknown digitizer
+    and that same touchscreen then disappeared with a contact still touching.
+    The time is the first line's, when the touch went down.
+    """
+    unknown, cancelled = {}, []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+            message = entry["eventMessage"]
+            sender = SENDER_ID.search(message)
+            when = datetime.strptime(entry["timestamp"], "%Y-%m-%d %H:%M:%S.%f%z").timestamp()
+        except (ValueError, KeyError, TypeError):
+            continue  # log's own notes, its closing count, or an entry without these fields
+        if sender is None:
+            continue
+        sender = sender.group(1).lower()
+        if message.startswith(UNKNOWN_DIGITIZER):
+            unknown[sender] = when
+        elif DIGITIZER_DISAPPEARED in message and STILL_TOUCHING in message:
+            down = unknown.pop(sender, None)
+            if down is not None and 0 <= when - down <= DISAPPEARS_WITHIN_SECONDS:
+                cancelled.append(down)
+    return cancelled
+
+
+def tests_with_cancelled_touch(touches, starts, seconds):
+    """{selector: [epoch seconds]} for the failed tests during which a touch was cancelled.
+
+    `starts` and `seconds` are each failed test's start and how long it ran.
+    """
+    found = {}
+    for test, start in starts.items():
+        if test in seconds:
+            inside = [when for when in touches if start - 1 <= when <= start + seconds[test] + 1]
+            if inside:
+                found[test] = inside
+    return found
+
+
+def read_cancelled_touches(simulator, since, output, limit=TOUCH_LOG_LIMIT_SECONDS):
+    """Ask the simulator's own log for the touches it cancelled since `since`; never raises.
+
+    Returns (their epoch seconds, a record for status.json); `output` keeps the
+    lines the log gave. A log that cannot be read gives no touch, so no rerun.
+    """
+    record = bounded_tool(["xcrun", "simctl", "spawn", simulator, "log", "show",
+                           "--start", "@{}".format(int(since)), "--style", "ndjson",
+                           "--predicate", TOUCH_LOG_PREDICATE], output, limit)
+    touches = []
+    if record.get("exitCode") == 0:
+        try:
+            with open(output, errors="replace") as stream:
+                touches = cancelled_touches(stream)
+        except OSError as error:
+            record["error"] = str(error)
+    return touches, record
+
+
 def vm_uptime_seconds():
     try:
         boot = subprocess.run(["sysctl", "-n", "kern.boottime"], stdout=subprocess.PIPE,
@@ -294,15 +422,19 @@ def vm_uptime_seconds():
         return None
 
 
-def rerun_decision(attempt, summary, summary_error, reports, recovered, remaining, min_rerun):
-    """Return (tests, None) to rerun, or (None, reason). Never reruns an assertion."""
+def rerun_decision(attempt, summary, summary_error, reports, recovered, remaining, min_rerun, cancelled=()):
+    """Return (tests, None) to rerun, or (None, reason).
+
+    An assertion is rerun only in a `cancelled` test: one during which the
+    simulator's log shows it cancelled a touch.
+    """
     if attempt["externalSignal"]:
         return None, "the step was interrupted"
     if attempt["stoppedAtDeadline"]:
         return None, "the step reached its deadline"
     if summary is None:
         return None, "the result bundle could not be read: " + (summary_error or "unknown error")
-    tests, reason = rerun_candidates(summary)
+    tests, reason = rerun_candidates(summary, cancelled)
     if reason:
         return None, reason
     if attempt["consoleMarkers"].get("executionTimeAllowanceFailures"):
@@ -355,7 +487,7 @@ class Supervisor:
         result = {"command": command, "exitCode": None, "stoppedAtDeadline": False,
                   "signalsSent": [], "externalSignal": None,
                   "consoleMarkers": dict.fromkeys(CONSOLE_MARKERS, 0), "failedTestSeconds": {},
-                  "appNotIdle": {}}
+                  "failedTestStarts": {}, "appNotIdle": {}}
         started = time.monotonic()
         if self.external_signals:
             result["externalSignal"] = self.external_signals[0]
@@ -365,7 +497,7 @@ class Supervisor:
         handled_signals = 0
         stdout_held = False
         capture = None
-        current_test = idle_wait = None
+        current_test = idle_wait = test_start = None
         mirror = True
         with open(console_path, "wb", buffering=0) as console:
             child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -417,6 +549,11 @@ class Supervisor:
                                 test_started = STARTED_TEST_CASE.search(text)
                                 if test_started:
                                     current_test, idle_wait = "/".join(test_started.group(1, 2, 3)), None
+                                    # Until XCTest prints its own time, which a pipe does not delay.
+                                    test_start = time.time()
+                                start_printed = START_TEST_AT.search(text)
+                                if start_printed and current_test:
+                                    test_start = local_seconds(start_printed.group(1)) or test_start
                                 wait = WAIT_FOR_IDLE.search(text)
                                 if wait:
                                     idle_wait = wait.group(1)
@@ -427,10 +564,12 @@ class Supervisor:
                                     result["appNotIdle"][current_test] = marker
                                 failed = FAILED_TEST_CASE.search(text)
                                 if failed:
-                                    result["failedTestSeconds"]["/".join(failed.group(1, 2, 3))] = float(
-                                        failed.group(4))
+                                    name = "/".join(failed.group(1, 2, 3))
+                                    result["failedTestSeconds"][name] = float(failed.group(4))
+                                    if name == current_test and test_start is not None:
+                                        result["failedTestStarts"][name] = round(test_start, 3)
                                 if ENDED_TEST_CASE.search(text):
-                                    current_test = None
+                                    current_test = test_start = None
                             pending = pending[-1024 * 1024:]
             finally:
                 if child.poll() is None:  # Only an exception can leave the loop early.
@@ -614,9 +753,42 @@ def crash_summary(reports):
 
 def cause_summary(causes, reports):
     parts = ([crash_summary(reports)] if "crash" in causes else []) + (
-        ["a UI query timed out"] if "queryTimeout" in causes else [])
+        ["a UI query timed out"] if "queryTimeout" in causes else []) + (
+        ["the simulator cancelled a touch"] if "cancelledTouch" in causes else [])
     summary = " and ".join(parts)
     return summary[:1].upper() + summary[1:]
+
+
+def cause_title(causes):
+    """The annotation's title: the cause that asks most of a rerun comes first."""
+    if "crash" in causes:
+        return "Simulator crash"
+    return "UI query timeout" if "queryTimeout" in causes else "Cancelled touch"
+
+
+def cause_phrase(causes):
+    if "crash" in causes:
+        return "a simulator crash"
+    return "a UI query timeout" if "queryTimeout" in causes else "a touch the simulator cancelled"
+
+
+def touch_evidence(args, summary, attempt, output, status):
+    """The failed tests during which the simulator cancelled a touch, read only when a failure needs it."""
+    status["cancelledTouches"] = None
+    if summary is None or attempt["externalSignal"] or attempt["stoppedAtDeadline"]:
+        return {}
+    starts = {test: attempt["failedTestStarts"][test] for test in tests_needing_touch_evidence(summary)
+              if test in attempt["failedTestStarts"]}
+    if not starts:
+        return {}
+    touches, record = read_cancelled_touches(args.simulator, min(starts.values()) - 2,
+                                             output / "simulator-touch-log.ndjson", args.touch_log_seconds)
+    cancelled = tests_with_cancelled_touch(touches, starts, attempt["failedTestSeconds"])
+    record["cancelledAtUTC"] = {
+        test: [datetime.fromtimestamp(when, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ") for when in times]
+        for test, times in cancelled.items()}
+    status["cancelledTouches"] = record
+    return cancelled
 
 
 def collect_crash_evidence(args, report_dirs, since, output, prefix, status):
@@ -665,15 +837,16 @@ def collect_failure(supervisor, args, bundle, attempt, console_temp, report_dirs
         ["xcrun", "simctl", "list", "devices", "--json"], output / "simctl-devices.json", 15)
     status["crashReports"] = reports
     status["coreSimulatorRecovery"] = recovered
+    cancelled = touch_evidence(args, summary, attempt, output, status)
     remaining = supervisor.remaining()
     tests, reason = rerun_decision(attempt, summary, summary_error, reports, recovered,
-                                   remaining, args.min_rerun_seconds)
+                                   remaining, args.min_rerun_seconds, cancelled)
     status["rerun"] = {"tests": tests, "reasonNotRerun": reason,
                        "remainingSecondsAtDecision": round(remaining)}
     status["crashSummary"] = status["causeSummary"] = None
     if not tests:
         return None, None, None
-    candidates = rerun_candidates(summary)[0]
+    candidates = rerun_candidates(summary, cancelled)[0]
     causes = sorted(set().union(*candidates.values()))
     needed = rerun_seconds(candidates, attempt["failedTestSeconds"], args.min_rerun_seconds)
     status["rerun"].update(causes=causes, neededSeconds=round(needed))
@@ -734,7 +907,7 @@ def run(args):
             status["exitCode"] = attempt["exitCode"] or 1
             return status["exitCode"]
         names = ", ".join(tests)
-        title = "Simulator crash" if "crash" in causes else "UI query timeout"
+        title = cause_title(causes)
         print("[SurroundCI] {} during {}; rerunning only {} into {}.".format(
             status["causeSummary"], names, "it" if len(tests) == 1 else "them", rerun_bundle),
             file=sys.stderr, flush=True)
@@ -785,7 +958,7 @@ def run(args):
             status["exitCode"] = DEADLINE_EXIT_CODE
         else:
             annotate("error", title, "The rerun of {} after {} did not pass; see {}.".format(
-                names, "a simulator crash" if "crash" in causes else "a UI query timeout", rerun_bundle))
+                names, cause_phrase(causes), rerun_bundle))
             status["exitCode"] = rerun["exitCode"] or attempt["exitCode"] or 1
         return status["exitCode"]
     finally:
@@ -808,6 +981,8 @@ def main():
     parser.add_argument("--diagnostics", required=True, help="Fresh directory, written only on failure")
     parser.add_argument("--min-rerun-seconds", type=float, default=300,
                         help="Seconds a crash rerun, or one without measured test durations, needs at least")
+    parser.add_argument("--touch-log-seconds", type=float, default=TOUCH_LOG_LIMIT_SECONDS,
+                        help="Seconds the simulator's log may take to say which touches it cancelled")
     parser.add_argument("--interrupt-grace-seconds", type=float, default=90)
     parser.add_argument("--terminate-grace-seconds", type=float, default=15)
     parser.add_argument("--report-directory", action="append", default=None)
@@ -821,6 +996,7 @@ def main():
     if not args.command:
         parser.error("Supply the xcodebuild command after --")
     if not (0 < args.deadline_seconds <= 6 * 3600 and 0 <= args.min_rerun_seconds <= 3600
+            and 0 < args.touch_log_seconds <= 600
             and 0 < args.interrupt_grace_seconds <= 600 and 0 < args.terminate_grace_seconds <= 120):
         parser.error("Time limits out of bounds")
     args.report_directory = args.report_directory or list(REPORT_DIRECTORIES)

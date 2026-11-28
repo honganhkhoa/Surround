@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Supervisor regression tests use fake xcodebuild and xcrun only, never a real simulator."""
 
+from datetime import datetime, timedelta, timezone
 import importlib.util
 import io
 import json
@@ -74,6 +75,60 @@ APP_REPORT = {"name": "Surround-2026-10-25-033542.ips",
 RECOVERY = ("Oct 25 03:35:22 host CoreSimulatorService[4878] <Warning>: Bundle "
             "com.apple.CoreSimulator.SimRenderingServices reported a critical error. "
             "Will attempt recovery strategy Reload Bundle.\n")
+
+CANCELLED = "ActivityBarUITests/testNothingLeadsOpensActivity()"
+CANCELLED_SELECTOR = "SurroundUITests/ActivityBarUITests/testNothingLeadsOpensActivity"
+# What CI run 46120734124 recorded on iPadOS 18.6 when the simulator cancelled the tap on the
+# Activity bar's lead: the failure, the console's lines for the test in the runner's UTC, and
+# the two lines of the simulator's log, 20 s into the test and 0.18 s apart. The second
+# line's destinations are shortened.
+CANCELLED_TOUCH_SUMMARY = {
+    "result": "Failed", "failedTests": 1, "passedTests": 15, "skippedTests": 4,
+    "testFailures": [{
+        "failureText": "XCTAssertTrue failed - Expected element with identifier activity.list",
+        "targetName": "SurroundUITests",
+        "testIdentifier": 4,
+        "testIdentifierString": CANCELLED,
+        "testName": "testNothingLeadsOpensActivity()",
+    }],
+}
+CANCELLED_TOUCH_STARTED = "Test Case '-[SurroundUITests.ActivityBarUITests testNothingLeadsOpensActivity]' started."
+CANCELLED_TOUCH_START_PRINTED = "    t =     0.00s Start Test at 2026-11-28 10:24:04.686"
+CANCELLED_TOUCH_FAILED = ("Test Case '-[SurroundUITests.ActivityBarUITests testNothingLeadsOpensActivity]' "
+                          "failed (32.738 seconds).")
+CANCELLED_TOUCH_CONSOLE = [CANCELLED_TOUCH_STARTED, CANCELLED_TOUCH_START_PRINTED,
+                           "    t =    19.97s     Synthesize event", CANCELLED_TOUCH_FAILED]
+UNKNOWN_DIGITIZER = {
+    "timestamp": "2026-11-28 10:24:24.708878+0000", "messageType": "Error",
+    "eventMessage": "*** unknown digitizer <BKIOHIDService: 0x600002c3f980; serviceStatus: <unknown>; "
+                    "IOHIDService: IOHIDService name: id:0x1029186e00167 primaryUsagePage:0xd primaryUsage:0x4 "
+                    "transport:Recap locationID:recap-bus-0 reportInterval:0 batchInterval:0 events:1 mask:0x800; "
+                    "senderID: 0x1029186E00167; displayUUID: 0x0; eventSource: builtin; primaryUsagePage: 0xD; "
+                    "primaryUsage: 0x4; authenticated: YES; builtIn: YES> -- initializing now"}
+DIGITIZER_GONE = {
+    "timestamp": "2026-11-28 10:24:24.889695+0000", "messageType": "Default",
+    "eventMessage": "cancel -- digitizer did disappear:<BKDirectTouchState: 0x600003b0e220; touchScreen; builtin; "
+                    "senderID: 0x1029186E00167; contacts: contacts: [pathIndex: 2; touchIdentifier: 303; touching; "
+                    "locked; destinations: ((touchStream|filterDetachedTouches); contextID: 0xCF0C5698; "
+                    "clientPort: 0x670F)]; destinations: []; latentSystemGestureDestinations: ()>"}
+TOUCH_LOG_NOTE = "getpwuid_r did not find a match for uid 501"
+TOUCH_LOG_END = '{"count":2,"finished":1}'
+CANCELLED_AT = datetime(2026, 11, 28, 10, 24, 24, 708878, tzinfo=timezone.utc).timestamp()
+
+
+def touch_log(*entries):
+    """The simulator's answer as `log show --style ndjson` gives it."""
+    return "\n".join([TOUCH_LOG_NOTE] + [json.dumps(entry) for entry in entries] + [TOUCH_LOG_END]) + "\n"
+
+
+def moved(entry, seconds=0, sender=None):
+    """The same log line `seconds` later, or from another touchscreen."""
+    when = datetime.strptime(entry["timestamp"], "%Y-%m-%d %H:%M:%S.%f%z") + timedelta(seconds=seconds)
+    message = entry["eventMessage"]
+    if sender:
+        message = message.replace("0x1029186E00167", sender).replace("0x1029186e00167", sender.lower())
+    return dict(entry, timestamp=when.strftime("%Y-%m-%d %H:%M:%S.%f%z"), eventMessage=message)
+
 
 # A same-group helper stands in for xcodebuild's app-launch workers: when only
 # the fake's own PID is interrupted, its handler waits on the helper and the
@@ -173,6 +228,13 @@ FAKE_XCRUN = textwrap.dedent("""\
         print(json.dumps({{"devices": {{"com.apple.CoreSimulator.SimRuntime.iOS-26-5": [device]}}}}))
     elif arguments[:3] == ["simctl", "io", arguments[2]] and arguments[3] == "screenshot":
         Path(arguments[4]).write_bytes(b"fake screenshot")
+    elif arguments[:2] == ["simctl", "spawn"] and arguments[3:5] == ["log", "show"]:
+        import time
+        time.sleep(float(os.environ.get("FAKE_TOUCH_LOG_SECONDS", "0")))
+        log = Path(os.environ["FAKE_TOUCH_LOG"])
+        if log.exists():
+            print(log.read_text(), end="", flush=True)
+        sys.exit(int(os.environ.get("FAKE_TOUCH_LOG_EXIT", "0")))
     else:
         sys.exit("unexpected xcrun " + " ".join(arguments))
 """).format(python=sys.executable)
@@ -336,6 +398,59 @@ class DecisionTests(unittest.TestCase):
         self.assertIn("needs 500 s", self.decide(summary=both, attempt=long, remaining=450)[1])
         self.assertIn("needs 300 s", self.decide(remaining=299, attempt=long)[1])
 
+    def cancelled(self, summary=CANCELLED_TOUCH_SUMMARY, cancelled=(CANCELLED_SELECTOR,), reports=(),
+                  remaining=1200, attempt=None):
+        attempt = attempt or dict(self.ATTEMPT, failedTestSeconds={CANCELLED_SELECTOR: 32.738})
+        return supervise.rerun_decision(attempt, summary, None,
+                                        [{"process": name, "bundleID": None} for name in reports],
+                                        False, remaining, 300, cancelled)
+
+    def test_an_assertion_reruns_only_in_a_test_whose_touch_the_simulator_cancelled(self):
+        self.assertEqual(self.cancelled(), ([CANCELLED_SELECTOR], None))
+        # CI's test ran 33 s before it failed: xcodebuild's overhead and that, not the 300-s floor.
+        self.assertEqual(self.cancelled(remaining=133), ([CANCELLED_SELECTOR], None))
+        self.assertIn("the rerun needs 133 s", self.cancelled(remaining=132)[1])
+        for cancelled in ((), (QUERY_SELECTOR,)):
+            tests, reason = self.cancelled(cancelled=cancelled)
+            self.assertIsNone(tests)
+            self.assertIn(CANCELLED + " failed with: XCTAssertTrue failed - Expected element", reason)
+        # Every failure of that test counts, and none of another test.
+        twice = dict(CANCELLED_TOUCH_SUMMARY, testFailures=CANCELLED_TOUCH_SUMMARY["testFailures"] * 2)
+        self.assertEqual(self.cancelled(summary=twice), ([CANCELLED_SELECTOR], None))
+        beside = dict(CANCELLED_TOUCH_SUMMARY, failedTests=2,
+                      testFailures=CANCELLED_TOUCH_SUMMARY["testFailures"] + ASSERTION_SUMMARY["testFailures"])
+        self.assertIn("testInitialTwoMessageOpening", self.cancelled(summary=beside)[1])
+
+    def test_a_cancelled_touch_keeps_the_other_gates(self):
+        self.assertIn("Surround", self.cancelled(reports=("Surround",))[1])
+        timed_out = dict(self.ATTEMPT, consoleMarkers={"executionTimeAllowanceFailures": 1})
+        self.assertIn("execution time allowance", self.cancelled(attempt=timed_out)[1])
+        self.assertIn("deadline", self.cancelled(attempt=dict(self.ATTEMPT, stoppedAtDeadline=True))[1])
+        many = dict(CANCELLED_TOUCH_SUMMARY, failedTests=4, testFailures=[
+            dict(CANCELLED_TOUCH_SUMMARY["testFailures"][0], testIdentifierString="A/test{}()".format(index))
+            for index in range(4)])
+        selectors = ["SurroundUITests/A/test{}".format(index) for index in range(4)]
+        self.assertIn("more than the 3", self.cancelled(summary=many, cancelled=selectors)[1])
+        # Beside a query timeout each test keeps its own gate, and both run again.
+        both = dict(CANCELLED_TOUCH_SUMMARY, failedTests=2,
+                    testFailures=CANCELLED_TOUCH_SUMMARY["testFailures"] + QUERY_TIMEOUT_SUMMARY["testFailures"])
+        timed = dict(self.ATTEMPT, failedTestSeconds={CANCELLED_SELECTOR: 32.738, QUERY_SELECTOR: 129.486})
+        self.assertEqual(self.cancelled(summary=both, attempt=timed),
+                         (sorted([CANCELLED_SELECTOR, QUERY_SELECTOR]), None))
+        self.assertIn("the rerun needs 262 s", self.cancelled(summary=both, attempt=timed, remaining=261)[1])
+        hung = dict(timed, appNotIdle={QUERY_SELECTOR: "App animations complete notification not received"})
+        self.assertIn("did not go idle", self.cancelled(summary=both, attempt=hung)[1])
+        # A cancelled touch asks nothing of the app's idle waits or of the render server.
+        self.assertEqual(self.cancelled(attempt=dict(
+            self.ATTEMPT, failedTestSeconds={CANCELLED_SELECTOR: 32.738},
+            appNotIdle={CANCELLED_SELECTOR: "App animations complete notification not received"})),
+            ([CANCELLED_SELECTOR], None))
+        # Beside a crash the crash still needs its evidence and the floor.
+        crashed = dict(CANCELLED_TOUCH_SUMMARY, failedTests=2,
+                       testFailures=CANCELLED_TOUCH_SUMMARY["testFailures"] + CRASH_SUMMARY["testFailures"])
+        self.assertIn("no SimRenderServer", self.cancelled(summary=crashed)[1])
+        self.assertIn("needs 300 s", self.cancelled(summary=crashed, reports=("SimRenderServer",), remaining=299)[1])
+
 
 class EvidenceTests(unittest.TestCase):
     def test_reports_are_described_from_header_body_or_file_name(self):
@@ -404,6 +519,65 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(counts["noiseLinesOmitted"], 3001)
             self.assertGreater(counts["linesOverLimit"], 3)
 
+    def test_a_touch_is_cancelled_when_its_unknown_digitizer_disappears_still_touching(self):
+        self.assertEqual(supervise.cancelled_touches(touch_log(UNKNOWN_DIGITIZER, DIGITIZER_GONE).splitlines()),
+                         [CANCELLED_AT])
+        # Twice in CI an unknown digitizer's touch was lifted and its test passed
+        # (runs 44495293765 and 46019541236): the first line alone is no fault.
+        self.assertEqual(supervise.cancelled_touches(touch_log(UNKNOWN_DIGITIZER).splitlines()), [])
+        # Nor is a touchscreen that disappears touching without having been unknown,
+        # or one that is unknown while another disappears.
+        other = "0x100F3FBE00166"
+        for entries in ((DIGITIZER_GONE,), (UNKNOWN_DIGITIZER, moved(DIGITIZER_GONE, sender=other)),
+                        (DIGITIZER_GONE, moved(UNKNOWN_DIGITIZER, seconds=1)),
+                        (UNKNOWN_DIGITIZER, moved(DIGITIZER_GONE, seconds=31))):
+            self.assertEqual(supervise.cancelled_touches(touch_log(*entries).splitlines()), [], entries)
+        # A touchscreen that disappears with no contact left was lifted.
+        lifted = dict(DIGITIZER_GONE, eventMessage=DIGITIZER_GONE["eventMessage"].replace(
+            "contacts: contacts: [pathIndex: 2; touchIdentifier: 303; touching; locked; destinations: "
+            "((touchStream|filterDetachedTouches); contextID: 0xCF0C5698; clientPort: 0x670F)]", "contacts: contacts: []"))
+        self.assertNotIn("touching;", lifted["eventMessage"])
+        self.assertEqual(supervise.cancelled_touches(touch_log(UNKNOWN_DIGITIZER, lifted).splitlines()), [])
+        # Two touchscreens in one log, a drag that takes 2 s, and lines that are not entries.
+        later = [moved(UNKNOWN_DIGITIZER, 60, other), moved(DIGITIZER_GONE, 62, other)]
+        lines = touch_log(UNKNOWN_DIGITIZER, later[0], DIGITIZER_GONE, later[1]).splitlines()
+        lines += ["", "[]", "null", '{"timestamp": "not a time", "eventMessage": "*** unknown digitizer senderID: 0x1"}']
+        a_minute_later = datetime(2026, 11, 28, 10, 25, 24, 708878, tzinfo=timezone.utc).timestamp()
+        self.assertEqual(supervise.cancelled_touches(lines), [CANCELLED_AT, a_minute_later])
+        self.assertIn("unknown digitizer", supervise.TOUCH_LOG_PREDICATE)
+        self.assertIn("touching;", supervise.TOUCH_LOG_PREDICATE)
+
+    def test_a_cancelled_touch_belongs_to_the_failed_test_that_was_running(self):
+        start = CANCELLED_AT - 20.022
+        seconds = {CANCELLED_SELECTOR: 32.738, QUERY_SELECTOR: 129.486}
+        found = supervise.tests_with_cancelled_touch
+        self.assertEqual(found([CANCELLED_AT], {CANCELLED_SELECTOR: start}, seconds),
+                         {CANCELLED_SELECTOR: [CANCELLED_AT]})
+        # Not the test before it, the test after it, or a test whose duration the console never gave.
+        self.assertEqual(found([CANCELLED_AT], {QUERY_SELECTOR: start - 200}, seconds), {})
+        self.assertEqual(found([CANCELLED_AT], {QUERY_SELECTOR: start + 40}, seconds), {})
+        self.assertEqual(found([CANCELLED_AT], {"SurroundUITests/A/testB": start}, seconds), {})
+        self.assertEqual(found([], {CANCELLED_SELECTOR: start}, seconds), {})
+        self.assertEqual(found([CANCELLED_AT - 100, CANCELLED_AT, CANCELLED_AT + 100],
+                               {CANCELLED_SELECTOR: start, QUERY_SELECTOR: start + 60}, seconds),
+                         {CANCELLED_SELECTOR: [CANCELLED_AT], QUERY_SELECTOR: [CANCELLED_AT + 100]})
+
+    def test_only_failures_whose_text_names_no_cause_ask_for_the_touch_log(self):
+        needing = supervise.tests_needing_touch_evidence
+        self.assertEqual(needing(CANCELLED_TOUCH_SUMMARY), [CANCELLED_SELECTOR])
+        self.assertEqual(needing(CRASH_SUMMARY), [])
+        self.assertEqual(needing(QUERY_TIMEOUT_SUMMARY), [])
+        self.assertEqual(needing(PASSED_SUMMARY), [])
+        both = dict(CANCELLED_TOUCH_SUMMARY, failedTests=2,
+                    testFailures=QUERY_TIMEOUT_SUMMARY["testFailures"] + CANCELLED_TOUCH_SUMMARY["testFailures"])
+        self.assertEqual(needing(both), [CANCELLED_SELECTOR])
+        self.assertEqual(needing({"testFailures": [{"failureText": "XCTAssertTrue failed"}]}), [])
+
+    def test_xctests_printed_start_is_read_in_the_hosts_time_zone(self):
+        self.assertEqual(supervise.local_seconds("2026-11-28 10:24:04.686"),
+                         datetime(2026, 11, 28, 10, 24, 4, 686000).timestamp())
+        self.assertIsNone(supervise.local_seconds("10:24:04"))
+
     def test_log_scan_reads_a_rotated_log_from_its_start(self):
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory) / "CoreSimulator.log"
@@ -439,6 +613,7 @@ class SupervisorProcessTests(unittest.TestCase):
                         FAKE_CORE_LOG=str(self.core_log), FAKE_WORKER_MARKER=str(self.worker_marker),
                         FAKE_READY=str(self.ready), FAKE_SLEEPER_PID=str(self.root / "sleeper.pid"),
                         FAKE_PIDS=str(self.root / "fake.pids"), FAKE_SIM_STATE=str(self.root / "sim-state"),
+                        FAKE_TOUCH_LOG=str(self.root / "touch-log.ndjson"),
                         FAKE_UDID=UDID, PYTHONDONTWRITEBYTECODE="1")
         (self.root / "sim-state").write_text("Booted")
 
@@ -455,9 +630,10 @@ class SupervisorProcessTests(unittest.TestCase):
             os.kill(int(sleeper.read_text()), signal.SIGKILL)
         self.temporary.cleanup()
 
-    def command(self, deadline=600, min_rerun=0, interrupt_grace=5):
+    def command(self, deadline=600, min_rerun=0, interrupt_grace=5, touch_log_limit=20):
         return [sys.executable, str(SCRIPT), "--simulator", UDID, "--deadline-seconds", str(deadline),
                 "--diagnostics", str(self.diagnostics), "--min-rerun-seconds", str(min_rerun),
+                "--touch-log-seconds", str(touch_log_limit),
                 "--interrupt-grace-seconds", str(interrupt_grace), "--terminate-grace-seconds", "0.5",
                 "--report-directory", str(self.root / "reports"),
                 "--core-simulator-log", str(self.core_log), "--",
@@ -899,6 +1075,127 @@ class SupervisorProcessTests(unittest.TestCase):
         self.assertEqual(result.returncode, 65, result.stdout)
         self.assertIn(b"::error title=UI query timeout::The rerun of " + QUERY_SELECTOR.encode() +
                       b" after a UI query timeout did not pass", result.stdout)
+        self.assertEqual(len(self.calls()), 2)
+
+    def cancelled_touch(self, log=None, **changes):
+        # CI's console is in the runner's UTC; so is this supervisor.
+        self.env["TZ"] = "UTC"
+        (self.root / "touch-log.ndjson").write_text(
+            touch_log(UNKNOWN_DIGITIZER, DIGITIZER_GONE) if log is None else log)
+        first = {"exit": 65, "summary": CANCELLED_TOUCH_SUMMARY, "console": CANCELLED_TOUCH_CONSOLE}
+        first.update(changes)
+        return first
+
+    def touch_log_calls(self):
+        return [call for call in self.calls("xcrun.jsonl") if call[:2] == ["simctl", "spawn"]]
+
+    def test_a_cancelled_touch_reruns_the_failed_test_and_recovers(self):
+        result = self.run_supervisor({"first": self.cancelled_touch(),
+                                      "rerun": {"exit": 0, "summary": PASSED_SUMMARY}})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn(b"[SurroundCI] The simulator cancelled a touch during " + CANCELLED_SELECTOR.encode() +
+                      b"; rerunning only it into ", result.stdout)
+        self.assertIn(b"::warning title=Cancelled touch recovered::The simulator cancelled a touch during " +
+                      CANCELLED_SELECTOR.encode() + b"; it passed on a rerun.", result.stdout)
+        first, rerun = self.calls()
+        self.assertEqual([value for value in rerun if "-testing" in value], ["-only-testing:" + CANCELLED_SELECTOR])
+        # The log is read from two seconds before the failed test started, on the simulator the step named.
+        started = datetime(2026, 11, 28, 10, 24, 4, 686000, tzinfo=timezone.utc).timestamp()
+        self.assertEqual(self.touch_log_calls(), [[
+            "simctl", "spawn", UDID, "log", "show", "--start", "@{}".format(int(started - 2)),
+            "--style", "ndjson", "--predicate", supervise.TOUCH_LOG_PREDICATE]])
+        self.assertNotIn(["simctl", "boot", UDID], self.calls("xcrun.jsonl"))
+        self.assertIn(["simctl", "bootstatus", UDID], self.calls("xcrun.jsonl"))
+        status = self.status()
+        self.assertEqual(status["exitCode"], 0)
+        self.assertEqual(status["rerun"]["tests"], [CANCELLED_SELECTOR])
+        self.assertEqual(status["rerun"]["causes"], ["cancelledTouch"])
+        self.assertEqual(status["rerun"]["neededSeconds"], 133)
+        self.assertEqual(status["causeSummary"], "The simulator cancelled a touch")
+        self.assertIsNone(status["crashSummary"])
+        self.assertEqual(status["attempts"][0]["failedTestStarts"], {CANCELLED_SELECTOR: started})
+        self.assertEqual(status["cancelledTouches"]["exitCode"], 0)
+        self.assertEqual(status["cancelledTouches"]["cancelledAtUTC"],
+                         {CANCELLED_SELECTOR: ["2026-11-28T10:24:24.708878Z"]})
+        self.assertIn("*** unknown digitizer", (self.diagnostics / "simulator-touch-log.ndjson").read_text())
+
+    def test_an_assertion_without_a_cancelled_touch_in_its_test_never_reruns(self):
+        later = [moved(UNKNOWN_DIGITIZER, 30), moved(DIGITIZER_GONE, 30)]
+        earlier = [moved(UNKNOWN_DIGITIZER, -30), moved(DIGITIZER_GONE, -30)]
+        scenarios = {
+            "the log has no such touch": {"log": touch_log()},
+            "the touch was lifted": {"log": touch_log(UNKNOWN_DIGITIZER)},
+            "a touch cancelled after the test": {"log": touch_log(*later)},
+            "a touch cancelled before the test": {"log": touch_log(*earlier)},
+            "the log could not be read": {"exit code": "1"},
+            "the log took too long to answer": {"seconds": "3"},
+        }
+        for name, scenario in scenarios.items():
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                first = self.cancelled_touch(log=scenario.get("log"))
+                self.env["FAKE_TOUCH_LOG_EXIT"] = scenario.get("exit code", "0")
+                self.env["FAKE_TOUCH_LOG_SECONDS"] = scenario.get("seconds", "0")
+                result = self.run_supervisor({"first": first}, touch_log_limit=1)
+                self.assertEqual(result.returncode, 65, result.stdout)
+                self.assertEqual(len(self.calls()), 1)
+                self.assertIn(b"[SurroundCI] No rerun: " + CANCELLED.encode() +
+                              b" failed with: XCTAssertTrue failed - Expected element", result.stdout)
+                self.assertEqual(len(self.touch_log_calls()), 1)
+                status = self.status()
+                self.assertIsNone(status["rerun"]["tests"])
+                self.assertEqual(status["cancelledTouches"]["cancelledAtUTC"], {})
+                self.assertEqual("error" in status["cancelledTouches"], name == "the log took too long to answer")
+
+    def test_the_touch_log_is_read_only_for_a_failure_it_could_explain(self):
+        # A crash and a query timeout name their own causes.
+        for first in (self.crash(), self.query_timeout()):
+            self.tearDown()
+            self.setUp()
+            self.run_supervisor({"first": first, "rerun": {"exit": 0, "summary": PASSED_SUMMARY}})
+            self.assertEqual(self.touch_log_calls(), [])
+            self.assertIsNone(self.status()["cancelledTouches"])
+        # Without the console's start and end of the failed test, a touch cannot be placed in it.
+        self.tearDown()
+        self.setUp()
+        result = self.run_supervisor({"first": self.cancelled_touch(console=[CANCELLED_TOUCH_STARTED])})
+        self.assertEqual(result.returncode, 65, result.stdout)
+        self.assertEqual(self.touch_log_calls(), [])
+        # A step the deadline stopped is not rerun, so its log is not read.
+        self.tearDown()
+        self.setUp()
+        result = self.run_supervisor({"first": self.cancelled_touch(sleep=30, interruptExit=65)}, deadline=3)
+        self.assertEqual(result.returncode, 124, result.stdout)
+        self.assertEqual(self.touch_log_calls(), [])
+
+    def test_a_test_whose_start_xctest_did_not_print_is_placed_by_the_supervisors_clock(self):
+        now = datetime.now(timezone.utc)
+        log = touch_log(dict(UNKNOWN_DIGITIZER, timestamp=(now + timedelta(seconds=5)).strftime("%Y-%m-%d %H:%M:%S.%f%z")),
+                        dict(DIGITIZER_GONE, timestamp=(now + timedelta(seconds=5.18)).strftime("%Y-%m-%d %H:%M:%S.%f%z")))
+        first = self.cancelled_touch(log=log, console=[CANCELLED_TOUCH_STARTED, CANCELLED_TOUCH_FAILED])
+        result = self.run_supervisor({"first": first, "rerun": {"exit": 0, "summary": PASSED_SUMMARY}})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertAlmostEqual(self.status()["attempts"][0]["failedTestStarts"][CANCELLED_SELECTOR],
+                               now.timestamp(), delta=30)
+
+    def test_a_cancelled_touch_rerun_keeps_the_gates_and_must_pass(self):
+        result = self.run_supervisor({"first": self.cancelled_touch()}, deadline=125)
+        self.assertEqual(result.returncode, 65, result.stdout)
+        self.assertRegex(result.stdout, rb"No rerun: only 1[12]\d s remain before the deadline, and the rerun needs 133 s")
+        self.assertEqual(len(self.calls()), 1)
+        self.tearDown()
+        self.setUp()
+        result = self.run_supervisor({"first": self.cancelled_touch(reports=[APP_REPORT])})
+        self.assertEqual(result.returncode, 65, result.stdout)
+        self.assertIn(b"No rerun: a crash report names the tested process Surround", result.stdout)
+        self.tearDown()
+        self.setUp()
+        result = self.run_supervisor({"first": self.cancelled_touch(),
+                                      "rerun": {"exit": 65, "summary": CANCELLED_TOUCH_SUMMARY}})
+        self.assertEqual(result.returncode, 65, result.stdout)
+        self.assertIn(b"::error title=Cancelled touch::The rerun of " + CANCELLED_SELECTOR.encode() +
+                      b" after a touch the simulator cancelled did not pass", result.stdout)
         self.assertEqual(len(self.calls()), 2)
 
     def test_cli_rejects_reused_diagnostics_and_unbounded_commands(self):
