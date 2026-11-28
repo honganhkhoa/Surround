@@ -779,8 +779,9 @@ class SupervisorProcessTests(unittest.TestCase):
         result = self.run_supervisor({"first": self.crash()}, deadline=100, min_rerun=95)
         self.assertEqual(result.returncode, 65, result.stdout)
         self.assertLess(time.monotonic() - started, 15)
-        self.assertIn(b"read Booted, but simctl bootstatus did not report the boot finished within 5 s, "
-                      b"all the time the rerun could spare", result.stdout)
+        # The limit counts from the supervisor's start, so a busy machine can shave a second off.
+        self.assertRegex(result.stdout, rb"read Booted, but simctl bootstatus did not report the boot finished "
+                                        rb"within [45] s, all the time the rerun could spare")
         self.assertEqual(len(self.calls()), 1)
         boot_log = (self.diagnostics / "boot.log").read_text()
         self.assertIn("Shutdown", boot_log)
@@ -829,7 +830,7 @@ class SupervisorProcessTests(unittest.TestCase):
                                      deadline=100, min_rerun=95)
         self.assertEqual(result.returncode, 65, result.stdout)
         self.assertLess(time.monotonic() - started, 15)
-        self.assertIn(b"did not boot again: it was still Booting after 5 s, all the time", result.stdout)
+        self.assertRegex(result.stdout, rb"did not boot again: it was still Booting after [45] s, all the time")
         self.assertNotIn(["simctl", "boot", UDID], self.calls("xcrun.jsonl"))
         self.assertEqual(len(self.calls()), 1)
 
