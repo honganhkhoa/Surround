@@ -896,6 +896,7 @@ struct AppNavigationStack<Content: View>: View {
             isVisible = true
             updateActivity()
             reportGameRoutes()
+            reportHomesGame()
         }
         .onDisappear {
             isVisible = false
@@ -933,6 +934,15 @@ struct AppNavigationStack<Content: View>: View {
         navigation.reportTopRouteShowsGame { [weak iPadTabContext] shows in
             iPadTabContext?.setGameAskedFor(shows)
         }
+    }
+
+    /// Home's own stack tells the window's navigation whether Home's game is
+    /// the screen on top. Only then does an open of another Home game
+    /// change the game in place: with a profile pushed over the game it
+    /// pops that screen (`NavigationService.homesGameIsOnTop`).
+    private func reportHomesGame() {
+        guard rootView == .home else { return }
+        nav.homesGameIsOnTop = { [weak navigation] in navigation?.isOnTop(.homeGame) == true }
     }
 
     @ViewBuilder

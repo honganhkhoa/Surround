@@ -820,6 +820,34 @@ enum ActivityAccessoryOrder {
     /// bar comes back. The close's completion fires as the slide starts, and
     /// a set then would snap the drawer shut.
     static let drawerReturnDelay: TimeInterval = 0.5
+
+    /// What a container does once a set or a clear of its accessory has
+    /// returned.
+    enum AfterAccessoryChange: Equatable {
+        /// Applies the tab-bar request that waited. Its steps recompute at
+        /// their end, so a recompute that waited too has its answer.
+        case applyTabBarRequest
+        /// Recomputes once more, from the records as they are now.
+        case recompute
+        /// Nothing waited; or the tab-bar steps this change is a part of
+        /// apply the request that waited as they end, and recompute then.
+        case nothing
+    }
+
+    /// UIKit lays a container out inside a set or a clear of its accessory,
+    /// and a game that was waiting to be pushed can show inside that
+    /// layout: it asks for its tab bar to hide, and a recompute may be
+    /// asked for as well. Neither is answered inside UIKit's own call. This
+    /// is what follows the call: a tab-bar request before a recompute,
+    /// which would read the record that the request is about to change.
+    /// - Parameter insideTabBarSteps: The change is one of the tab bar's
+    ///   own steps (`tabBar(from:to:)`), which apply a request that waited
+    ///   once they have all run.
+    static func afterAccessoryChange(tabBarRequestWaits: Bool, recomputeWaits: Bool,
+                                     insideTabBarSteps: Bool) -> AfterAccessoryChange {
+        if tabBarRequestWaits { return insideTabBarSteps ? .nothing : .applyTabBarRequest }
+        return recomputeWaits ? .recompute : .nothing
+    }
 }
 
 // MARK: - What VoiceOver hears on root screens

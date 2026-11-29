@@ -192,14 +192,15 @@ struct DuoTabContainer: UIViewControllerRepresentable {
         private var tabBarRequestWaits = false
         /// `applyTabBarVisibility` runs its steps.
         private var tabBarStepsInProgress = false
-        /// The accessory is being set or cleared. UIKit lays the container
-        /// out inside that call, and SwiftUI can show a game that was
-        /// waiting to be pushed inside that layout. The game then asks for
-        /// its tab bar to hide: answered there, the accessory was cleared
-        /// and the tab bar hidden inside UIKit's own set, which left the
-        /// bar drawn over the game with no accessory to clear (iOS 27.0 and
-        /// 27.1). So such a request, and a recompute, wait for the call to
-        /// return, as a request made inside `setTabBarHidden` does.
+        /// The accessory is being set or cleared (`changeAccessory`). UIKit
+        /// lays the container out inside that call, and SwiftUI can show a
+        /// game that was waiting to be pushed inside that layout. The game
+        /// then asks for its tab bar to hide: answered there, the accessory
+        /// was cleared and the tab bar hidden inside UIKit's own set, which
+        /// left the bar drawn over the game with no accessory to clear
+        /// (iOS 27.0 and 27.1). So such a request, and a recompute, wait
+        /// for the call to return, as a request made inside
+        /// `setTabBarHidden` does.
         private var accessoryChangeInProgress = false
         private var accessoryRecomputeWaits = false
         /// The container's view has come into a window: the first set waits
@@ -474,7 +475,9 @@ struct DuoTabContainer: UIViewControllerRepresentable {
                 case .recompute:
                     recomputeAccessory(reason: reason)
                 case .clearWithoutAnimation:
-                    accessory.clearWithoutAnimation(on: controller, reason: reason)
+                    changeAccessory(reason: reason) {
+                        accessory.clearWithoutAnimation(on: controller, reason: reason)
+                    }
                 case .changeTabBar(let hidden):
                     guard controller.isTabBarHidden != hidden else { continue }
                     // Toolbar changes require their own closed baseline; they must
@@ -609,20 +612,40 @@ struct DuoTabContainer: UIViewControllerRepresentable {
             state.isKeyboardOverWindow = isKeyboardOverWindow
             state.hasBottomTabBar = barTraits.hasBottomTabBar
             state.isCompactHeight = barTraits.isCompactHeight
+            changeAccessory(reason: reason) {
+                accessory.apply(state, content: content, traits: barTraits.bar,
+                                isOffline: activityBar.map(ActivityBarHosting.isOffline) ?? false,
+                                to: controller, animated: controller.view.window != nil, reason: reason)
+            }
+        }
+
+        /// Runs one set or clear of UIKit's accessory, then what was asked
+        /// inside it (`ActivityAccessoryOrder.afterAccessoryChange`): a
+        /// tab-bar request, or else a recompute. Inside
+        /// `applyTabBarVisibility`'s steps the request stays for their end,
+        /// which recomputes, so a recompute asked with it never reads the
+        /// record the request is about to change.
+        private func changeAccessory(reason: String, _ change: () -> Void) {
+            let insideAnother = accessoryChangeInProgress
             accessoryChangeInProgress = true
-            accessory.apply(state, content: content, traits: barTraits.bar,
-                            isOffline: activityBar.map(ActivityBarHosting.isOffline) ?? false,
-                            to: controller, animated: controller.view.window != nil, reason: reason)
-            accessoryChangeInProgress = false
-            // What was asked inside the call. Inside `applyTabBarVisibility`
-            // its own end applies a waiting request, and recomputes.
-            if tabBarRequestWaits, !tabBarStepsInProgress, !tabBarChangeInProgress {
+            change()
+            accessoryChangeInProgress = insideAnother
+            // The change this one is inside does it.
+            guard !insideAnother else { return }
+            let next = ActivityAccessoryOrder.afterAccessoryChange(
+                tabBarRequestWaits: tabBarRequestWaits, recomputeWaits: accessoryRecomputeWaits,
+                insideTabBarSteps: tabBarStepsInProgress || tabBarChangeInProgress
+            )
+            // Whatever follows recomputes.
+            accessoryRecomputeWaits = false
+            switch next {
+            case .applyTabBarRequest:
                 tabBarRequestWaits = false
-                accessoryRecomputeWaits = false
                 applyTabBarVisibility()
-            } else if accessoryRecomputeWaits {
-                accessoryRecomputeWaits = false
+            case .recompute:
                 recomputeAccessory(reason: reason)
+            case .nothing:
+                break
             }
         }
 
@@ -669,7 +692,10 @@ struct DuoTabContainer: UIViewControllerRepresentable {
             }
             for step in ActivityAccessoryOrder.sizeTransitionCompleted {
                 switch step {
-                case .clearWithoutAnimation: accessory.clearWithoutAnimation(on: controller, reason: "transition")
+                case .clearWithoutAnimation:
+                    changeAccessory(reason: "transition") {
+                        accessory.clearWithoutAnimation(on: controller, reason: "transition")
+                    }
                 case .recompute: recomputeAccessory(reason: "transition")
                 case .record, .changeTabBar: break
                 }

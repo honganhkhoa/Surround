@@ -1352,9 +1352,16 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
             format: "identifier IN %@ OR label == %@",
             ["OverflowBarButtonItem", "BottomOverflowBarButtonItem", "More"], "More"
         )).firstMatch
-        XCTAssertTrue(pollUntil(timeout: 10) { control.exists || overflow.isHittable },
-                      "Expected the in-game control or its toolbar overflow", file: file, line: line)
-        if control.exists {
+        // One read decides which it is. About half a second after the control
+        // first shows in a game that was just pushed, the bar is without its
+        // items for a tenth of a second (iPhone, iOS 27.0), and a second
+        // read that fell there sent this to an overflow that isn't there.
+        var controlIsThere = false
+        XCTAssertTrue(pollUntil(timeout: 10) {
+            controlIsThere = control.exists
+            return controlIsThere || overflow.isHittable
+        }, "Expected the in-game control or its toolbar overflow", file: file, line: line)
+        if controlIsThere {
             #if targetEnvironment(macCatalyst)
             control.click()
             #else
