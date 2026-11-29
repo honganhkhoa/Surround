@@ -4178,8 +4178,33 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         )
     }
 
-    func testVariationSharingDraftSurvivesChatSelection() {
+    /// One sharing draft, taken through everything that must leave it alone
+    /// and then replaced. Each part was a journey of its own until November
+    /// 2026, launching the app and sharing the variation again. Replacing
+    /// comes last because it ends the draft.
+    /// `testAnalyzeShareComposerAutomaticallyFocusesAndAcceptsName` stays a
+    /// journey of its own: without its declaration the runner's scan would
+    /// move the themed board-depth journey into main's third part, beside
+    /// the own-game navigation journey.
+    func testVariationSharingDraftSurvivesNavigationUntilReplaced() {
         let draft = beginVariationSharingDraft(named: "Persistent variation")
+        XCTContext.runActivity(named: "Chat selection keeps the sharing draft") { _ in
+            assertVariationSharingDraftSurvivesChatSelection(draft)
+        }
+        XCTContext.runActivity(named: "Analyze navigation keeps the sharing draft") { _ in
+            assertVariationSharingDraftSurvivesAnalyzeNavigation(draft)
+        }
+        XCTContext.runActivity(named: "A Zen round trip keeps the sharing draft") { _ in
+            assertVariationSharingDraftSurvivesZenModeRoundTrip(draft)
+        }
+        XCTContext.runActivity(named: "Sharing another variation replaces the draft") { _ in
+            assertSharingAnotherVariationReplaces(draft)
+        }
+    }
+
+    private func assertVariationSharingDraftSurvivesChatSelection(
+        _ draft: VariationSharingDraft
+    ) {
         let app = draft.app
         let lineID = SurroundUITestContract.AccessibilityID.gameChatLine(
             "app-store-chat-1"
@@ -4219,8 +4244,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         assertVariationSharingDraftIsIntact(draft)
     }
 
-    func testVariationSharingDraftSurvivesAnalyzeNavigation() {
-        let draft = beginVariationSharingDraft(named: "Persistent variation")
+    private func assertVariationSharingDraftSurvivesAnalyzeNavigation(
+        _ draft: VariationSharingDraft
+    ) {
         let app = draft.app
 
         // Sharing opens Chat in place of Analyze. Returning to Analyze hides
@@ -4252,8 +4278,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         assertVariationSharingDraftIsIntact(draft)
     }
 
-    func testVariationSharingDraftSurvivesZenModeRoundTrip() {
-        let draft = beginVariationSharingDraft(named: "Persistent variation")
+    private func assertVariationSharingDraftSurvivesZenModeRoundTrip(
+        _ draft: VariationSharingDraft
+    ) {
         let app = draft.app
 
         assertVariationSharingDraftIsIntact(draft)
@@ -4302,12 +4329,16 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         assertVariationSharingDraftIsIntact(draft)
     }
 
-    func testSharingAnotherVariationReplacesDraft() {
-        let draft = beginVariationSharingDraft(named: "Persistent variation")
+    private func assertSharingAnotherVariationReplaces(
+        _ draft: VariationSharingDraft
+    ) {
         let app = draft.app
 
         // Sharing opened Chat in place of Analyze; return to pick another branch.
+        // Leaving Zen focused the composer again, and leaving Chat ends that.
         setGameAnalyzing(true, in: app)
+        // The Analyze part left the shared branch selected, and Zen keeps it.
+        assertSelected(draft.selectedAnalysisPosition, in: app)
         tap(
             SurroundUITestContract.AccessibilityID.gameAnalyzePrevious,
             in: app,
