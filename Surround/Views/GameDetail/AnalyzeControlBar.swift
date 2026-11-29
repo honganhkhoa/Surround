@@ -204,6 +204,7 @@ struct AnalyzeControlBar: View {
                 Text("This removes the selected move and every move after it in this branch.")
             }
         }
+        .reportsScreenDialog(isPresented: showingDeleteConfirmation) { showingDeleteConfirmation = false }
     }
 
     private func controlBarContent(

@@ -618,8 +618,10 @@ struct GameControlPresentation: ViewModifier {
         content
             .sheet(item: $state.rematchPresentation) { presentation in
                 RematchChallengeSheet(challenge: presentation.challenge)
+                    .reportsScreenPresentation { state.rematchPresentation = nil }
             }
             .alert(item: $state.confirmation, content: confirmationAlert)
+            .reportsScreenDialog(isPresented: state.confirmation != nil) { state.confirmation = nil }
             .onChange(of: confirmationStillApplies) { _, applies in
                 if !applies { state.confirmation = nil }
             }
@@ -766,6 +768,7 @@ private struct GameScoringRecoveryStatus: View {
         .popover(isPresented: $showsExplanation) {
             Text(explanation).padding().frame(idealWidth: 300)
                 .presentationCompactAdaptation(.popover)
+                .reportsScreenPresentation { showsExplanation = false }
         }
     }
 

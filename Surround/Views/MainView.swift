@@ -202,6 +202,7 @@ struct MainView: View {
             .environmentObject(ogs)
             .environmentObject(sgs)
             .environmentObject(nav)
+            .screenPresentationsReport(to: nav)
             .environmentObject(gameChatSessions)
             .environment(\.demoGames, nav.demoGames)
             .environment(\.openURL, environment.openURL)
@@ -387,6 +388,7 @@ struct MainView: View {
         .overlay { ActivityPopoverPresenter() }
         .sheet(item: $nav.main.accountSheet) { destination in
             IPadAccountSheet(destination: destination)
+                .reportsPresentation(.accountSheet, to: nav)
         }
         // The last host of the demo game: when the screen that opened it is
         // gone after the window's layout changed, the demo stays open here.
@@ -471,6 +473,10 @@ struct MainView: View {
             allowing: ["*"]
         )
         .environment(\.surroundAllowsRemoteActivity, allowsRemoteActivity)
+        // For the tabs that this view's own tree holds; the UIKit
+        // containers' tabs get it from `windowEnvironment`.
+        .screenPresentationsReport(to: nav)
+        .readsPresentationWindow(for: nav)
         .environmentObject(gameChatSessions)
     }
 }

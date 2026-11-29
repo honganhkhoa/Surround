@@ -181,6 +181,7 @@ struct SettingsView: View {
             }
             .environmentObject(sgs)
             .environmentObject(ogs)
+            .reportsScreenPresentation { showSupporterView = false }
         }
     }
     

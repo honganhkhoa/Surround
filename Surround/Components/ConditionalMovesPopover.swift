@@ -141,12 +141,14 @@ struct ConditionalMovesButton: View {
                     isPresented = false
                     onSelect(branch)
                 }
+                .reportsScreenPresentation { isPresented = false }
             } else {
                 ConditionalMovesPopoverGrid(
                     branches: game.conditionalMoveBranches,
                     context: context,
                     layout: popoverLayout
                 )
+                .reportsScreenPresentation { isPresented = false }
             }
         }
         .appReviewPresentationBlocked(isPresented)

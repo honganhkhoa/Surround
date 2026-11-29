@@ -483,6 +483,7 @@ struct NewGameView: View {
                 )
             }
         }
+        .reportsScreenDialog(isPresented: quickMatchRequestFailure != nil) { quickMatchRequestFailure = nil }
     }
 
     private func loadQuickMatchDraftIfNecessary() {
