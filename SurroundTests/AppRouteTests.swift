@@ -1041,6 +1041,49 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(elsewhere.home.activeGame?.ogsID, 45)
     }
 
+    /// Home's game changes in place only while it is the screen on top of
+    /// Home's stack. With a profile pushed over it, the same open pops the
+    /// profile and whatever the profile presents, so it closes that first
+    /// and waits: Activity's list opened from the profile, or the
+    /// biography's page in Safari under a notification's game.
+    @MainActor
+    func testAHomeGameUnderAnotherScreenDoesNotChangeInPlace() throws {
+        try skipOnTheMac()
+        let navigation = waitingWindow()
+        navigation.home.activeGame = makeGame(41)
+        var gameIsOnTop = false
+        navigation.homesGameIsOnTop = { gameIsOnTop }
+        navigation.main.activity = ActivityRequest(source: .activityBar, style: .sheet,
+                                                   anchor: CGRect(x: 10, y: 20, width: 44, height: 44))
+        let list = UUID()
+        navigation.presentationAppeared(.activityList, id: list)
+
+        navigation.goToActiveGame(game: makeGame(45))
+        XCTAssertNil(navigation.main.activity, "The row's open closes the list")
+        XCTAssertEqual(navigation.home.activeGame?.ogsID, 41, "and pops the profile once the list has gone")
+        navigation.presentationDisappeared(list)
+        XCTAssertEqual(navigation.home.activeGame?.ogsID, 45)
+
+        let resets = countResets(of: navigation)
+        let safari = UUID()
+        var closed = 0
+        navigation.presentationAppeared(.ofAScreen, id: safari) { closed += 1 }
+        XCTAssertTrue(navigation.handle(appURL: try link(.home, game: 43)))
+        XCTAssertEqual(closed, 1, "A notification's game closes the biography's page")
+        XCTAssertEqual(resets.value, 0, "and pops nothing while the page is on screen")
+        XCTAssertNil(navigation.pendingGameOpen)
+        navigation.presentationDisappeared(safari)
+        XCTAssertEqual(resets.value, 1)
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 43)
+
+        // Back on the game itself, its control's popover changes the game
+        // as it closes.
+        gameIsOnTop = true
+        navigation.presentationAppeared(.activityList, id: list)
+        navigation.goToActiveGame(game: makeGame(46))
+        XCTAssertEqual(navigation.home.activeGame?.ogsID, 46)
+    }
+
     @MainActor
     func testAPresentationThatGoesWithNothingWaitingChangesNothing() throws {
         let navigation = waitingWindow()
@@ -1461,6 +1504,153 @@ final class AppRouteTests: XCTestCase {
         home.presentationDisappeared(popover)
         XCTAssertEqual(home.home.activeGame?.ogsID, 45)
         XCTAssertEqual(home.main.rootView, .home, "The later open took All messages' place")
+    }
+
+    /// The later open waits for everything the earlier one closed, also for
+    /// what it would not have closed itself. A link closes Home's Settings
+    /// with the Supporter sheet on it, and an accepted challenge's game
+    /// takes the link's place: the sheet inside reports first that it has
+    /// gone, and Settings is still closing then. So too for two
+    /// presentations side by side, of which the later open closes one.
+    @MainActor
+    func testALaterOpenWaitsForAllThatTheEarlierOneClosed() throws {
+        try skipOnTheMac()
+        let navigation = waitingWindow()
+        navigation.home.showingSettings = true
+        let settings = UUID(), supporter = UUID()
+        navigation.presentationAppeared(.settings, id: settings)
+        navigation.presentationAppeared(.ofAScreen, id: supporter, inside: settings) {}
+        XCTAssertTrue(navigation.handle(appURL: try link(.publicGames, game: 43)))
+        XCTAssertFalse(navigation.home.showingSettings, "The link closes Settings")
+
+        navigation.requestGameOpen(try route(.home, game: 44))
+        XCTAssertNil(navigation.pendingGameOpen)
+        navigation.presentationDisappeared(supporter)
+        XCTAssertNil(navigation.pendingGameOpen, "Settings is still closing")
+        navigation.presentationDisappeared(settings)
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 44, "The accepted challenge's game opens")
+        XCTAssertEqual(navigation.main.rootView, .home)
+
+        let sideBySide = waitingWindow()
+        sideBySide.home.showingNewGameView = true
+        let newGame = UUID(), list = UUID()
+        sideBySide.presentationAppeared(.newGame, id: newGame)
+        sideBySide.presentationAppeared(.activityList, id: list)
+        XCTAssertTrue(sideBySide.handle(appURL: try link(.publicGames, game: 43)))
+        XCTAssertFalse(sideBySide.home.showingNewGameView, "The link closes New game and the list")
+
+        sideBySide.requestGameOpen(try route(.home, game: 44))
+        sideBySide.presentationDisappeared(list)
+        XCTAssertNil(sideBySide.pendingGameOpen, "New game is still closing, though this open would have kept it")
+        sideBySide.presentationDisappeared(newGame)
+        XCTAssertEqual(sideBySide.pendingGameOpen?.ogsGameID, 44)
+    }
+
+    /// An open that waits takes the place of one still on its way, such as
+    /// a game that was being fetched when the user picked another from
+    /// Activity. The earlier request ends as the later open starts to wait:
+    /// left alone, its fetch could finish within the wait and show that
+    /// game, pushed while the list was still closing.
+    @MainActor
+    func testAnOpenThatWaitsEndsTheOpenThatWasOnItsWay() throws {
+        try skipOnTheMac()
+        let opens: [(String, (NavigationService) throws -> Void)] = [
+            ("A row of the list", { $0.openGame(42, closesNewGame: true) }),
+            ("A link", { XCTAssertTrue($0.handle(appURL: try self.link(.publicGames, game: 42))) }),
+            ("The bar's game", { $0.goToActiveGame(game: self.makeGame(42)) }),
+            ("All messages", { $0.openMessagesInbox() }),
+        ]
+        for (name, open) in opens {
+            let navigation = waitingWindow()
+            navigation.requestGameOpen(try route(.home, game: 40))
+            XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 40, "\(name): game 40 is being fetched")
+            let list = UUID()
+            navigation.presentationAppeared(.activityList, id: list)
+
+            try open(navigation)
+            XCTAssertNil(navigation.pendingGameOpen, "\(name): game 40's request ends as the open starts to wait")
+
+            navigation.presentationDisappeared(list)
+            XCTAssertNotEqual(navigation.pendingGameOpen?.ogsGameID, 40, "\(name) ran in its place")
+            XCTAssertNil(navigation.heldInternalNavigation, name)
+        }
+    }
+
+    /// An alert on a sheet goes with the sheet whichever open closes it. An
+    /// accepted challenge's game closes New game and nothing a screen
+    /// presents, yet the search-failure alert on New game goes with it, and
+    /// the open waits until the window presents nothing.
+    @MainActor
+    func testAnAlertOnASheetThatAGameOpenClosesIsWaitedFor() throws {
+        try skipOnTheMac()
+        let usual = NavigationService.dialogPoll
+        NavigationService.dialogPoll = 0.01
+        defer { NavigationService.dialogPoll = usual }
+        let navigation = waitingWindow()
+        navigation.home.showingNewGameView = true
+        var windowPresents = true
+        navigation.windowPresentsSomething = { windowPresents }
+        let newGame = UUID(), alert = UUID()
+        var closed = 0
+        navigation.presentationAppeared(.newGame, id: newGame)
+        navigation.presentationAppeared(.ofAScreen, id: alert, inside: newGame, close: { closed += 1 }, isDialog: true)
+
+        navigation.requestGameOpen(try route(.home, game: 42), closesNewGame: true)
+        XCTAssertFalse(navigation.home.showingNewGameView, "The game's open closes New game")
+        XCTAssertEqual(closed, 0, "and leaves the alert to go with it")
+
+        navigation.presentationDisappeared(newGame)
+        XCTAssertNil(navigation.pendingGameOpen, "The window still presents the alert")
+        pause(0.1)
+        XCTAssertNil(navigation.pendingGameOpen)
+        windowPresents = false
+        pause(0.1)
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 42)
+
+        // With no alert on it, New game's own report is enough.
+        let plain = waitingWindow()
+        plain.home.showingNewGameView = true
+        var asked = 0
+        plain.windowPresentsSomething = {
+            asked += 1
+            return true
+        }
+        plain.presentationAppeared(.newGame, id: newGame)
+        plain.requestGameOpen(try route(.home, game: 42), closesNewGame: true)
+        plain.presentationDisappeared(newGame)
+        XCTAssertEqual(plain.pendingGameOpen?.ogsGameID, 42)
+        XCTAssertEqual(asked, 0)
+    }
+
+    /// The longest wait forgets only what the open closed and never heard
+    /// from. A presentation that the open left on screen still counts, so a
+    /// later open that closes it waits for it.
+    @MainActor
+    func testTheLongestWaitForgetsOnlyWhatTheOpenClosed() throws {
+        try skipOnTheMac()
+        let usual = NavigationService.longestPresentationWait
+        NavigationService.longestPresentationWait = 0.05
+        defer { NavigationService.longestPresentationWait = usual }
+        let navigation = waitingWindow()
+        navigation.home.showingNewGameView = true
+        let newGame = UUID()
+        navigation.presentationAppeared(.newGame, id: newGame)
+        navigation.presentationAppeared(.activityList, id: UUID())
+
+        // A direct challenge accepted in New game keeps New game, and the
+        // list over it never reports.
+        navigation.requestGameOpen(try route(.home, game: 42))
+        XCTAssertNil(navigation.pendingGameOpen)
+        pause(0.3)
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 42, "It runs anyway")
+        XCTAssertTrue(navigation.home.showingNewGameView, "New game stays")
+
+        NavigationService.longestPresentationWait = usual
+        navigation.openGame(43, closesNewGame: true)
+        XCTAssertFalse(navigation.home.showingNewGameView)
+        XCTAssertNotEqual(navigation.pendingGameOpen?.ogsGameID, 43, "New game is still on screen, and still counted")
+        navigation.presentationDisappeared(newGame)
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 43)
     }
 
     /// A window whose held opens run as soon as what they waited for has

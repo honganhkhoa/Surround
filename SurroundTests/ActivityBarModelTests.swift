@@ -793,6 +793,34 @@ final class ActivityBarModelTests: XCTestCase {
         XCTAssertEqual(Order.drawerReturnDelay, 0.5)
     }
 
+    /// Inside a set or a clear of the accessory UIKit lays the container
+    /// out, and a game that shows there asks for its tab bar to hide. What
+    /// was asked waits for the call, and the tab-bar request goes first: a
+    /// recompute would read the record that the request is about to change.
+    func testATabBarRequestGoesBeforeARecomputeThatWaitedWithIt() {
+        typealias After = Order.AfterAccessoryChange
+        func after(tabBar: Bool, recompute: Bool, inSteps: Bool) -> After {
+            Order.afterAccessoryChange(tabBarRequestWaits: tabBar, recomputeWaits: recompute,
+                                       insideTabBarSteps: inSteps)
+        }
+        for inSteps in [false, true] {
+            XCTAssertEqual(after(tabBar: false, recompute: false, inSteps: inSteps), .nothing)
+            XCTAssertEqual(after(tabBar: false, recompute: true, inSteps: inSteps), .recompute)
+        }
+        for recompute in [false, true] {
+            XCTAssertEqual(after(tabBar: true, recompute: recompute, inSteps: false), .applyTabBarRequest,
+                           "The request's own steps recompute at their end.")
+            XCTAssertEqual(after(tabBar: true, recompute: recompute, inSteps: true), .nothing,
+                           "The tab bar's steps that are running apply the request as they end, and recompute.")
+        }
+        // That end is a recompute in every order of the tab bar's steps.
+        for from in [ActivityTabBarRecord.shown, .hidden] {
+            for to in [ActivityTabBarRecord.shown, .hidden] {
+                XCTAssertEqual(Order.tabBar(from: from, to: to).last, .recompute, "\(from) to \(to)")
+            }
+        }
+    }
+
     func testAHideClearsBeforeTheCallThoughTheRegistryHasntSettled() {
         for facts in [duo, iPad] {
             var container = UIKitContainer(host(facts))
