@@ -9,6 +9,9 @@ import Foundation
 import Alamofire
 import Combine
 import StoreKit
+#if MAIN_APP
+import UIKit
+#endif
 
 enum SurroundServiceError: Error {
     case notLoggedIn
@@ -42,6 +45,9 @@ class SurroundService: NSObject, ObservableObject {
     private let allowsRemoteActivity: Bool
     private let usesSupporterProductIdOverride: Bool
     private let supporterProductIdOverride: String?
+    #if MAIN_APP
+    private var foregroundObserver: NSObjectProtocol?
+    #endif
     
     private init(
         allowsRemoteActivity: Bool,
@@ -52,8 +58,23 @@ class SurroundService: NSObject, ObservableObject {
         self.usesSupporterProductIdOverride = usesSupporterProductIdOverride
         self.supporterProductIdOverride = supporterProductIdOverride
         super.init()
+        #if DEBUG && MAIN_APP
+        if !allowsRemoteActivity, SurroundUITestContract.isEnabled {
+            themeEntitlements = .uiTesting(arguments: ProcessInfo.processInfo.arguments)
+        }
+        #endif
         if allowsRemoteActivity {
             transactionUpdatesTask = observeTransactionUpdates()
+            #if MAIN_APP
+            // What this account owns is read at launch and again on every
+            // return to the app, not only when a purchase is made here.
+            Task { await self.refreshThemeEntitlements() }
+            foregroundObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                Task { await self?.refreshThemeEntitlements() }
+            }
+            #endif
         }
     }
     
@@ -231,7 +252,8 @@ class SurroundService: NSObject, ObservableObject {
     }
     
     // - Subscriptions
-    private var supporterProductIds = Set([1, 2, 3, 4].map { "com.honganhkhoa.Surround.SurroundSupporter\($0)" })
+    static let supporterProductIds = Set([1, 2, 3, 4].map { "com.honganhkhoa.Surround.SurroundSupporter\($0)" })
+    private var supporterProductIds: Set<String> { Self.supporterProductIds }
     @Published private(set) var supporterProducts: [SupporterProduct] = []
     @Published private(set) var fetchingProducts = false
     @Published private(set) var fetchError: Error?
@@ -262,15 +284,32 @@ class SurroundService: NSObject, ObservableObject {
         fetchError = nil
         Task {
             do {
-                let products = try await Product.products(for: supporterProductIds)
-                let sortedProducts = products.sorted { $0.price < $1.price }
-                let productsById = Dictionary(uniqueKeysWithValues: sortedProducts.map { ($0.id, $0) })
-                let productsForDisplay = sortedProducts.map {
-                    SupporterProduct(id: $0.id, displayPrice: $0.displayPrice)
+                // Tiers and themes load together: a theme's page shows both prices.
+                var productIds = supporterProductIds
+                #if MAIN_APP || TESTING
+                productIds.formUnion(SurroundTheme.storeProductIDs)
+                #endif
+                let products = try await Product.products(for: productIds)
+                let productsById = Dictionary(uniqueKeysWithValues: products.map { ($0.id, $0) })
+                // The tier list holds tiers only: the Supporter screen reads a
+                // tier's number from its product id.
+                let productsForDisplay = products
+                    .filter { self.supporterProductIds.contains($0.id) }
+                    .sorted { $0.price < $1.price }
+                    .map { SupporterProduct(id: $0.id, displayPrice: $0.displayPrice) }
+                #if MAIN_APP || TESTING
+                let themesForDisplay = products.compactMap { product in
+                    SurroundTheme(storeProductID: product.id).map {
+                        ThemeProduct(id: product.id, theme: $0, displayPrice: product.displayPrice)
+                    }
                 }
+                #endif
                 await MainActor.run {
                     self.storeProductsById = productsById
                     self.supporterProducts = productsForDisplay
+                    #if MAIN_APP || TESTING
+                    self.themeProducts = Dictionary(uniqueKeysWithValues: themesForDisplay.map { ($0.theme.rawValue, $0) })
+                    #endif
                     self.fetchingProducts = false
                 }
             } catch {
@@ -290,6 +329,11 @@ class SurroundService: NSObject, ObservableObject {
             SupporterProduct(id: "com.honganhkhoa.Surround.SurroundSupporter3", displayPrice: "$4.99"),
             SupporterProduct(id: "com.honganhkhoa.Surround.SurroundSupporter4", displayPrice: "$9.99")
         ]
+        #if MAIN_APP || TESTING
+        themeProducts = Dictionary(uniqueKeysWithValues: SurroundTheme.paid.compactMap { theme in
+            theme.storeProductID.map { (theme.rawValue, ThemeProduct(id: $0, theme: theme, displayPrice: "$2.99")) }
+        })
+        #endif
     }
 
     static func previewInstance(
@@ -301,6 +345,9 @@ class SurroundService: NSObject, ObservableObject {
             usesSupporterProductIdOverride: true
         )
         service.initializeProductsForPreview()
+        #if MAIN_APP || TESTING
+        service.themeEntitlements = ThemeEntitlements(hasSupporterTier: supporterProductId != nil)
+        #endif
         return service
     }
     #endif
@@ -318,11 +365,32 @@ class SurroundService: NSObject, ObservableObject {
                 switch result {
                 case .success(let verificationResult):
                     let transaction = try self.verify(verificationResult)
+                    guard transaction.revocationDate == nil else {
+                        // StoreKit can hand back a tier that was refunded:
+                        // whatever is still entitled decides.
+                        await transaction.finish()
+                        await self.refreshSupporterEntitlements()
+                        #if MAIN_APP || TESTING
+                        await self.refreshThemeEntitlements()
+                        #endif
+                        return
+                    }
                     await MainActor.run {
                         self.updateSupporterState(with: transaction)
                         self.processingProductIds.remove(transaction.productID)
                         self.processingTransaction = false
                     }
+                    #if MAIN_APP || TESTING
+                    // A new Supporter has every theme at once, not only after
+                    // the next reading of StoreKit.
+                    await self.inThemeEntitlementsQueue {
+                        await MainActor.run {
+                            var entitlements = self.themeEntitlements
+                            entitlements.hasSupporterTier = true
+                            self.applyThemeEntitlements(entitlements)
+                        }
+                    }
+                    #endif
                     await transaction.finish()
                 case .pending:
                     break
@@ -353,6 +421,13 @@ class SurroundService: NSObject, ObservableObject {
             do {
                 try await AppStore.sync()
                 await refreshSupporterEntitlements()
+                #if MAIN_APP || TESTING
+                await refreshThemeEntitlements()
+                await MainActor.run {
+                    // Today a restore that finds nothing says nothing.
+                    self.restoreFoundNothing = self.supporterProductId == nil && self.themeEntitlements.isEmpty
+                }
+                #endif
             } catch {
                 await MainActor.run {
                     self.processingTransaction = false
@@ -370,13 +445,43 @@ class SurroundService: NSObject, ObservableObject {
                 guard let transaction = try? self.verify(verificationResult) else {
                     continue
                 }
-                await MainActor.run {
-                    self.updateSupporterState(with: transaction)
-                    self.processingProductIds.remove(transaction.productID)
-                    self.processingTransaction = false
-                }
+                await self.handleUpdated(transaction)
                 await transaction.finish()
             }
+        }
+    }
+
+    /// A transaction that arrived outside a purchase made here: a renewal, a
+    /// purchase on another device, an approved Ask to Buy, a refund. Only a
+    /// Supporter tier may become the Supporter state; a theme's purchase
+    /// stored there would count as a tier with no end.
+    private func handleUpdated(_ transaction: Transaction) async {
+        if Self.supporterProductIds.contains(transaction.productID) {
+            if transaction.revocationDate == nil {
+                await MainActor.run {
+                    self.updateSupporterState(with: transaction)
+                }
+            } else {
+                // A refunded tier: whatever is still entitled decides.
+                await refreshSupporterEntitlements()
+            }
+        }
+        #if MAIN_APP || TESTING
+        // Themes are never taken from one transaction: what is owned is
+        // read again in full, so a refund or the end of Family Sharing counts.
+        await refreshThemeEntitlements()
+        #endif
+        await MainActor.run {
+            self.processingProductIds.remove(transaction.productID)
+            self.processingTransaction = false
+            #if MAIN_APP || TESTING
+            // A purchase that was waiting (Ask to Buy) stops waiting once
+            // the theme is owned, and not before.
+            if let theme = SurroundTheme(storeProductID: transaction.productID),
+               self.themeEntitlements.owns(theme) {
+                self.themePurchaseStates[theme.rawValue] = nil
+            }
+            #endif
         }
     }
     
@@ -436,6 +541,143 @@ class SurroundService: NSObject, ObservableObject {
         return nil
     }
     
+    // - Themes
+    #if MAIN_APP || TESTING
+    /// The paid themes the App Store listed, by theme raw value. Empty until
+    /// `fetchProducts()` succeeds; `fetchError` says when it could not.
+    @Published private(set) var themeProducts = [String: ThemeProduct]()
+    /// What this Apple Account may use beyond the free themes.
+    @Published private(set) var themeEntitlements = userDefaults[.themeEntitlements] ?? ThemeEntitlements()
+    /// Where each theme's one-time purchase stands, by theme raw value.
+    @Published private(set) var themePurchaseStates = [String: ThemePurchaseState]()
+    /// Set when Restore Purchases finished and found neither a tier nor a
+    /// theme. The screen that shows the alert clears it.
+    @Published var restoreFoundNothing = false
+    /// The last step of the entitlement queue (`inThemeEntitlementsQueue`).
+    @MainActor private var themeEntitlementsQueue: Task<Void, Never>?
+
+    /// Whether purchases are allowed on this device at all.
+    var canMakePayments: Bool { AppStore.canMakePayments }
+
+    func purchaseState(for theme: SurroundTheme) -> ThemePurchaseState {
+        themePurchaseStates[theme.pickerTheme.rawValue] ?? .idle
+    }
+
+    /// Buys one theme for good. On success it becomes the theme in use at once.
+    func buy(_ theme: SurroundTheme) {
+        guard allowsRemoteActivity else { return }
+        let theme = theme.pickerTheme
+        guard let productId = theme.storeProductID, let storeProduct = storeProductsById[productId] else {
+            return
+        }
+        themePurchaseStates[theme.rawValue] = .buying
+        Task {
+            do {
+                let result = try await storeProduct.purchase()
+                switch result {
+                case .success(let verificationResult):
+                    let transaction = try self.verify(verificationResult)
+                    guard transaction.revocationDate == nil else {
+                        // StoreKit can hand back a purchase that was refunded:
+                        // nothing is owned.
+                        await transaction.finish()
+                        await self.refreshThemeEntitlements()
+                        await MainActor.run {
+                            self.themePurchaseStates[theme.rawValue] = .failed
+                        }
+                        return
+                    }
+                    // Queued behind any reading already under way: one begun
+                    // before this purchase must not land after it and undo it.
+                    await self.inThemeEntitlementsQueue {
+                        await MainActor.run {
+                            var entitlements = self.themeEntitlements
+                            entitlements.ownedThemeIDs.insert(theme.rawValue)
+                            self.applyThemeEntitlements(entitlements)
+                            userDefaults[.gameTheme] = theme.rawValue
+                            self.themePurchaseStates[theme.rawValue] = nil
+                        }
+                    }
+                    // StoreKit's own list is read again at the next launch,
+                    // return to the app or transaction update, not here: a
+                    // list that lagged behind must not undo this purchase.
+                    await transaction.finish()
+                case .pending:
+                    await MainActor.run {
+                        self.themePurchaseStates[theme.rawValue] = .waitingForApproval
+                    }
+                case .userCancelled:
+                    await MainActor.run {
+                        self.themePurchaseStates[theme.rawValue] = nil
+                    }
+                @unknown default:
+                    await MainActor.run {
+                        self.themePurchaseStates[theme.rawValue] = nil
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    self.themePurchaseStates[theme.rawValue] = .failed
+                }
+            }
+        }
+    }
+
+    /// Reads what this account is entitled to from StoreKit and brings the
+    /// stored theme in line with it.
+    func refreshThemeEntitlements() async {
+        guard allowsRemoteActivity else { return }
+        await inThemeEntitlementsQueue {
+            await self.readThemeEntitlements()
+        }
+    }
+
+    /// Runs entitlement changes one at a time, in the order they were asked
+    /// for, and returns when this one is done. A return to the app, a restore,
+    /// a transaction update and a purchase can overlap; without the queue an
+    /// older reading could land after a newer one and undo it.
+    private func inThemeEntitlementsQueue(_ step: @escaping () async -> Void) async {
+        let task = await MainActor.run { () -> Task<Void, Never> in
+            let previous = self.themeEntitlementsQueue
+            let task = Task {
+                await previous?.value
+                await step()
+            }
+            self.themeEntitlementsQueue = task
+            return task
+        }
+        await task.value
+    }
+
+    private func readThemeEntitlements() async {
+        var records = [StoreEntitlementRecord]()
+        for await verificationResult in Transaction.currentEntitlements {
+            guard let transaction = try? verify(verificationResult) else {
+                continue
+            }
+            records.append(StoreEntitlementRecord(
+                productID: transaction.productID,
+                expirationDate: transaction.expirationDate,
+                revocationDate: transaction.revocationDate
+            ))
+        }
+        let entitlements = ThemeEntitlements(records: records, supporterProductIDs: Self.supporterProductIds)
+        await MainActor.run {
+            self.applyThemeEntitlements(entitlements)
+        }
+    }
+
+    @MainActor
+    private func applyThemeEntitlements(_ entitlements: ThemeEntitlements) {
+        let previous = themeEntitlements
+        if entitlements != previous {
+            themeEntitlements = entitlements
+            userDefaults[.themeEntitlements] = entitlements
+        }
+        ThemeAccess.settle(userDefaults, previous: previous, current: entitlements)
+    }
+    #endif
+
     private func verify<T>(_ verificationResult: VerificationResult<T>) throws -> T {
         switch verificationResult {
         case .verified(let value):

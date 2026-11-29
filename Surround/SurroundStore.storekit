@@ -1,0 +1,155 @@
+{
+  "identifier" : "7E570001",
+  "nonRenewingSubscriptions" : [],
+  "products" : [
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : true,
+      "internalID" : "7E570011",
+      "localizations" : [
+        {
+          "description" : "A frosted board on fresh snow, with pine branches and icy stones.",
+          "displayName" : "Frost & Pine",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.honganhkhoa.Surround.theme.frostPine",
+      "referenceName" : "Theme: Frost & Pine",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : true,
+      "internalID" : "7E570012",
+      "localizations" : [
+        {
+          "description" : "A meadow of soft felt and wildflowers, with woolly stones.",
+          "displayName" : "Felt Meadow",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.honganhkhoa.Surround.theme.feltMeadow",
+      "referenceName" : "Theme: Felt Meadow",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : true,
+      "internalID" : "7E570013",
+      "localizations" : [
+        {
+          "description" : "A Christmas table by a frosted window, with glassy red and white stones.",
+          "displayName" : "Christmas Keepsakes",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.honganhkhoa.Surround.theme.christmasKeepsakes",
+      "referenceName" : "Theme: Christmas Keepsakes",
+      "type" : "NonConsumable"
+    }
+  ],
+  "settings" : {
+    "_failTransactionsEnabled" : false,
+    "_locale" : "en_US",
+    "_storefront" : "USA",
+    "_storeKitErrorsEnabled" : false,
+    "_timeRate" : 0
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "7E570020",
+      "localizations" : [],
+      "name" : "Surround Supporter",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "0.49",
+          "familyShareable" : false,
+          "groupNumber" : 4,
+          "internalID" : "7E570021",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Supports Surround's development.",
+              "displayName" : "Supporter Tier 1",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.honganhkhoa.Surround.SurroundSupporter1",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Supporter Tier 1",
+          "subscriptionGroupID" : "7E570020",
+          "type" : "RecurringSubscription"
+        },
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "1.99",
+          "familyShareable" : false,
+          "groupNumber" : 3,
+          "internalID" : "7E570022",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Supports Surround's development.",
+              "displayName" : "Supporter Tier 2",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.honganhkhoa.Surround.SurroundSupporter2",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Supporter Tier 2",
+          "subscriptionGroupID" : "7E570020",
+          "type" : "RecurringSubscription"
+        },
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "4.99",
+          "familyShareable" : false,
+          "groupNumber" : 2,
+          "internalID" : "7E570023",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Supports Surround's development.",
+              "displayName" : "Supporter Tier 3",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.honganhkhoa.Surround.SurroundSupporter3",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Supporter Tier 3",
+          "subscriptionGroupID" : "7E570020",
+          "type" : "RecurringSubscription"
+        },
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "9.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "7E570024",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Supports Surround's development.",
+              "displayName" : "Supporter Tier 4",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.honganhkhoa.Surround.SurroundSupporter4",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Supporter Tier 4",
+          "subscriptionGroupID" : "7E570020",
+          "type" : "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 3,
+    "minor" : 0
+  }
+}

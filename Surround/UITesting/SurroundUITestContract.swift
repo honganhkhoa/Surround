@@ -94,6 +94,10 @@ enum SurroundUITestContract {
     /// Starts the isolated UI-test preferences suite with a Game Detail
     /// theme selected: `--surround-ui-theme nebulaPearl`.
     static let themeLaunchArgument = "--surround-ui-theme"
+    /// Starts the offline run with these theme entitlements: `free` (the
+    /// default), `supporter`, `owns:<theme>[,<theme>]`, or `lapsed:<theme>`
+    /// (free, after a Supporter tier that included `<theme>` ended).
+    static let themeAccessLaunchArgument = "--surround-ui-theme-access"
     /// Starts the isolated preferences suite with the theme on Games only.
     static let themeGamesOnlyLaunchArgument = "--surround-ui-theme-games-only"
     /// Starts the isolated preferences suite with Home in this layout:

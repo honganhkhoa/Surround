@@ -39,6 +39,7 @@ private func makeSurroundUserDefaults() -> UserDefaults {
         if arguments.contains(SurroundUITestContract.themeGamesOnlyLaunchArgument) {
             defaults.set(false, forKey: SettingKey<Bool>.themeAppliesToWholeApp.name)
         }
+        ThemeAccess.seedUITesting(defaults, arguments: arguments)
         if let index = arguments.firstIndex(of: SurroundUITestContract.homeDisplayModeLaunchArgument),
            arguments.indices.contains(index + 1) {
             defaults.set(arguments[index + 1], forKey: SettingKey<String>.homeViewDisplayMode.name)
@@ -218,7 +219,7 @@ extension SettingKey {
         return .init(name: "latestOGSOverviewOutdated", defaultValue: false)
     }
     
-#if MAIN_APP
+#if MAIN_APP || TESTING
     static var homeViewDisplayMode: SettingKey<String> {
         return .init(name: "homeViewDisplayMode")
     }

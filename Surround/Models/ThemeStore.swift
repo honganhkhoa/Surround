@@ -1,0 +1,221 @@
+import Foundation
+
+// Paid themes: which products unlock them, what this Apple Account may use,
+// and what happens to a theme in use when it locks again. These are the rules
+// only; `SurroundService` feeds them from StoreKit.
+
+// MARK: - Products
+
+extension SurroundTheme {
+    static let storeProductIDPrefix = "com.honganhkhoa.Surround.theme."
+
+    /// The one-time purchase that unlocks this theme, if it is sold.
+    var storeProductID: String? {
+        isPaid ? Self.storeProductIDPrefix + pickerTheme.rawValue : nil
+    }
+
+    /// The paid theme a product unlocks. Nil for a Supporter tier and for
+    /// anything else.
+    init?(storeProductID: String) {
+        guard storeProductID.hasPrefix(Self.storeProductIDPrefix),
+              let theme = SurroundTheme(rawValue: String(storeProductID.dropFirst(Self.storeProductIDPrefix.count))),
+              theme.isPaid, theme.pickerTheme == theme else {
+            return nil
+        }
+        self = theme
+    }
+
+    /// Every theme product, to load beside the Supporter tiers.
+    static var storeProductIDs: Set<String> { Set(paid.compactMap(\.storeProductID)) }
+}
+
+/// A paid theme as the App Store lists it. The price is the App Store's own
+/// text; the app never shows a number of its own.
+struct ThemeProduct: Identifiable, Equatable {
+    let id: String
+    let theme: SurroundTheme
+    let displayPrice: String
+}
+
+// MARK: - Entitlements
+
+/// One entry of StoreKit's current entitlements, reduced to what the rules read.
+struct StoreEntitlementRecord: Equatable {
+    var productID: String
+    var expirationDate: Date?
+    var revocationDate: Date?
+}
+
+/// What this Apple Account may use beyond the free themes, as StoreKit last
+/// reported it. A copy is stored, so the answer is there before StoreKit is.
+struct ThemeEntitlements: Codable, Equatable {
+    /// An active Supporter tier, which includes every theme.
+    var hasSupporterTier = false
+    /// The themes bought one at a time, or shared by a family member, by raw value.
+    var ownedThemeIDs: Set<String> = []
+
+    init(hasSupporterTier: Bool = false, ownedThemeIDs: Set<String> = []) {
+        self.hasSupporterTier = hasSupporterTier
+        self.ownedThemeIDs = ownedThemeIDs
+    }
+
+    /// Reads StoreKit's current entitlements. A refunded or revoked purchase
+    /// and a tier past its end count for nothing.
+    init(records: [StoreEntitlementRecord], supporterProductIDs: Set<String>, now: Date = Date()) {
+        self.init()
+        for record in records where record.revocationDate == nil {
+            if supporterProductIDs.contains(record.productID) {
+                if record.expirationDate.map({ $0 > now }) ?? true {
+                    hasSupporterTier = true
+                }
+            } else if let theme = SurroundTheme(storeProductID: record.productID) {
+                ownedThemeIDs.insert(theme.rawValue)
+            }
+        }
+    }
+
+    /// Whether this theme was bought on its own (the pickers mark it Purchased).
+    func owns(_ theme: SurroundTheme) -> Bool {
+        ownedThemeIDs.contains(theme.pickerTheme.rawValue)
+    }
+
+    /// Whether this person may use the theme: it is free, they own it, or a
+    /// Supporter tier is active. While paid themes have not shipped
+    /// (`enforcing` false) nothing is locked.
+    func unlocks(_ theme: SurroundTheme, enforcing: Bool = SurroundTheme.shipsNextRelease) -> Bool {
+        !(enforcing && theme.isPaid) || hasSupporterTier || owns(theme)
+    }
+
+    var isEmpty: Bool { !hasSupporterTier && ownedThemeIDs.isEmpty }
+}
+
+// MARK: - A theme that locked again
+
+/// A theme that was in use when it locked again. Home says so once in a card
+/// and the pickers keep one line while it stays locked.
+struct LostTheme: Codable, Equatable {
+    enum Reason: String, Codable {
+        /// The Supporter tier that included it ended.
+        case tierEnded
+        /// Its own purchase is no longer on this account: a refund, or Family
+        /// Sharing ending.
+        case purchaseGone
+    }
+
+    /// The picker theme's raw value.
+    var themeID: String
+    var reason: Reason
+    /// Whether Home has shown its card.
+    var announced = false
+
+    var theme: SurroundTheme? { SurroundTheme(rawValue: themeID) }
+}
+
+extension SettingKey {
+    static var themeEntitlements: SettingKey<ThemeEntitlements> {
+        return .init(name: "themeEntitlements", encoded: true)
+    }
+
+    static var lostTheme: SettingKey<LostTheme> {
+        return .init(name: "lostTheme", encoded: true)
+    }
+}
+
+enum ThemeAccess {
+    /// Brings the stored theme in line with a fresh entitlement reading.
+    ///
+    /// When the theme in use is no longer unlocked, Classic is written once and
+    /// the loss is recorded; every screen follows, because they all read the
+    /// same stored theme. The theme does not come back by itself: when it is
+    /// unlocked again only the record is cleared, and the person picks it again.
+    @discardableResult
+    static func settle(
+        _ defaults: UserDefaults,
+        previous: ThemeEntitlements,
+        current: ThemeEntitlements,
+        enforcing: Bool = SurroundTheme.shipsNextRelease
+    ) -> LostTheme? {
+        if let lost = defaults[.lostTheme],
+           lost.theme.map({ current.unlocks($0, enforcing: enforcing) }) ?? true {
+            defaults[.lostTheme] = nil
+        }
+
+        let storedID = defaults[.gameTheme] ?? SurroundTheme.standard.rawValue
+        guard let theme = SurroundTheme(rawValue: storedID),
+              !current.unlocks(theme, enforcing: enforcing) else {
+            return nil
+        }
+        let themeID = theme.pickerTheme.rawValue
+        let lost = LostTheme(
+            themeID: themeID,
+            reason: previous.ownedThemeIDs.contains(themeID) ? .purchaseGone : .tierEnded
+        )
+        defaults[.gameTheme] = SurroundTheme.standard.rawValue
+        defaults[.lostTheme] = lost
+        return lost
+    }
+}
+
+// MARK: - Buying one theme
+
+/// Where the one-time purchase of a theme stands, for its page. A cancelled
+/// purchase goes back to `idle`; a bought theme is read from the entitlements.
+enum ThemePurchaseState: Equatable {
+    case idle
+    /// The App Store sheet is up, or the purchase is being checked.
+    case buying
+    /// The purchase could not be completed.
+    case failed
+    /// Ask to Buy: waiting for approval. It lasts until the purchase is
+    /// approved or the app closes; the App Store never reports a refusal.
+    case waitingForApproval
+}
+
+// MARK: - UI testing
+
+#if DEBUG
+extension ThemeEntitlements {
+    /// What an offline UI-test run starts with, from
+    /// `SurroundUITestContract.themeAccessLaunchArgument`:
+    /// `free` (the default), `supporter`, `owns:<id>[,<id>]`, or
+    /// `lapsed:<id>` (free, after a tier that included `<id>` ended).
+    /// The theme a run starts in (`themeLaunchArgument`) counts as owned, so
+    /// captures and journeys that set a theme keep it.
+    static func uiTesting(arguments: [String]) -> ThemeEntitlements {
+        var entitlements = ThemeEntitlements()
+        let access = value(after: SurroundUITestContract.themeAccessLaunchArgument, in: arguments) ?? "free"
+        if access == "supporter" {
+            entitlements.hasSupporterTier = true
+        } else if access.hasPrefix("owns:") {
+            entitlements.ownedThemeIDs = Set(access.dropFirst("owns:".count).split(separator: ",").map(String.init))
+        }
+        if !access.hasPrefix("lapsed:"),
+           let startID = value(after: SurroundUITestContract.themeLaunchArgument, in: arguments),
+           let start = SurroundTheme(rawValue: startID), start.isPaid {
+            entitlements.ownedThemeIDs.insert(start.pickerTheme.rawValue)
+        }
+        return entitlements
+    }
+
+    fileprivate static func value(after argument: String, in arguments: [String]) -> String? {
+        guard let index = arguments.firstIndex(of: argument), arguments.indices.contains(index + 1) else {
+            return nil
+        }
+        return arguments[index + 1]
+    }
+}
+
+extension ThemeAccess {
+    /// Writes what `lapsed:<id>` stands for into a UI-test run's preferences:
+    /// Classic in use, and the record of the theme that locked again.
+    static func seedUITesting(_ defaults: UserDefaults, arguments: [String]) {
+        guard let access = ThemeEntitlements.value(after: SurroundUITestContract.themeAccessLaunchArgument, in: arguments),
+              access.hasPrefix("lapsed:"),
+              let theme = SurroundTheme(rawValue: String(access.dropFirst("lapsed:".count))), theme.isPaid else {
+            return
+        }
+        defaults[.gameTheme] = SurroundTheme.standard.rawValue
+        defaults[.lostTheme] = LostTheme(themeID: theme.pickerTheme.rawValue, reason: .tierEnded)
+    }
+}
+#endif
