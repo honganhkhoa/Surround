@@ -256,6 +256,47 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
                       "The picker keeps its line while the theme stays locked.")
     }
 
+    /// Where purchases are turned off, nothing is offered for sale: no tiers
+    /// on Home's card or the picker's line, no offer and no price in All
+    /// themes, no buy button on a theme's page. Restore Purchases stays,
+    /// because restoring is not a purchase.
+    func testWherePurchasesAreNotAllowedOnlyRestoreIsOffered() throws {
+        try skipUnlessCompactPhone()
+        let app = launchSelling("lapsed:frostPine", [SurroundUITestContract.purchasesNotAllowedLaunchArgument])
+        element(ID.themeLapseCard, in: app)
+        XCTAssertTrue(app.staticTexts["Your Supporter tier ended"].exists)
+        XCTAssertTrue(app.buttons["Dismiss"].exists)
+        XCTAssertFalse(app.buttons["See Supporter tiers"].exists, "The card offers no tiers that cannot be bought.")
+
+        openHomeAppearance(in: app)
+        XCTAssertTrue(app.staticTexts["Frost & Pine needs a Supporter tier again."].exists(within: 5))
+        XCTAssertFalse(app.buttons["See tiers"].exists, "Nor does the picker's line.")
+
+        tap(element(ID.themeAllThemes, in: app, matching: .button), description: "Open All themes", in: app)
+        // The sheet covers the popover, whose row holds the same themes:
+        // every lookup stays inside All themes.
+        let allThemes = element(ID.screenAllThemes, in: app)
+        XCTAssertTrue(app.staticTexts["More themes"].exists(within: 5))
+        XCTAssertFalse(app.staticTexts["Every theme with Supporter"].exists)
+        XCTAssertFalse(app.buttons[ID.themeBecomeSupporter].exists)
+        let felt = allThemes.descendants(matching: .button).matching(identifier: ID.themeOption("feltMeadow")).firstMatch
+        XCTAssertEqual(felt.value as? String, "Locked", "A theme that cannot be bought shows no price.")
+        XCTAssertTrue(revealed(element(ID.themeRestore, in: app, matching: .button), in: app).isHittable,
+                      "Restore Purchases stays in All themes.")
+        keepScreenshot("All themes – purchases not allowed", in: app)
+
+        tap(revealed(felt, in: app), description: "Open Felt Meadow's page", in: app)
+        element(ID.screenThemePage, in: app)
+        XCTAssertTrue(app.staticTexts[
+            "Purchases are not allowed on this device, so Felt Meadow cannot be bought here. If it is already yours, restore your purchases."
+        ].exists(within: 5))
+        XCTAssertFalse(app.buttons[ID.themeBuy].exists)
+        XCTAssertFalse(app.buttons[ID.themeBecomeSupporter].exists)
+        XCTAssertTrue(revealed(element(ID.themeRestore, in: app, matching: .button), in: app).isHittable,
+                      "Restore Purchases stays on a locked theme's page.")
+        keepScreenshot("A locked theme's page – purchases not allowed", in: app)
+    }
+
     /// Home has no stack under its popover, so All themes opens as a sheet.
     func testHomeOpensAllThemesAsASheet() throws {
         try skipUnlessCompactPhone()

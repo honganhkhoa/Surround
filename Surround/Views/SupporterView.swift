@@ -101,7 +101,7 @@ struct SupporterView: View {
                 if sgs.processingTransaction {
                     ProgressView()
                 } else {
-                    Button(action: { sgs.restorePurchases() }) {
+                    Button(action: { Task { await sgs.restorePurchases() } }) {
                         Text("Restore")
                     }
                 }

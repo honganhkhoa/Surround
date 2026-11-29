@@ -99,6 +99,8 @@ struct ThemeTileButton: View {
                     Text(verbatim: note)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                        // The same cap as the name above it.
+                        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -166,6 +168,8 @@ struct AllThemesLink: View {
                 .accessibilityHidden(true)
         }
         .font(.subheadline)
+        // In themed Settings a theme's ink would make the link read as a label.
+        .foregroundStyle(.tint)
         .frame(minHeight: 44)
         .contentShape(Rectangle())
     }
@@ -287,7 +291,7 @@ struct ThemeStrip: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel(Text("Theme", comment: "Heading and accessibility label for the choice of theme"))
             if let lostTheme, let theme = lostTheme.theme {
-                ThemeLapseLine(theme: theme, reason: lostTheme.reason) {
+                ThemeLapseLine(theme: theme, reason: lostTheme.reason, offersTiers: store.canMakePayments) {
                     showingSupporter = true
                 }
             }
@@ -332,6 +336,8 @@ struct ThemeStrip: View {
 private struct ThemeLapseLine: View {
     let theme: SurroundTheme
     let reason: LostTheme.Reason
+    /// False where purchases are not allowed: the tiers could not be bought.
+    let offersTiers: Bool
     let seeTiers: () -> Void
 
     var body: some View {
@@ -347,10 +353,14 @@ private struct ThemeLapseLine: View {
             .font(.footnote)
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            if reason == .tierEnded {
+            if reason == .tierEnded, offersTiers {
                 Button(action: seeTiers) {
                     Text("See tiers", comment: "Link to the Supporter tiers from the line about a theme that locked again")
                         .font(.footnote.weight(.semibold))
+                        // In themed Settings a theme's ink would make it read as a label.
+                        .foregroundStyle(.tint)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
             }
         }
@@ -415,9 +425,13 @@ struct SupporterThemesOffer: View {
 }
 
 /// Restore Purchases, with a spinner while it works. Finding something simply
-/// changes the screen; finding nothing says so.
+/// changes the screen; finding nothing says so, on the screen that asked: All
+/// themes and a theme's page pushed from it are both mounted, and each has
+/// this button. It stays where purchases are not allowed: restoring is not a
+/// purchase.
 struct RestoreThemePurchases: View {
     @ObservedObject var store: SurroundService
+    @State private var foundNothing = false
 
     var body: some View {
         Group {
@@ -425,7 +439,11 @@ struct RestoreThemePurchases: View {
                 ProgressView()
             } else {
                 Button {
-                    store.restorePurchases()
+                    Task {
+                        if await store.restorePurchases() == .foundNothing {
+                            foundNothing = true
+                        }
+                    }
                 } label: {
                     Text("Restore Purchases")
                         .font(.subheadline)
@@ -436,7 +454,7 @@ struct RestoreThemePurchases: View {
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.themeRestore)
         .alert(
             Text("Nothing to restore", comment: "Title of the alert after Restore Purchases found nothing"),
-            isPresented: $store.restoreFoundNothing
+            isPresented: $foundNothing
         ) {
             Button(role: .cancel) {} label: { Text("OK") }
         } message: {
@@ -528,7 +546,7 @@ struct AllThemesView: View {
                         page = theme
                     }
                 }
-                if SurroundTheme.sellsPaidThemes, store.canMakePayments {
+                if SurroundTheme.sellsPaidThemes {
                     RestoreThemePurchases(store: store)
                 }
             }
@@ -752,11 +770,12 @@ struct ThemePageView: View {
                         .buttonStyle(.bordered)
                     }
                 } else if !store.canMakePayments {
-                    Text("Purchases are not allowed on this device, so \(theme.title) cannot be unlocked here.", comment: "On a locked theme's page when purchases are turned off on the device; %@ is a theme name")
+                    Text("Purchases are not allowed on this device, so \(theme.title) cannot be bought here. If it is already yours, restore your purchases.", comment: "On a locked theme's page when purchases are turned off on the device, above Restore Purchases; %@ is a theme name")
                         .font(.subheadline)
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.fill.tertiary))
+                    RestoreThemePurchases(store: store)
                 } else {
                     offers
                 }
@@ -773,9 +792,13 @@ struct ThemePageView: View {
             SupporterView().environmentObject(store)
         }
         .onAppear {
-            if store.themeProducts.isEmpty {
+            // Only where a price is shown, and again when either one is missing.
+            if !unlocked, store.canMakePayments, product == nil || store.supporterProducts.isEmpty {
                 store.fetchProducts()
             }
+        }
+        .onDisappear {
+            store.clearFailedPurchase(of: theme)
         }
     }
 }
@@ -798,10 +821,35 @@ struct ThemeLapseCard: View {
 
     private var lost: LostTheme? {
         guard let lostThemeData, let lost = try? JSONDecoder().decode(LostTheme.self, from: lostThemeData),
-              !lost.announced, lost.theme != nil else {
+              !lost.announced, let theme = lost.theme, !store.themeEntitlements.unlocks(theme) else {
             return nil
         }
         return lost
+    }
+
+    /// The tiers are offered only where they can be bought.
+    private func offersTiers(_ lost: LostTheme) -> Bool {
+        lost.reason == .tierEnded && store.canMakePayments
+    }
+
+    @ViewBuilder private func actions(_ lost: LostTheme) -> some View {
+        if offersTiers(lost) {
+            Button {
+                markAnnounced()
+                seeTiers()
+            } label: {
+                Text("See Supporter tiers", comment: "Button on the Home card after a Supporter tier ended")
+                    .frame(minHeight: 30)
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        Button {
+            withAnimation { markAnnounced() }
+        } label: {
+            Text("Dismiss")
+                .frame(minHeight: 30)
+        }
+        .buttonStyle(.bordered)
     }
 
     private func markAnnounced() {
@@ -825,24 +873,11 @@ struct ThemeLapseCard: View {
                     Text("Its purchase is no longer on this Apple Account, so Surround is back on Classic.", comment: "Body of the card on Home after a theme's purchase was refunded or is no longer shared; Classic is the default theme's name")
                         .font(.subheadline)
                 }
-                HStack(spacing: 8) {
-                    if lost.reason == .tierEnded {
-                        Button {
-                            markAnnounced()
-                            seeTiers()
-                        } label: {
-                            Text("See Supporter tiers", comment: "Button on the Home card after a Supporter tier ended")
-                                .frame(minHeight: 30)
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                    Button {
-                        withAnimation { markAnnounced() }
-                    } label: {
-                        Text("Dismiss")
-                            .frame(minHeight: 30)
-                    }
-                    .buttonStyle(.bordered)
+                // Side by side where both fit; one above the other on a
+                // narrow phone at the largest text sizes.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { actions(lost) }
+                    VStack(alignment: .leading, spacing: 8) { actions(lost) }
                 }
                 .font(.subheadline.weight(.semibold))
                 .padding(.top, 4)
@@ -854,6 +889,8 @@ struct ThemeLapseCard: View {
             .modifier(HomeCard())
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.themeLapseCard)
+            // Inside the condition: no card, no space.
+            .padding(.top, 8)
         }
     }
 }

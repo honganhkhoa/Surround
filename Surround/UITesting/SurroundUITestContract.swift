@@ -101,6 +101,10 @@ enum SurroundUITestContract {
     /// Starts the offline run as an install that was in use before the
     /// themes of the next release came: the All themes link counts them as new.
     static let newThemesLaunchArgument = "--surround-ui-new-themes"
+    /// Starts the offline run as a device where purchases are turned off
+    /// (Screen Time, a managed device): nothing is offered for sale, and
+    /// Restore Purchases stays.
+    static let purchasesNotAllowedLaunchArgument = "--surround-ui-purchases-not-allowed"
     /// Starts the isolated preferences suite with the theme on Games only.
     static let themeGamesOnlyLaunchArgument = "--surround-ui-theme-games-only"
     /// Starts the isolated preferences suite with Home in this layout:
