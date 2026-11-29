@@ -657,7 +657,6 @@ class SurroundService: NSObject, ObservableObject {
             }
             records.append(StoreEntitlementRecord(
                 productID: transaction.productID,
-                expirationDate: transaction.expirationDate,
                 revocationDate: transaction.revocationDate
             ))
         }
