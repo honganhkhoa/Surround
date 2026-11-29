@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -114,6 +115,13 @@ DIGITIZER_GONE = {
 TOUCH_LOG_NOTE = "getpwuid_r did not find a match for uid 501"
 TOUCH_LOG_END = '{"count":2,"finished":1}'
 CANCELLED_AT = datetime(2026, 11, 28, 10, 24, 24, 708878, tzinfo=timezone.utc).timestamp()
+# A step in which the simulator crashed under one test and cancelled a touch in another.
+CRASH_AND_TOUCH_SUMMARY = {
+    "result": "Failed", "failedTests": 2, "passedTests": 8, "skippedTests": 0,
+    "testFailures": CRASH_SUMMARY["testFailures"] + CANCELLED_TOUCH_SUMMARY["testFailures"],
+}
+RUNNER_RESTARTED = "Restarting after unexpected exit, crash, or test timeout; summary will include totals."
+UNREAD = b"; the simulator's log was not read for a cancelled touch: "
 
 
 def touch_log(*entries):
@@ -230,6 +238,11 @@ FAKE_XCRUN = textwrap.dedent("""\
         Path(arguments[4]).write_bytes(b"fake screenshot")
     elif arguments[:2] == ["simctl", "spawn"] and arguments[3:5] == ["log", "show"]:
         import time
+        if Path(os.environ["FAKE_SIM_STATE"]).read_text().split(",")[0] != "Booted":
+            # What simctl answered in CI run 46155950355's second attempt.
+            print("An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, "
+                  "code=405):\\nProcess spawn via launchd failed because device is not booted.", flush=True)
+            sys.exit(149)
         time.sleep(float(os.environ.get("FAKE_TOUCH_LOG_SECONDS", "0")))
         log = Path(os.environ["FAKE_TOUCH_LOG"])
         if log.exists():
@@ -399,11 +412,26 @@ class DecisionTests(unittest.TestCase):
         self.assertIn("needs 300 s", self.decide(remaining=299, attempt=long)[1])
 
     def cancelled(self, summary=CANCELLED_TOUCH_SUMMARY, cancelled=(CANCELLED_SELECTOR,), reports=(),
-                  remaining=1200, attempt=None):
+                  remaining=1200, attempt=None, unread=None):
         attempt = attempt or dict(self.ATTEMPT, failedTestSeconds={CANCELLED_SELECTOR: 32.738})
         return supervise.rerun_decision(attempt, summary, None,
                                         [{"process": name, "bundleID": None} for name in reports],
-                                        False, remaining, 300, cancelled)
+                                        False, remaining, 300, cancelled, unread)
+
+    def test_a_log_that_was_not_read_ends_the_reason_of_the_failure_it_could_have_explained(self):
+        unread = supervise.UNREAD_TOUCH_LOG + "simctl spawn exited 149"
+        tests, reason = self.cancelled(cancelled=(), unread=unread)
+        self.assertIsNone(tests)
+        self.assertEqual(reason, CANCELLED + " failed with: XCTAssertTrue failed - Expected element with identifier "
+                                             "activity.list; the simulator's log was not read for a cancelled touch: "
+                                             "simctl spawn exited 149")
+        # Only that reason: another gate's says nothing of the log, and a rerun needs no excuse.
+        self.assertEqual(self.cancelled(unread=unread), ([CANCELLED_SELECTOR], None))
+        self.assertEqual(self.cancelled(reports=("Surround",), unread=unread)[1],
+                         "a crash report names the tested process Surround")
+        self.assertEqual(self.decide(remaining=120), supervise.rerun_decision(
+            self.ATTEMPT, CRASH_SUMMARY, None, [{"process": "SimRenderServer", "bundleID": None}],
+            False, 120, 300, (), unread))
 
     def test_an_assertion_reruns_only_in_a_test_whose_touch_the_simulator_cancelled(self):
         self.assertEqual(self.cancelled(), ([CANCELLED_SELECTOR], None))
@@ -572,6 +600,25 @@ class EvidenceTests(unittest.TestCase):
                     testFailures=QUERY_TIMEOUT_SUMMARY["testFailures"] + CANCELLED_TOUCH_SUMMARY["testFailures"])
         self.assertEqual(needing(both), [CANCELLED_SELECTOR])
         self.assertEqual(needing({"testFailures": [{"failureText": "XCTAssertTrue failed"}]}), [])
+
+    def test_a_listing_gives_the_simulators_state_or_none(self):
+        listing = json.dumps({"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-26-5": [
+            {"udid": "OTHER", "state": "Booted"}, {"udid": UDID.lower(), "state": "Shutdown"}]}})
+        self.assertEqual(supervise.listed_state(listing, UDID), "Shutdown")
+        self.assertEqual(supervise.listed_state(listing.encode(), UDID.lower()), "Shutdown")
+        for unreadable in ("", "not json", "[]", json.dumps({"devices": {"runtime": [{"udid": "OTHER"}]}})):
+            self.assertIsNone(supervise.listed_state(unreadable, UDID), unreadable)
+
+    def test_a_log_that_gave_no_answer_says_why(self):
+        self.assertIsNone(supervise.touch_log_failure({"exitCode": 0}, 60))
+        self.assertEqual(supervise.touch_log_failure({"exitCode": 149}, 60), "simctl spawn exited 149")
+        self.assertEqual(supervise.touch_log_failure(
+            {"error": "Command '['xcrun', 'simctl', 'spawn']' timed out after 60 seconds"}, 60),
+            "it did not answer within 60 s")
+        self.assertEqual(supervise.touch_log_failure({"error": "[Errno 8] Exec format error: 'xcrun'"}, 60),
+                         "[Errno 8] Exec format error: 'xcrun'")
+        self.assertEqual(supervise.touch_log_failure({"exitCode": 0, "error": "[Errno 2] No such file"}, 60),
+                         "[Errno 2] No such file")
 
     def test_xctests_printed_start_is_read_in_the_hosts_time_zone(self):
         self.assertEqual(supervise.local_seconds("2026-11-28 10:24:04.686"),
@@ -1117,6 +1164,8 @@ class SupervisorProcessTests(unittest.TestCase):
         self.assertEqual(status["cancelledTouches"]["exitCode"], 0)
         self.assertEqual(status["cancelledTouches"]["cancelledAtUTC"],
                          {CANCELLED_SELECTOR: ["2026-11-28T10:24:24.708878Z"]})
+        self.assertEqual(status["cancelledTouches"]["simulatorState"], "Booted")
+        self.assertNotIn("boot", status["cancelledTouches"])
         self.assertIn("*** unknown digitizer", (self.diagnostics / "simulator-touch-log.ndjson").read_text())
 
     def test_an_assertion_without_a_cancelled_touch_in_its_test_never_reruns(self):
@@ -1127,8 +1176,8 @@ class SupervisorProcessTests(unittest.TestCase):
             "the touch was lifted": {"log": touch_log(UNKNOWN_DIGITIZER)},
             "a touch cancelled after the test": {"log": touch_log(*later)},
             "a touch cancelled before the test": {"log": touch_log(*earlier)},
-            "the log could not be read": {"exit code": "1"},
-            "the log took too long to answer": {"seconds": "3"},
+            "the log could not be read": {"exit code": "1", "not read": "simctl spawn exited 1"},
+            "the log took too long to answer": {"seconds": "3", "not read": "it did not answer within 1 s"},
         }
         for name, scenario in scenarios.items():
             with self.subTest(name):
@@ -1147,6 +1196,12 @@ class SupervisorProcessTests(unittest.TestCase):
                 self.assertIsNone(status["rerun"]["tests"])
                 self.assertEqual(status["cancelledTouches"]["cancelledAtUTC"], {})
                 self.assertEqual("error" in status["cancelledTouches"], name == "the log took too long to answer")
+                # A log that gave no answer is told apart from one that named no touch.
+                self.assertEqual(status["cancelledTouches"].get("notRead"), scenario.get("not read"))
+                if "not read" in scenario:
+                    self.assertIn(b"activity.list" + UNREAD + scenario["not read"].encode() + b".\n", result.stdout)
+                else:
+                    self.assertNotIn(UNREAD, result.stdout)
 
     def test_the_touch_log_is_read_only_for_a_failure_it_could_explain(self):
         # A crash and a query timeout name their own causes.
@@ -1197,6 +1252,113 @@ class SupervisorProcessTests(unittest.TestCase):
         self.assertIn(b"::error title=Cancelled touch::The rerun of " + CANCELLED_SELECTOR.encode() +
                       b" after a touch the simulator cancelled did not pass", result.stdout)
         self.assertEqual(len(self.calls()), 2)
+
+    def crash_and_touch(self, log=None, **changes):
+        # As in CI run 46155950355's second attempt: after the crash xcodebuild booted the simulator
+        # again by itself and shut it down as it ended, and `simctl spawn` refuses a simulator that
+        # is not booted.
+        first = {"summary": CRASH_AND_TOUCH_SUMMARY, "reports": [SIM_RENDER_REPORT],
+                 "simulatorStateAfter": "Shutdown", "console": [RUNNER_RESTARTED] + CANCELLED_TOUCH_CONSOLE}
+        first.update(changes)
+        return self.cancelled_touch(log=log, **first)
+
+    def test_a_simulator_left_shut_down_is_booted_before_its_log_is_read(self):
+        result = self.run_supervisor({"first": self.crash_and_touch(),
+                                      "rerun": {"exit": 0, "summary": dict(PASSED_SUMMARY, passedTests=2)}})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        first, rerun = self.calls()
+        self.assertEqual([value for value in rerun if "-testing" in value],
+                         ["-only-testing:" + CANCELLED_SELECTOR, "-only-testing:" + SELECTOR])
+        # One boot, finished before the log is asked; the rerun's own gate then finds it booted.
+        xcrun = self.calls("xcrun.jsonl")
+        self.assertEqual([call for call in xcrun if call[:2] == ["simctl", "boot"]], [["simctl", "boot", UDID]])
+        self.assertEqual(len(self.touch_log_calls()), 1)
+        self.assertLess(xcrun.index(["simctl", "boot", UDID]), xcrun.index(["simctl", "bootstatus", UDID]))
+        self.assertLess(xcrun.index(["simctl", "bootstatus", UDID]), xcrun.index(self.touch_log_calls()[0]))
+        status = self.status()
+        touches = status["cancelledTouches"]
+        self.assertEqual(touches["simulatorState"], "Shutdown")
+        self.assertEqual(touches["boot"]["states"], ["Shutdown", "Booted"])
+        self.assertTrue(touches["boot"]["finished"])
+        self.assertEqual(touches["exitCode"], 0)
+        self.assertNotIn("notRead", touches)
+        self.assertEqual(touches["cancelledAtUTC"], {CANCELLED_SELECTOR: ["2026-11-28T10:24:24.708878Z"]})
+        self.assertEqual(status["rerun"]["tests"], [CANCELLED_SELECTOR, SELECTOR])
+        self.assertEqual(status["rerun"]["causes"], ["cancelledTouch", "crash"])
+        self.assertEqual(status["rerun"]["boot"]["states"], ["Booted"])
+        self.assertEqual(status["exitCode"], 0)
+
+    def test_a_booted_log_that_names_no_touch_keeps_a_crashed_step_red(self):
+        # What that attempt's own log held: the other failure was no cancelled touch.
+        result = self.run_supervisor({"first": self.crash_and_touch(log=touch_log())})
+        self.assertEqual(result.returncode, 65, result.stdout)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertIn(b"[SurroundCI] No rerun: " + CANCELLED.encode() + b" failed with: XCTAssertTrue failed - "
+                      b"Expected element with identifier activity.list.\n", result.stdout)
+        self.assertNotIn(UNREAD, result.stdout)
+        self.assertEqual(len(self.touch_log_calls()), 1)
+        touches = self.status()["cancelledTouches"]
+        self.assertTrue(touches["boot"]["finished"])
+        self.assertEqual(touches["exitCode"], 0)
+        self.assertEqual(touches["cancelledAtUTC"], {})
+        self.assertNotIn("notRead", touches)
+
+    def test_a_shut_down_simulator_is_not_booted_when_no_rerun_could_follow(self):
+        scenarios = {
+            "too little time": ({}, {"min_rerun": 3600},
+                                rb"only (?:5[89]\d|600) s remain before the deadline, and the rerun needs 3600 s"),
+            "an app crash report": ({"reports": [SIM_RENDER_REPORT, APP_REPORT]}, {},
+                                    rb"a crash report names the tested process Surround"),
+            "no crash evidence": ({"reports": []}, {},
+                                  rb"no SimRenderServer crash report or rendering-service recovery appeared"),
+        }
+        for name, (changes, options, why) in scenarios.items():
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                result = self.run_supervisor({"first": self.crash_and_touch(**changes)}, **options)
+                self.assertEqual(result.returncode, 65, result.stdout)
+                self.assertEqual(len(self.calls()), 1)
+                self.assertRegex(result.stdout, rb"\[SurroundCI\] No rerun: " + re.escape(CANCELLED.encode()) +
+                                 rb" failed with: XCTAssertTrue failed - Expected element with identifier "
+                                 rb"activity\.list" + re.escape(UNREAD) +
+                                 rb"the simulator was Shutdown, and no rerun could follow \(" + why + rb"\)\.\n")
+                self.assertNotIn(["simctl", "boot", UDID], self.calls("xcrun.jsonl"))
+                self.assertEqual(self.touch_log_calls(), [])
+                self.assertFalse((self.diagnostics / "simulator-touch-log.ndjson").exists())
+                touches = self.status()["cancelledTouches"]
+                self.assertEqual(touches["simulatorState"], "Shutdown")
+                self.assertIn("and no rerun could follow (", touches["notRead"])
+                self.assertNotIn("boot", touches)
+                self.assertEqual(touches["cancelledAtUTC"], {})
+
+    def test_a_simulator_that_does_not_boot_for_its_log_is_named_in_the_reason(self):
+        self.env["FAKE_BOOT_EXIT"] = "1"
+        result = self.run_supervisor({"first": self.crash_and_touch()})
+        self.assertEqual(result.returncode, 65, result.stdout)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertIn(b"activity.list" + UNREAD + b"the simulator did not boot again: simctl boot exited 1.\n",
+                      result.stdout)
+        self.assertEqual(self.touch_log_calls(), [])
+        touches = self.status()["cancelledTouches"]
+        self.assertFalse(touches["boot"]["finished"])
+        self.assertEqual(touches["notRead"], "the simulator did not boot again: simctl boot exited 1")
+        self.assertEqual(touches["cancelledAtUTC"], {})
+
+    def test_an_outside_signal_ends_the_boot_for_the_log(self):
+        process = self.start_supervisor({"first": self.crash_and_touch(simulatorStateAfter="Booting")})
+        self.wait_for(self.diagnostics / "boot.log")
+        started = time.monotonic()
+        process.send_signal(signal.SIGTERM)
+        output = self.finish_supervisor(process)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(process.returncode, 128 + signal.SIGTERM, output)
+        status = self.status()
+        self.assertFalse(status["cancelledTouches"]["boot"]["finished"])
+        self.assertIsNone(status["rerun"]["tests"])
+        self.assertEqual(status["rerun"]["reasonNotRerun"], "the step was interrupted")
+        self.assertEqual(self.touch_log_calls(), [])
+        self.assertEqual(len(self.calls()), 1)
 
     def test_cli_rejects_reused_diagnostics_and_unbounded_commands(self):
         self.diagnostics.mkdir()
