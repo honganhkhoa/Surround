@@ -51,9 +51,9 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
     var isPaid: Bool { Self.paid.contains(pickerTheme) }
 
     /// Whether using this theme takes a purchase or a Supporter tier in this
-    /// build. A paid theme that has not shipped is offered by Debug builds as
+    /// run. A paid theme that has not shipped is offered by Debug builds as
     /// freely as every other unreleased theme.
-    var needsEntitlement: Bool { isPaid && !isDebugOnly }
+    var needsEntitlement: Bool { isPaid && Self.sellsPaidThemes }
 
     /// The themes this build offers. Debug builds add the unreleased ones,
     /// which the pickers mark as Debug.

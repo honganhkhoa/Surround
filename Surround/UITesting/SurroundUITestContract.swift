@@ -98,6 +98,9 @@ enum SurroundUITestContract {
     /// default), `supporter`, `owns:<theme>[,<theme>]`, or `lapsed:<theme>`
     /// (free, after a Supporter tier that included `<theme>` ended).
     static let themeAccessLaunchArgument = "--surround-ui-theme-access"
+    /// Starts the offline run as an install that was in use before the
+    /// themes of the next release came: the All themes link counts them as new.
+    static let newThemesLaunchArgument = "--surround-ui-new-themes"
     /// Starts the isolated preferences suite with the theme on Games only.
     static let themeGamesOnlyLaunchArgument = "--surround-ui-theme-games-only"
     /// Starts the isolated preferences suite with Home in this layout:
@@ -1102,6 +1105,22 @@ enum SurroundUITestContract {
             "theme.preview.\(theme)"
         }
         static let themeScope = "theme.scope"
+        /// The link from a theme picker to the full list.
+        static let themeAllThemes = "theme.allThemes"
+        /// The count of new themes beside that link.
+        static let themeNewCount = "theme.newCount"
+        static let screenAllThemes = "screen.allThemes"
+        /// Done on All themes or a theme's page where it is a sheet.
+        static let themeSheetDone = "theme.sheetDone"
+        /// A locked theme's own page.
+        static let screenThemePage = "screen.themePage"
+        static let themeBuy = "theme.buy"
+        static let themeBecomeSupporter = "theme.becomeSupporter"
+        static let themeRestore = "theme.restore"
+        /// The line a picker keeps while a theme that locked again stays locked.
+        static let themeLapseLine = "theme.lapseLine"
+        /// Home's card after a theme in use locked again.
+        static let themeLapseCard = "home.themeLapse"
 
         static func homeGame(_ id: Int) -> String {
             "home.game.\(id)"

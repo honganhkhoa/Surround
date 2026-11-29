@@ -44,11 +44,19 @@ private func makeSurroundUserDefaults() -> UserDefaults {
            arguments.indices.contains(index + 1) {
             defaults.set(arguments[index + 1], forKey: SettingKey<String>.homeViewDisplayMode.name)
         }
+        ThemeNews.seedIfNeeded(
+            defaults, inUseBefore: arguments.contains(SurroundUITestContract.newThemesLaunchArgument)
+        )
         return defaults
     }
     #endif
 
-    return UserDefaults(suiteName: userDefaultsSuite) ?? UserDefaults.standard
+    let defaults = UserDefaults(suiteName: userDefaultsSuite) ?? UserDefaults.standard
+    #if MAIN_APP
+    // Before anything else is written: what an install already in use has seen.
+    ThemeNews.seedIfNeeded(defaults, inUseBefore: ThemeNews.wasInUse(defaults, suiteName: userDefaultsSuite))
+    #endif
+    return defaults
 }
 
 let userDefaults = makeSurroundUserDefaults()

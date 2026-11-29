@@ -287,6 +287,49 @@ final class ThemeStoreTests: XCTestCase {
         XCTAssertEqual(lost.theme, .feltMeadow)
     }
 
+    // MARK: Themes an update added
+
+    func testAnInstallInUseHasSeenTheOriginalFourAndAFreshOneEverything() {
+        let nextCatalog: [SurroundTheme] = [.standard, .surroundStudio, .rakedGarden, .nebulaPearl,
+                                            .flowingInk, .frostPine, .feltMeadow, .christmasKeepsakes]
+        ThemeNews.seedIfNeeded(defaults, inUseBefore: true)
+        let seen = defaults.string(forKey: SettingKey<String>.seenThemes.name) ?? ""
+        XCTAssertEqual(seen, "standard,surroundStudio,rakedGarden,nebulaPearl")
+        XCTAssertEqual(ThemeNews.unseen(seen, in: nextCatalog), [.flowingInk, .frostPine, .feltMeadow, .christmasKeepsakes])
+
+        // Seeding happens once: a later launch does not forget what was seen.
+        ThemeNews.seedIfNeeded(defaults, inUseBefore: false)
+        XCTAssertEqual(defaults.string(forKey: SettingKey<String>.seenThemes.name), seen)
+
+        // Opening All themes ends the count.
+        ThemeNews.markAllSeen(defaults)
+        let after = defaults.string(forKey: SettingKey<String>.seenThemes.name) ?? ""
+        XCTAssertEqual(ThemeNews.unseen(after), [])
+    }
+
+    func testAFreshInstallCountsNothingAsNew() {
+        ThemeNews.seedIfNeeded(defaults, inUseBefore: false)
+        let seen = defaults.string(forKey: SettingKey<String>.seenThemes.name) ?? ""
+        XCTAssertFalse(seen.isEmpty)
+        XCTAssertEqual(ThemeNews.unseen(seen), [])
+        // Nothing stored at all, as in a preview: nothing is new either.
+        XCTAssertEqual(ThemeNews.unseen("", in: SurroundTheme.allCases), [])
+    }
+
+    func testOnlyPreferencesThatHoldSomethingOfSurroundsCountAsInUse() {
+        XCTAssertFalse(ThemeNews.wasInUse(defaults, suiteName: suiteName))
+        defaults.set(true, forKey: "com.example.other")
+        XCTAssertFalse(ThemeNews.wasInUse(defaults, suiteName: suiteName))
+        defaults[.gameTheme] = "rakedGarden"
+        XCTAssertTrue(ThemeNews.wasInUse(defaults, suiteName: suiteName))
+    }
+
+    func testTheNewThemesCatalogLeavesOutDebugOnlyThemes() {
+        // With the next release's switch off, only the four that ship count.
+        XCTAssertEqual(ThemeNews.catalog, [.standard, .surroundStudio, .rakedGarden, .nebulaPearl])
+        XCTAssertFalse(SurroundTheme.sellsPaidThemes)
+    }
+
     // MARK: The local StoreKit configuration
 
     func testTheLocalStoreListsExactlyTheAppsProducts() throws {

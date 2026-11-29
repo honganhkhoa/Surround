@@ -61,6 +61,10 @@ class SurroundService: NSObject, ObservableObject {
         #if DEBUG && MAIN_APP
         if !allowsRemoteActivity, SurroundUITestContract.isEnabled {
             themeEntitlements = .uiTesting(arguments: ProcessInfo.processInfo.arguments)
+            if SurroundTheme.sellsPaidThemes {
+                // The offline run reaches no App Store: the prices are the previews'.
+                initializeProductsForPreview()
+            }
         }
         #endif
         if allowsRemoteActivity {
