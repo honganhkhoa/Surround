@@ -1608,6 +1608,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
     private func searchDraftOpponents(_ query: String, in app: XCUIApplication) {
         let opponent = revealCustomGameControl(SurroundUITestContract.AccessibilityID.customGameOpponent, in: app, matching: .button)
         tap(opponent, description: "Choose draft opponent", in: app)
+        element(SurroundUITestContract.AccessibilityID.screenOpponentPicker, in: app)
         let search = element(SurroundUITestContract.AccessibilityID.opponentSearch, in: app)
         tap(search, description: "Search draft opponents", in: app)
         search.typeText(query + "\n")
@@ -1645,30 +1646,21 @@ final class ProfileUITests: SurroundJourneyUITestCase {
                       "Choosing an opponent must retain the draft's correspondence setting.", file: file, line: line)
     }
 
-    func testPickerProfileSelectsOpponentWithoutReplacingEditedChallenge() {
+    func testPickerChoicesReplaceOpponentWithoutReplacingEditedChallenge() {
         let app = launchEditedChallengeDraft()
         chooseDraftOpponentThroughProfile(query: "Bamboo", playerID: 801_001, in: app)
         assertEditedChallengeDraft(opponent: "BambooPath", in: app)
 
         // Selecting from the profile pops it and the picker together. The
-        // form must still push a fresh, usable picker afterwards.
-        let opponent = revealCustomGameControl(SurroundUITestContract.AccessibilityID.customGameOpponent, in: app, matching: .button)
-        tap(opponent, description: "Choose another draft opponent", in: app)
-        element(SurroundUITestContract.AccessibilityID.screenOpponentPicker, in: app)
-        tap(element(SurroundUITestContract.AccessibilityID.opponentSearch, in: app),
-            description: "Search draft opponents again", in: app)
-    }
+        // form must still push a fresh, usable picker afterwards, where a
+        // choice from another profile replaces the first.
+        chooseDraftOpponentThroughProfile(query: "Misty", playerID: 801_002, in: app)
+        assertEditedChallengeDraft(opponent: "MistyMountain", in: app)
 
-    func testPickerProfileReplacesChosenOpponentWithoutReplacingEditedChallenge() {
-        let app = launchEditedChallengeDraft()
-        // Pick the first opponent from its row; the profile route itself is
-        // covered by the test above, and this one needs only a prior choice.
+        // A choice from a row replaces it too.
         searchDraftOpponents("Bamboo", in: app)
         tap(SurroundUITestContract.AccessibilityID.opponentSelection(801_001), in: app, matching: .button)
         assertEditedChallengeDraft(opponent: "BambooPath", in: app)
-
-        chooseDraftOpponentThroughProfile(query: "Misty", playerID: 801_002, in: app)
-        assertEditedChallengeDraft(opponent: "MistyMountain", in: app)
     }
 
     func testSavedSettingsProfileBackPreservesPickerWithoutSubmittingChallenge() {
