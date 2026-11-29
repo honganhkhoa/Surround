@@ -125,7 +125,7 @@ final class ThemedScreensUITests: SurroundJourneyUITestCase {
     /// beside a collapsed bar never settled: the app hung in the push's
     /// layout, so every step after the tap would time out here. There the
     /// system draws the title (`SurroundTheme.drawsSceneLargeTitle`). Other
-    /// phones run the same journey with the scene's own title.
+    /// phones run the same journey with the scene's own title, from iOS 26.
     func testGameHistoryOpensFromAScrolledHomeAndGoesBack() throws {
         let app = try launchSceneTitleJourney()
         // Home's history link is below its games, so reaching it scrolls
@@ -177,13 +177,17 @@ final class ThemedScreensUITests: SurroundJourneyUITestCase {
     }
 
     /// Home with the profile fixtures and a theme that shows scene art, on
-    /// a phone.
+    /// a phone with iOS 26 or later.
     private func launchSceneTitleJourney() throws -> XCUIApplication {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("The Mac's title bars don't collapse.")
         #else
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone,
                       "The hang needs a phone's collapsing bars; the Duo's vertical bars showed it.")
+        // Earlier systems give these screens an inline title only
+        // (`ThemeSceneNavigationTitle`), and name Back after the screen
+        // it returns to.
+        guard #available(iOS 26.0, *) else { throw XCTSkip("Scene large titles require iOS 26.") }
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
             SurroundUITestContract.compatibilitySceneLaunchArgument, "home",
