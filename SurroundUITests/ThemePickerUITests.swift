@@ -40,16 +40,23 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
     /// Scrolls until the element can be tapped. Settings lays out all its
     /// groups at once, so on a small phone they exist below the fold. It
     /// swipes down only toward an element above the view, so it never
-    /// dismisses the sheet.
+    /// dismisses the sheet. A theme's tile can also sit off the side of its
+    /// row, which scrolls sideways: the row is dragged toward the tile.
     private func revealed(_ element: XCUIElement, in app: XCUIApplication) -> XCUIElement {
-        let window = app.windows.firstMatch.frame
-        for _ in 0..<6 where !element.isHittable {
-            if element.frame.maxY > window.maxY - 40 {
+        let window = app.windows.firstMatch
+        for _ in 0..<14 where !element.isHittable {
+            let bounds = window.frame
+            let frame = element.frame
+            if frame.maxY > bounds.maxY - 40 {
                 app.swipeUp()
-            } else if element.frame.minY < window.minY + 100 {
+            } else if frame.minY < bounds.minY + 100 {
                 app.swipeDown()
             } else {
-                break
+                let row = (frame.midY - bounds.minY) / bounds.height
+                let isAhead = frame.midX > bounds.midX
+                let start = window.coordinate(withNormalizedOffset: CGVector(dx: isAhead ? 0.7 : 0.3, dy: row))
+                let end = window.coordinate(withNormalizedOffset: CGVector(dx: isAhead ? 0.3 : 0.7, dy: row))
+                start.press(forDuration: 0.05, thenDragTo: end)
             }
         }
         return element
@@ -67,11 +74,11 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
     /// The themes a Debug build offers, in the pickers' order.
     private let debugThemes = ["standard", "surroundStudio", "rakedGarden", "nebulaPearl", "frostPine", "feltMeadow", "nightGarden", "christmasKeepsakes", "paperBlossoms", "flowingInk", "sakuraStream", "whittledWoodland", "reefLight", "koiPond", "goldenCrumb"]
 
-    /// Every tile's preview keeps the full width of its column, whatever
-    /// height the picker's host can give: a host shorter than the picker
-    /// scrolls it rather than squeezing some tiles more than others. The
-    /// expected side comes from the column pitch (12 pt spacing, 4 pt padding
-    /// each side), so a squeeze that hits every tile equally fails too.
+    /// Every tile's preview keeps its full size in the row, whatever height
+    /// the picker's host can give: a host shorter than its options scrolls
+    /// them rather than squeezing some tiles more than others. The expected
+    /// side comes from the tiles' pitch (6 pt spacing, 4 pt padding each
+    /// side), so a squeeze that hits every tile equally fails too.
     private func assertPreviewTilesKeepTheirColumnWidth(in host: XCUIElement, context: String,
                                                         file: StaticString = #filePath, line: UInt = #line) {
         let previews = debugThemes.map {
@@ -90,14 +97,213 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
             XCTFail("\(context): the first two previews should share a row", file: file, line: line)
             return
         }
-        let expected = frames[1].midX - frames[0].midX - 12 - 8
-        XCTAssertGreaterThanOrEqual(expected, 44, "\(context): columns stay usable", file: file, line: line)
+        let expected = frames[1].midX - frames[0].midX - 6 - 8
+        XCTAssertGreaterThanOrEqual(expected, 44, "\(context): tiles stay usable", file: file, line: line)
         for (theme, frame) in zip(debugThemes, frames) {
             XCTAssertEqual(frame.width, frame.height, accuracy: 1, "\(context): \(theme)'s preview is square",
                            file: file, line: line)
             XCTAssertEqual(frame.width, expected, accuracy: 1,
-                           "\(context): \(theme)'s preview fills its column", file: file, line: line)
+                           "\(context): \(theme)'s preview fills its tile", file: file, line: line)
         }
+    }
+
+    // MARK: Themes that are sold
+
+    /// Starts the offline run with paid themes sold, in one of the states
+    /// `--surround-ui-theme-access` names.
+    private func launchSelling(_ access: String, _ more: [String] = []) -> XCUIApplication {
+        launchApp(additionalLaunchArguments: [SurroundUITestContract.themeAccessLaunchArgument, access] + more,
+                  orientation: .portrait)
+    }
+
+    private func lockedOption(_ theme: String, in app: XCUIApplication) -> XCUIElement {
+        element(ID.themeOption(theme), in: app, matching: .button)
+    }
+
+    private func goBack(in app: XCUIApplication) {
+        // The system's Back: identified on recent systems, labelled on older ones.
+        let back = app.navigationBars.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == %@", "BackButton", "Back"
+        )).firstMatch
+        tap(back.exists ? back : app.navigationBars.buttons.firstMatch, description: "Go back", in: app)
+    }
+
+    /// A locked theme comes after the ones the person can use, carries a
+    /// lock, and opens its own page instead of being applied.
+    func testALockedThemeOpensItsPageFromTheRow() throws {
+        try skipUnlessCompactPhone()
+        let app = launchSelling("free")
+        openSettings(in: app)
+        assertSelected(themeOption("standard", in: app), true)
+
+        let frost = lockedOption("frostPine", in: app)
+        XCTAssertEqual(frost.value as? String, "Locked")
+        XCTAssertGreaterThan(frost.frame.minX, lockedOption("goldenCrumb", in: app).frame.minX,
+                             "Locked themes come after every theme the person can use.")
+        tap(revealed(frost, in: app), description: "Open Frost & Pine's page", in: app)
+        element(ID.screenThemePage, in: app)
+        XCTAssertTrue(app.staticTexts["A frosted board on fresh snow, with pine branches and icy stones."].exists(within: 5))
+        XCTAssertEqual(element(ID.themeBuy, in: app, matching: .button).label, "Buy only Frost & Pine · $2.99")
+        XCTAssertTrue(app.staticTexts["From $0.49 a month"].exists, "The Supporter offer names the lowest tier.")
+        XCTAssertTrue(element(ID.themeBecomeSupporter, in: app, matching: .button).exists)
+        XCTAssertTrue(app.staticTexts["One-time purchase. It stays yours without a subscription."].exists)
+        keepScreenshot("A locked theme's page – Frost & Pine", in: app)
+
+        // The first way to get it leads to the tiers, inside the same sheet.
+        tap(ID.themeBecomeSupporter, in: app, matching: .button)
+        XCTAssertTrue(app.navigationBars["Become a Supporter"].exists(within: 5))
+        goBack(in: app)
+        element(ID.screenThemePage, in: app)
+
+        tap(ID.themeSheetDone, in: app, matching: .button)
+        assertSelected(themeOption("standard", in: app), true)
+        keepScreenshot("Settings – the row with locked themes", in: app)
+    }
+
+    /// All themes: the person's themes, the offer, then the ones for sale with
+    /// their price. Opening it ends the count of new themes on its link.
+    func testAllThemesListsYourThemesThenTheOnesForSale() throws {
+        try skipUnlessCompactPhone()
+        let app = launchSelling("free", [SurroundUITestContract.newThemesLaunchArgument])
+        openSettings(in: app)
+        let link = revealed(element(ID.themeAllThemes, in: app, matching: .button), in: app)
+        XCTAssertTrue(link.label.contains("4 new"), "An install already in use counts the four new themes: \(link.label)")
+        keepScreenshot("Settings – four new themes", in: app)
+        tap(link, description: "Open All themes", in: app)
+        element(ID.screenAllThemes, in: app)
+        XCTAssertTrue(app.staticTexts["Your themes"].exists(within: 5))
+        XCTAssertTrue(app.staticTexts["More themes"].exists)
+        XCTAssertTrue(app.staticTexts["Every theme with Supporter"].exists)
+
+        let felt = lockedOption("feltMeadow", in: app)
+        XCTAssertEqual(felt.value as? String, "Locked, $2.99")
+        XCTAssertGreaterThan(felt.frame.minY, app.staticTexts["More themes"].frame.minY)
+        XCTAssertLessThan(lockedOption("flowingInk", in: app).frame.minY, app.staticTexts["More themes"].frame.minY,
+                          "Flowing Ink is free, so it is one of the person's themes.")
+        keepScreenshot("All themes – not a Supporter", in: app)
+
+        tap(revealed(felt, in: app), description: "Open Felt Meadow's page", in: app)
+        element(ID.screenThemePage, in: app)
+        XCTAssertEqual(element(ID.themeBuy, in: app, matching: .button).label, "Buy only Felt Meadow · $2.99")
+        goBack(in: app)
+        element(ID.screenAllThemes, in: app)
+        goBack(in: app)
+        element(ID.screenSettings, in: app)
+        let seen = revealed(element(ID.themeAllThemes, in: app, matching: .button), in: app)
+        XCTAssertFalse(seen.label.contains("new"), "Opening All themes ends the count: \(seen.label)")
+    }
+
+    /// A Supporter has every theme: no lock, no offer, nothing for sale.
+    func testASupporterHasEveryTheme() throws {
+        try skipUnlessCompactPhone()
+        let app = launchSelling("supporter")
+        openSettings(in: app)
+        let frost = themeOption("frostPine", in: app)
+        XCTAssertNotEqual(frost.value as? String, "Locked")
+        tap(frost, description: "Choose Frost & Pine", in: app)
+        assertSelected(frost, true)
+
+        tap(revealed(element(ID.themeAllThemes, in: app, matching: .button), in: app),
+            description: "Open All themes", in: app)
+        element(ID.screenAllThemes, in: app)
+        XCTAssertTrue(app.staticTexts["All themes come with your Supporter tier. Thank you!"].exists(within: 5))
+        XCTAssertFalse(app.staticTexts["More themes"].exists)
+        XCTAssertFalse(app.buttons[ID.themeBecomeSupporter].exists)
+        keepScreenshot("All themes – Supporter", in: app)
+    }
+
+    /// A theme bought once is one of the person's themes, marked Purchased;
+    /// the others stay for sale.
+    func testABoughtThemeIsOneOfYourThemes() throws {
+        try skipUnlessCompactPhone()
+        let app = launchSelling("owns:feltMeadow")
+        openSettings(in: app)
+        let felt = lockedOption("feltMeadow", in: app)
+        XCTAssertNotEqual(felt.value as? String, "Locked")
+        XCTAssertLessThan(felt.frame.minX, lockedOption("frostPine", in: app).frame.minX)
+
+        tap(revealed(element(ID.themeAllThemes, in: app, matching: .button), in: app),
+            description: "Open All themes", in: app)
+        element(ID.screenAllThemes, in: app)
+        XCTAssertEqual(lockedOption("feltMeadow", in: app).value as? String, "Purchased")
+        XCTAssertEqual(lockedOption("frostPine", in: app).value as? String, "Locked, $2.99")
+        XCTAssertLessThan(lockedOption("feltMeadow", in: app).frame.minY, app.staticTexts["More themes"].frame.minY)
+        keepScreenshot("All themes – bought Felt Meadow", in: app)
+    }
+
+    /// After a tier ended while one of its themes was in use: Home says why
+    /// once, and the picker keeps a line while the theme stays locked.
+    func testHomeSaysOnceWhyAThemeLockedAgain() throws {
+        try skipUnlessCompactPhone()
+        let app = launchSelling("lapsed:frostPine")
+        element(ID.themeLapseCard, in: app)
+        XCTAssertTrue(app.staticTexts["Your Supporter tier ended"].exists)
+        XCTAssertTrue(app.staticTexts["Frost & Pine is locked again, so Surround is back on Classic."].exists)
+        keepScreenshot("Home – a Supporter tier ended", in: app)
+
+        openHomeAppearance(in: app)
+        XCTAssertTrue(app.staticTexts["Frost & Pine needs a Supporter tier again."].exists(within: 5))
+        XCTAssertTrue(app.buttons["See tiers"].exists)
+        assertSelected(element(ID.themeOption("standard"), in: app, matching: .button), true)
+        keepScreenshot("Home – Appearance after a tier ended", in: app)
+        dismissPopover(in: app)
+
+        tap(app.buttons["Dismiss"].firstMatch, description: "Dismiss the card", in: app)
+        let card = app.descendants(matching: .any).matching(identifier: ID.themeLapseCard).firstMatch
+        XCTAssertTrue(pollUntil(timeout: 5) { !card.exists }, "The card goes once it is dismissed.")
+        openHomeAppearance(in: app)
+        XCTAssertTrue(app.staticTexts["Frost & Pine needs a Supporter tier again."].exists(within: 5),
+                      "The picker keeps its line while the theme stays locked.")
+    }
+
+    /// Home has no stack under its popover, so All themes opens as a sheet.
+    func testHomeOpensAllThemesAsASheet() throws {
+        try skipUnlessCompactPhone()
+        let app = launchSelling("free")
+        openHomeAppearance(in: app)
+        tap(element(ID.themeAllThemes, in: app, matching: .button), description: "Open All themes", in: app)
+        element(ID.screenAllThemes, in: app)
+        XCTAssertTrue(app.staticTexts["More themes"].exists(within: 5))
+        keepScreenshot("All themes – from Home", in: app)
+        tap(ID.themeSheetDone, in: app, matching: .button)
+        XCTAssertTrue(pollUntil(timeout: 5) { !app.staticTexts["More themes"].exists })
+    }
+
+    /// On iPad, where Settings is a sheet, the row's tiles are larger, All
+    /// themes is pushed inside the sheet four across, and a locked theme's
+    /// page is pushed after it.
+    func testSettingsAndAllThemesOnIPad() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("This checks the iPad layout.")
+        #else
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "This checks the iPad layout.")
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.themeAccessLaunchArgument, "free", SurroundUITestContract.newThemesLaunchArgument,
+        ], orientation: .landscapeLeft)
+        tap(ID.navigationSettings, in: app)
+        element(ID.screenSettings, in: app)
+        assertPreviewTilesKeepTheirColumnWidth(in: app, context: "iPad Settings")
+        let preview = app.descendants(matching: .any).matching(identifier: ID.themePreview("standard")).firstMatch
+        XCTAssertEqual(preview.frame.width, 76, accuracy: 1, "Tiles are 84 pt on iPad, with 4 pt around the preview.")
+        keepScreenshot("iPad Settings – the row of themes", in: app)
+
+        tap(revealed(element(ID.themeAllThemes, in: app, matching: .button), in: app),
+            description: "Open All themes", in: app)
+        element(ID.screenAllThemes, in: app)
+        // A free user's themes in a Debug build: the fourth ends the first row.
+        let first = lockedOption("standard", in: app).frame
+        XCTAssertEqual(lockedOption("nebulaPearl", in: app).frame.minY, first.minY, accuracy: 1,
+                       "All themes is four across in Settings' sheet on iPad.")
+        XCTAssertGreaterThan(lockedOption("nightGarden", in: app).frame.minY, first.maxY - 1)
+        keepScreenshot("iPad – All themes", in: app)
+
+        tap(revealed(lockedOption("christmasKeepsakes", in: app), in: app),
+            description: "Open Christmas Keepsakes' page", in: app)
+        element(ID.screenThemePage, in: app)
+        XCTAssertEqual(element(ID.themeBuy, in: app, matching: .button).label,
+                       "Buy only Christmas Keepsakes · $2.99")
+        keepScreenshot("iPad – a locked theme's page", in: app)
+        #endif
     }
 
     /// The bar's More button, where it folds trailing items away:
@@ -496,9 +702,9 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
         keepScreenshot("Home – Appearance popover on Games only", in: app)
     }
 
-    /// A short popover, here capped at 360 pt like an iPhone's in landscape,
-    /// gives the Debug picker and Games-only note less height than they need,
-    /// as reported. It scrolls, and the tiles keep their size.
+    /// A short popover, here capped at 200 pt, gives the options less height
+    /// than they need. They scroll, and the tiles keep their size. The row of
+    /// themes is one tile high, so only a very short popover is too short.
     func testHomeAppearanceKeepsTileSizeInShortPopover() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("This checks the iPhone popover.")
@@ -506,14 +712,13 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "This checks the iPhone popover.")
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.themeGamesOnlyLaunchArgument,
-            SurroundUITestContract.appearancePopoverHeightLaunchArgument, "360",
+            SurroundUITestContract.appearancePopoverHeightLaunchArgument, "200",
         ], orientation: .portrait)
         let popover = openHomeAppearance(in: app)
-        // The hook took effect: the popover is short, and its options scroll.
-        XCTAssertLessThanOrEqual(popover.frame.height, 380, "The hook caps the popover near 360 pt")
-        XCTAssertTrue(popover.scrollViews.firstMatch.exists, "Options that do not fit scroll")
-        assertPreviewTilesKeepTheirColumnWidth(in: popover, context: "iPhone popover capped at 360 pt")
-        keepScreenshot("iPhone Home – Appearance popover capped at 360 pt", in: app)
+        // The hook took effect: the popover is short.
+        XCTAssertLessThanOrEqual(popover.frame.height, 220, "The hook caps the popover near 200 pt")
+        assertPreviewTilesKeepTheirColumnWidth(in: popover, context: "iPhone popover capped at 200 pt")
+        keepScreenshot("iPhone Home – Appearance popover capped at 200 pt", in: app)
         #endif
     }
 

@@ -61,6 +61,7 @@ struct HomeView: View {
     @AppStorage(SettingKey<Bool>.themeAppliesToWholeApp.name, store: userDefaults)
     private var themeAppliesToWholeApp = true
     @State private var showingAppearance = false
+    @State private var showingSupporterTiers = false
 
     @State var displayMode: GameCell.CellDisplayMode
 
@@ -509,6 +510,12 @@ struct HomeView: View {
         let isFirstRun = !hasActiveItems && !ogs.isLoadingOverview
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                // After a theme in use locked again: why Home is back on Classic.
+                ThemeLapseCard {
+                    showingSupporterTiers = true
+                }
+                .frame(maxWidth: usesBands ? HomeLayout.newGameMaximumWidth : .infinity, alignment: .leading)
+                .padding(.top, 8)
                 newGameCapsule
                     .frame(maxWidth: usesBands ? HomeLayout.newGameMaximumWidth : .infinity, alignment: .leading)
                     .padding(.top, 8)
@@ -991,6 +998,9 @@ struct HomeView: View {
         .onChange(of: ogs.isLoggedIn) { _, _ in
             // An automatic logout must not leave Appearance to reopen later.
             showingAppearance = false
+        }
+        .sheet(isPresented: $showingSupporterTiers) {
+            SupporterSheet(isPresented: $showingSupporterTiers, store: .active)
         }
         .onChange(of: ogs.user?.id) { _, _ in
             resetRecentFinishedGames()

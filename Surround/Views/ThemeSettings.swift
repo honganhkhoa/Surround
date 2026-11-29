@@ -117,12 +117,18 @@ struct ThemePreviewTile: View {
 }
 
 /// A grid of theme tiles; choosing one applies it at once. Dark-only themes
-/// carry a moon, and Debug builds mark the unreleased themes.
+/// carry a moon, locked ones a lock, and Debug builds mark the unreleased
+/// themes. It is the full list behind All themes; where the picker shares a
+/// group with other controls, `ThemeStrip` shows one row instead.
 struct ThemePicker: View {
     @Binding var selection: SurroundTheme
     var themes = SurroundTheme.pickerThemes
     var columns = 4
-    @Environment(\.surroundTheme) private var surroundingTheme
+    /// Themes that are sold and not unlocked. Tapping one calls `onLocked`.
+    var locked: Set<SurroundTheme> = []
+    /// A line under a theme's name: a price, or that it was purchased.
+    var notes: [SurroundTheme: String] = [:]
+    var onLocked: (SurroundTheme) -> Void = { _ in }
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// Fewer, wider columns at large text sizes keep theme names whole.
@@ -130,10 +136,6 @@ struct ThemePicker: View {
         if dynamicTypeSize.isAccessibilitySize { return min(columns, 2) }
         if dynamicTypeSize >= .xxLarge { return min(columns, 3) }
         return columns
-    }
-
-    private var markColor: Color {
-        surroundingTheme == .standard ? .accentColor : surroundingTheme.selectionMark
     }
 
     /// Plain rows rather than a lazy grid: every tile stays mounted, and
@@ -167,70 +169,17 @@ struct ThemePicker: View {
     }
 
     private func tile(_ theme: SurroundTheme) -> some View {
-        let selected = theme == selection.pickerTheme
-        return Button {
-            // Selecting the family again keeps its current color/background
-            // mode; the game's toolbar cycles those variants.
-            if !selected { selection = theme }
-        } label: {
-            VStack(spacing: 6) {
-                ThemePreviewTile(theme: theme)
-                    .overlay(alignment: .bottomLeading) {
-                        if theme.colorScheme == .dark {
-                            Image(systemName: "moon.fill")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 20, height: 20)
-                                .background(Circle().fill(.black.opacity(0.6)))
-                                .padding(4)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .padding(4)
-                    .overlay {
-                        if selected {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .strokeBorder(markColor, lineWidth: 2.5)
-                        }
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        if selected {
-                            Image(systemName: "checkmark.circle.fill")
-                                .symbolRenderingMode(.palette)
-                                .foregroundStyle(surroundingTheme.panel, markColor)
-                                .font(.system(size: 20))
-                                .padding(8)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                Text(verbatim: theme.title)
-                    .font(.caption)
-                    // Beyond this size, "Surround" outgrows a two-column tile.
-                    .dynamicTypeSize(...DynamicTypeSize.accessibility3)
-                    .multilineTextAlignment(.center)
-                    // Localized names can need more than two lines. Rows
-                    // keep their height and the containing picker scrolls.
-                    .fixedSize(horizontal: false, vertical: true)
-                #if DEBUG
-                if theme.isDebugOnly {
-                    Text(verbatim: "Debug")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(Color.orange))
-                }
-                #endif
+        let isLocked = locked.contains(theme)
+        let selected = !isLocked && theme == selection.pickerTheme
+        return ThemeTileButton(theme: theme, selected: selected, locked: isLocked, note: notes[theme]) {
+            if isLocked {
+                onLocked(theme)
+            } else if !selected {
+                // Selecting the family again keeps its current color/background
+                // mode; the game's toolbar cycles those variants.
+                selection = theme
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        // The button itself is the one element: its name, whether the theme
-        // stays dark, and whether it is chosen.
-        .accessibilityLabel(Text(verbatim: theme.title))
-        .accessibilityValue(theme.colorScheme == .dark ? String(localized: "Always dark", comment: "Accessibility value of a theme that stays dark in Light Mode") : "")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.themeOption(theme.rawValue))
     }
 }
 
@@ -294,7 +243,8 @@ struct AppearanceSettings: View {
         let theme = storedThemeBinding($themeID)
         GroupBox(label: Text("Appearance", comment: "The app's look: a Settings group with the theme, and a Home button with the game layout and theme")) {
             VStack(alignment: .leading, spacing: 14) {
-                ThemePicker(selection: theme)
+                // Settings is a navigation stack, so All themes is pushed.
+                ThemeStrip(selection: theme, allThemes: .push)
                 if theme.wrappedValue.colorScheme == .dark {
                     // On the whole app it turns every screen dark, not just
                     // those that wear the theme.
@@ -321,9 +271,18 @@ struct GameThemeSettings: View {
     private var themeID = SurroundTheme.standard.rawValue
 
     var body: some View {
-        GroupBox(label: Text("Theme", comment: "Heading and accessibility label for the choice of theme")) {
-            ThemePicker(selection: storedThemeBinding($themeID))
+        let theme = storedThemeBinding($themeID)
+        // The Options sheet is a navigation stack, so All themes is pushed.
+        GroupBox {
+            ThemeStrip(selection: theme, showsHeader: false, allThemes: .push)
                 .padding(.top, 6)
+        } label: {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Theme", comment: "Heading and accessibility label for the choice of theme")
+                Spacer(minLength: 12)
+                AllThemesLink(selection: theme, route: .push)
+                    .fontWeight(.regular)
+            }
         }
         .padding(.horizontal)
     }
@@ -368,9 +327,8 @@ struct HomeAppearanceOptions: View {
                 .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.homeDisplayMode)
             }
             VStack(alignment: .leading, spacing: 10) {
-                Text("Theme", comment: "Heading and accessibility label for the choice of theme")
-                    .font(.subheadline.weight(.semibold))
-                ThemePicker(selection: storedThemeBinding($themeID))
+                // Home has no stack of its own under the popover: a sheet.
+                ThemeStrip(selection: storedThemeBinding($themeID), tileSide: 66, allThemes: .sheet)
                 if !appliesToWholeApp {
                     Text("Only games use the theme. Change this in Settings.", comment: "Note in Home's Appearance popover while the theme is set to Games only")
                         .font(.footnote)

@@ -27,6 +27,20 @@ extension SurroundTheme {
 
     /// Every theme product, to load beside the Supporter tiers.
     static var storeProductIDs: Set<String> { Set(paid.compactMap(\.storeProductID)) }
+
+    /// Whether paid themes are sold, and so locked, in this run: once the
+    /// next release's themes ship. A Debug UI-test run that names a starting
+    /// state (`SurroundUITestContract.themeAccessLaunchArgument`) sells them
+    /// too, so the screens for a locked theme can be tested before that.
+    static let sellsPaidThemes: Bool = {
+        if shipsNextRelease { return true }
+        #if DEBUG
+        return SurroundUITestContract.isEnabled
+            && ProcessInfo.processInfo.arguments.contains(SurroundUITestContract.themeAccessLaunchArgument)
+        #else
+        return false
+        #endif
+    }()
 }
 
 /// A paid theme as the App Store lists it. The price is the App Store's own
@@ -80,9 +94,9 @@ struct ThemeEntitlements: Codable, Equatable {
     }
 
     /// Whether this person may use the theme: it is free, they own it, or a
-    /// Supporter tier is active. While paid themes have not shipped
+    /// Supporter tier is active. While paid themes are not sold
     /// (`enforcing` false) nothing is locked.
-    func unlocks(_ theme: SurroundTheme, enforcing: Bool = SurroundTheme.shipsNextRelease) -> Bool {
+    func unlocks(_ theme: SurroundTheme, enforcing: Bool = SurroundTheme.sellsPaidThemes) -> Bool {
         !(enforcing && theme.isPaid) || hasSupporterTier || owns(theme)
     }
 
@@ -133,7 +147,7 @@ enum ThemeAccess {
         _ defaults: UserDefaults,
         previous: ThemeEntitlements,
         current: ThemeEntitlements,
-        enforcing: Bool = SurroundTheme.shipsNextRelease
+        enforcing: Bool = SurroundTheme.sellsPaidThemes
     ) -> LostTheme? {
         if let lost = defaults[.lostTheme],
            lost.theme.map({ current.unlocks($0, enforcing: enforcing) }) ?? true {
@@ -153,6 +167,60 @@ enum ThemeAccess {
         defaults[.gameTheme] = SurroundTheme.standard.rawValue
         defaults[.lostTheme] = lost
         return lost
+    }
+}
+
+// MARK: - Themes an update added
+
+extension SettingKey {
+    /// The themes the person has had in front of them in All themes, as raw
+    /// values joined by commas.
+    static var seenThemes: SettingKey<String> {
+        return .init(name: "seenThemes")
+    }
+}
+
+/// Counts the themes an update added, until All themes has been opened once.
+/// With more free themes than a row shows, no locked tile is in the row's
+/// first view, so the link to All themes says that there is more.
+enum ThemeNews {
+    /// The themes every install had before new ones were first counted.
+    private static let original: [SurroundTheme] = [.standard, .surroundStudio, .rakedGarden, .nebulaPearl]
+
+    /// The themes that count: the ones that ship, not Debug-only ones.
+    static var catalog: [SurroundTheme] {
+        SurroundTheme.pickerThemes.filter {
+            !$0.isDebugOnly || (SurroundTheme.sellsPaidThemes && SurroundTheme.nextRelease.contains($0))
+        }
+    }
+
+    private static func joined(_ themes: [SurroundTheme]) -> String {
+        themes.map(\.rawValue).joined(separator: ",")
+    }
+
+    /// Run once, before anything else writes preferences. A fresh install has
+    /// seen everything it starts with and shows no count; an install that was
+    /// already in use has seen the original four.
+    static func seedIfNeeded(_ defaults: UserDefaults, inUseBefore: Bool) {
+        guard defaults.string(forKey: SettingKey<String>.seenThemes.name) == nil else { return }
+        defaults.set(joined(inUseBefore ? original : catalog), forKey: SettingKey<String>.seenThemes.name)
+    }
+
+    /// Whether these preferences already hold anything of Surround's.
+    static func wasInUse(_ defaults: UserDefaults, suiteName: String) -> Bool {
+        let stored = defaults.persistentDomain(forName: suiteName) ?? [:]
+        return stored.keys.contains { $0.hasPrefix("com.honganhkhoa.Surround.") }
+    }
+
+    static func unseen(_ seenThemes: String, in catalog: [SurroundTheme] = ThemeNews.catalog) -> [SurroundTheme] {
+        // Nothing stored yet (a preview): nothing is new.
+        guard !seenThemes.isEmpty else { return [] }
+        let seen = Set(seenThemes.split(separator: ",").map(String.init))
+        return catalog.filter { !seen.contains($0.rawValue) }
+    }
+
+    static func markAllSeen(_ defaults: UserDefaults) {
+        defaults.set(joined(catalog), forKey: SettingKey<String>.seenThemes.name)
     }
 }
 

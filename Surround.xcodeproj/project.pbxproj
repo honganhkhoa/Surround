@@ -136,6 +136,7 @@
 		A389720DAEAD420B956A2398 /* FinishedGameSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30129213567E4FB69263A42F /* FinishedGameSummary.swift */; };
 		A3C9D7A53A92404EAEB44721 /* GameContinuityUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D79800C2C35496EA956CB6F /* GameContinuityUITests.swift */; };
 		A7E5E1000000000000000001 /* ThemeSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E5E1000000000000000002 /* ThemeSettings.swift */; };
+		7E57001220261129000000B2 /* ThemeBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E57001120261129000000B1 /* ThemeBrowser.swift */; };
 		A7E5E1000000000000000003 /* ThemePickerUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E5E1000000000000000004 /* ThemePickerUITests.swift */; };
 		A7E5E1000000000000000005 /* ThemedScreensUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E5E1000000000000000006 /* ThemedScreensUITests.swift */; };
 		A7F100012026110900000001 /* ActivityFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F100022026110900000002 /* ActivityFixtures.swift */; };
@@ -738,6 +739,7 @@
 		9F4F5D4C1E294576BFE3BFA1 /* PrivateMessageSendSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateMessageSendSessionTests.swift; sourceTree = "<group>"; };
 		A0982EB6654F4DB084896E94 /* ChatSessionStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSessionStateTests.swift; sourceTree = "<group>"; };
 		A7E5E1000000000000000002 /* ThemeSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeSettings.swift; sourceTree = "<group>"; };
+		7E57001120261129000000B1 /* ThemeBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeBrowser.swift; sourceTree = "<group>"; };
 		A7E5E1000000000000000004 /* ThemePickerUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemePickerUITests.swift; sourceTree = "<group>"; };
 		A7E5E1000000000000000006 /* ThemedScreensUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemedScreensUITests.swift; sourceTree = "<group>"; };
 		A7F100022026110900000002 /* ActivityFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityFixtures.swift; sourceTree = "<group>"; };
@@ -1271,6 +1273,7 @@
 				BCA4904124E3FCC1002F4336 /* ThirdPartyLoginView.swift */,
 				BC0F1C3F252451B300E3E66B /* SettingsView.swift */,
 				A7E5E1000000000000000002 /* ThemeSettings.swift */,
+				7E57001120261129000000B1 /* ThemeBrowser.swift */,
 				AA1500022026091500000002 /* PlayerProfileView.swift */,
 				AFA600012026100400000003 /* PlayerAboutView.swift */,
 				AA1700032026091700000003 /* PlayerProfileGames.swift */,
@@ -2028,6 +2031,7 @@
 				BC4F7D4D25CEA69D0075C080 /* RulesPickerView.swift in Sources */,
 				BC0F1C40252451B300E3E66B /* SettingsView.swift in Sources */,
 				A7E5E1000000000000000001 /* ThemeSettings.swift in Sources */,
+				7E57001220261129000000B2 /* ThemeBrowser.swift in Sources */,
 				AA1500202026091500000001 /* PlayerProfileView.swift in Sources */,
 				AFA600022026100400000003 /* PlayerAboutView.swift in Sources */,
 				AA1700132026091700000003 /* PlayerProfileGames.swift in Sources */,
