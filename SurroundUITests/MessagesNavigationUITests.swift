@@ -1111,23 +1111,6 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         #endif
     }
 
-    func testWidePlayerSearchCancelPreservesSelectedPeerAndDraft() throws {
-        let app = launchMessages()
-        guard usesColumns(in: app) else { throw XCTSkip("This journey covers selection retained in the wide root.") }
-        let bounds = assertWideRoot(in: app)
-        setSearch("Copper", in: app)
-        tap("messages.search.message.\(searchPlayerID)", in: app, matching: .button)
-        let draft = "Unsent selected search recipient"
-        enterDraft(draft, in: assertConversation("CopperKoi", peerID: searchPlayerID,
-                                                presentation: .wideRoot, in: app), app: app)
-        cancelInboxSearch(in: app)
-        assertWideRoot(in: app, expectedBounds: bounds)
-        XCTAssertTrue(waitForValue(draft, in: assertConversation("CopperKoi", peerID: searchPlayerID,
-                                                               presentation: .wideRoot, in: app), timeout: stateSettleTimeout))
-        XCTAssertNil(visibleBack(from: "Messages", in: app))
-        keepScreenshot("Search Cancel retains selected peer and draft", in: app)
-    }
-
     func testProfileBiographyPlayerAndGameLinksBackPreservesSearchAndDraft() {
         let app = launchMessages(additionalLaunchArguments: [SurroundUITestContract.profileBiographyLaunchArgument])
         let wide = usesColumns(in: app)
@@ -1741,9 +1724,12 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(waitForValue(draft, in: assertConversation("CopperKoi", peerID: searchPlayerID,
                                                                presentation: .wideRoot, in: app), timeout: stateSettleTimeout),
                       "Cancel must keep the latest selected recipient and exact draft.")
+        XCTAssertNil(visibleBack(from: "Messages", in: app),
+                     "Cancel must leave the retained recipient in the wide root.")
         // CopperKoi has no thread fixture; neither existing thread is selected.
         assertInboxSelection(nil, in: app)
         assertDefaultFriendsStrip(in: app)
+        keepScreenshot("Search Cancel retains latest peer and draft", in: app)
     }
 
     func testReadingOnePeerPreservesOtherUnreadThreadAndPeerDrafts() {
