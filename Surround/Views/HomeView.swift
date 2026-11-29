@@ -727,6 +727,7 @@ struct HomeView: View {
         .popover(isPresented: $showingAppearance) {
             HomeAppearanceOptions(displayMode: $displayMode)
                 .presentationCompactAdaptation(.popover)
+                .reportsScreenPresentation { showingAppearance = false }
         }
     }
 
@@ -966,6 +967,7 @@ struct HomeView: View {
         } message: {
             Text("The game may have ended or could not be loaded. Please try again.")
         }
+        .reportsScreenDialog(isPresented: failedGameOpen != nil, close: cancelFailedGameOpen)
         .stackDestination(isPresented: Binding(
             get: { nav.home.activeGame != nil },
             set: {
@@ -1060,6 +1062,7 @@ struct HomeView: View {
                     .environmentObject(ogs)
                     .environmentObject(nav)
             }
+            .reportsPresentation(.newGame, to: nav)
             .presentationSizing(.page)
         }
         .sheet(isPresented: $nav.home.showingPreferredSettings) {
@@ -1076,6 +1079,7 @@ struct HomeView: View {
                     .environmentObject(ogs)
                     .environmentObject(nav)
             }
+            .reportsPresentation(.settings, to: nav)
         }
         .sheet(isPresented: $nav.home.showingSettings) {
             AppNavigationStack {
@@ -1091,6 +1095,7 @@ struct HomeView: View {
                     .environmentObject(ogs)
                     .environmentObject(nav)
             }
+            .reportsPresentation(.settings, to: nav)
         }
         // A Task, not a task(id:). A task(id:) doesn't run while Home's own
         // game covers Home, so an open from that game, such as Activity's,

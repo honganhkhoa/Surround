@@ -90,6 +90,220 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    /// From a game you watch, Activity's correspondence row opens one of
+    /// your own games on Home's route, in another tab, and that game's
+    /// control then opens its popover, which stays, closes and opens again.
+    /// The row's open used to run while the popover it was tapped in was
+    /// still closing. SwiftUI then made the new game's bar items more than
+    /// once and left an earlier set in no bar, and that set's copy of the
+    /// control asked for the popover too: UIKit threw as it started one
+    /// that hangs from a button with no view, which stopped the app, or the
+    /// two popovers closed each other and left the window unable to present
+    /// anything. An open now runs once what it closes has gone
+    /// (`NavigationService.Presentation`).
+    func testTheControlOpensAfterActivitysRowLeftAWatchedGame() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip(Self.iOSOnly)
+        #else
+        // With a live game on your move, a game you watch shows the control
+        // in every layout.
+        var app = launchLiveBanner()
+        openThePublicGame(in: app)
+        assertTheControlOpensAfterActivitysRow(
+            opening: SurroundUITestContract.liveBannerCorrespondenceGameIDs, context: "A live game waits", in: app
+        )
+        app.terminate()
+
+        // With correspondence games alone only the Duo's wide poses keep the
+        // control's place in a game you watch.
+        app = launch(.correspondenceYourMove)
+        openThePublicGame(in: app)
+        guard app.buttons.matching(identifier: ID.gameActiveGamesButton).firstMatch.exists(within: 3) else {
+            return
+        }
+        assertTheControlOpensAfterActivitysRow(
+            opening: FixtureID.correspondenceGameIDs, context: "Correspondence games alone", in: app
+        )
+        #endif
+    }
+
+    /// The same row from the window's own list, which the Activity bar opens
+    /// as a sheet on a compact window and as a popover on a wide one: on
+    /// Home, where the game was pushed under the closing list, and on Public
+    /// games, which the open leaves as well. Each could leave the game's
+    /// control as the watched game's popover did.
+    func testTheControlOpensAfterTheWindowsListOpenedAGame() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip(Self.iOSOnly)
+        #else
+        for leavesPublicGames in [false, true] {
+            let app = launch(.several)
+            if leavesPublicGames {
+                selectMainNavigation(ID.navigationPublicGames, in: app)
+                element(ID.screenPublicGames, in: app, matching: .scrollView)
+            }
+            openTheWindowsActivityList(in: app)
+            tapTheCorrespondenceRow(in: app)
+            assertTheControlOpens(
+                in: FixtureID.correspondenceGameIDs, opened: "from the window's list",
+                context: leavesPublicGames ? "The list on Public games" : "The list on Home", in: app
+            )
+            app.terminate()
+        }
+        #endif
+    }
+
+    /// The same row from the list inside New game's stack, which closes New
+    /// game with the open, as a found match does: the game is pushed once
+    /// that sheet has gone as well. Without the wait this journey passes on
+    /// most runs, as the fault there needs slower timing than a simulator's:
+    /// under a debugger the game got three sets of bar items and its control
+    /// opened nothing.
+    func testTheControlOpensAfterNewGamesListOpenedAGame() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip(Self.iOSOnly)
+        #else
+        let app = launch(.several)
+        tap(ID.homeNewGame, in: app, matching: .button)
+        let newGame = element(ID.screenNewGame, in: app)
+        tap(ID.quickMatchWaitingBanner, in: app)
+        tapTheCorrespondenceRow(in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !newGame.exists }, "The row closes New game")
+        assertTheControlOpens(in: FixtureID.correspondenceGameIDs, opened: "from New game's list",
+                              context: "The list in New game", in: app)
+        #endif
+    }
+
+    /// A link, as a notification's tap and a found match are, can arrive
+    /// while a game you watch shows a sheet, a popover or a dialog of its
+    /// own: its Settings, a clock's details, or Analyze's "Delete branch?".
+    /// The link's open resets the stacks, which closed that with the
+    /// watched game while the link's game was pushed on Home's route, and
+    /// the new game's control could again open nothing. Such an open now
+    /// closes what the screens present first, and runs once it has gone.
+    ///
+    /// An iPhone on iOS 26 skips it. There a link that opens a game on Home
+    /// from a game in another tab leaves the tab bar on screen, with or
+    /// without anything presented, and iOS 26's tab bar lies over the game's
+    /// bottom bar, so the control takes no touch. iOS 18 leaves the tab bar
+    /// too, below the game's bar, where the control still works.
+    func testTheControlOpensAfterALinkLeftWhatAWatchedGamePresents() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip(Self.iOSOnly)
+        #else
+        if #available(iOS 27.0, *) {} else if #available(iOS 26.0, *) {
+            try XCTSkipIf(isPhone, "An iPhone on iOS 26 keeps the tab bar over a game that a link opens "
+                          + "from another tab's game, so the game's control takes no touch.")
+        }
+        let linked = SurroundUITestContract.liveBannerCorrespondenceGameIDs[0]
+        for presents in ["Settings", "a clock's details", "Delete branch?"] {
+            let app = launchLiveBanner()
+            openThePublicGame(in: app)
+            let context = "A link over \(presents)"
+            let presented: XCUIElement
+            switch presents {
+            case "Settings":
+                tap(ID.gameOptions, in: app, matching: .button)
+                presented = element(ID.screenGameOptions, in: app)
+            case "a clock's details":
+                tap("game.clock.black", in: app, matching: .button)
+                presented = element("game.details", in: app)
+            default:
+                // A move of your own in Analyze makes a branch to delete.
+                tap(gameAnalyzeControl(in: app), description: "Analyze", in: app)
+                element(ID.gameAnalyzeControlBar, in: app)
+                element(ID.gameBoard, in: app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                tap(ID.gameAnalyzeActionsMenu, in: app)
+                tap(analyzeMenuItem(ID.gameAnalyzeDeleteBranch, catalystTitle: "Delete branch", in: app),
+                    description: "Delete branch", in: app)
+                presented = element(ID.gameAnalyzeConfirmDelete, in: app, matching: .button)
+            }
+            keepScreenshot("\(context) – before the link", in: app)
+
+            // The link reaches the running app, as a notification's does.
+            // XCUIApplication.open(_:) would launch the app again with it.
+            XCUIDevice.shared.system.open(URL(string: "surround://home/\(linked)")!)
+
+            XCTAssertTrue(pollUntil(timeout: 10) { !presented.exists }, "\(context): the link closes it")
+            assertTheControlOpens(in: [linked], opened: "by a link", context: context, in: app)
+            app.terminate()
+        }
+        #endif
+    }
+
+    /// In the public game: the control's popover, Activity's correspondence
+    /// row, then the control of the game the row opened, twice.
+    private func assertTheControlOpensAfterActivitysRow(
+        opening games: [Int], context: String, in app: XCUIApplication,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let popover = openGameControlPopover(in: app, file: file, line: line)
+        tap(ID.activityRow("correspondence-games"), in: app, file: file, line: line)
+        XCTAssertTrue(pollUntil(timeout: 10) { !popover.exists }, "\(context): the row closes the popover",
+                      file: file, line: line)
+        assertTheControlOpens(in: games, opened: "from a game you watched", context: context, in: app,
+                              file: file, line: line)
+    }
+
+    /// One of `games` shows on Home's route, and its control's popover
+    /// opens, stays, closes and opens again.
+    private func assertTheControlOpens(
+        in games: [Int], opened: String, context: String, in app: XCUIApplication,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertTrue(pollUntil(timeout: 10) { games.contains { query(ID.gameDetail($0), in: app).exists } },
+                      "\(context): one of your games opens on Home's route", file: file, line: line)
+        // The tab container clears the Activity bar as the game shows. A
+        // clear asked for inside the bar's own set used to leave it drawn
+        // over the game.
+        let bar = app.descendants(matching: .any).matching(identifier: ID.activityBar).firstMatch
+        XCTAssertTrue(pollUntil(timeout: 5) { !bar.exists }, "\(context): the game shows no Activity bar",
+                      file: file, line: line)
+        keepScreenshot("\(context) – one of your games, \(opened)", in: app)
+
+        for opening in 1...2 {
+            let popover = openGameControlPopover(in: app, file: file, line: line)
+            XCTAssertFalse(pollUntil(timeout: 3) { !popover.exists },
+                           "\(context), opening \(opening): the popover stays open", file: file, line: line)
+            XCTAssertEqual(app.state, .runningForeground, "\(context), opening \(opening): the app keeps running",
+                           file: file, line: line)
+            if opening == 1 { keepScreenshot("\(context) – the control's popover in that game", in: app) }
+            dismissPopover(in: app, file: file, line: line)
+            XCTAssertTrue(pollUntil(timeout: 10) { !popover.exists },
+                          "\(context), opening \(opening): the popover closes", file: file, line: line)
+        }
+    }
+
+    /// Scrolls the Activity list on screen to its correspondence row and
+    /// taps the row. It swipes inside the list's popover or sheet: a
+    /// popover is only a part of the window, and a swipe outside it would
+    /// close it.
+    private func tapTheCorrespondenceRow(in app: XCUIApplication, file: StaticString = #filePath,
+                                         line: UInt = #line) {
+        let list = element(ID.activityList, in: app, file: file, line: line)
+        let popover = app.popovers.firstMatch
+        let row = elementAfterScrolling(ID.activityRow("correspondence-games"), in: app,
+                                        within: popover.exists ? popover : list,
+                                        matching: .button, file: file, line: line)
+        tap(row, description: "Activity's correspondence row", in: app, file: file, line: line)
+    }
+
+    /// Opens the window's Activity list from a root screen: the Activity
+    /// bar's +N, or the Now section's All activity on an iPad that shows its
+    /// sidebar.
+    private func openTheWindowsActivityList(in app: XCUIApplication, file: StaticString = #filePath,
+                                            line: UInt = #line) {
+        let all = app.descendants(matching: .any).matching(identifier: ID.activityNowAll).firstMatch
+        let more = app.buttons.matching(identifier: ID.activityBarMore).firstMatch
+        var opener: XCUIElement?
+        XCTAssertTrue(pollUntil(timeout: 10) {
+            opener = [all, more].first { $0.exists && $0.isHittable }
+            return opener != nil
+        }, "Expected the Activity bar's +N, or the Now section's All activity", file: file, line: line)
+        tap(opener ?? more, description: "Open the window's Activity list", in: app, file: file, line: line)
+        element(ID.activityList, in: app, file: file, line: line)
+    }
+
     /// A touch and hold on the chip opens one popover: the picker of
     /// same-speed games above Activity's sections. An entry switches in
     /// place and closes the popover.

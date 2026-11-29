@@ -34,7 +34,9 @@ struct PlayerAboutView: View {
             .navigationBarTitleDisplayMode(.inline)
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.screenPlayerAbout)
             #if !targetEnvironment(macCatalyst)
-            .sheet(item: $browserURL) { item in BiographySafariView(url: item.url) }
+            .sheet(item: $browserURL) { item in
+                BiographySafariView(url: item.url).reportsScreenPresentation { browserURL = nil }
+            }
             #endif
     }
 

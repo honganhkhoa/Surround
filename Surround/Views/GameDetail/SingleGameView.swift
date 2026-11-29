@@ -1444,6 +1444,9 @@ struct SingleGameView: View {
         ) {} message: {
             Text("Please try again.")
         }
+        .reportsScreenDialog(isPresented: showingConditionalMoveSubmissionError) {
+            showingConditionalMoveSubmissionError = false
+        }
     }
 }
 

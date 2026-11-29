@@ -33,6 +33,14 @@ final class ActivityAccessoryHost {
     private weak var controller: UITabBarController?
     private var drawn: Drawn
     private var placementReadScheduled = false
+    /// When the accessory was last set with animation. A clear that follows
+    /// within `setSettles` runs without animation, so it never starts a
+    /// second animation on an accessory whose set still animates: a game
+    /// that shows inside the set's own layout asks for the clear as soon as
+    /// the set returns (`DuoTabContainer`'s `accessoryChangeInProgress`).
+    private var lastAnimatedSet: Date?
+    /// How long a set's animation may still run.
+    nonisolated static let setSettles: TimeInterval = 0.5
 
     /// The bar's size where no tab bar holds the accessory, as on a Max
     /// iPhone in landscape, in the Duo's open and tall poses and on an iPad
@@ -102,9 +110,11 @@ final class ActivityAccessoryHost {
                isOffline: Bool, to controller: UITabBarController, animated: Bool, reason: String) {
         self.controller = controller
         let shows = state.shownBar == .uiKitAccessory
-        #if DEBUG && MAIN_APP
         let had = controller.hasActivityAccessory
-        #endif
+        var animated = animated
+        if !shows, let lastAnimatedSet, Date().timeIntervalSince(lastAnimatedSet) < Self.setSettles {
+            animated = false
+        }
         var next = drawn
         if let content { next.content = content }
         next.traits = traits
@@ -114,6 +124,9 @@ final class ActivityAccessoryHost {
         // Drawn before a set, so the accessory never shows what it had before.
         draw(next)
         controller.setActivityAccessory(shows ? contentView : nil, animated: animated)
+        if !had, controller.hasActivityAccessory {
+            lastAnimatedSet = animated ? Date() : nil
+        }
         // What UIKit holds now, so a stuck accessory reports itself.
         let holds = appliedText(drawn, shows: controller.hasActivityAccessory)
         if holds != drawn.applied {

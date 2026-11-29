@@ -190,6 +190,18 @@ struct DuoTabContainer: UIViewControllerRepresentable {
         /// waits for it to return, so the record never changes mid-call.
         private var tabBarChangeInProgress = false
         private var tabBarRequestWaits = false
+        /// `applyTabBarVisibility` runs its steps.
+        private var tabBarStepsInProgress = false
+        /// The accessory is being set or cleared. UIKit lays the container
+        /// out inside that call, and SwiftUI can show a game that was
+        /// waiting to be pushed inside that layout. The game then asks for
+        /// its tab bar to hide: answered there, the accessory was cleared
+        /// and the tab bar hidden inside UIKit's own set, which left the
+        /// bar drawn over the game with no accessory to clear (iOS 27.0 and
+        /// 27.1). So such a request, and a recompute, wait for the call to
+        /// return, as a request made inside `setTabBarHidden` does.
+        private var accessoryChangeInProgress = false
+        private var accessoryRecomputeWaits = false
         /// The container's view has come into a window: the first set waits
         /// for it, or the closed Duo's accessory would be a short capsule.
         private var isInWindow = false
@@ -443,6 +455,13 @@ struct DuoTabContainer: UIViewControllerRepresentable {
                 recomputeAccessory(reason: "tabs.duringChange")
                 return
             }
+            guard !accessoryChangeInProgress else {
+                // Asked inside the accessory's own set or clear: applied
+                // once that call has returned (`recomputeAccessory`).
+                tabBarRequestWaits = true
+                return
+            }
+            tabBarStepsInProgress = true
             let root = selectedTabRoot(of: controller)
             let hidden = contexts[root]?.prefersTabBarHidden ?? false
             let requested: ActivityTabBarRecord = hidden ? .hidden : .shown
@@ -467,6 +486,7 @@ struct DuoTabContainer: UIViewControllerRepresentable {
                     tabBarChangeInProgress = false
                 }
             }
+            tabBarStepsInProgress = false
             if tabBarRequestWaits {
                 tabBarRequestWaits = false
                 applyTabBarVisibility()
@@ -569,6 +589,13 @@ struct DuoTabContainer: UIViewControllerRepresentable {
         /// answer.
         private func recomputeAccessory(reason: String) {
             guard let controller else { return }
+            guard !accessoryChangeInProgress else {
+                // Asked inside the accessory's own set or clear: once more
+                // when that call has returned, from the records as they
+                // are then.
+                accessoryRecomputeWaits = true
+                return
+            }
             let facts = ActivityHostPolicy.Facts.current(.duoTabContainer)
             let overrides = ActivityBarHosting.overrides(afterLaunch: afterLaunch)
             let placement = ActivityHostPolicy.hosts(for: facts, overrides: overrides).connectionStatus
@@ -582,9 +609,21 @@ struct DuoTabContainer: UIViewControllerRepresentable {
             state.isKeyboardOverWindow = isKeyboardOverWindow
             state.hasBottomTabBar = barTraits.hasBottomTabBar
             state.isCompactHeight = barTraits.isCompactHeight
+            accessoryChangeInProgress = true
             accessory.apply(state, content: content, traits: barTraits.bar,
                             isOffline: activityBar.map(ActivityBarHosting.isOffline) ?? false,
                             to: controller, animated: controller.view.window != nil, reason: reason)
+            accessoryChangeInProgress = false
+            // What was asked inside the call. Inside `applyTabBarVisibility`
+            // its own end applies a waiting request, and recomputes.
+            if tabBarRequestWaits, !tabBarStepsInProgress, !tabBarChangeInProgress {
+                tabBarRequestWaits = false
+                accessoryRecomputeWaits = false
+                applyTabBarVisibility()
+            } else if accessoryRecomputeWaits {
+                accessoryRecomputeWaits = false
+                recomputeAccessory(reason: reason)
+            }
         }
 
         /// The first set comes here, once the view is in a window, with the
