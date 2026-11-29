@@ -18,7 +18,9 @@ appeared during the run; for a query timeout, XCTest never reported the app
 failing to go idle during that test; for a cancelled touch, the simulator's
 own log shows it between that test's start and its end. Before the rerun, the
 simulator must read Booted and `simctl bootstatus` must report its boot
-finished. Python 3.9+; macOS xcrun.
+finished; a simulator that xcodebuild left shut down is booted the same way
+before its log is read, when a rerun could still follow. Python 3.9+; macOS
+xcrun.
 """
 
 import argparse
@@ -83,6 +85,8 @@ TOUCH_LOG_PREDICATE = ('process == "backboardd" AND subsystem == "com.apple.Back
 # 0.2 s, a drag's or a long press's later.
 DISAPPEARS_WITHIN_SECONDS = 30
 TOUCH_LOG_LIMIT_SECONDS = 60
+# Ends a no-rerun reason that names a failure the log could have explained.
+UNREAD_TOUCH_LOG = "the simulator's log was not read for a cancelled touch: "
 # XCTest's notes that a wait for the app to go idle gave up. In CI, the one
 # query timeout that matched a hang (continuity, where another run of the same
 # step failed with "process main thread busy") came right after such a note
@@ -206,11 +210,13 @@ def tests_needing_touch_evidence(summary):
                    if selector_of(failure) and cause_of((failure.get("failureText") or "").strip()) is None})
 
 
-def rerun_candidates(summary, cancelled=()):
+def rerun_candidates(summary, cancelled=(), unread=None):
     """Return ({selector: causes}, None) when every failure is a signal crash,
     a UI query timeout, or in one of the `cancelled` tests, during which the
     simulator cancelled a touch; else (None, reason). A cause is "crash",
-    "queryTimeout" or "cancelledTouch"."""
+    "queryTimeout" or "cancelledTouch". `unread` says why the simulator's log
+    was not read: a failure whose text names no cause then ends the reason
+    with it, since the log could not say whether a touch was cancelled."""
     failures = summary.get("testFailures") or []
     if not failures:
         return None, "the result bundle records no test failure"
@@ -224,7 +230,8 @@ def rerun_candidates(summary, cancelled=()):
         cause = cause_of(text)
         if cause is None:
             if selector not in cancelled:
-                return None, "{} failed with: {}".format(identifier, text[:200])
+                reason = "{} failed with: {}".format(identifier, text[:200])
+                return None, reason + "; " + unread if unread else reason
             cause = "cancelledTouch"
         tests.setdefault(selector, set()).add(cause)
     if summary.get("failedTests") != len(tests):
@@ -413,6 +420,17 @@ def read_cancelled_touches(simulator, since, output, limit=TOUCH_LOG_LIMIT_SECON
     return touches, record
 
 
+def touch_log_failure(record, limit):
+    """Why `read_cancelled_touches` got no answer from the log, or None when it did."""
+    if "error" in record:
+        if "timed out" in record["error"]:
+            return "it did not answer within {:.0f} s".format(limit)
+        return record["error"][:200]
+    if record.get("exitCode") != 0:
+        return "simctl spawn exited {}".format(record.get("exitCode"))
+    return None
+
+
 def vm_uptime_seconds():
     try:
         boot = subprocess.run(["sysctl", "-n", "kern.boottime"], stdout=subprocess.PIPE,
@@ -422,11 +440,13 @@ def vm_uptime_seconds():
         return None
 
 
-def rerun_decision(attempt, summary, summary_error, reports, recovered, remaining, min_rerun, cancelled=()):
+def rerun_decision(attempt, summary, summary_error, reports, recovered, remaining, min_rerun, cancelled=(),
+                   unread=None):
     """Return (tests, None) to rerun, or (None, reason).
 
     An assertion is rerun only in a `cancelled` test: one during which the
-    simulator's log shows it cancelled a touch.
+    simulator's log shows it cancelled a touch. `unread` says why that log
+    was not read, for the reason.
     """
     if attempt["externalSignal"]:
         return None, "the step was interrupted"
@@ -434,7 +454,7 @@ def rerun_decision(attempt, summary, summary_error, reports, recovered, remainin
         return None, "the step reached its deadline"
     if summary is None:
         return None, "the result bundle could not be read: " + (summary_error or "unknown error")
-    tests, reason = rerun_candidates(summary, cancelled)
+    tests, reason = rerun_candidates(summary, cancelled, unread)
     if reason:
         return None, reason
     if attempt["consoleMarkers"].get("executionTimeAllowanceFailures"):
@@ -620,18 +640,26 @@ def bounded_tool(command, output, timeout):
         return {"command": command, "error": str(error)}
 
 
+def listed_state(listing, simulator):
+    """The device's state in what `simctl list devices --json` printed, or None when it is not there."""
+    try:
+        for devices in (json.loads(listing).get("devices") or {}).values():
+            for device in devices:
+                if str(device.get("udid", "")).upper() == simulator.upper():
+                    return device.get("state")
+    except (ValueError, AttributeError, TypeError):
+        pass
+    return None
+
+
 def simulator_state(simulator):
     """simctl's state for the device, such as Booted or Shutdown, or None when unknown."""
     try:
         completed = subprocess.run(["xcrun", "simctl", "list", "devices", "--json"],
                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15)
-        for devices in (json.loads(completed.stdout).get("devices") or {}).values():
-            for device in devices:
-                if str(device.get("udid", "")).upper() == simulator.upper():
-                    return device.get("state")
-    except (OSError, subprocess.SubprocessError, ValueError, AttributeError, TypeError):
-        pass
-    return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return listed_state(completed.stdout, simulator)
 
 
 def run_until(command, log, limit, stopped):
@@ -772,23 +800,56 @@ def cause_phrase(causes):
     return "a UI query timeout" if "queryTimeout" in causes else "a touch the simulator cancelled"
 
 
-def touch_evidence(args, summary, attempt, output, status):
-    """The failed tests during which the simulator cancelled a touch, read only when a failure needs it."""
+def touch_evidence(supervisor, args, summary, attempt, output, status, rerun_with):
+    """The failed tests during which the simulator cancelled a touch, and why
+    its log was not read (None when it was read, or when no failure needed it).
+
+    The log is read only when a failure needs it, and `simctl spawn` needs a
+    booted simulator. After a simulator crash xcodebuild boots the simulator
+    again by itself and shuts it down as it ends, so the log was refused
+    ("device is not booted", exit 149: the second attempt of CI run
+    46155950355, November 2026). The log keeps what it wrote before a
+    shutdown, so the simulator is booted first, as it would be for the rerun,
+    but only when a rerun could follow: `rerun_with(tests)` gives the decision
+    and the seconds left if the log named a touch in each of `tests`.
+    """
     status["cancelledTouches"] = None
     if summary is None or attempt["externalSignal"] or attempt["stoppedAtDeadline"]:
-        return {}
+        return {}, None
     starts = {test: attempt["failedTestStarts"][test] for test in tests_needing_touch_evidence(summary)
               if test in attempt["failedTestStarts"]}
     if not starts:
-        return {}
-    touches, record = read_cancelled_touches(args.simulator, min(starts.values()) - 2,
-                                             output / "simulator-touch-log.ndjson", args.touch_log_seconds)
+        return {}, None
+    try:
+        state = listed_state((output / "simctl-devices.json").read_bytes(), args.simulator)
+    except OSError:
+        state = None
+    record, touches, failure = {"simulatorState": state}, [], None
+    if state != "Booted":
+        tests, reason, remaining = rerun_with(set(starts))
+        if tests:
+            needed = rerun_seconds(rerun_candidates(summary, set(starts))[0], attempt["failedTestSeconds"],
+                                   args.min_rerun_seconds)
+            record["boot"] = boot_simulator(args.simulator, min(BOOT_LIMIT_SECONDS, remaining - needed),
+                                            output / "boot.log", lambda: bool(supervisor.external_signals))
+            if not record["boot"]["finished"]:
+                failure = boot_failure(record["boot"])
+        else:
+            failure = "the simulator was {}, and no rerun could follow ({})".format(
+                state or "in an unknown state", reason)
+    if failure is None:
+        touches, read = read_cancelled_touches(args.simulator, min(starts.values()) - 2,
+                                               output / "simulator-touch-log.ndjson", args.touch_log_seconds)
+        record.update(read)
+        failure = touch_log_failure(read, args.touch_log_seconds)
     cancelled = tests_with_cancelled_touch(touches, starts, attempt["failedTestSeconds"])
     record["cancelledAtUTC"] = {
         test: [datetime.fromtimestamp(when, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ") for when in times]
         for test, times in cancelled.items()}
+    if failure:
+        record["notRead"] = failure
     status["cancelledTouches"] = record
-    return cancelled
+    return cancelled, UNREAD_TOUCH_LOG + failure if failure else None
 
 
 def collect_crash_evidence(args, report_dirs, since, output, prefix, status):
@@ -837,10 +898,19 @@ def collect_failure(supervisor, args, bundle, attempt, console_temp, report_dirs
         ["xcrun", "simctl", "list", "devices", "--json"], output / "simctl-devices.json", 15)
     status["crashReports"] = reports
     status["coreSimulatorRecovery"] = recovered
-    cancelled = touch_evidence(args, summary, attempt, output, status)
-    remaining = supervisor.remaining()
-    tests, reason = rerun_decision(attempt, summary, summary_error, reports, recovered,
-                                   remaining, args.min_rerun_seconds, cancelled)
+
+    def rerun_with(cancelled, unread=None):
+        """The decision when the log names a touch in each `cancelled` test, and the seconds left."""
+        remaining = supervisor.remaining()
+        tests, reason = rerun_decision(attempt, summary, summary_error, reports, recovered,
+                                       remaining, args.min_rerun_seconds, cancelled, unread)
+        return tests, reason, remaining
+
+    cancelled, unread = touch_evidence(supervisor, args, summary, attempt, output, status, rerun_with)
+    tests, reason, remaining = rerun_with(cancelled, unread)
+    if supervisor.external_signals:
+        # An outside signal also ends the wait for a simulator booted for its log.
+        tests, reason = None, "the step was interrupted"
     status["rerun"] = {"tests": tests, "reasonNotRerun": reason,
                        "remainingSecondsAtDecision": round(remaining)}
     status["crashSummary"] = status["causeSummary"] = None
