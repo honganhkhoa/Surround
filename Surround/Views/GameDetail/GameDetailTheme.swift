@@ -25,19 +25,45 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
-    /// The themes that ship, in the order pickers show them.
-    static let released: [SurroundTheme] = [.standard, .surroundStudio, .rakedGarden, .nebulaPearl]
+    /// The free themes that ship today, in the order pickers show them.
+    private static let shipping: [SurroundTheme] = [.standard, .surroundStudio, .rakedGarden, .nebulaPearl]
 
-    /// Whether only Debug builds offer this theme.
-    var isDebugOnly: Bool { !Self.released.contains(self) }
+    /// The themes sold one at a time. Any Supporter tier includes them all.
+    static let paid: [SurroundTheme] = [.frostPine, .feltMeadow, .christmasKeepsakes]
+
+    /// The themes the next release adds: Flowing Ink, free, then the paid ones.
+    static let nextRelease: [SurroundTheme] = [.flowingInk] + paid
+
+    /// Whether the next release's themes ship. Turn it on together with moving
+    /// their art from `DebugThemes.xcassets` to `Assets.xcassets` and with
+    /// pickers that show a locked theme: from then on a paid theme needs an
+    /// entitlement (`needsEntitlement`). Until then all of them stay Debug-only.
+    static let shipsNextRelease = false
+
+    /// The themes that ship, in the order pickers show them.
+    static let released: [SurroundTheme] = shipping + (shipsNextRelease ? nextRelease : [])
+
+    /// Whether only Debug builds offer this theme. Flowing Ink's four looks
+    /// ship, or stay behind, together.
+    var isDebugOnly: Bool { !Self.released.contains(pickerTheme) }
+
+    /// Whether this theme is sold.
+    var isPaid: Bool { Self.paid.contains(pickerTheme) }
+
+    /// Whether using this theme takes a purchase or a Supporter tier in this
+    /// build. A paid theme that has not shipped is offered by Debug builds as
+    /// freely as every other unreleased theme.
+    var needsEntitlement: Bool { isPaid && !isDebugOnly }
 
     /// The themes this build offers. Debug builds add the unreleased ones,
     /// which the pickers mark as Debug.
     static var available: [SurroundTheme] {
+        // A released theme's other looks (Flowing Ink's) come with it.
+        let shipped = released + allCases.filter { !$0.isDebugOnly && !released.contains($0) }
         #if DEBUG
-        released + allCases.filter(\.isDebugOnly)
+        return shipped + allCases.filter(\.isDebugOnly)
         #else
-        released
+        return shipped
         #endif
     }
 

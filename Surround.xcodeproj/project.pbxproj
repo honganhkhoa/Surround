@@ -17,6 +17,10 @@
 		2EF4B2A77DEA455E8A8CE345 /* GameLayoutUITestHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B77C59F81B64243879D948F /* GameLayoutUITestHarness.swift */; };
 		31918698BFEB4CE09EE2C520 /* GameDetailIPadArtboardAuditTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C4C93033626462FA2E9EDC6 /* GameDetailIPadArtboardAuditTests.swift */; };
 		33D3DFBAA384CA900DFCD5B9 /* GameDetailTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C16B1C83F38A637972CA7A3 /* GameDetailTheme.swift */; };
+		7E57000220261129000000A2 /* ThemeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E57000120261129000000A1 /* ThemeStore.swift */; };
+		7E57000320261129000000A3 /* ThemeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E57000120261129000000A1 /* ThemeStore.swift */; };
+		7E57000520261129000000A5 /* ThemeStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E57000420261129000000A4 /* ThemeStoreTests.swift */; };
+		7E57000720261129000000A7 /* SurroundStore.storekit in Resources */ = {isa = PBXBuildFile; fileRef = 7E57000620261129000000A6 /* SurroundStore.storekit */; };
 		34BE4DBE8768431EB8AF87F4 /* GameControlRowMetricsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87DB1CF4B22A44B2AA1EBCCE /* GameControlRowMetricsTests.swift */; };
 		3753FB40BEEC4990A677F1F5 /* GameDetailInteraction.swift in Sources */ = {isa = PBXBuildFile; fileRef = B28F685884334E3EA7C2DDD6 /* GameDetailInteraction.swift */; };
 		38CA9CF98683472A84F0BE22 /* PrivateMessageSendSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A27E6D2340D4D2D9F824D6A /* PrivateMessageSendSession.swift */; };
@@ -649,6 +653,9 @@
 		409392721D4541B59A6E13B6 /* GameDetailLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameDetailLayout.swift; sourceTree = "<group>"; };
 		466027D4E066495A9A16693D /* ArtboardPhoneAuditTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtboardPhoneAuditTests.swift; sourceTree = "<group>"; };
 		4C16B1C83F38A637972CA7A3 /* GameDetailTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameDetailTheme.swift; sourceTree = "<group>"; };
+		7E57000120261129000000A1 /* ThemeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeStore.swift; sourceTree = "<group>"; };
+		7E57000420261129000000A4 /* ThemeStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeStoreTests.swift; sourceTree = "<group>"; };
+		7E57000620261129000000A6 /* SurroundStore.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; path = SurroundStore.storekit; sourceTree = "<group>"; };
 		4E4726111400000000000002 /* NightGardenPaneSurfaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NightGardenPaneSurfaces.swift; sourceTree = "<group>"; };
 		4FB7716AFD83430980B45D64 /* GameControlState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameControlState.swift; sourceTree = "<group>"; };
 		517D00022026102700000002 /* StonePlacementSoundPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StonePlacementSoundPlayer.swift; sourceTree = "<group>"; };
@@ -1109,6 +1116,7 @@
 				BC042AF224AB2CF50050B2D1 /* SurroundApp.swift */,
 				BC042AF424AB2CF50050B2D1 /* MainViewWrapper.swift */,
 				BC042AF624AB2CFA0050B2D1 /* Assets.xcassets */,
+				7E57000620261129000000A6 /* SurroundStore.storekit */,
 				DB7E00012026102700000001 /* DebugThemes.xcassets */,
 				2178C188085D4FE181437D90 /* SurroundIcon.icon */,
 				BC042AFB24AB2CFA0050B2D1 /* Info.plist */,
@@ -1145,6 +1153,7 @@
 			children = (
 				E271DDB41A1044F0BB9E1A1A /* GameDetailInteractionTests.swift */,
 				1C0AD3E8262AC421242AB561 /* SurroundThemeTests.swift */,
+				7E57000420261129000000A4 /* ThemeStoreTests.swift */,
 				517D00052026102700000005 /* StonePlacementSoundTests.swift */,
 				AC7100052026110900000005 /* ActivityModelTests.swift */,
 				5C5E00042026112000000004 /* ActivityBarModelTests.swift */,
@@ -1318,6 +1327,7 @@
 				BC042B3324AB2DD00050B2D1 /* OGS */,
 				BC042B3824AB2DD00050B2D1 /* Core */,
 				BC042B3D24AB2DD00050B2D1 /* UserDefaults+SurroundModels.swift */,
+				7E57000120261129000000A1 /* ThemeStore.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -1795,6 +1805,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				7E57000720261129000000A7 /* SurroundStore.storekit in Resources */,
 				AFA600022026100400000005 /* Assets.xcassets in Resources */,
 				DB7E00022026102700000002 /* DebugThemes.xcassets in Resources */,
 				BC8CE8972657B35900E4BE1A /* game-23871959.json in Resources */,
@@ -1896,6 +1907,7 @@
 				B1225F76C0644C248AFC6217 /* GameControlRowMetrics.swift in Sources */,
 				88BE592C613B468E9DAD8659 /* GameDetailPlayers.swift in Sources */,
 				A0F800AD9C00B59EA66EFD40 /* GameDetailTheme.swift in Sources */,
+				7E57000220261129000000A2 /* ThemeStore.swift in Sources */,
 				EF2611210000000000000003 /* ReefLight.swift in Sources */,
 				EC2611260000000000000003 /* GoldenCrumbScene.swift in Sources */,
 				EF2611250000B00000000003 /* KoiPondBoard.swift in Sources */,
@@ -2087,6 +2099,7 @@
 				DC8A4325B4F64D408614BEB9 /* MessagesFoldLayout.swift in Sources */,
 				D4DC30082E14495596DF728D /* GameDetailInteractionTests.swift in Sources */,
 				96BD71A30B7D334BB8E64426 /* SurroundThemeTests.swift in Sources */,
+				7E57000520261129000000A5 /* ThemeStoreTests.swift in Sources */,
 				517D00032026102700000003 /* StonePlacementSoundPlayer.swift in Sources */,
 				5FEB00032026111700000003 /* MoveCommitHaptics.swift in Sources */,
 				5FEB00062026111700000006 /* VoiceCountdownAnnouncer.swift in Sources */,
@@ -2142,6 +2155,7 @@
 				C1ACC76C51B9DBE9AC72CBCA /* Stone.swift in Sources */,
 				FC2510010000000000000003 /* FeltEdgeFibers.swift in Sources */,
 				33D3DFBAA384CA900DFCD5B9 /* GameDetailTheme.swift in Sources */,
+				7E57000320261129000000A3 /* ThemeStore.swift in Sources */,
 				EF2611210000000000000002 /* ReefLight.swift in Sources */,
 				EC2611260000000000000002 /* GoldenCrumbScene.swift in Sources */,
 				EF2611250000B00000000002 /* KoiPondBoard.swift in Sources */,
