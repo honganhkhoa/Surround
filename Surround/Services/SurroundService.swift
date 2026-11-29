@@ -74,9 +74,9 @@ class SurroundService: NSObject, ObservableObject {
             // return to the app, not only when a purchase is made here.
             Task { await self.refreshThemeEntitlements() }
             foregroundObserver = NotificationCenter.default.addObserver(
-                forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+                forName: Self.returnToAppNotification, object: nil, queue: .main
             ) { [weak self] _ in
-                Task { await self?.refreshThemeEntitlements() }
+                Task { @MainActor in self?.refreshThemeEntitlementsOnReturn() }
             }
             #endif
         }
@@ -263,6 +263,8 @@ class SurroundService: NSObject, ObservableObject {
     @Published private(set) var fetchError: Error?
     @Published private(set) var processingProductIds = Set<String>()
     @Published private(set) var processingTransaction = false
+    /// A restore is under way; it alone ends `processingTransaction` then.
+    @MainActor private var isRestoring = false
 
     var supporterProductId: String? {
         if usesSupporterProductIdOverride {
@@ -284,6 +286,9 @@ class SurroundService: NSObject, ObservableObject {
     
     func fetchProducts() {
         guard allowsRemoteActivity else { return }
+        // One request at a time: a second one would end the first one's
+        // "loading" early. Two screens can both ask as they appear.
+        guard !fetchingProducts else { return }
         fetchingProducts = true
         fetchError = nil
         Task {
@@ -377,6 +382,10 @@ class SurroundService: NSObject, ObservableObject {
                         #if MAIN_APP || TESTING
                         await self.refreshThemeEntitlements()
                         #endif
+                        await MainActor.run {
+                            self.processingProductIds.remove(product.id)
+                            self.processingTransaction = false
+                        }
                         return
                     }
                     await MainActor.run {
@@ -418,26 +427,62 @@ class SurroundService: NSObject, ObservableObject {
         }
     }
     
-    func restorePurchases() {
-        guard allowsRemoteActivity else { return }
-        processingTransaction = true
-        Task {
-            do {
-                try await AppStore.sync()
-                await refreshSupporterEntitlements()
-                #if MAIN_APP || TESTING
-                await refreshThemeEntitlements()
-                await MainActor.run {
-                    // Today a restore that finds nothing says nothing.
-                    self.restoreFoundNothing = self.supporterProductId == nil && self.themeEntitlements.isEmpty
-                }
-                #endif
-            } catch {
-                await MainActor.run {
-                    self.processingTransaction = false
-                }
-            }
+    /// How Restore Purchases ended, for the screen that asked for it. The
+    /// answer goes to that screen alone: a shared flag would also raise its
+    /// alert on every other screen that offers Restore.
+    enum RestoreOutcome: Equatable {
+        /// A Supporter tier or a theme is on this Apple Account.
+        case found
+        /// The App Store answered, and there is nothing to restore.
+        case foundNothing
+        /// The App Store could not be reached, the person cancelled its
+        /// sign-in, or a restore or a tier's purchase was already under way.
+        case notCompleted
+
+        init(hasSupporterTier: Bool, hasThemes: Bool) {
+            self = hasSupporterTier || hasThemes ? .found : .foundNothing
         }
+    }
+
+    /// Asks the App Store again for what this Apple Account owns.
+    /// `processingTransaction` is true from the tap until everything has been
+    /// read, themes included, so the screen's spinner covers all of it and a
+    /// second restore cannot start meanwhile.
+    @discardableResult
+    func restorePurchases() async -> RestoreOutcome {
+        guard allowsRemoteActivity else { return .notCompleted }
+        let started = await MainActor.run { () -> Bool in
+            guard !self.processingTransaction else { return false }
+            self.processingTransaction = true
+            self.isRestoring = true
+            return true
+        }
+        guard started else { return .notCompleted }
+
+        var outcome = RestoreOutcome.notCompleted
+        do {
+            try await AppStore.sync()
+            await refreshSupporterEntitlements()
+            #if MAIN_APP || TESTING
+            await refreshThemeEntitlements()
+            #endif
+            outcome = await MainActor.run {
+                #if MAIN_APP || TESTING
+                let hasThemes = !self.themeEntitlements.isEmpty
+                #else
+                let hasThemes = false
+                #endif
+                return RestoreOutcome(hasSupporterTier: self.supporterProductId != nil, hasThemes: hasThemes)
+            }
+        } catch {
+            // Nothing was read: the screen keeps what it showed.
+        }
+        await MainActor.run {
+            self.isRestoring = false
+            self.processingProductIds.removeAll()
+            self.processingTransaction = false
+        }
+        return outcome
     }
     
     private func observeTransactionUpdates() -> Task<Void, Never> {
@@ -477,7 +522,11 @@ class SurroundService: NSObject, ObservableObject {
         #endif
         await MainActor.run {
             self.processingProductIds.remove(transaction.productID)
-            self.processingTransaction = false
+            // Only a tier's purchase raises this flag outside a restore (a
+            // theme's has its own state), and a restore ends its own.
+            if Self.supporterProductIds.contains(transaction.productID), !self.isRestoring {
+                self.processingTransaction = false
+            }
             #if MAIN_APP || TESTING
             // A purchase that was waiting (Ask to Buy) stops waiting once
             // the theme is owned, and not before.
@@ -489,6 +538,8 @@ class SurroundService: NSObject, ObservableObject {
         }
     }
     
+    /// Reads the Supporter state from what is still entitled. It leaves
+    /// `processingTransaction` to its caller, which may have more to read.
     private func refreshSupporterEntitlements() async {
         var latestSupporterTransaction: Transaction?
         for await verificationResult in Transaction.currentEntitlements {
@@ -510,8 +561,6 @@ class SurroundService: NSObject, ObservableObject {
                 userDefaults[.supporterProductId] = nil
                 userDefaults[.supporterProductExpiryDate] = nil
             }
-            self.processingProductIds.removeAll()
-            self.processingTransaction = false
         }
     }
     
@@ -554,14 +603,20 @@ class SurroundService: NSObject, ObservableObject {
     @Published private(set) var themeEntitlements = userDefaults[.themeEntitlements] ?? ThemeEntitlements()
     /// Where each theme's one-time purchase stands, by theme raw value.
     @Published private(set) var themePurchaseStates = [String: ThemePurchaseState]()
-    /// Set when Restore Purchases finished and found neither a tier nor a
-    /// theme. The screen that shows the alert clears it.
-    @Published var restoreFoundNothing = false
     /// The last step of the entitlement queue (`inThemeEntitlementsQueue`).
     @MainActor private var themeEntitlementsQueue: Task<Void, Never>?
 
-    /// Whether purchases are allowed on this device at all.
-    var canMakePayments: Bool { AppStore.canMakePayments }
+    /// Whether purchases are allowed on this device at all. Restoring is
+    /// not a purchase, and stays where this is false.
+    var canMakePayments: Bool {
+        #if DEBUG && MAIN_APP
+        if !allowsRemoteActivity, SurroundUITestContract.isEnabled,
+           ProcessInfo.processInfo.arguments.contains(SurroundUITestContract.purchasesNotAllowedLaunchArgument) {
+            return false
+        }
+        #endif
+        return AppStore.canMakePayments
+    }
 
     func purchaseState(for theme: SurroundTheme) -> ThemePurchaseState {
         themePurchaseStates[theme.pickerTheme.rawValue] ?? .idle
@@ -573,6 +628,12 @@ class SurroundService: NSObject, ObservableObject {
         let theme = theme.pickerTheme
         guard let productId = theme.storeProductID, let storeProduct = storeProductsById[productId] else {
             return
+        }
+        // Not while this theme's purchase is under way or waits for approval,
+        // whatever the screen's button allows.
+        switch purchaseState(for: theme) {
+        case .buying, .waitingForApproval: return
+        case .idle, .failed: break
         }
         themePurchaseStates[theme.rawValue] = .buying
         Task {
@@ -626,6 +687,43 @@ class SurroundService: NSObject, ObservableObject {
             }
         }
     }
+
+    /// Forgets a purchase that failed, once its page has been left: the page
+    /// must not open later still saying so. A purchase under way or waiting
+    /// for approval stays.
+    func clearFailedPurchase(of theme: SurroundTheme) {
+        let id = theme.pickerTheme.rawValue
+        if themePurchaseStates[id] == .failed {
+            themePurchaseStates[id] = nil
+        }
+    }
+
+    #if MAIN_APP
+    /// What says the person came back to the app. On iPhone and iPad the app
+    /// re-enters the foreground. On Mac, switching to another app and back
+    /// posts only the scenes' notifications (checked on macOS 27.2:
+    /// `UIApplication`'s own are posted at launch and not again).
+    private static var returnToAppNotification: Notification.Name {
+        #if targetEnvironment(macCatalyst)
+        UIScene.willEnterForegroundNotification
+        #else
+        UIApplication.willEnterForegroundNotification
+        #endif
+    }
+
+    @MainActor private var isRefreshingOnReturn = false
+
+    /// One reading for one return, however many windows came back with it.
+    @MainActor
+    private func refreshThemeEntitlementsOnReturn() {
+        guard !isRefreshingOnReturn else { return }
+        isRefreshingOnReturn = true
+        Task {
+            await self.refreshThemeEntitlements()
+            await MainActor.run { self.isRefreshingOnReturn = false }
+        }
+    }
+    #endif
 
     /// Reads what this account is entitled to from StoreKit and brings the
     /// stored theme in line with it.

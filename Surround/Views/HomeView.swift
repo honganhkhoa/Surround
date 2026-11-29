@@ -511,11 +511,12 @@ struct HomeView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 // After a theme in use locked again: why Home is back on Classic.
+                // The card brings its own space above, so none is left when
+                // there is no card.
                 ThemeLapseCard {
                     showingSupporterTiers = true
                 }
                 .frame(maxWidth: usesBands ? HomeLayout.newGameMaximumWidth : .infinity, alignment: .leading)
-                .padding(.top, 8)
                 newGameCapsule
                     .frame(maxWidth: usesBands ? HomeLayout.newGameMaximumWidth : .infinity, alignment: .leading)
                     .padding(.top, 8)

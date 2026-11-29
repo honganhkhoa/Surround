@@ -389,4 +389,22 @@ final class ThemeStoreTests: XCTestCase {
         ThemeAccess.seedUITesting(defaults, arguments: ["app", SurroundUITestContract.themeAccessLaunchArgument, "supporter"])
         XCTAssertNil(defaults[.lostTheme])
     }
+
+    // MARK: Restore Purchases
+
+    func testARestoreSaysWhetherItFoundAnything() {
+        typealias Outcome = SurroundService.RestoreOutcome
+        XCTAssertEqual(Outcome(hasSupporterTier: false, hasThemes: false), .foundNothing)
+        XCTAssertEqual(Outcome(hasSupporterTier: true, hasThemes: false), .found)
+        XCTAssertEqual(Outcome(hasSupporterTier: false, hasThemes: true), .found)
+        XCTAssertEqual(Outcome(hasSupporterTier: true, hasThemes: true), .found)
+    }
+
+    func testARestoreThatCannotRunAnswersSoAndLeavesNoSpinner() async {
+        // A service with no App Store, as previews and offline UI tests have.
+        let service = SurroundService.previewInstance()
+        let outcome = await service.restorePurchases()
+        XCTAssertEqual(outcome, .notCompleted)
+        XCTAssertFalse(service.processingTransaction)
+    }
 }
