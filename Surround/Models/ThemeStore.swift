@@ -42,7 +42,6 @@ struct ThemeProduct: Identifiable, Equatable {
 /// One entry of StoreKit's current entitlements, reduced to what the rules read.
 struct StoreEntitlementRecord: Equatable {
     var productID: String
-    var expirationDate: Date?
     var revocationDate: Date?
 }
 
@@ -59,15 +58,16 @@ struct ThemeEntitlements: Codable, Equatable {
         self.ownedThemeIDs = ownedThemeIDs
     }
 
-    /// Reads StoreKit's current entitlements. A refunded or revoked purchase
-    /// and a tier past its end count for nothing.
-    init(records: [StoreEntitlementRecord], supporterProductIDs: Set<String>, now: Date = Date()) {
+    /// Reads StoreKit's current entitlements. A tier that StoreKit lists
+    /// counts, whatever its expiry date says: the list is where Apple's
+    /// billing grace period reaches the app, and a tier in grace is listed
+    /// past the end of its paid period. A refunded or revoked purchase counts
+    /// for nothing.
+    init(records: [StoreEntitlementRecord], supporterProductIDs: Set<String>) {
         self.init()
         for record in records where record.revocationDate == nil {
             if supporterProductIDs.contains(record.productID) {
-                if record.expirationDate.map({ $0 > now }) ?? true {
-                    hasSupporterTier = true
-                }
+                hasSupporterTier = true
             } else if let theme = SurroundTheme(storeProductID: record.productID) {
                 ownedThemeIDs.insert(theme.rawValue)
             }

@@ -79,11 +79,10 @@ final class ThemeStoreTests: XCTestCase {
     func testAnActiveTierAndBoughtThemesAreRead() {
         let entitlements = ThemeEntitlements(
             records: [
-                StoreEntitlementRecord(productID: tier, expirationDate: now.addingTimeInterval(3600)),
+                StoreEntitlementRecord(productID: tier),
                 StoreEntitlementRecord(productID: "com.honganhkhoa.Surround.theme.feltMeadow")
             ],
-            supporterProductIDs: SurroundService.supporterProductIds,
-            now: now
+            supporterProductIDs: SurroundService.supporterProductIds
         )
         XCTAssertTrue(entitlements.hasSupporterTier)
         XCTAssertEqual(entitlements.ownedThemeIDs, ["feltMeadow"])
@@ -92,16 +91,31 @@ final class ThemeStoreTests: XCTestCase {
         XCTAssertFalse(entitlements.isEmpty)
     }
 
-    func testAnEndedOrRefundedTierCountsForNothing() {
-        let ended = ThemeEntitlements(
-            records: [StoreEntitlementRecord(productID: tier, expirationDate: now.addingTimeInterval(-1))],
-            supporterProductIDs: SurroundService.supporterProductIds, now: now
+    func testATierThatStoreKitStillListsCountsThroughItsBillingGracePeriod() {
+        // StoreKit lists a tier in its billing grace period after the paid
+        // period's own expiry date. The rules read no date, so a Supporter in
+        // grace keeps a paid theme in use.
+        let inGrace = ThemeEntitlements(
+            records: [StoreEntitlementRecord(productID: tier)],
+            supporterProductIDs: SurroundService.supporterProductIds
         )
+        XCTAssertTrue(inGrace.hasSupporterTier)
+
+        defaults[.gameTheme] = "frostPine"
+        XCTAssertNil(ThemeAccess.settle(
+            defaults, previous: ThemeEntitlements(hasSupporterTier: true), current: inGrace, enforcing: true
+        ))
+        XCTAssertEqual(defaults[.gameTheme], "frostPine")
+        XCTAssertNil(defaults[.lostTheme])
+    }
+
+    func testATierThatStoreKitNoLongerListsOrThatWasRefundedCountsForNothing() {
+        let ended = ThemeEntitlements(records: [], supporterProductIDs: SurroundService.supporterProductIds)
         XCTAssertFalse(ended.hasSupporterTier)
 
         let refunded = ThemeEntitlements(
-            records: [StoreEntitlementRecord(productID: tier, expirationDate: now.addingTimeInterval(3600), revocationDate: now)],
-            supporterProductIDs: SurroundService.supporterProductIds, now: now
+            records: [StoreEntitlementRecord(productID: tier, revocationDate: now)],
+            supporterProductIDs: SurroundService.supporterProductIds
         )
         XCTAssertFalse(refunded.hasSupporterTier)
         XCTAssertTrue(refunded.isEmpty)
@@ -113,7 +127,7 @@ final class ThemeStoreTests: XCTestCase {
                 StoreEntitlementRecord(productID: "com.honganhkhoa.Surround.theme.frostPine", revocationDate: now),
                 StoreEntitlementRecord(productID: "com.honganhkhoa.Surround.theme.christmasKeepsakes")
             ],
-            supporterProductIDs: SurroundService.supporterProductIds, now: now
+            supporterProductIDs: SurroundService.supporterProductIds
         )
         XCTAssertEqual(entitlements.ownedThemeIDs, ["christmasKeepsakes"])
     }
@@ -122,7 +136,7 @@ final class ThemeStoreTests: XCTestCase {
         // The bug this replaces: any transaction became the Supporter state.
         let entitlements = ThemeEntitlements(
             records: [StoreEntitlementRecord(productID: "com.honganhkhoa.Surround.theme.frostPine")],
-            supporterProductIDs: SurroundService.supporterProductIds, now: now
+            supporterProductIDs: SurroundService.supporterProductIds
         )
         XCTAssertFalse(entitlements.hasSupporterTier)
         XCTAssertTrue(entitlements.unlocks(.frostPine, enforcing: true))
@@ -132,7 +146,7 @@ final class ThemeStoreTests: XCTestCase {
     func testUnknownProductsAreIgnored() {
         let entitlements = ThemeEntitlements(
             records: [StoreEntitlementRecord(productID: "com.example.other")],
-            supporterProductIDs: SurroundService.supporterProductIds, now: now
+            supporterProductIDs: SurroundService.supporterProductIds
         )
         XCTAssertTrue(entitlements.isEmpty)
     }
