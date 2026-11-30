@@ -54,10 +54,16 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
 
     /// A theme's tile in the tray, with its row dragged until it shows.
     private func revealedDemoTheme(_ theme: String, in app: XCUIApplication) -> XCUIElement {
-        let tile = demoTheme(theme, in: app)
+        revealedInTrayRow(demoTheme(theme, in: app), in: app)
+    }
+
+    /// Drags a row of the tray sideways until the element is inside the
+    /// window. It reads frames: asking an element off the side of a row
+    /// whether it can be tapped fails the test.
+    private func revealedInTrayRow(_ element: XCUIElement, in app: XCUIApplication) -> XCUIElement {
         let window = app.windows.firstMatch
         for _ in 0..<12 {
-            let frame = tile.frame, bounds = window.frame
+            let frame = element.frame, bounds = window.frame
             if frame.minX >= bounds.minX + 8, frame.maxX <= bounds.maxX - 8 { break }
             let row = (frame.midY - bounds.minY) / bounds.height
             let towardStart = frame.midX < bounds.midX
@@ -65,7 +71,7 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
                 .press(forDuration: 0.05,
                        thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: towardStart ? 0.7 : 0.3, dy: row)))
         }
-        return tile
+        return element
     }
 
     /// Settings' Try it out opens the demo game on the gameplay settings. A
@@ -102,8 +108,20 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String) != opening }, "Clear empties the board.")
         XCTAssertTrue(pollUntil(timeout: 5) { !undo.isEnabled }, "An empty board has nothing to take back.")
 
+        // Turning Auto-submit on plays a stone that was waiting: Submit is
+        // gone with the setting on, so nothing may be left stranded.
+        let empty = board.value as? String
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        element(ID.demoSubmit, in: app, matching: .button)
+        let autoSubmit = revealedInTrayRow(element(ID.demoSetting("autoSubmit"), in: app), in: app)
+        tap(autoSubmit, description: "Auto-submit moves on", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String) != empty },
+                      "The waiting stone is played when Auto-submit is turned on.")
+        XCTAssertTrue(pollUntil(timeout: 5) { !app.buttons[ID.demoSubmit].exists })
+        tap(autoSubmit, description: "Auto-submit moves off", in: app)
+
         // The cards are the real settings.
-        let coordinates = element(ID.demoSetting("coordinates"), in: app)
+        let coordinates = revealedInTrayRow(element(ID.demoSetting("coordinates"), in: app), in: app)
         let before = coordinates.value as? String
         tap(coordinates, description: "Board coordinates", in: app)
         XCTAssertTrue(pollUntil(timeout: 5) { (coordinates.value as? String) != before })

@@ -86,6 +86,34 @@ final class DemoGameTests: XCTestCase {
         XCTAssertEqual(turned.blackTime.thinkingTime, clock.blackTime.thinkingTime)
     }
 
+    func testAPauseNeitherCountsNorRefundsTime() throws {
+        var clock = try XCTUnwrap(DemoGame.makeGame(now: now).clock)
+        let system = DemoGame.timeControlSystem
+        func blackLeft(at date: Date, _ clock: OGSClock) -> Double? {
+            var clock = clock
+            clock.calculateTimeLeft(with: system, pauseControl: nil, now: date.timeIntervalSince1970 * 1000)
+            return clock.blackTime.timeLeft
+        }
+        // Fifteen seconds into Black's turn, five are left. The demo is
+        // covered for a minute and comes back.
+        let leaving = now.addingTimeInterval(15)
+        XCTAssertEqual(try XCTUnwrap(blackLeft(at: leaving, clock)), 5, accuracy: 0.01)
+        clock = DemoGame.resumed(clock, afterPause: 60)
+        let back = leaving.addingTimeInterval(60)
+        XCTAssertEqual(try XCTUnwrap(blackLeft(at: back, clock)), 5, accuracy: 0.01, "The turn goes on from where it stopped.")
+        XCTAssertEqual(try XCTUnwrap(blackLeft(at: back.addingTimeInterval(2), clock)), 3, accuracy: 0.01)
+
+        // In overtime too: a period that was used up stays used.
+        var late = try XCTUnwrap(DemoGame.makeGame(now: now).clock)
+        let inSecondPeriod = now.addingTimeInterval(20 + 15 + 4)
+        late.calculateTimeLeft(with: system, pauseControl: nil, now: inSecondPeriod.timeIntervalSince1970 * 1000)
+        XCTAssertEqual(late.blackTime.periodsLeft, 4)
+        late = DemoGame.resumed(late, afterPause: 300)
+        late.calculateTimeLeft(with: system, pauseControl: nil, now: inSecondPeriod.addingTimeInterval(300).timeIntervalSince1970 * 1000)
+        XCTAssertEqual(late.blackTime.periodsLeft, 4)
+        XCTAssertEqual(try XCTUnwrap(late.blackTime.periodTimeLeft), 11, accuracy: 0.01)
+    }
+
     // MARK: What the demo wears
 
     func testAThemeThePersonCanUseBecomesTheirThemeAtOnce() {
@@ -101,14 +129,15 @@ final class DemoGameTests: XCTestCase {
 
     func testALockedThemeIsOnlyWornInTheDemo() {
         let result = DemoThemeChoice.choosing(.feltMeadow, saved: .rakedGarden, entitlements: free, enforcing: true)
-        XCTAssertEqual(result.choice, DemoThemeChoice(trying: .feltMeadow))
+        XCTAssertEqual(result.choice, DemoThemeChoice(showing: .feltMeadow))
         XCTAssertNil(result.saves, "Nothing is saved for a theme that is not theirs.")
-        XCTAssertEqual(result.choice.worn(saved: .rakedGarden, entitlements: free, enforcing: true), .feltMeadow)
+        XCTAssertEqual(result.choice.worn(saved: .rakedGarden), .feltMeadow)
         XCTAssertTrue(result.choice.isTrying(saved: .rakedGarden, entitlements: free, enforcing: true))
+        XCTAssertFalse(result.choice.isShowingUnchosen(saved: .rakedGarden, entitlements: free, enforcing: true))
     }
 
     func testChoosingTheirOwnThemeAgainEndsATrialAndSavesNothing() {
-        let trying = DemoThemeChoice(trying: .feltMeadow)
+        let trying = DemoThemeChoice(showing: .feltMeadow)
         XCTAssertTrue(trying.isTrying(saved: .standard, entitlements: free, enforcing: true))
         let result = DemoThemeChoice.choosing(.standard, saved: .standard, entitlements: free, enforcing: true)
         XCTAssertEqual(result.choice, DemoThemeChoice())
@@ -116,12 +145,46 @@ final class DemoGameTests: XCTestCase {
         XCTAssertFalse(result.choice.isTrying(saved: .standard, entitlements: free, enforcing: true))
     }
 
+    func testTheDemoOpensOnTheThemeItWasAskedFor() {
+        // From a locked theme's page.
+        let locked = DemoThemeChoice.opening(on: .frostPine, saved: .standard)
+        XCTAssertEqual(locked.worn(saved: .standard), .frostPine)
+        XCTAssertTrue(locked.isTrying(saved: .standard, entitlements: free, enforcing: true))
+
+        // From the page of a theme that was just unlocked there: it is shown,
+        // not Classic, and nothing was saved by opening the demo.
+        let unlocked = DemoThemeChoice.opening(on: .frostPine, saved: .standard)
+        XCTAssertEqual(unlocked.worn(saved: .standard), .frostPine)
+        XCTAssertFalse(unlocked.isTrying(saved: .standard, entitlements: supporter, enforcing: true))
+        XCTAssertTrue(unlocked.isShowingUnchosen(saved: .standard, entitlements: supporter, enforcing: true))
+
+        // From Settings, on their own theme.
+        let own = DemoThemeChoice.opening(on: .rakedGarden, saved: .rakedGarden)
+        XCTAssertEqual(own, DemoThemeChoice())
+        XCTAssertEqual(own.worn(saved: .rakedGarden), .rakedGarden)
+        XCTAssertFalse(own.isShowingUnchosen(saved: .rakedGarden, entitlements: free, enforcing: true))
+    }
+
     func testAThemeBoughtFromTheDemoStopsBeingATrial() {
-        let trying = DemoThemeChoice(trying: .feltMeadow)
+        let trying = DemoThemeChoice(showing: .feltMeadow)
         // The purchase saves the theme and the account now owns it.
         let owner = ThemeEntitlements(ownedThemeIDs: ["feltMeadow"])
-        XCTAssertEqual(trying.worn(saved: .feltMeadow, entitlements: owner, enforcing: true), .feltMeadow)
+        XCTAssertEqual(trying.worn(saved: .feltMeadow), .feltMeadow)
         XCTAssertFalse(trying.isTrying(saved: .feltMeadow, entitlements: owner, enforcing: true))
+        XCTAssertFalse(trying.isShowingUnchosen(saved: .feltMeadow, entitlements: owner, enforcing: true))
+    }
+
+    func testBecomingASupporterInTheDemoKeepsTheThemeOnScreen() {
+        // A tier saves no theme. The demo keeps showing what was being
+        // tried, now as a theme they can choose, and does not jump back.
+        let trying = DemoThemeChoice(showing: .frostPine)
+        XCTAssertEqual(trying.worn(saved: .standard), .frostPine)
+        XCTAssertFalse(trying.isTrying(saved: .standard, entitlements: supporter, enforcing: true))
+        XCTAssertTrue(trying.isShowingUnchosen(saved: .standard, entitlements: supporter, enforcing: true))
+        // Tapping it makes it their theme.
+        let chosen = DemoThemeChoice.choosing(.frostPine, saved: .standard, entitlements: supporter, enforcing: true)
+        XCTAssertEqual(chosen.saves, .frostPine)
+        XCTAssertEqual(chosen.choice, DemoThemeChoice())
     }
 
     func testWhilePaidThemesAreNotSoldEveryThemeIsSimplyChosen() {
@@ -133,6 +196,8 @@ final class DemoGameTests: XCTestCase {
     func testFlowingInkKeepsItsLookWhenItsTileIsChosenAgain() {
         let result = DemoThemeChoice.choosing(.flowingInk, saved: .flowingInkJade, entitlements: free, enforcing: true)
         XCTAssertNil(result.saves, "Choosing the family again keeps its current look.")
-        XCTAssertEqual(result.choice.worn(saved: .flowingInkJade, entitlements: free, enforcing: true), .flowingInkJade)
+        XCTAssertEqual(result.choice.worn(saved: .flowingInkJade), .flowingInkJade)
+        // Opened on Flowing Ink while a look of it is theirs: that look is worn.
+        XCTAssertEqual(DemoThemeChoice.opening(on: .flowingInk, saved: .flowingInkJade).worn(saved: .flowingInkJade), .flowingInkJade)
     }
 }
