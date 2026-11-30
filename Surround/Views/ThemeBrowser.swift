@@ -600,7 +600,10 @@ extension SurroundTheme {
 struct ThemePageView: View {
     let theme: SurroundTheme
     @ObservedObject var store: SurroundService
+    /// False where the page was opened from the demo game itself.
+    var offersDemo = true
     @State private var showingSupporter = false
+    @State private var showingDemo = false
 
     private var state: ThemePurchaseState { store.purchaseState(for: theme) }
     private var product: ThemeProduct? { store.themeProducts[theme.pickerTheme.rawValue] }
@@ -741,6 +744,18 @@ struct ThemePageView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if offersDemo {
+                    Button {
+                        showingDemo = true
+                    } label: {
+                        Text("Try it in a demo game", comment: "Link on a theme's page that opens the demo game wearing the theme")
+                            .foregroundStyle(.tint)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.themeTryDemo)
+                }
 
                 if unlocked {
                     Label {
@@ -770,7 +785,7 @@ struct ThemePageView: View {
                         .buttonStyle(.bordered)
                     }
                 } else if !store.canMakePayments {
-                    Text("Purchases are not allowed on this device, so \(theme.title) cannot be bought here. If it is already yours, restore your purchases.", comment: "On a locked theme's page when purchases are turned off on the device, above Restore Purchases; %@ is a theme name")
+                    Text("Purchases are not allowed on this device, so \(theme.title) cannot be bought here. You can still try it in a demo game. If it is already yours, restore your purchases.", comment: "On a locked theme's page when purchases are turned off on the device, above Restore Purchases; %@ is a theme name")
                         .font(.subheadline)
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -799,6 +814,9 @@ struct ThemePageView: View {
         }
         .onDisappear {
             store.clearFailedPurchase(of: theme)
+        }
+        .fullScreenCover(isPresented: $showingDemo) {
+            DemoGameView(initialTheme: theme, store: store)
         }
     }
 }

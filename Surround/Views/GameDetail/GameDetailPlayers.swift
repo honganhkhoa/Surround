@@ -49,12 +49,15 @@ struct GameDetailClockPair: View {
     var showsStatus = true
     /// What the window's connection source adds to the socket's own state.
     var connection = GameDetailClockConnection()
+    /// A local game (the demo) has no connection to lose: its clocks run
+    /// and never read Reconnecting…, online or not.
+    var alwaysConnected = false
     @EnvironmentObject private var ogs: OGSService
 
     /// The game's one disconnect snapshot (OGSService), shared by the body
     /// and header pairs, so remounting a pair never shows a later local tick.
     private var disconnectedClock: OGSClock? {
-        ogs.socketStatus == .connected ? nil : game.disconnectedClock
+        alwaysConnected || ogs.socketStatus == .connected ? nil : game.disconnectedClock
     }
 
     private var recoversConnection: Bool {
@@ -160,9 +163,9 @@ struct GameDetailClockPair: View {
                             capsFullCountdown: style == .full && (fullCardScale ?? scale) < scale,
                             cardWidth: cardWidth,
                             clockOverride: disconnectedClock,
-                            isConnected: ogs.socketStatus == .connected,
+                            isConnected: alwaysConnected || ogs.socketStatus == .connected,
                             recoversConnection: recoversConnection,
-                            carriesConnectionStatus: carriesConnectionStatus(color),
+                            carriesConnectionStatus: !alwaysConnected && carriesConnectionStatus(color),
                             mirrored: !currentOnly && !stacked && color != topLeftPlayerColor,
                             showsRoleName: showsRoleNames,
                             revealsBothClocks: currentOnly,
