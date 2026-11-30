@@ -106,6 +106,15 @@ enum DemoGame {
         return turned(clock, to: next, now: now)
     }
 
+    /// The clock after the demo was off screen for `pause` seconds: the turn
+    /// goes on from where it stopped. Time already used stays used, in main
+    /// time and in periods alike, and the time away is not counted.
+    static func resumed(_ clock: OGSClock, afterPause pause: TimeInterval) -> OGSClock {
+        var clock = clock
+        clock.lastMoveTime += max(0, pause) * 1000
+        return clock
+    }
+
     /// The same clock with `next` to move from now, as after an undo.
     static func turned(_ clock: OGSClock, to next: StoneColor, now: Date = Date()) -> OGSClock {
         var clock = clock
@@ -116,12 +125,21 @@ enum DemoGame {
     }
 }
 
-/// What the demo wears. A theme the person can use becomes their theme at
-/// once, as in every picker. A locked one is only worn in the demo: nothing
-/// is saved, and it is gone when the demo closes.
+/// What the demo wears. Choosing a theme the person can use makes it their
+/// theme at once, as in every picker. A locked one is only worn in the demo:
+/// nothing is saved, and it is gone when the demo closes.
 struct DemoThemeChoice: Equatable {
-    /// A locked theme being tried, if any.
-    var trying: SurroundTheme?
+    /// A theme the demo shows in place of the person's own: a locked one
+    /// being tried, or one they can use that the demo was opened on and
+    /// that they have not chosen.
+    var showing: SurroundTheme?
+
+    /// The demo as it opens on `theme`'s page, or on the person's own theme
+    /// from Settings. It shows that theme, whether or not it is locked, and
+    /// saves nothing: opening the demo is not choosing a theme.
+    static func opening(on theme: SurroundTheme, saved: SurroundTheme) -> DemoThemeChoice {
+        theme.pickerTheme == saved.pickerTheme ? DemoThemeChoice() : DemoThemeChoice(showing: theme.pickerTheme)
+    }
 
     /// What a tap on `theme`'s tile does: the choice afterwards, and the
     /// theme to save, if any.
@@ -130,26 +148,32 @@ struct DemoThemeChoice: Equatable {
                          enforcing: Bool = SurroundTheme.sellsPaidThemes) -> (choice: DemoThemeChoice, saves: SurroundTheme?) {
         let theme = theme.pickerTheme
         guard entitlements.unlocks(theme, enforcing: enforcing) else {
-            return (DemoThemeChoice(trying: theme), nil)
+            return (DemoThemeChoice(showing: theme), nil)
         }
         // Choosing the family again keeps its current look.
         return (DemoThemeChoice(), theme == saved.pickerTheme ? nil : theme)
     }
 
-    /// The theme the demo shows: the one being tried while it stays locked,
-    /// otherwise the person's own. A theme bought from the demo is theirs,
-    /// so it stops being a trial by itself.
-    func worn(saved: SurroundTheme, entitlements: ThemeEntitlements,
-              enforcing: Bool = SurroundTheme.sellsPaidThemes) -> SurroundTheme {
-        if let trying, !entitlements.unlocks(trying, enforcing: enforcing) {
-            return trying
-        }
-        return saved
+    /// The theme the demo shows. Once the shown theme is the person's own
+    /// (bought from the demo, which saves it), their saved look of it is worn.
+    func worn(saved: SurroundTheme) -> SurroundTheme {
+        guard let showing, showing != saved.pickerTheme else { return saved }
+        return showing
     }
 
     /// Whether the demo shows a theme the person cannot use yet.
     func isTrying(saved: SurroundTheme, entitlements: ThemeEntitlements,
                   enforcing: Bool = SurroundTheme.sellsPaidThemes) -> Bool {
-        worn(saved: saved, entitlements: entitlements, enforcing: enforcing).pickerTheme != saved.pickerTheme
+        let worn = worn(saved: saved)
+        return worn.pickerTheme != saved.pickerTheme && !entitlements.unlocks(worn, enforcing: enforcing)
+    }
+
+    /// Whether the demo shows a theme the person can use but has not chosen:
+    /// one they opened the demo on, or one a Supporter tier bought from the
+    /// demo has just unlocked. It stays on screen until they pick a theme.
+    func isShowingUnchosen(saved: SurroundTheme, entitlements: ThemeEntitlements,
+                           enforcing: Bool = SurroundTheme.sellsPaidThemes) -> Bool {
+        let worn = worn(saved: saved)
+        return worn.pickerTheme != saved.pickerTheme && entitlements.unlocks(worn, enforcing: enforcing)
     }
 }
