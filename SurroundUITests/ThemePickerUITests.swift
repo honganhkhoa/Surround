@@ -289,11 +289,16 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
 
         tap(revealed(felt, in: app), description: "Open Felt Meadow's page", in: app)
         element(ID.screenThemePage, in: app)
-        XCTAssertTrue(app.staticTexts[
-            "Purchases are not allowed on this device, so Felt Meadow cannot be bought here. If it is already yours, restore your purchases."
-        ].exists(within: 5))
+        // Too long for a query by label: match its distinctive parts.
+        let note = app.staticTexts.matching(NSPredicate(
+            format: "label BEGINSWITH %@ AND label CONTAINS %@ AND label ENDSWITH %@",
+            "Purchases are not allowed on this device, so Felt Meadow cannot be bought here.",
+            "You can still try it in a demo game.", "restore your purchases."
+        )).firstMatch
+        XCTAssertTrue(note.exists(within: 5))
         XCTAssertFalse(app.buttons[ID.themeBuy].exists)
         XCTAssertFalse(app.buttons[ID.themeBecomeSupporter].exists)
+        XCTAssertTrue(app.buttons[ID.themeTryDemo].exists, "The demo game stays where nothing can be bought.")
         XCTAssertTrue(revealed(element(ID.themeRestore, in: app, matching: .button), in: app).isHittable,
                       "Restore Purchases stays on a locked theme's page.")
         keepScreenshot("A locked theme's page – purchases not allowed", in: app)

@@ -166,7 +166,7 @@ final class GameDetailThemePerformanceTests: SurroundJourneyUITestCase {
         measureScroll("history-scroll", app: app)
     }
 
-    /// Settings' panels and demo board scrolling past the scene.
+    /// Settings' panels scrolling past the scene.
     func testSettingsScroll() {
         let app = launch(into: .settings, screen: ID.screenSettings)
         defer { app.terminate() }

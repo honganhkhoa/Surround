@@ -1128,6 +1128,26 @@ enum SurroundUITestContract {
         static let supporterAllThemes = "supporter.allThemes"
         static let supporterManage = "supporter.manage"
         static let supporterRestore = "supporter.restore"
+        /// The demo game: a local game with a tray to try themes and settings.
+        static let screenDemoGame = "screen.demoGame"
+        static let demoBoard = "demo.board"
+        static let demoSubmit = "demo.submit"
+        static let demoUndo = "demo.undo"
+        static let demoClear = "demo.clear"
+        static let demoClose = "demo.close"
+        static let demoTray = "demo.tray"
+        static let demoTabs = "demo.tabs"
+        static let demoCaption = "demo.caption"
+        static let demoUnlock = "demo.unlock"
+        static func demoTheme(_ theme: String) -> String {
+            "demo.theme.\(theme)"
+        }
+        static func demoSetting(_ key: String) -> String {
+            "demo.setting.\(key)"
+        }
+        /// The link to the demo game on a theme's page, and Settings' own.
+        static let themeTryDemo = "theme.tryDemo"
+        static let settingsTryDemo = "settings.tryDemo"
         static let screenBrowser = "screen.browser"
         static let screenNewGame = "screen.newGame"
         static let screenOpenChallenges = "screen.openChallenges"
