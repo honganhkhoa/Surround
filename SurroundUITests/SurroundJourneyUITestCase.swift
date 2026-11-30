@@ -89,6 +89,12 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         ] + additionalLaunchArguments
         #if DEBUG
         app.launchArguments += SurroundUITestContract.noticesHostProbeArguments(ProcessInfo.processInfo.environment)
+        #if !targetEnvironment(macCatalyst)
+        // A journey's outage says "Reconnecting…" however long its launch
+        // and its steps take: `post(.passUnreachableDelay)` passes its 30 s
+        // (TESTING.md). The Mac's journeys can't post, and keep real time.
+        app.launchArguments.append(SurroundUITestContract.connectionOutageHeldLaunchArgument)
+        #endif
         #endif
         if animationDiagnosticsEnabled {
             app.launchArguments.append(
@@ -117,7 +123,8 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
 
     /// Posts a Debug connection command the same way: every offline
     /// window's socket goes down, as a lost connection takes it, or comes
-    /// back.
+    /// back, or an outage's 30 s, which a journey's launch holds, pass at
+    /// once. Pass them once the outage shows.
     func post(_ command: SurroundUITestContract.ConnectionCommand) {
         CFNotificationCenterPostNotification(
             CFNotificationCenterGetDarwinNotifyCenter(),

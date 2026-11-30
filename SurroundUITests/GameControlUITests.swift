@@ -537,7 +537,7 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         openFromHome(FixtureID.stoneRemovalGameID, in: app)
         let capsule = query(ID.gameConnectionStatus, in: app)
         XCTAssertTrue(capsule.exists, "The capsule shows from the game's first read")
-        XCTAssertTrue([reconnecting, cantReachOGS].contains(capsule.label), "The capsule: \(capsule.label)")
+        XCTAssertEqual(capsule.label, reconnecting, "The capsule says \(reconnecting)")
         XCTAssertFalse(pollUntil(timeout: 5) { !capsule.exists }, "The capsule stays")
         let accept = app.buttons.matching(NSPredicate(format: "label == %@", "Accept")).firstMatch
         XCTAssertTrue(accept.exists(within: 10), "Stone removal offers Accept")
@@ -592,7 +592,7 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         let app = launch(.rematchOffered, offline: true)
         openFromHome(liveGameID, in: app)
         let capsule = element(ID.gameConnectionStatus, in: app)
-        XCTAssertTrue([reconnecting, cantReachOGS].contains(capsule.label), "The capsule: \(capsule.label)")
+        XCTAssertEqual(capsule.label, reconnecting, "The capsule says \(reconnecting)")
         let rematch = element(ID.gameRematch, in: app, matching: .button)
         XCTAssertFalse(rematch.isEnabled, "Offline, Rematch is disabled")
         XCTAssertEqual(rematch.value as? String, reconnecting, "Rematch says why")
@@ -600,9 +600,10 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         #endif
     }
 
-    /// Thirty seconds into an outage the capsule says OGS can't be reached,
-    /// with Retry where both fit, and the words alone where they don't; the
-    /// popover offers Retry then. Retry in the slot reads Reconnecting… again.
+    /// Thirty seconds into an outage, which the journey passes itself, the
+    /// capsule says OGS can't be reached, with Retry where both fit, and the
+    /// words alone where they don't; the popover offers Retry then. Retry in
+    /// the slot reads Reconnecting… again.
     func testCantReachOGSOffersRetry() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip(Self.iOSOnly)
@@ -611,9 +612,11 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         defer { XCUIDevice.shared.orientation = preferredOrientation }
         openFromHome(FixtureID.stoneRemovalGameID, in: app)
         let capsule = element(ID.gameConnectionStatus, in: app)
-        // The outage began at launch; its words change 30 s into it.
-        XCTAssertTrue(waitForLabel(cantReachOGS, of: capsule, timeout: 40),
-                      "Thirty seconds in, the capsule says \(cantReachOGS): \(capsule.label)")
+        // The outage began at launch; its words change once its 30 s pass.
+        XCTAssertTrue(waitForLabel(reconnecting, of: capsule), "The capsule says \(reconnecting): \(capsule.label)")
+        post(.passUnreachableDelay)
+        XCTAssertTrue(waitForLabel(cantReachOGS, of: capsule),
+                      "Past the outage's 30 s, the capsule says \(cantReachOGS): \(capsule.label)")
         let retry = query(ID.gameConnectionStatusRetry, in: app)
         if !(retry.exists && retry.isHittable) {
             keepScreenshot("The words alone", in: app)
