@@ -15661,84 +15661,84 @@
       }
     },
     "A Christmas table by a frosted window, with glassy red and white stones." : {
-      "comment" : "Description of the Christmas Keepsakes theme on its page. Name no material: say glassy, not glass.",
+      "comment" : "Description of the Christmas Keepsakes theme on its page. A common material name is fine (glass); name no rarer one.",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ein Weihnachtstisch am Eisblumenfenster, dazu gläserne Steine in Rot und Weiß."
+            "value" : "Ein Weihnachtstisch am Eisblumenfenster, dazu rote und weiße Steine aus Glas."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Una mesa navideña junto a una ventana escarchada, con piedras rojas y blancas de brillo cristalino."
+            "value" : "Una mesa navideña junto a una ventana escarchada, con piedras de vidrio rojas y blancas."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Une table de Noël près d’une fenêtre givrée, avec des pierres rouges et blanches à l’éclat de verre."
+            "value" : "Une table de Noël près d’une fenêtre givrée, avec des pierres en verre rouges et blanches."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Meja Natal di dekat jendela berembun beku, dengan batu merah dan putih yang berkilau seperti kaca."
+            "value" : "Meja Natal di dekat jendela berembun beku, dengan batu kaca merah dan putih."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "霜のついた窓辺のクリスマステーブル。ガラスのように輝く赤と白の石。"
+            "value" : "霜のついた窓辺のクリスマステーブル。赤と白のガラスの石。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "성에 낀 창가의 크리스마스 식탁, 유리처럼 반짝이는 빨간 돌과 흰 돌."
+            "value" : "성에 낀 창가의 크리스마스 식탁, 빨간색과 흰색 유리 돌."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Meja Krismas di tepi tingkap berfros, dengan batu merah dan putih yang berkilau seperti kaca."
+            "value" : "Meja Krismas di tepi tingkap berfros, dengan batu kaca merah dan putih."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uma mesa de Natal junto a uma janela coberta de geada, com pedras vermelhas e brancas com brilho de vidro."
+            "value" : "Uma mesa de Natal junto a uma janela coberta de geada, com pedras de vidro vermelhas e brancas."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uma mesa de Natal junto a uma janela coberta de geada, com pedras vermelhas e brancas com brilho de vidro."
+            "value" : "Uma mesa de Natal junto a uma janela coberta de geada, com pedras de vidro vermelhas e brancas."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "โต๊ะคริสต์มาสริมหน้าต่างที่มีน้ำค้างแข็งเกาะ กับหมากสีแดงและขาววาวใสราวแก้ว"
+            "value" : "โต๊ะคริสต์มาสริมหน้าต่างที่มีน้ำค้างแข็งเกาะ กับหมากแก้วสีแดงและสีขาว"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chiếc bàn Giáng sinh bên cửa sổ phủ sương giá, cùng quân cờ đỏ và trắng bóng như thuỷ tinh."
+            "value" : "Chiếc bàn Giáng sinh bên cửa sổ phủ sương giá, cùng quân cờ thuỷ tinh đỏ và trắng."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "结霜窗边的圣诞餐桌，配以玻璃般晶莹的红白棋子。"
+            "value" : "结霜窗边的圣诞餐桌，配以红白玻璃棋子。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "結霜窗邊的聖誕餐桌，搭配玻璃般晶瑩的紅白棋子。"
+            "value" : "結霜窗邊的聖誕餐桌，搭配紅白玻璃棋子。"
           }
         }
       }
@@ -15827,84 +15827,84 @@
       }
     },
     "A frosted board on fresh snow, with pine branches and icy stones." : {
-      "comment" : "Description of the Frost & Pine theme on its page. Name no material: say icy, not ice.",
+      "comment" : "Description of the Frost & Pine theme on its page. A common material name is fine (ice); name no rarer one.",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ein bereiftes Brett auf frischem Schnee, dazu Kiefernzweige und Steine wie aus Eis."
+            "value" : "Ein bereiftes Brett auf frischem Schnee, dazu Kiefernzweige und Steine aus Eis."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Un tablero escarchado sobre nieve recién caída, con ramas de pino y piedras que parecen de hielo."
+            "value" : "Un tablero escarchado sobre nieve recién caída, con ramas de pino y piedras de hielo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Un plateau givré sur la neige fraîche, avec des branches de pin et des pierres aux reflets de glace."
+            "value" : "Un plateau givré sur la neige fraîche, avec des branches de pin et des pierres de glace."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Papan berselimut embun beku di atas salju segar, dengan ranting pinus dan batu sebening es."
+            "value" : "Papan berselimut embun beku di atas salju segar, dengan ranting pinus dan batu dari es."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新雪の上に霜をまとった碁盤。松の枝と、氷のような石。"
+            "value" : "新雪の上に霜をまとった碁盤。松の枝と、氷の石。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "갓 내린 눈 위에 놓인 서리 낀 바둑판, 솔가지와 얼음 같은 돌."
+            "value" : "갓 내린 눈 위에 놓인 서리 낀 바둑판, 솔가지와 얼음으로 만든 돌."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Papan diselaputi fros di atas salji segar, dengan dahan pain dan batu seperti ais."
+            "value" : "Papan diselaputi fros di atas salji segar, dengan dahan pain dan batu daripada ais."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Um tabuleiro coberto de geada sobre a neve fresca, com ramos de pinheiro e pedras que parecem gelo."
+            "value" : "Um tabuleiro coberto de geada sobre a neve fresca, com ramos de pinheiro e pedras feitas de gelo."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Um tabuleiro coberto de geada sobre neve fresca, com ramos de pinheiro e pedras que parecem gelo."
+            "value" : "Um tabuleiro coberto de geada sobre neve fresca, com ramos de pinheiro e pedras feitas de gelo."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "กระดานเคลือบน้ำค้างแข็งบนหิมะใหม่ พร้อมกิ่งสนและหมากใสราวน้ำแข็ง"
+            "value" : "กระดานเคลือบน้ำค้างแข็งบนหิมะใหม่ พร้อมกิ่งสนและหมากน้ำแข็ง"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bàn cờ phủ sương giá trên nền tuyết mới, cùng cành thông và quân cờ trong như băng."
+            "value" : "Bàn cờ phủ sương giá trên nền tuyết mới, cùng cành thông và quân cờ làm từ băng."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新雪上的覆霜棋盘，配以松枝和冰晶般的棋子。"
+            "value" : "新雪上的覆霜棋盘，配以松枝和冰制棋子。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新雪上的覆霜棋盤，搭配松枝與冰晶般的棋子。"
+            "value" : "新雪上的覆霜棋盤，搭配松枝與冰製棋子。"
           }
         }
       }
@@ -16076,84 +16076,84 @@
       }
     },
     "A meadow of soft felt and wildflowers, with woolly stones." : {
-      "comment" : "Description of the Felt Meadow theme on its page. Name no material beyond felt: say woolly, not wool.",
+      "comment" : "Description of the Felt Meadow theme on its page. A common material name is fine (felt, wool); name no rarer one.",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Eine Wiese aus weichem Filz mit Wildblumen, dazu wollige Steine."
+            "value" : "Eine Wiese aus weichem Filz mit Wildblumen, dazu Steine aus Wolle."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Una pradera de fieltro suave y flores silvestres, con piedras lanudas."
+            "value" : "Una pradera de fieltro suave y flores silvestres, con piedras de lana."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Une prairie de feutre doux et de fleurs sauvages, avec des pierres laineuses."
+            "value" : "Une prairie de feutre doux et de fleurs sauvages, avec des pierres en laine."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Padang flanel lembut dengan bunga liar dan batu berbulu halus."
+            "value" : "Padang flanel lembut dengan bunga liar dan batu dari wol."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "やわらかなフェルトと野の花の草原。羊毛のような石。"
+            "value" : "やわらかなフェルトと野の花の草原。羊毛の石。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "부드러운 펠트와 들꽃으로 꾸민 초원, 양털 같은 돌."
+            "value" : "부드러운 펠트와 들꽃으로 꾸민 초원, 양털로 만든 돌."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Padang felt lembut dengan bunga liar dan batu berbulu halus."
+            "value" : "Padang felt lembut dengan bunga liar dan batu daripada bulu biri-biri."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Um prado de feltro macio e flores silvestres, com pedras felpudas."
+            "value" : "Um prado de feltro macio e flores silvestres, com pedras de lã."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Um prado de feltro macio e flores silvestres, com pedras felpudas."
+            "value" : "Um prado de feltro macio e flores silvestres, com pedras de lã."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ทุ่งหญ้าสักหลาดนุ่มกับดอกไม้ป่า และหมากฟูนุ่มเหมือนขนแกะ"
+            "value" : "ทุ่งหญ้าสักหลาดนุ่มกับดอกไม้ป่า และหมากขนแกะ"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Đồng cỏ bằng nỉ mềm điểm hoa dại, cùng quân cờ xù mềm như len."
+            "value" : "Đồng cỏ bằng nỉ mềm điểm hoa dại, cùng quân cờ bằng len."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "柔软毛毡铺成的草原，点缀野花，配以毛茸茸的棋子。"
+            "value" : "柔软毛毡铺成的草原，点缀野花，配以羊毛棋子。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "柔軟毛氈鋪成的草原，點綴野花，搭配毛茸茸的棋子。"
+            "value" : "柔軟毛氈鋪成的草原，點綴野花，搭配羊毛棋子。"
           }
         }
       }
@@ -27224,13 +27224,13 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "经典在所有界面上看起来都一样。"
+            "value" : "“经典”在所有界面上看起来都一样。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "經典在所有畫面上看起來都一樣。"
+            "value" : "「經典」在所有畫面上看起來都一樣。"
           }
         }
       }
@@ -41235,13 +41235,13 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "其购买记录已不在此 Apple 账户中，因此 Surround 已切换回经典。"
+            "value" : "其购买记录已不在此 Apple 账户中，因此 Surround 已切换回“经典”。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "其購買記錄已不在此 Apple 帳號中，因此 Surround 已切換回經典。"
+            "value" : "其購買記錄已不在此 Apple 帳號中，因此 Surround 已切換回「經典」。"
           }
         }
       }
@@ -51672,13 +51672,13 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "仅对局使用此主题。其他界面保持经典。"
+            "value" : "仅对局使用此主题。其他界面保持“经典”。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "僅對局使用此主題。其他畫面維持經典。"
+            "value" : "僅對局使用此主題。其他畫面維持「經典」。"
           }
         }
       }
