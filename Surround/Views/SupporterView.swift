@@ -327,7 +327,7 @@ struct SupporterView: View {
             Button {
                 sgs.fetchProducts()
             } label: {
-                Text("Try again", comment: "Button that loads prices from the App Store again")
+                Text("Try again")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(.tint)
                     .frame(minHeight: 44)
