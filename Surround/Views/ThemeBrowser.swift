@@ -583,16 +583,17 @@ struct AllThemesView: View {
 // MARK: - A locked theme's page
 
 extension SurroundTheme {
-    /// One line about a paid theme, for its page. It names no material: the
-    /// stones are icy, woolly, glassy.
+    /// One line about a paid theme, for its page. A common material name
+    /// (ice, wool, glass) is fine, and the translations use one where "icy",
+    /// "woolly" or "glassy" reads oddly. A rarer name of a material is not.
     var storeDescription: String? {
         switch pickerTheme {
         case .frostPine:
-            String(localized: "A frosted board on fresh snow, with pine branches and icy stones.", comment: "Description of the Frost & Pine theme on its page. Name no material: say icy, not ice.")
+            String(localized: "A frosted board on fresh snow, with pine branches and icy stones.", comment: "Description of the Frost & Pine theme on its page. A common material name is fine (ice); name no rarer one.")
         case .feltMeadow:
-            String(localized: "A meadow of soft felt and wildflowers, with woolly stones.", comment: "Description of the Felt Meadow theme on its page. Name no material beyond felt: say woolly, not wool.")
+            String(localized: "A meadow of soft felt and wildflowers, with woolly stones.", comment: "Description of the Felt Meadow theme on its page. A common material name is fine (felt, wool); name no rarer one.")
         case .christmasKeepsakes:
-            String(localized: "A Christmas table by a frosted window, with glassy red and white stones.", comment: "Description of the Christmas Keepsakes theme on its page. Name no material: say glassy, not glass.")
+            String(localized: "A Christmas table by a frosted window, with glassy red and white stones.", comment: "Description of the Christmas Keepsakes theme on its page. A common material name is fine (glass); name no rarer one.")
         default:
             nil
         }
