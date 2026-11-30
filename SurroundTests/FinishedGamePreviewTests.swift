@@ -5,6 +5,12 @@ import XCTest
 final class FinishedGamePreviewTests: XCTestCase {
     private var preferenceSuites: [String] = []
     private var cancellables = Set<AnyCancellable>()
+    /// What a wait gives a stubbed request or a publisher to arrive. They
+    /// take milliseconds, but on a hosted runner a request once needed more
+    /// than three seconds to start, and a longer limit costs a passing test
+    /// nothing. The two waits for something that must not happen keep their
+    /// own half second.
+    private let eventTimeout: TimeInterval = 15
 
     override func tearDown() {
         cancellables.removeAll()
@@ -163,7 +169,7 @@ final class FinishedGamePreviewTests: XCTestCase {
         let thirdStarted = expectation(description: "third preview starts after the second finishes")
         requests.didStart = { if $0 == 903 { thirdStarted.fulfill() } }
         try requests.succeed(gameID: 902, detail: makeFinishedGameDetail(gameID: 902))
-        wait(for: [thirdStarted], timeout: 3)
+        wait(for: [thirdStarted], timeout: eventTimeout)
         XCTAssertEqual(games[1].historyDetailState, .ready)
         XCTAssertNotNil(games[1].finishedHistoryPosition)
         XCTAssertEqual(games[0].historyDetailState, .loading)
@@ -171,7 +177,7 @@ final class FinishedGamePreviewTests: XCTestCase {
         let fourthStarted = expectation(description: "fourth preview starts after a failure")
         requests.didStart = { if $0 == 904 { fourthStarted.fulfill() } }
         requests.fail(gameID: 903)
-        wait(for: [fourthStarted], timeout: 3)
+        wait(for: [fourthStarted], timeout: eventTimeout)
         XCTAssertEqual(games[2].historyDetailState, .unavailable)
         XCTAssertNil(games[2].gameData)
         waitForState(.ready, of: games[3]) {
@@ -348,10 +354,10 @@ final class FinishedGamePreviewTests: XCTestCase {
             if case .failure(let error) = $0 { receivedError = error }
             completed.fulfill()
         }, receiveValue: { receivedValue = true }).store(in: &cancellables)
-        wait(for: [started], timeout: 3)
+        wait(for: [started], timeout: eventTimeout)
         try setAccount(9, on: service)
         try XCTUnwrap(heldRequest).respond(makeFinishedGameDetail(gameID: gameID).rawData)
-        wait(for: [completed], timeout: 3)
+        wait(for: [completed], timeout: eventTimeout)
         guard let error = receivedError as? OGSServiceError,
               case .staleAuthenticationContext = error else {
             XCTFail("Expected the account fence to reject the old response")
@@ -378,7 +384,7 @@ final class FinishedGamePreviewTests: XCTestCase {
         }
         let loader = FinishedGamePreviewLoader()
         loader.load(games: [game], using: service)
-        wait(for: [started], timeout: 3)
+        wait(for: [started], timeout: eventTimeout)
         loader.cancel()
         let applied = expectation(description: "cancelled detail must never apply")
         applied.isInverted = true
@@ -507,7 +513,7 @@ final class FinishedGamePreviewTests: XCTestCase {
             if case .failure(let error) = $0 { receivedError = error }
             completed.fulfill()
         }, receiveValue: { _ in }).store(in: &cancellables)
-        wait(for: [completed], timeout: 3)
+        wait(for: [completed], timeout: eventTimeout)
         XCTAssertNil(receivedError)
         XCTAssertEqual(game.historyDetailState, .ready)
         XCTAssertEqual(game.historyPreviewPosition?.lastMoveNumber, 3)
@@ -590,7 +596,7 @@ final class FinishedGamePreviewTests: XCTestCase {
         let lastStarted = expectation(description: "remaining visible row starts")
         requests.didStart = { if $0 == 1_004 { lastStarted.fulfill() } }
         try requests.succeed(gameID: 1_001, detail: makeFinishedGameDetail(gameID: 1_001))
-        wait(for: [lastStarted], timeout: 3)
+        wait(for: [lastStarted], timeout: eventTimeout)
         XCTAssertEqual(games[0].historyDetailState, .ready)
         waitForState(.ready, of: games[3]) {
             try requests.succeed(gameID: 1_004, detail: makeFinishedGameDetail(gameID: 1_004))
@@ -623,7 +629,7 @@ final class FinishedGamePreviewTests: XCTestCase {
         let visibleStarted = expectation(description: "current visible demand gets the next slot")
         requests.didStart = { if $0 == 1_015 { visibleStarted.fulfill() } }
         try requests.succeed(gameID: 1_011, detail: makeFinishedGameDetail(gameID: 1_011))
-        wait(for: [visibleStarted], timeout: 3)
+        wait(for: [visibleStarted], timeout: eventTimeout)
         XCTAssertEqual(requests.requestedIDs, [1_011, 1_012, 1_013, 1_014, 1_015])
         XCTAssertEqual(requests.peakActiveCount, 4)
         loader.cancel()
@@ -662,7 +668,7 @@ final class FinishedGamePreviewTests: XCTestCase {
         secondRequests.didStart = { if $0 == 1_023 { secondResumed.fulfill() } }
         clock.advance(by: 60)
         cooldown.refresh()
-        wait(for: [firstResumed, secondResumed], timeout: 3)
+        wait(for: [firstResumed, secondResumed], timeout: eventTimeout)
         XCTAssertEqual(firstRequests.requestedIDs, [1_021, 1_022])
         XCTAssertEqual(secondRequests.requestedIDs, [1_023])
         XCTAssertEqual(failed.historyDetailState, .unavailable, "Expiry must not bulk retry failed rows")
@@ -687,7 +693,7 @@ final class FinishedGamePreviewTests: XCTestCase {
         requests.didStart = { if $0 == 1_033 { visibleStarted.fulfill() } }
         clock.advance(by: 60)
         cooldown.refresh()
-        wait(for: [visibleStarted], timeout: 3)
+        wait(for: [visibleStarted], timeout: eventTimeout)
         waitForState(.ready, of: games[2]) {
             try requests.succeed(gameID: 1_033, detail: makeFinishedGameDetail(gameID: 1_033))
         }
@@ -767,7 +773,7 @@ final class FinishedGamePreviewTests: XCTestCase {
             if case .failure(let error) = $0 { receivedError = error }
             failedRequest.fulfill()
         }, receiveValue: { receivedValue = true }).store(in: &cancellables)
-        wait(for: [failedRequest], timeout: 3)
+        wait(for: [failedRequest], timeout: eventTimeout)
         XCTAssertEqual((receivedError as? FinishedGamePreviewRateLimitError)?.retryNotBefore,
                        clock.now.addingTimeInterval(120))
         XCTAssertEqual(cooldown.retryNotBefore, clock.now.addingTimeInterval(120))
@@ -782,7 +788,7 @@ final class FinishedGamePreviewTests: XCTestCase {
             if case .failure(let error) = $0 { blockedError = error }
             blockedRequest.fulfill()
         }, receiveValue: { _ in XCTFail("Blocked preview must not emit a value") }).store(in: &cancellables)
-        wait(for: [blockedRequest], timeout: 3)
+        wait(for: [blockedRequest], timeout: eventTimeout)
         XCTAssertEqual((blockedError as? FinishedGamePreviewRateLimitError)?.retryNotBefore,
                        clock.now.addingTimeInterval(120))
         XCTAssertEqual(counter.count, 1)
@@ -810,7 +816,7 @@ final class FinishedGamePreviewTests: XCTestCase {
             if case .failure(let error) = $0 { corruptError = error }
             corruptRequest.fulfill()
         }, receiveValue: { _ in XCTFail("Corrupt cache must not emit detail") }).store(in: &cancellables)
-        wait(for: [corruptRequest], timeout: 3)
+        wait(for: [corruptRequest], timeout: eventTimeout)
         XCTAssertNotNil(corruptError as? FinishedGamePreviewRateLimitError)
         XCTAssertEqual(counter.count, 1)
     }
@@ -830,7 +836,7 @@ final class FinishedGamePreviewTests: XCTestCase {
         }
         let loader = FinishedGamePreviewLoader()
         loader.load(games: [game], using: service)
-        wait(for: [started], timeout: 3)
+        wait(for: [started], timeout: eventTimeout)
         loader.cancel()
         let unexpectedCooldown = expectation(description: "cancelled response cannot set a cooldown")
         unexpectedCooldown.isInverted = true
@@ -863,11 +869,11 @@ final class FinishedGamePreviewTests: XCTestCase {
             if case .failure(let error) = $0 { receivedError = error }
             completed.fulfill()
         }, receiveValue: { _ in XCTFail("Old account response must not emit detail") }).store(in: &cancellables)
-        wait(for: [started], timeout: 3)
+        wait(for: [started], timeout: eventTimeout)
         try setAccount(18, on: service)
         try XCTUnwrap(heldRequest).respond(["detail": "Old account fixture rate limit"], statusCode: 429,
                                          headers: ["Retry-After": "120"])
-        wait(for: [completed], timeout: 3)
+        wait(for: [completed], timeout: eventTimeout)
         guard let error = receivedError as? OGSServiceError,
               case .staleAuthenticationContext = error else {
             XCTFail("Expected account generation to reject HTTP 429 before recording cooldown")
@@ -937,13 +943,13 @@ final class FinishedGamePreviewTests: XCTestCase {
             .sink { _ in reachedState.fulfill() }.store(in: &cancellables)
         do { try action() }
         catch { XCTFail("Preview fixture failed: \(error)", file: file, line: line) }
-        wait(for: [reachedState], timeout: 3)
+        wait(for: [reachedState], timeout: eventTimeout)
     }
 
     private func drainMainQueue() {
         let drained = expectation(description: "scheduled publisher events drained")
         DispatchQueue.main.async { drained.fulfill() }
-        wait(for: [drained], timeout: 3)
+        wait(for: [drained], timeout: eventTimeout)
     }
 
     private final class PreviewRequestCounter {
