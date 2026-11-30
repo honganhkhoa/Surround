@@ -407,4 +407,22 @@ final class ThemeStoreTests: XCTestCase {
         XCTAssertEqual(outcome, .notCompleted)
         XCTAssertFalse(service.processingTransaction)
     }
+
+    // MARK: Supporter tiers
+
+    func testATiersNumberIsTheLastCharacterOfItsProductID() {
+        for id in SurroundService.supporterProductIds {
+            let number = SupporterProduct.tierNumber(ofProductID: id)
+            XCTAssertTrue(["1", "2", "3", "4"].contains(number), id)
+            XCTAssertEqual(SupporterProduct(id: id, displayPrice: "$0.49").tierNumber, number)
+        }
+        XCTAssertEqual(Set(SurroundService.supporterProductIds.map(SupporterProduct.tierNumber(ofProductID:))).count, 4)
+    }
+
+    func testAPreviewSupporterHasTheirTierAmongTheListedOnes() {
+        let service = SurroundService.previewInstance(supporterProductId: "com.honganhkhoa.Surround.SurroundSupporter2")
+        XCTAssertEqual(service.supporterProductId, "com.honganhkhoa.Surround.SurroundSupporter2")
+        XCTAssertEqual(service.supporterProducts.first { $0.id == service.supporterProductId }?.displayPrice, "$1.99")
+        XCTAssertEqual(service.supporterProducts.first?.displayPrice, "$0.49", "The lowest tier is listed first.")
+    }
 }

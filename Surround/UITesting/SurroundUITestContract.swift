@@ -1094,6 +1094,19 @@ enum SurroundUITestContract {
         }
         static let screenAbout = "screen.about"
         static let aboutWriteReview = "about.writeReview"
+        /// About's Support Surround card: the offer, or a Supporter's thank-you.
+        static let aboutSupport = "about.support"
+        static let aboutBecomeSupporter = "about.becomeSupporter"
+        static let aboutYourSupport = "about.yourSupport"
+        /// Support Surround, the screen with the tiers.
+        static let screenSupporter = "screen.supporter"
+        static func supporterTier(_ number: String) -> String {
+            "supporter.tier.\(number)"
+        }
+        static let supporterTryAgain = "supporter.tryAgain"
+        static let supporterAllThemes = "supporter.allThemes"
+        static let supporterManage = "supporter.manage"
+        static let supporterRestore = "supporter.restore"
         static let screenBrowser = "screen.browser"
         static let screenNewGame = "screen.newGame"
         static let screenOpenChallenges = "screen.openChallenges"

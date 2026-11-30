@@ -888,7 +888,10 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
         case .thanks:
             labeledElement("Thanks to", in: app)
         case .supporter:
-            labeledElement("All Supporter tiers includes:", in: app)
+            element(
+                SurroundUITestContract.AccessibilityID.screenSupporter,
+                in: app
+            )
         case .browser:
             element(
                 SurroundUITestContract.AccessibilityID.screenBrowser,

@@ -226,10 +226,17 @@ struct ThemeScopePicker: View {
 
 /// Binds a picker to the stored theme, ignoring one this build does not offer.
 private func storedThemeBinding(_ themeID: Binding<String>) -> Binding<SurroundTheme> {
-    Binding(
-        get: { SurroundTheme.current(storedID: themeID.wrappedValue) },
-        set: { themeID.wrappedValue = $0.rawValue }
-    )
+    SurroundTheme.storedBinding(themeID)
+}
+
+extension SurroundTheme {
+    /// The stored theme as the pickers' selection.
+    static func storedBinding(_ themeID: Binding<String>) -> Binding<SurroundTheme> {
+        Binding(
+            get: { SurroundTheme.current(storedID: themeID.wrappedValue) },
+            set: { themeID.wrappedValue = $0.rawValue }
+        )
+    }
 }
 
 /// Settings' Appearance group: the theme, and where the app wears it.
