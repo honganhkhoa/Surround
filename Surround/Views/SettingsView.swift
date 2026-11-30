@@ -225,10 +225,39 @@ struct SettingsView: View {
 struct GameplaySettings: View {
     @ObservedObject private var preferences = userDefaults
     var withDemoOption = false
-    @State var showDemoBoard = false
-    
+    @State private var showingDemo = false
+    @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
+    private var themeID = SurroundTheme.standard.rawValue
+
+    /// The group's header: its name, and where Settings offers it the demo
+    /// game, opened on these settings.
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text("Gameplay")
+            Spacer(minLength: 12)
+            if withDemoOption {
+                Button {
+                    showingDemo = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("Try it out", comment: "Demo board in settings")
+                        Image(systemName: "chevron.forward")
+                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
+                    .font(.subheadline)
+                    // In themed Settings a theme's ink would make the link read as a label.
+                    .foregroundStyle(.tint)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.settingsTryDemo)
+            }
+        }
+    }
+
     var body: some View {
-        GroupBox(label: Text("Gameplay")) {
+        GroupBox(label: header) {
             Toggle("Board coordinates", isOn: Setting(.showsBoardCoordinates).binding)
             Toggle("Haptics", isOn: Setting(.hapticsFeedback).binding)
             Toggle("Stone sounds", isOn: Setting(.soundOnStonePlacement).binding)
@@ -240,21 +269,11 @@ struct GameplaySettings: View {
                 Toggle("Live games", isOn: Setting(.autoSubmitForLiveGames).binding)
                 Toggle("Correspondence games", isOn: Setting(.autoSubmitForCorrespondenceGames).binding)
             }
-            if withDemoOption {
-                Button(action: { showDemoBoard.toggle() }) {
-                    if showDemoBoard {
-                        Text("Hide demo board", comment: "Demo board in settings").bold().leadingAlignedInScrollView()
-                    } else {
-                        Text("Try it out", comment: "Demo board in settings").bold().leadingAlignedInScrollView()
-                    }
-                }
-                .foregroundStyle(.tint)
-                if showDemoBoard {
-                    BoardDemoView()
-                }
-            }
         }
         .padding(.horizontal)
+        .fullScreenCover(isPresented: $showingDemo) {
+            DemoGameView(initialTheme: SurroundTheme.current(storedID: themeID), tab: .gameplay)
+        }
     }
 }
 

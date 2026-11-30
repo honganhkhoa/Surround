@@ -18,8 +18,11 @@
 		31918698BFEB4CE09EE2C520 /* GameDetailIPadArtboardAuditTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C4C93033626462FA2E9EDC6 /* GameDetailIPadArtboardAuditTests.swift */; };
 		33D3DFBAA384CA900DFCD5B9 /* GameDetailTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C16B1C83F38A637972CA7A3 /* GameDetailTheme.swift */; };
 		7E57000220261129000000A2 /* ThemeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E57000120261129000000A1 /* ThemeStore.swift */; };
+		7E57003220261130000000D2 /* DemoGame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E57003120261130000000D1 /* DemoGame.swift */; };
+		7E57003320261130000000D3 /* DemoGame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E57003120261130000000D1 /* DemoGame.swift */; };
 		7E57000320261129000000A3 /* ThemeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E57000120261129000000A1 /* ThemeStore.swift */; };
 		7E57000520261129000000A5 /* ThemeStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E57000420261129000000A4 /* ThemeStoreTests.swift */; };
+		7E57003720261130000000D7 /* DemoGameTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E57003620261130000000D6 /* DemoGameTests.swift */; };
 		7E57000720261129000000A7 /* SurroundStore.storekit in Resources */ = {isa = PBXBuildFile; fileRef = 7E57000620261129000000A6 /* SurroundStore.storekit */; };
 		34BE4DBE8768431EB8AF87F4 /* GameControlRowMetricsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87DB1CF4B22A44B2AA1EBCCE /* GameControlRowMetricsTests.swift */; };
 		3753FB40BEEC4990A677F1F5 /* GameDetailInteraction.swift in Sources */ = {isa = PBXBuildFile; fileRef = B28F685884334E3EA7C2DDD6 /* GameDetailInteraction.swift */; };
@@ -137,8 +140,10 @@
 		A3C9D7A53A92404EAEB44721 /* GameContinuityUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D79800C2C35496EA956CB6F /* GameContinuityUITests.swift */; };
 		A7E5E1000000000000000001 /* ThemeSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E5E1000000000000000002 /* ThemeSettings.swift */; };
 		7E57001220261129000000B2 /* ThemeBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E57001120261129000000B1 /* ThemeBrowser.swift */; };
+		7E57003520261130000000D5 /* DemoGameView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E57003420261130000000D4 /* DemoGameView.swift */; };
 		A7E5E1000000000000000003 /* ThemePickerUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E5E1000000000000000004 /* ThemePickerUITests.swift */; };
 		7E57002220261129000000C2 /* SupportSurroundUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E57002120261129000000C1 /* SupportSurroundUITests.swift */; };
+		7E57003920261130000000D9 /* DemoGameUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E57003820261130000000D8 /* DemoGameUITests.swift */; };
 		A7E5E1000000000000000005 /* ThemedScreensUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E5E1000000000000000006 /* ThemedScreensUITests.swift */; };
 		A7F100012026110900000001 /* ActivityFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F100022026110900000002 /* ActivityFixtures.swift */; };
 		A7F100032026110900000003 /* ActivityFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F100022026110900000002 /* ActivityFixtures.swift */; };
@@ -364,7 +369,6 @@
 		BC649421253DAD89002B2200 /* SurroundNotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC649413253DA44C002B2200 /* SurroundNotificationService.swift */; };
 		BC649427253FF941002B2200 /* NavigationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC649426253FF940002B2200 /* NavigationService.swift */; };
 		BC649428253FF942002B2200 /* NavigationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC649426253FF940002B2200 /* NavigationService.swift */; };
-		BC6B05F625FA0DF8004E1D66 /* BoardDemoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC6B05F525FA0DF8004E1D66 /* BoardDemoView.swift */; };
 		BC6E33F4260C388F008A59F7 /* WelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC6E33F3260C388F008A59F7 /* WelcomeView.swift */; };
 		BC70594D25FEFAD500AC4DE9 /* StoreKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BC70594C25FEFAD500AC4DE9 /* StoreKit.framework */; };
 		BC70596225FF00F400AC4DE9 /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC70596125FF00F400AC4DE9 /* AboutView.swift */; };
@@ -655,7 +659,9 @@
 		466027D4E066495A9A16693D /* ArtboardPhoneAuditTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtboardPhoneAuditTests.swift; sourceTree = "<group>"; };
 		4C16B1C83F38A637972CA7A3 /* GameDetailTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameDetailTheme.swift; sourceTree = "<group>"; };
 		7E57000120261129000000A1 /* ThemeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeStore.swift; sourceTree = "<group>"; };
+		7E57003120261130000000D1 /* DemoGame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoGame.swift; sourceTree = "<group>"; };
 		7E57000420261129000000A4 /* ThemeStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeStoreTests.swift; sourceTree = "<group>"; };
+		7E57003620261130000000D6 /* DemoGameTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoGameTests.swift; sourceTree = "<group>"; };
 		7E57000620261129000000A6 /* SurroundStore.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; path = SurroundStore.storekit; sourceTree = "<group>"; };
 		4E4726111400000000000002 /* NightGardenPaneSurfaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NightGardenPaneSurfaces.swift; sourceTree = "<group>"; };
 		4FB7716AFD83430980B45D64 /* GameControlState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameControlState.swift; sourceTree = "<group>"; };
@@ -741,8 +747,10 @@
 		A0982EB6654F4DB084896E94 /* ChatSessionStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSessionStateTests.swift; sourceTree = "<group>"; };
 		A7E5E1000000000000000002 /* ThemeSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeSettings.swift; sourceTree = "<group>"; };
 		7E57001120261129000000B1 /* ThemeBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeBrowser.swift; sourceTree = "<group>"; };
+		7E57003420261130000000D4 /* DemoGameView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoGameView.swift; sourceTree = "<group>"; };
 		A7E5E1000000000000000004 /* ThemePickerUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemePickerUITests.swift; sourceTree = "<group>"; };
 		7E57002120261129000000C1 /* SupportSurroundUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupportSurroundUITests.swift; sourceTree = "<group>"; };
+		7E57003820261130000000D8 /* DemoGameUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoGameUITests.swift; sourceTree = "<group>"; };
 		A7E5E1000000000000000006 /* ThemedScreensUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemedScreensUITests.swift; sourceTree = "<group>"; };
 		A7F100022026110900000002 /* ActivityFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityFixtures.swift; sourceTree = "<group>"; };
 		A7F100052026110900000005 /* ActivityFixturesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityFixturesTests.swift; sourceTree = "<group>"; };
@@ -885,7 +893,6 @@
 		BC6493F92538237D002B2200 /* SurroundWidgetsExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SurroundWidgetsExtension.entitlements; sourceTree = "<group>"; };
 		BC649413253DA44C002B2200 /* SurroundNotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SurroundNotificationService.swift; sourceTree = "<group>"; };
 		BC649426253FF940002B2200 /* NavigationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationService.swift; sourceTree = "<group>"; };
-		BC6B05F525FA0DF8004E1D66 /* BoardDemoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardDemoView.swift; sourceTree = "<group>"; };
 		BC6E33F3260C388F008A59F7 /* WelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomeView.swift; sourceTree = "<group>"; };
 		BC70594C25FEFAD500AC4DE9 /* StoreKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = StoreKit.framework; path = System/Library/Frameworks/StoreKit.framework; sourceTree = SDKROOT; };
 		BC70596125FF00F400AC4DE9 /* AboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
@@ -1156,6 +1163,7 @@
 				E271DDB41A1044F0BB9E1A1A /* GameDetailInteractionTests.swift */,
 				1C0AD3E8262AC421242AB561 /* SurroundThemeTests.swift */,
 				7E57000420261129000000A4 /* ThemeStoreTests.swift */,
+				7E57003620261130000000D6 /* DemoGameTests.swift */,
 				517D00052026102700000005 /* StonePlacementSoundTests.swift */,
 				AC7100052026110900000005 /* ActivityModelTests.swift */,
 				5C5E00042026112000000004 /* ActivityBarModelTests.swift */,
@@ -1239,6 +1247,7 @@
 				AE4600023C00000000000002 /* ProfileUITests.swift */,
 				A7E5E1000000000000000004 /* ThemePickerUITests.swift */,
 				7E57002120261129000000C1 /* SupportSurroundUITests.swift */,
+				7E57003820261130000000D8 /* DemoGameUITests.swift */,
 				A7E5E1000000000000000006 /* ThemedScreensUITests.swift */,
 				D03000042026093000000004 /* DuoSidebarUITests.swift */,
 				D10400022026100400000002 /* SceneActivationUITests.swift */,
@@ -1277,6 +1286,7 @@
 				BC0F1C3F252451B300E3E66B /* SettingsView.swift */,
 				A7E5E1000000000000000002 /* ThemeSettings.swift */,
 				7E57001120261129000000B1 /* ThemeBrowser.swift */,
+				7E57003420261130000000D4 /* DemoGameView.swift */,
 				AA1500022026091500000002 /* PlayerProfileView.swift */,
 				AFA600012026100400000003 /* PlayerAboutView.swift */,
 				AA1700032026091700000003 /* PlayerProfileGames.swift */,
@@ -1331,6 +1341,7 @@
 				BC042B3824AB2DD00050B2D1 /* Core */,
 				BC042B3D24AB2DD00050B2D1 /* UserDefaults+SurroundModels.swift */,
 				7E57000120261129000000A1 /* ThemeStore.swift */,
+				7E57003120261130000000D1 /* DemoGame.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -1402,7 +1413,6 @@
 				BC5EEC5D25A41D7900675761 /* ChatLog.swift */,
 				06D2A58E5E3E4C3695A597A0 /* FriendshipControls.swift */,
 				BC3CD7DD25EF56AD00C931EB /* PrivateMessageLog.swift */,
-				BC6B05F525FA0DF8004E1D66 /* BoardDemoView.swift */,
 				5C0E00022026110900000002 /* SceneCover.swift */,
 				5C0E00042026110900000004 /* SceneCoverPolicy.swift */,
 				5C2E00112026111100000011 /* SuperchatCover.swift */,
@@ -1911,6 +1921,7 @@
 				88BE592C613B468E9DAD8659 /* GameDetailPlayers.swift in Sources */,
 				A0F800AD9C00B59EA66EFD40 /* GameDetailTheme.swift in Sources */,
 				7E57000220261129000000A2 /* ThemeStore.swift in Sources */,
+				7E57003220261130000000D2 /* DemoGame.swift in Sources */,
 				EF2611210000000000000003 /* ReefLight.swift in Sources */,
 				EC2611260000000000000003 /* GoldenCrumbScene.swift in Sources */,
 				EF2611250000B00000000003 /* KoiPondBoard.swift in Sources */,
@@ -2012,7 +2023,6 @@
 				D03000012026093000000001 /* DuoTabContainer.swift in Sources */,
 				D00600012026100600000001 /* IPadTabContainer.swift in Sources */,
 				BC042AF524AB2CF50050B2D1 /* MainViewWrapper.swift in Sources */,
-				BC6B05F625FA0DF8004E1D66 /* BoardDemoView.swift in Sources */,
 				BC042B5024AB2DD10050B2D1 /* OGSUser.swift in Sources */,
 				BC042B5424AB2DD10050B2D1 /* BoardPosition.swift in Sources */,
 				AA9000024000000000000002 /* BoardMarkup.swift in Sources */,
@@ -2035,6 +2045,7 @@
 				BC0F1C40252451B300E3E66B /* SettingsView.swift in Sources */,
 				A7E5E1000000000000000001 /* ThemeSettings.swift in Sources */,
 				7E57001220261129000000B2 /* ThemeBrowser.swift in Sources */,
+				7E57003520261130000000D5 /* DemoGameView.swift in Sources */,
 				AA1500202026091500000001 /* PlayerProfileView.swift in Sources */,
 				AFA600022026100400000003 /* PlayerAboutView.swift in Sources */,
 				AA1700132026091700000003 /* PlayerProfileGames.swift in Sources */,
@@ -2104,6 +2115,7 @@
 				D4DC30082E14495596DF728D /* GameDetailInteractionTests.swift in Sources */,
 				96BD71A30B7D334BB8E64426 /* SurroundThemeTests.swift in Sources */,
 				7E57000520261129000000A5 /* ThemeStoreTests.swift in Sources */,
+				7E57003720261130000000D7 /* DemoGameTests.swift in Sources */,
 				517D00032026102700000003 /* StonePlacementSoundPlayer.swift in Sources */,
 				5FEB00032026111700000003 /* MoveCommitHaptics.swift in Sources */,
 				5FEB00062026111700000006 /* VoiceCountdownAnnouncer.swift in Sources */,
@@ -2160,6 +2172,7 @@
 				FC2510010000000000000003 /* FeltEdgeFibers.swift in Sources */,
 				33D3DFBAA384CA900DFCD5B9 /* GameDetailTheme.swift in Sources */,
 				7E57000320261129000000A3 /* ThemeStore.swift in Sources */,
+				7E57003320261130000000D3 /* DemoGame.swift in Sources */,
 				EF2611210000000000000002 /* ReefLight.swift in Sources */,
 				EC2611260000000000000002 /* GoldenCrumbScene.swift in Sources */,
 				EF2611250000B00000000002 /* KoiPondBoard.swift in Sources */,
@@ -2275,6 +2288,7 @@
 				AE4600013C00000000000001 /* ProfileUITests.swift in Sources */,
 				A7E5E1000000000000000003 /* ThemePickerUITests.swift in Sources */,
 				7E57002220261129000000C2 /* SupportSurroundUITests.swift in Sources */,
+				7E57003920261130000000D9 /* DemoGameUITests.swift in Sources */,
 				A7E5E1000000000000000005 /* ThemedScreensUITests.swift in Sources */,
 				D03000032026093000000003 /* DuoSidebarUITests.swift in Sources */,
 				D10100112026100100000011 /* DuoProfileSidebarUITests.swift in Sources */,
