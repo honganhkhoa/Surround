@@ -139,6 +139,29 @@ final class SupportSurroundUITests: SurroundJourneyUITestCase {
         keepScreenshot("Support Surround – Supporter", in: app)
     }
 
+    /// A tier asked for with Ask to Buy says it waits for approval, and
+    /// holds nothing: every tier, that one included, can still be chosen.
+    /// The App Store never reports a refusal, so a lock would never end.
+    func testATierWaitingForApprovalLeavesEveryTierOpen() throws {
+        try skipUnlessCompactPhone()
+        let app = launchSelling("free", [SurroundUITestContract.tierWaitingForApprovalLaunchArgument, "2"])
+        openAbout(in: app)
+        tap(scrolledTo(element(ID.aboutBecomeSupporter, in: app, matching: .button), in: app),
+            description: "Become a Supporter", in: app)
+        element(ID.screenSupporter, in: app)
+        XCTAssertTrue(app.staticTexts["Choose a tier"].exists(within: 5))
+        let waiting = element(ID.supporterTier("2"), in: app, matching: .button)
+        XCTAssertEqual(waiting.label, "Supporter Tier 2, $1.99 a month, waiting for approval")
+        for number in ["1", "2", "3", "4"] {
+            XCTAssertTrue(element(ID.supporterTier(number), in: app, matching: .button).isEnabled,
+                          "Tier \(number) can still be chosen.")
+        }
+        XCTAssertTrue(element(ID.supporterRestore, in: app, matching: .button).exists,
+                      "Restore is offered, not a spinner.")
+        _ = scrolledTo(waiting, in: app)
+        keepScreenshot("Support Surround – a tier waits for approval", in: app)
+    }
+
     /// Until paid themes are sold, neither screen names them, and an offline
     /// run that sells nothing has no prices: the tiers give way to one line
     /// and Try again.

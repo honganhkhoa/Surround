@@ -105,6 +105,9 @@ enum SurroundUITestContract {
     /// (Screen Time, a managed device): nothing is offered for sale, and
     /// Restore Purchases stays.
     static let purchasesNotAllowedLaunchArgument = "--surround-ui-purchases-not-allowed"
+    /// Starts the offline run with the purchase of Supporter tier `<1...4>`
+    /// waiting for a family organizer's approval (Ask to Buy).
+    static let tierWaitingForApprovalLaunchArgument = "--surround-ui-tier-waiting"
     /// Starts the isolated preferences suite with the theme on Games only.
     static let themeGamesOnlyLaunchArgument = "--surround-ui-theme-games-only"
     /// Starts the isolated preferences suite with Home in this layout:

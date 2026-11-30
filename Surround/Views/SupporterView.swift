@@ -147,6 +147,7 @@ struct SupporterView: View {
     private var isWide: Bool { width >= 700 }
     private var sellsThemes: Bool { SurroundTheme.sellsPaidThemes }
     private var isSubscribing: Bool { !sgs.processingProductIds.isEmpty }
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     // MARK: Parts
 
@@ -219,9 +220,10 @@ struct SupporterView: View {
     @ViewBuilder private func tierRow(_ product: SupporterProduct) -> some View {
         let number = product.tierNumber
         let isBusy = sgs.processingProductIds.contains(product.id)
+        let isWaiting = sgs.tiersWaitingForApproval.contains(product.id)
         if product.id == sgs.supporterProductId {
             // Their own tier is a statement, not a button to buy it again.
-            tierLabel(product, isCurrent: true, isBusy: false)
+            tierLabel(product, isCurrent: true, isBusy: false, isWaiting: false)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text("Supporter Tier \(number), your tier, \(product.displayPrice) a month", comment: "Accessibility label of the tier a Supporter has; the first %@ is the tier's number, the second its price"))
                 .accessibilityIdentifier(ID.supporterTier(number))
@@ -229,23 +231,45 @@ struct SupporterView: View {
             Button {
                 sgs.subscribe(to: product)
             } label: {
-                tierLabel(product, isCurrent: false, isBusy: isBusy)
+                tierLabel(product, isCurrent: false, isBusy: isBusy, isWaiting: isWaiting)
             }
             .buttonStyle(SupportRowButtonStyle())
-            // One purchase or restore at a time; the others wait.
+            // One purchase or restore at a time; the others wait for it. A
+            // purchase waiting for approval holds nothing: its tier can be
+            // asked for again, and so can any other.
             .disabled(isSubscribing || sgs.processingTransaction)
             .opacity((isSubscribing || sgs.processingTransaction) && !isBusy ? 0.45 : 1)
-            .accessibilityLabel(Text("Supporter Tier \(number), \(product.displayPrice) a month", comment: "Accessibility label of a Supporter tier's button; the first %@ is the tier's number, the second its price"))
+            .accessibilityLabel(
+                isWaiting
+                    ? Text("Supporter Tier \(number), \(product.displayPrice) a month, waiting for approval", comment: "Accessibility label of a Supporter tier whose Ask to Buy purchase waits for approval; the first %@ is the tier's number, the second its price")
+                    : Text("Supporter Tier \(number), \(product.displayPrice) a month", comment: "Accessibility label of a Supporter tier's button; the first %@ is the tier's number, the second its price")
+            )
             .accessibilityIdentifier(ID.supporterTier(number))
         }
     }
 
-    private func tierLabel(_ product: SupporterProduct, isCurrent: Bool, isBusy: Bool) -> some View {
+    private func tierLabel(_ product: SupporterProduct, isCurrent: Bool, isBusy: Bool, isWaiting: Bool) -> some View {
         let number = product.tierNumber
-        return HStack(spacing: 12) {
-            Text("Supporter Tier \(number)", comment: "Name of a Supporter tier; %@ is its number, 1 to 4")
-                .foregroundStyle(Color(.label))
-            Spacer(minLength: 8)
+        // At the largest text sizes the price goes under the name.
+        let stacks = dynamicTypeSize.isAccessibilitySize
+        let layout = stacks
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Supporter Tier \(number)", comment: "Name of a Supporter tier; %@ is its number, 1 to 4")
+                    .foregroundStyle(Color(.label))
+                    .fixedSize(horizontal: false, vertical: true)
+                if isWaiting {
+                    Text("Asked to buy. Waiting for approval.", comment: "Under a Supporter tier's name after its Ask to Buy purchase was sent to a family organizer")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if !stacks {
+                Spacer(minLength: 8)
+            }
             if isBusy {
                 ProgressView()
                     .frame(width: 34, height: 34)
@@ -262,6 +286,7 @@ struct SupporterView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.tint)
                     .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
                     .frame(minHeight: 34)
                     .background(
                         Capsule()
@@ -271,7 +296,9 @@ struct SupporterView: View {
                     .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
             }
         }
-        .frame(minHeight: 52)
+        // Room above and below, so wrapped text never meets the dividers.
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
         .contentShape(Rectangle())
     }
 
@@ -441,7 +468,9 @@ struct SupporterView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(ID.screenSupporter)
         .onAppear {
-            if sgs.supporterProducts.isEmpty {
+            // Prices are shown where a tier can be bought, and in a
+            // Supporter's thank-you line.
+            if sgs.supporterProducts.isEmpty, sgs.canMakePayments || isSupporter {
                 sgs.fetchProducts()
             }
         }
