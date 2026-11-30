@@ -157,6 +157,10 @@ struct AllThemesLink: View {
                 Text("\(new) new", comment: "Badge beside the All themes link: the number of themes an update added that the person has not looked at yet")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white)
+                    // One line always: in Korean and Chinese the count
+                    // wrapped inside its capsule.
+                    .lineLimit(1)
+                    .fixedSize()
                     .padding(.horizontal, 7)
                     .frame(minHeight: 20)
                     .background(Capsule().fill(Color.accentColor))
@@ -445,7 +449,7 @@ struct RestoreThemePurchases: View {
                         }
                     }
                 } label: {
-                    Text("Restore Purchases")
+                    Text("Restore Purchases", comment: "Button that looks for a Supporter tier and bought themes on the Apple Account again")
                         .font(.subheadline)
                 }
             }
@@ -690,7 +694,7 @@ struct ThemePageView: View {
                     Button {
                         store.fetchProducts()
                     } label: {
-                        Text("Try again", comment: "Button that loads prices from the App Store again")
+                        Text("Try again")
                             .font(.subheadline.weight(.semibold))
                             .frame(minHeight: 44)
                     }
@@ -864,7 +868,10 @@ struct ThemeLapseCard: View {
         Button {
             withAnimation { markAnnounced() }
         } label: {
-            Text("Dismiss")
+            // A key of its own: "Dismiss" also answers an alert, where some
+            // languages say "No" or "Cancel".
+            Text(String(localized: "theme.lapse.dismiss", defaultValue: "Dismiss",
+                        comment: "Button on the Home card about a theme that locked again: puts the card away"))
                 .frame(minHeight: 30)
         }
         .buttonStyle(.bordered)
