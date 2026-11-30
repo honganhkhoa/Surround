@@ -78,6 +78,12 @@ class SurroundService: NSObject, ObservableObject {
         #if DEBUG && MAIN_APP
         if !allowsRemoteActivity, SurroundUITestContract.isEnabled {
             themeEntitlements = .uiTesting(arguments: ProcessInfo.processInfo.arguments)
+            // A run can start with a tier's purchase waiting for approval.
+            let arguments = ProcessInfo.processInfo.arguments
+            if let index = arguments.firstIndex(of: SurroundUITestContract.tierWaitingForApprovalLaunchArgument),
+               arguments.indices.contains(index + 1) {
+                tiersWaitingForApproval = ["com.honganhkhoa.Surround.SurroundSupporter\(arguments[index + 1])"]
+            }
             if SurroundTheme.sellsPaidThemes {
                 // The offline run reaches no App Store: the prices are the previews'.
                 initializeProductsForPreview()
@@ -282,6 +288,12 @@ class SurroundService: NSObject, ObservableObject {
     @Published private(set) var processingTransaction = false
     /// A restore is under way; it alone ends `processingTransaction` then.
     @MainActor private var isRestoring = false
+    /// Tiers whose purchase waits for a family organizer's approval (Ask to
+    /// Buy), by product id. Nothing is processing meanwhile: the App Store
+    /// reports an approval as a transaction and a refusal not at all, so a
+    /// lock held for the answer would never be released. The mark lasts
+    /// until a tier becomes active or the app closes.
+    @Published private(set) var tiersWaitingForApproval = Set<String>()
 
     var supporterProductId: String? {
         if usesSupporterProductIdOverride {
@@ -383,6 +395,8 @@ class SurroundService: NSObject, ObservableObject {
         guard let storeProduct = storeProductsById[product.id] else {
             return
         }
+        // One purchase or restore at a time, whatever the screen allows.
+        guard !processingTransaction else { return }
         processingTransaction = true
         processingProductIds.insert(product.id)
         Task {
@@ -423,7 +437,9 @@ class SurroundService: NSObject, ObservableObject {
                     #endif
                     await transaction.finish()
                 case .pending:
-                    break
+                    await MainActor.run {
+                        self.tierPurchaseBecamePending(product.id)
+                    }
                 case .userCancelled:
                     await MainActor.run {
                         self.processingProductIds.remove(product.id)
@@ -466,6 +482,15 @@ class SurroundService: NSObject, ObservableObject {
     /// read, themes included, so the screen's spinner covers all of it and a
     /// second restore cannot start meanwhile.
     @discardableResult
+    /// A tier's purchase now waits for approval. The purchase itself is
+    /// over, so its lock is released and every tier can be chosen again.
+    @MainActor
+    func tierPurchaseBecamePending(_ productID: String) {
+        processingProductIds.remove(productID)
+        processingTransaction = false
+        tiersWaitingForApproval.insert(productID)
+    }
+
     func restorePurchases() async -> RestoreOutcome {
         guard allowsRemoteActivity else { return .notCompleted }
         let started = await MainActor.run { () -> Bool in
@@ -807,6 +832,8 @@ class SurroundService: NSObject, ObservableObject {
     
     @MainActor
     private func updateSupporterState(with transaction: Transaction) {
+        // A tier is active: nothing waits for approval any more.
+        tiersWaitingForApproval.removeAll()
         userDefaults[.supporterProductId] = transaction.productID
         userDefaults[.supporterProductExpiryDate] = transaction.expirationDate
     }
