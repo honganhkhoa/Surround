@@ -550,15 +550,19 @@ private struct DemoGameContent: View {
                 .buttonBorderShape(.capsule)
                 .accessibilityIdentifier(ID.demoSubmit)
             } else {
+                // The hint is two lines in English and three in German. The
+                // row grows with it: a frame with only a minimum height
+                // takes no more than it is offered, so the fixed size goes
+                // outside the frame. At 44 pt the shape is a capsule.
                 Text("Tap and drag to place a stone. Drag outside of the board to cancel.")
                     .font(.footnote)
-                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 6)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .modifier(GameChromeButtonSurface(shape: Capsule()))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .modifier(GameChromeButtonSurface(shape: RoundedRectangle(cornerRadius: 22)))
             }
-            roundButton("arrow.uturn.backward", label: Text("Undo"), id: ID.demoUndo) {
+            roundButton("arrow.uturn.backward", label: Text("Undo", comment: "Button in the demo game that takes back the last stone"), id: ID.demoUndo) {
                 session.undo()
             }
             .disabled(!session.canUndo)
