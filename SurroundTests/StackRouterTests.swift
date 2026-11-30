@@ -691,6 +691,35 @@ final class StackRouterTests: XCTestCase {
         XCTAssertTrue(router.path.isEmpty, "A missing preserved route should return to the stack root.")
     }
 
+    /// An open of a tab's own game returns to that game where the stack
+    /// shows it, which pops what is pushed over it. Where Home does not show
+    /// its game yet, the game takes the place of every screen there; Public
+    /// games' game is pushed over what is there. The window's navigation
+    /// asks this before a game open, to close first what a popped screen
+    /// presents.
+    func testAGameOpenPopsWhatIsOverTheGameAndOnHomeEveryOtherScreen() {
+        let home = Router()
+        XCTAssertFalse(home.gameOpenPopsAScreen(gameRoute: .homeGame), "The root alone: the game is pushed")
+        home.openProfile(firstPlayer)
+        XCTAssertTrue(home.gameOpenPopsAScreen(gameRoute: .homeGame), "Home's game replaces the profile")
+        home.present(.homeGame)
+        XCTAssertEqual(home.path, [.homeGame])
+        XCTAssertFalse(home.gameOpenPopsAScreen(gameRoute: .homeGame), "The game on top changes in place")
+        home.openProfile(firstPlayer)
+        XCTAssertTrue(home.gameOpenPopsAScreen(gameRoute: .homeGame), "The profile over the game goes")
+        home.returnTo(.homeGame)
+        XCTAssertFalse(home.gameOpenPopsAScreen(gameRoute: .homeGame))
+
+        let publicGames = Router()
+        publicGames.openProfile(firstPlayer)
+        XCTAssertFalse(publicGames.gameOpenPopsAScreen(gameRoute: .publicGame), "The game is pushed over the profile")
+        publicGames.present(.publicGame)
+        XCTAssertEqual(publicGames.path.last, .publicGame)
+        XCTAssertFalse(publicGames.gameOpenPopsAScreen(gameRoute: .publicGame))
+        publicGames.openProfile(secondPlayer)
+        XCTAssertTrue(publicGames.gameOpenPopsAScreen(gameRoute: .publicGame), "The profile over the game goes")
+    }
+
     func testSystemPathPopReleasesChallengeAndPickerState() throws {
         let router = Router()
         router.openProfile(firstPlayer)

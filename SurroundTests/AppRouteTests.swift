@@ -1622,6 +1622,109 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(asked, 0)
     }
 
+    /// An alert can first show on a sheet that an open has already told to
+    /// close: a quick match's cancellation times out as New game goes, and
+    /// its alert reports then. It goes with the sheet like one that was
+    /// there before, so the open waits for the window all the same. One
+    /// that shows elsewhere meanwhile is not the open's to wait for.
+    @MainActor
+    func testAnAlertThatShowsOnAClosingSheetIsWaitedFor() throws {
+        try skipOnTheMac()
+        let usual = NavigationService.dialogPoll
+        NavigationService.dialogPoll = 0.01
+        defer { NavigationService.dialogPoll = usual }
+        let navigation = waitingWindow()
+        navigation.home.showingNewGameView = true
+        var windowPresents = true
+        navigation.windowPresentsSomething = { windowPresents }
+        let newGame = UUID(), alert = UUID()
+        navigation.presentationAppeared(.newGame, id: newGame)
+
+        navigation.requestGameOpen(try route(.home, game: 42), closesNewGame: true)
+        XCTAssertFalse(navigation.home.showingNewGameView, "The game's open closes New game")
+        navigation.presentationAppeared(.ofAScreen, id: alert, inside: newGame, close: {}, isDialog: true)
+
+        navigation.presentationDisappeared(newGame)
+        XCTAssertNil(navigation.pendingGameOpen, "The window still presents the alert")
+        pause(0.1)
+        XCTAssertNil(navigation.pendingGameOpen)
+        windowPresents = false
+        pause(0.1)
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 42)
+
+        let elsewhere = waitingWindow()
+        elsewhere.main.rootView = .publicGames
+        elsewhere.home.showingNewGameView = true
+        var asked = 0
+        elsewhere.windowPresentsSomething = {
+            asked += 1
+            return true
+        }
+        elsewhere.presentationAppeared(.newGame, id: newGame)
+        elsewhere.requestGameOpen(try route(.home, game: 42), closesNewGame: true)
+        elsewhere.presentationAppeared(.ofAScreen, id: alert, close: {}, isDialog: true)
+        elsewhere.presentationDisappeared(newGame)
+        XCTAssertEqual(elsewhere.pendingGameOpen?.ogsGameID, 42, "The game opens under an alert that is not on New game")
+        XCTAssertEqual(asked, 0)
+    }
+
+    /// A game open resets no stack, yet in its own tab it pops what is
+    /// pushed over that tab's game, and on Home every screen where the game
+    /// was not shown yet. An accepted challenge's answer can come after its
+    /// list closed, with a profile over Home's game showing its biography's
+    /// page in Safari: the open closes that first, as the screen itself
+    /// would, and waits. What a screen it leaves presents stays.
+    @MainActor
+    func testAGameOpenFirstClosesWhatAScreenItPopsPresents() throws {
+        try skipOnTheMac()
+        let navigation = waitingWindow()
+        navigation.home.activeGame = makeGame(41)
+        navigation.homesGameIsOnTop = { false }
+        var popsAScreen = true
+        navigation.gameOpenPopsScreens[.home] = { popsAScreen }
+        let safari = UUID()
+        var closed = 0
+        navigation.presentationAppeared(.ofAScreen, id: safari) { closed += 1 }
+
+        navigation.openGame(44, closesNewGame: true)
+        XCTAssertEqual(closed, 1, "The accepted game closes the biography's page")
+        XCTAssertNil(navigation.pendingGameOpen, "and pops nothing while the page is on screen")
+        navigation.presentationDisappeared(safari)
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 44)
+
+        // A sheet inside a sheet belongs to a screen of that sheet's own
+        // stack, which the open leaves: a game's settings inside the
+        // iPad's account sheet stay, under a challenge accepted there.
+        let account = UUID(), settingsInside = UUID()
+        navigation.presentationAppeared(.accountSheet, id: account)
+        navigation.presentationAppeared(.ofAScreen, id: settingsInside, inside: account) { closed += 1 }
+        navigation.requestGameOpen(try route(.home, game: 45))
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 45, "The game opens under the account sheet")
+        XCTAssertEqual(closed, 1)
+        navigation.presentationDisappeared(account)
+
+        // With Home's root on top the open pops nothing, and Home's
+        // Appearance stays over the game it pushes.
+        popsAScreen = false
+        let appearance = UUID()
+        navigation.presentationAppeared(.ofAScreen, id: appearance) { closed += 1 }
+        navigation.requestGameOpen(try route(.home, game: 46))
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 46)
+        XCTAssertEqual(closed, 1)
+
+        // From another tab, Home's stack pops its profile unseen, and what
+        // the tab on screen presents stays: a game you watch keeps its
+        // settings over the accepted game.
+        let watching = waitingWindow()
+        watching.main.rootView = .publicGames
+        watching.publicGames.activeGame = makeGame(41)
+        watching.gameOpenPopsScreens[.home] = { true }
+        watching.presentationAppeared(.ofAScreen, id: UUID()) { closed += 1 }
+        watching.requestGameOpen(try route(.home, game: 47))
+        XCTAssertEqual(watching.pendingGameOpen?.ogsGameID, 47)
+        XCTAssertEqual(closed, 1)
+    }
+
     /// The longest wait forgets only what the open closed and never heard
     /// from. A presentation that the open left on screen still counts, so a
     /// later open that closes it waits for it.

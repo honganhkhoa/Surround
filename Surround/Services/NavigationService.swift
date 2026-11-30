@@ -332,8 +332,9 @@ class NavigationService: ObservableObject {
         case messagesInbox
 
         /// What it closes of what the window presents. A game open resets
-        /// no stack, so what a screen presents stays over it; the others
-        /// reset every stack, and so close that too.
+        /// no stack, so what a screen presents stays over it, but for the
+        /// screens it pops in its own tab (`gameOpenPopsScreens`); the
+        /// others reset every stack, and so close that too.
         var closes: Set<Presentation> {
             switch self {
             case .gameOpen(_, let closesNewGame, let closesAccountSheet):
@@ -393,6 +394,11 @@ class NavigationService: ObservableObject {
     /// over it. Set by Home's stack (`AppNavigationStack`); with none, as in
     /// tests, it does while Home has a game.
     var homesGameIsOnTop: (() -> Bool)?
+    /// Whether an open of a tab's own game pops a screen of that tab's
+    /// stack: one pushed over the game, or, on Home with the game not shown
+    /// yet, every screen there (`StackRouter.gameOpenPopsAScreen`). Set by
+    /// each such tab's own stack; with none, as in tests, it pops nothing.
+    var gameOpenPopsScreens: [RootView: () -> Bool] = [:]
     /// Until when the open that waits also waits for the window to present
     /// nothing: it closed an alert or a dialog, or a sheet with one on it.
     private var dialogWaitDeadline: Date?
@@ -412,6 +418,18 @@ class NavigationService: ObservableObject {
                               close: (() -> Void)? = nil, isDialog: Bool = false) {
         presentationsOnScreen[id] = ReportedPresentation(presentation: presentation, enclosing: enclosing,
                                                          close: close, isDialog: isDialog)
+        // An alert or a dialog that first shows on something an open has
+        // already told to close goes with it, like one that was there
+        // before: the open that waits also waits for the window.
+        if isDialog, isInsideWhatIsClosing(id) {
+            dialogWaitDeadline = Date() + Self.longestPresentationWait
+        }
+    }
+
+    private func isInsideWhatIsClosing(_ id: UUID) -> Bool {
+        guard let enclosing = presentationsOnScreen[id]?.enclosing, presentationsOnScreen[enclosing] != nil
+        else { return false }
+        return closingPresentations.contains(enclosing) || isInsideWhatIsClosing(enclosing)
     }
 
     /// It has gone, and what its content presented with it. An open that
@@ -456,7 +474,8 @@ class NavigationService: ObservableObject {
         // a link's, a notification's and a found match's do, would close
         // what a screen presents as it pops the screen and pushes the
         // game, so it closes that first too.
-        let closesMore = !changesHomesGameInPlace(navigation) && closeWhatIsOnScreen(of: navigation.closes)
+        let closesMore = !changesHomesGameInPlace(navigation)
+            && closeWhatIsOnScreen(of: navigation.closes, andOfTheTabsScreens: popsAScreenOfTheTabOnScreen(navigation))
         if !closingPresentations.isEmpty {
             // Its own, or an earlier open's: all of it goes first, also
             // what this open would have left on screen. A link closes
@@ -501,19 +520,39 @@ class NavigationService: ObservableObject {
         }
     }
 
+    /// Whether a game open pops a screen of the tab on screen. It resets no
+    /// stack, yet its own tab's stack returns to that tab's game, and
+    /// Home's makes a game that was not shown yet its only screen. With a
+    /// profile pushed there, as when an accepted challenge's answer comes
+    /// after its list has closed, the profile goes, and what it presents
+    /// with it. A tab that is not on screen shows no presentation of its
+    /// screens, so only the open's own tab matters, while it is on screen.
+    private func popsAScreenOfTheTabOnScreen(_ navigation: HeldNavigation) -> Bool {
+        guard case .gameOpen(let route, _, _) = navigation, route.rootView == main.rootView else { return false }
+        return gameOpenPopsScreens[route.rootView]?() == true
+    }
+
     /// Tells everything on screen of `kinds` to close that is not closing
-    /// yet, and says whether there was any. What is inside a presentation
-    /// that goes is left to go with it: Settings' Supporter sheet with
-    /// Settings, an alert on New game with New game. Closing both would ask
-    /// UIKit to dismiss a sheet that is already going.
-    private func closeWhatIsOnScreen(of kinds: Set<Presentation>) -> Bool {
+    /// yet, and says whether there was any. With `tabsScreens`, also what a
+    /// screen of the tab presents: not what a screen inside a sheet does,
+    /// which the open that pops the tab's screens leaves in place. What is
+    /// inside a presentation that goes is left to go with it: Settings'
+    /// Supporter sheet with Settings, an alert on New game with New game.
+    /// Closing both would ask UIKit to dismiss a sheet that is already
+    /// going.
+    private func closeWhatIsOnScreen(of kinds: Set<Presentation>, andOfTheTabsScreens tabsScreens: Bool) -> Bool {
+        func isClosed(_ reported: ReportedPresentation) -> Bool {
+            if kinds.contains(reported.presentation) { return true }
+            guard tabsScreens, reported.presentation == .ofAScreen else { return false }
+            return reported.enclosing.map { presentationsOnScreen[$0] == nil } ?? true
+        }
         func goes(_ id: UUID) -> Bool {
             guard let reported = presentationsOnScreen[id] else { return false }
-            return closingPresentations.contains(id) || kinds.contains(reported.presentation)
+            return closingPresentations.contains(id) || isClosed(reported)
                 || reported.enclosing.map(goes) == true
         }
         let closes = presentationsOnScreen.filter { id, reported in
-            kinds.contains(reported.presentation) && !closingPresentations.contains(id)
+            isClosed(reported) && !closingPresentations.contains(id)
                 && reported.enclosing.map(goes) != true
         }
         guard !closes.isEmpty else { return false }
