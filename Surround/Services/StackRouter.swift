@@ -178,6 +178,19 @@ final class StackRouter: ObservableObject {
         else { path = [] }
     }
 
+    /// Whether an open of this stack's own game, at `gameRoute`, pops a
+    /// screen: one pushed over the game, which the open returns to
+    /// (`returnTo(_:)`), or, on Home with the game not shown yet, every
+    /// screen of the stack, which `present(_:)` replaces with the game.
+    /// Public games' game is pushed over what is there.
+    func gameOpenPopsAScreen(gameRoute: StackRoute) -> Bool {
+        if let index = path.firstIndex(of: gameRoute) { return index < path.count - 1 }
+        switch gameRoute {
+        case .homeGame, .gameHistory: return !path.isEmpty
+        default: return false
+        }
+    }
+
     func openProfile(_ user: OGSUser, selectionID: UUID? = nil) {
         guard user.id > 0 else { return }
         if let selectionID, selections[selectionID] == nil { return }
@@ -936,13 +949,26 @@ struct AppNavigationStack<Content: View>: View {
         }
     }
 
-    /// Home's own stack tells the window's navigation whether Home's game is
-    /// the screen on top. Only then does an open of another Home game
-    /// change the game in place: with a profile pushed over the game it
-    /// pops that screen (`NavigationService.homesGameIsOnTop`).
+    /// A tab's own stack tells the window's navigation what an open of its
+    /// game does to it. Home's says whether its game is the screen on top:
+    /// only then does an open of another Home game change the game in
+    /// place (`NavigationService.homesGameIsOnTop`). Home's and Public
+    /// games' say whether the open pops a screen, with whatever that
+    /// screen presents (`NavigationService.gameOpenPopsScreens`).
     private func reportHomesGame() {
-        guard rootView == .home else { return }
-        nav.homesGameIsOnTop = { [weak navigation] in navigation?.isOnTop(.homeGame) == true }
+        guard let rootView else { return }
+        if rootView == .home {
+            nav.homesGameIsOnTop = { [weak navigation] in navigation?.isOnTop(.homeGame) == true }
+        }
+        let gameRoute: StackRoute? = switch rootView {
+        case .home: .homeGame
+        case .publicGames: .publicGame
+        default: nil
+        }
+        guard let gameRoute else { return }
+        nav.gameOpenPopsScreens[rootView] = { [weak navigation] in
+            navigation?.gameOpenPopsAScreen(gameRoute: gameRoute) == true
+        }
     }
 
     @ViewBuilder
