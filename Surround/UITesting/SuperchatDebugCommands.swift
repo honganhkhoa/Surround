@@ -5,8 +5,9 @@
 //  Debug-only stand-ins for OGS's moderator superchats in offline UI-test
 //  runs: Darwin notifications, a launch-time script and the Superchat
 //  (Debug) menu, which every window's service hears (TESTING.md). Two more
-//  Darwin notifications take the sockets down and bring them back. Every
-//  string is verbatim: no localization keys.
+//  Darwin notifications take the sockets down and bring them back, and a
+//  third passes a held outage's 30 s. Every string is verbatim: no
+//  localization keys.
 //
 
 #if DEBUG && MAIN_APP
@@ -82,11 +83,17 @@ enum SuperchatDebugCommands {
 
     /// Every live registered service's socket goes down, as a lost
     /// connection takes it, which freezes the clocks its games show, or
-    /// comes back.
+    /// comes back. Or a held outage's wait passes at once, in every window
+    /// on the held clock.
     static func perform(_ command: SurroundUITestContract.ConnectionCommand) {
         let services = registeredServices
-        for service in services {
-            service.setSocketStatusForUITests(command == .drop ? .reconnecting : .connected)
+        switch command {
+        case .drop, .restore:
+            for service in services {
+                service.setSocketStatusForUITests(command == .drop ? .reconnecting : .connected)
+            }
+        case .passUnreachableDelay:
+            HeldOutageClock.shared.passUnreachableDelay()
         }
         log.notice("CONNECTION-DEBUG \(command.rawValue, privacy: .public) services=\(services.count, privacy: .public)")
     }

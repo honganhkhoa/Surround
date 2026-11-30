@@ -128,7 +128,8 @@ final class GameControlDriverTests: XCTestCase {
     func testTheConnectionCommandsAreTheirOwnDarwinNames() {
         let names = Contract.ConnectionCommand.allCases.map(\.rawValue)
         XCTAssertEqual(names, ["com.honganhkhoa.Surround.debug.connection.drop",
-                               "com.honganhkhoa.Surround.debug.connection.restore"])
+                               "com.honganhkhoa.Surround.debug.connection.restore",
+                               "com.honganhkhoa.Surround.debug.connection.pass-unreachable-delay"])
         XCTAssertTrue(Set(names).isDisjoint(with: Contract.SuperchatCommand.allCases.map(\.rawValue)))
     }
 }

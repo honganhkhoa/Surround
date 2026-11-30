@@ -127,6 +127,10 @@ enum ConnectionStatusModel {
         /// Before the first connection: the outage on screen has said "Can't
         /// reach OGS", which it says once.
         var hasSaidUnreachable = false
+        /// How long this window's outage says "Reconnecting…" before "Can't
+        /// reach OGS": the rule's 30 s everywhere but on a UI test's held
+        /// clock (`HeldOutageClock`), where the test passes the wait itself.
+        var unreachableDelay = ConnectionStatusModel.unreachableDelay
     }
 
     // MARK: - Rules as functions
@@ -244,7 +248,7 @@ enum ConnectionStatusModel {
             if state.path == .unsatisfied && !givesRetryFeedback {
                 return .unreachable(.noNetwork)
             }
-            return now >= since + unreachableDelay ? .unreachable(.timedOut) : .reconnecting
+            return now >= since + state.unreachableDelay ? .unreachable(.timedOut) : .reconnecting
         }
     }
 
@@ -258,7 +262,7 @@ enum ConnectionStatusModel {
         case .confirming(let until):
             return until
         case let .shown(since, retriedAt):
-            var deadlines = [since + unreachableDelay]
+            var deadlines = [since + state.unreachableDelay]
             if state.path == .unsatisfied, let retriedAt {
                 deadlines.append(retriedAt + retryFeedbackDuration)
             }

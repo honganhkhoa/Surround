@@ -32,6 +32,94 @@ final class ConstantNetworkPath: NetworkPathMonitoring {
     }
 }
 
+#if DEBUG
+/// The clock of a UI test's held outage (TESTING.md). What a journey reads
+/// while a window says "Reconnecting…" must not depend on how long its launch
+/// and its steps took, and a journey that needs "Can't reach OGS" should not
+/// wait 30 s for it. On this clock a window's source waits `unreachableDelay`
+/// where the rule waits 30 s, longer than any journey, so the outage keeps
+/// saying "Reconnecting…" until `passUnreachableDelay()` moves the clock on
+/// by that much, which wakes every source whose deadline it passes. All else
+/// runs in real time: the 2 s rules, and the next outage's wait.
+///
+/// Main thread only, like the sources it wakes.
+final class HeldOutageClock: OGSWebsocketScheduling {
+    static let shared = HeldOutageClock()
+
+    /// What a source on this clock waits before "Can't reach OGS".
+    static let unreachableDelay: TimeInterval = 3_600
+
+    private struct Work {
+        let deadline: TimeInterval
+        let block: () -> Void
+        let timer: Cancellable
+    }
+
+    private let scheduler: OGSWebsocketScheduling
+    private let uptime: () -> TimeInterval
+    private var passed: TimeInterval = 0
+    private var nextID = 0
+    private var pending = [Int: Work]()
+
+    /// - Parameters:
+    ///   - scheduler: Runs the work in real time.
+    ///   - uptime: Seconds of real time on that scheduler's clock.
+    init(
+        scheduler: OGSWebsocketScheduling = OGSMainQueueWebsocketScheduler.shared,
+        uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) {
+        self.scheduler = scheduler
+        self.uptime = uptime
+    }
+
+    /// Real time, plus every wait passed so far.
+    var now: TimeInterval { uptime() + passed }
+
+    func async(_ block: @escaping () -> Void) {
+        scheduler.async(block)
+    }
+
+    func schedule(after delay: TimeInterval, _ block: @escaping () -> Void) -> Cancellable {
+        nextID += 1
+        let id = nextID
+        pending[id] = Work(deadline: now + delay, block: block, timer: timer(for: id, after: delay))
+        return AnyCancellable { [weak self] in
+            self?.pending.removeValue(forKey: id)?.timer.cancel()
+        }
+    }
+
+    /// The real timer that runs `id`'s work, if it is still pending then.
+    private func timer(for id: Int, after delay: TimeInterval) -> Cancellable {
+        scheduler.schedule(after: delay) { [weak self] in
+            self?.pending.removeValue(forKey: id)?.block()
+        }
+    }
+
+    func scheduleRepeating(every interval: TimeInterval, _ block: @escaping () -> Void) -> Cancellable {
+        scheduler.scheduleRepeating(every: interval, block)
+    }
+
+    /// The held wait passes at once: an outage that says "Reconnecting…"
+    /// says "Can't reach OGS". One begun afterwards, by a Retry too, is held
+    /// again. Work the clock doesn't reach waits the rest in real time.
+    func passUnreachableDelay() {
+        passed += Self.unreachableDelay
+        let time = now
+        for id in pending.keys.sorted() {
+            guard let work = pending[id] else { continue }
+            work.timer.cancel()
+            if work.deadline <= time {
+                pending.removeValue(forKey: id)
+                work.block()
+            } else {
+                pending[id] = Work(deadline: work.deadline, block: work.block,
+                                   timer: timer(for: id, after: work.deadline - time))
+            }
+        }
+    }
+}
+#endif
+
 /// Main thread only, like `OGSService`. A source starts off screen and says
 /// nothing until its host calls `setVisible(true)`.
 final class ConnectionStatusSource: ObservableObject {
@@ -63,16 +151,20 @@ final class ConnectionStatusSource: ObservableObject {
     ///   - scheduler: Wakes the source at the model's deadlines.
     ///   - now: Seconds on the scheduler's clock. The default stops while the
     ///     device sleeps, as `DispatchTime` does.
+    ///   - unreachableDelay: How long an outage says "Reconnecting…": the
+    ///     rule's 30 s, but for a UI test's held clock.
     init(
         socketIsConnected: AnyPublisher<Bool, Never>,
         path: NetworkPathMonitoring,
         reconnect: @escaping () -> Void,
         scheduler: OGSWebsocketScheduling = OGSMainQueueWebsocketScheduler.shared,
-        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        unreachableDelay: TimeInterval = ConnectionStatusModel.unreachableDelay
     ) {
         self.reconnect = reconnect
         self.scheduler = scheduler
         self.now = now
+        state.unreachableDelay = unreachableDelay
         socketIsConnected
             .removeDuplicates()
             .sink { [weak self] in self?.send(.socket(isConnected: $0)) }
@@ -89,7 +181,8 @@ final class ConnectionStatusSource: ObservableObject {
         ogs: OGSService,
         path: NetworkPathMonitoring,
         scheduler: OGSWebsocketScheduling = OGSMainQueueWebsocketScheduler.shared,
-        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        unreachableDelay: TimeInterval = ConnectionStatusModel.unreachableDelay
     ) {
         self.init(
             // `socketStatus` republishes `.reconnecting` on every failed
@@ -98,9 +191,19 @@ final class ConnectionStatusSource: ObservableObject {
             path: path,
             reconnect: { [weak ogs] in ogs?.retryConnection() },
             scheduler: scheduler,
-            now: now
+            now: now,
+            unreachableDelay: unreachableDelay
         )
     }
+
+    #if DEBUG
+    /// A window's source on a UI test's held clock: its outage says
+    /// "Reconnecting…" until the clock passes the wait.
+    convenience init(ogs: OGSService, path: NetworkPathMonitoring, heldBy clock: HeldOutageClock) {
+        self.init(ogs: ogs, path: path, scheduler: clock, now: { clock.now },
+                  unreachableDelay: HeldOutageClock.unreachableDelay)
+    }
+    #endif
 
     deinit {
         wakeUp?.cancel()
