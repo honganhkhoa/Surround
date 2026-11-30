@@ -238,8 +238,9 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
 
     /// `several`, online until the conversation shows, then dropped with the
     /// Debug connection command: the window's source says "Reconnecting…"
-    /// 2 s after the drop and Can’t reach OGS 30 s after it, however long the
-    /// launch and the way to the conversation took. A conversation's Send
+    /// 2 s after the drop, and Can’t reach OGS once the outage's 30 s pass,
+    /// which the journey's launch holds and the journey passes itself. A
+    /// conversation's Send
     /// dims and reads "Reconnecting…", and the line above its composer
     /// (`activity.conversation.status`) says the status unless a root
     /// carrier beside it does.
@@ -257,8 +258,8 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
     ///   offline as the Mac's other journeys are: the line hides while the
     ///   sidebar's Now section says the status beside it, and at Can’t reach
     ///   OGS too, whose Retry the Now row holds.
-    /// A phone starts in landscape, so the pane's steps come inside the
-    /// outage's first 30 s, and then turns to portrait for the pushed one.
+    /// A phone starts in landscape for the pane's steps, and then turns to
+    /// portrait for the pushed one.
     func testAConversationGoesOfflineWithTheWindow() throws {
         #if targetEnvironment(macCatalyst)
         let app = launchMac(.several, offline: true)
@@ -282,8 +283,7 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
         // In landscape an iPad's sidebar, with its Now section, shows.
         if !isPhone { showIPadSidebar(true, in: app) }
         let place = openConversation(tenukiTomID, in: app)
-        // The outage starts here, so a slow launch or way to the conversation
-        // can't use up its 30 s of Reconnecting… before the checks.
+        // The outage starts here, connected before it, as a lost connection.
         post(.drop)
         assertSendDims(in: app)
         if place == .pane {
@@ -294,8 +294,9 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
                               "Messages' title line says Reconnecting…: \(rootStatusReading(in: app))")
                 XCTAssertFalse(line.exists, "Beside the title line the composer's line hides")
                 keepScreenshot("Offline in the pane: Messages' title line, no composer line", in: app)
-                XCTAssertTrue(pollUntil(timeout: 40) { self.rootStatusReading(in: app).line == .unreachable },
-                              "30 s in, the title line says Can’t reach OGS")
+                post(.passUnreachableDelay)
+                XCTAssertTrue(pollUntil(timeout: 10) { self.rootStatusReading(in: app).line == .unreachable },
+                              "Past the outage's 30 s, the title line says Can’t reach OGS")
                 assertComposerLine(saying: "Can’t reach OGS", in: app)
                 XCTAssertTrue(query(ID.activityConversationStatusRetry, in: app).exists(within: 10),
                               "The composer's line offers Retry, which the title line doesn't")

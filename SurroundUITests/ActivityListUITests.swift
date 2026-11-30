@@ -207,8 +207,9 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         let usualID = "challenge-\(FixtureID.usualChallengeID)"
         let openID = "waiting-open-\(FixtureID.openChallengeID)"
         var app = launch(.several, open: .sheet, offline: true)
-        // The line reads Reconnecting… for 30 s, then Can’t reach OGS with
-        // Retry; the actions read Reconnecting… throughout.
+        // The line reads Reconnecting… until the outage's 30 s pass, which
+        // the journey passes itself, then Can’t reach OGS with Retry; the
+        // actions read Reconnecting… throughout.
         XCTAssertTrue(waitForLabel(reconnecting, of: element(ID.activityStatus, in: app)),
                       "Offline, the list says Reconnecting…")
         keepScreenshot("Activity offline – Reconnecting…, actions off", in: app)
@@ -217,8 +218,7 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         let conversationRow = revealInList(query(ID.activityRow("conversation-915100"), in: app), in: app)
         tap(conversationRow, description: "Open tenuki_tom's conversation", in: app)
         let conversation = element("messages.conversation", in: app)
-        // A slow runner can reach the conversation after the 30 s.
-        XCTAssertTrue(waitForLabel(in: [reconnecting, cantReachOGS], of: element(ID.activityConversationStatus, in: app)),
+        XCTAssertTrue(waitForLabel(reconnecting, of: element(ID.activityConversationStatus, in: app)),
                       "The conversation shows the list's offline line")
         let field = element(ID.privateMessageComposer, in: app, matching: .textField)
         let send = app.buttons["Send message"].firstMatch
@@ -231,8 +231,7 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         keepScreenshot("Activity offline – a conversation's composer off", in: app)
         backToList(leaving: conversation, in: app)
         let status = element(ID.activityStatus, in: app)
-        XCTAssertTrue([reconnecting, cantReachOGS].contains(status.label),
-                      "Back in the list, its own line still shows: \(status.label)")
+        XCTAssertEqual(status.label, reconnecting, "Back in the list, its own line still shows")
 
         // Read where they are: a control scrolled out of view still says
         // whether it's on.
@@ -243,11 +242,13 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
             XCTAssertTrue(waitUntilDisabled(button), "Offline, \(name) is off")
             XCTAssertEqual(button.value as? String, reconnecting, "Offline, \(name) reads Reconnecting…")
         }
-        if status.label == cantReachOGS {
-            XCTAssertTrue(query(ID.activityStatusRetry, in: app).exists, "Can’t reach OGS offers Retry")
-            revealListTop(status, in: app)
-            keepScreenshot("Activity offline – Can’t reach OGS with Retry", in: app)
-        }
+        post(.passUnreachableDelay)
+        XCTAssertTrue(waitForLabel(cantReachOGS, of: status), "Past the outage's 30 s, the list says Can’t reach OGS")
+        XCTAssertTrue(query(ID.activityStatusRetry, in: app).exists, "Can’t reach OGS offers Retry")
+        let accept = element(ID.activityRow(usualID, .accept), in: app, matching: .button)
+        XCTAssertEqual(accept.value as? String, reconnecting, "At Can’t reach OGS, Accept still reads Reconnecting…")
+        revealListTop(status, in: app)
+        keepScreenshot("Activity offline – Can’t reach OGS with Retry", in: app)
         app.terminate()
 
         // View and the rows that open games don't need OGS.
@@ -524,12 +525,6 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         let expectation = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == true AND label == %@", label), object: element)
         return waitWithFinalCheck(for: [expectation], timeout: timeout ?? stateSettleTimeout) == .completed
-    }
-
-    private func waitForLabel(in labels: [String], of element: XCUIElement) -> Bool {
-        let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == true AND label IN %@", labels), object: element)
-        return waitWithFinalCheck(for: [expectation], timeout: stateSettleTimeout) == .completed
     }
 
     private func waitForAbsence(_ element: XCUIElement, timeout: TimeInterval) -> Bool {

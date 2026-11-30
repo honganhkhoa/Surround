@@ -484,7 +484,8 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
     /// Signed out and offline (`--surround-signed-out-offline`): nothing
     /// waits, so root screens show status only, never a lead or +N. The
     /// socket starts down, so the words are "Reconnecting…" 2 s in and
-    /// "Can’t reach OGS" with Retry 30 s in. iPhones and the Duo from iOS
+    /// "Can’t reach OGS" with Retry once the outage's 30 s pass, which the
+    /// journey passes itself. iPhones and the Duo from iOS
     /// 26: the line under Home's title, and at Can’t reach OGS the bar too,
     /// with Retry. Before iOS 26: the custom bar's status kinds. An iPad: the
     /// Now section's status row alone, in landscape with its sidebar shown,
@@ -499,7 +500,8 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         assertSays(.reconnecting, on: carrier, in: app, within: 10)
         assertStatusOnly(in: app)
         keepScreenshot("Signed out: Reconnecting…", in: app)
-        assertSays(.unreachable, on: carrier, in: app, within: 40)
+        post(.passUnreachableDelay)
+        assertSays(.unreachable, on: carrier, in: app, within: 10)
         assertStatusOnly(in: app)
         if carrier == .nowRow {
             let section = element(ID.activityNow, in: app).frame.insetBy(dx: -1, dy: -1)
@@ -520,8 +522,9 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
 
     /// `nothing-waiting`, offline (`--surround-activity-connection offline`):
     /// the socket starts down, so before any connection the words are
-    /// "Reconnecting…" 2 s in, then "Can’t reach OGS" with Retry 30 s in, and
-    /// Retry gives "Reconnecting…" for at least 2 s. iPhones and the Duo from
+    /// "Reconnecting…" 2 s in, then "Can’t reach OGS" with Retry once the
+    /// outage's 30 s pass, which the journey passes itself, and Retry gives
+    /// "Reconnecting…" for at least 2 s. iPhones and the Duo from
     /// iOS 26: the navigation bar's line, then at Can’t reach OGS the bar
     /// too, with Retry, while the line keeps the words; after Retry the line,
     /// with no bar, since nothing waits. Before iOS 26, and on an iPad in
@@ -532,14 +535,12 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip(Self.iOSOnly)
         #else
-        let launched = Date()
         let app = launch(.nothingWaiting, offline: true)
         let carrier = rootStatusCarrier(in: app)
         assertSays(.reconnecting, on: carrier, in: app, within: 10)
         keepScreenshot("Reconnecting… on Home", in: app)
-        assertSays(.unreachable, on: carrier, in: app, within: 45)
-        attach(String(format: "Can’t reach OGS %.1f s after the launch began", Date().timeIntervalSince(launched)),
-               name: "The 30 s turn")
+        post(.passUnreachableDelay)
+        assertSays(.unreachable, on: carrier, in: app, within: 10)
         keepScreenshot("Can’t reach OGS with Retry on Home", in: app)
 
         tap(element(ID.rootConnectionStatusRetry, in: app, matching: .button), description: "Retry", in: app)
@@ -713,7 +714,6 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         XCTAssertFalse(query(ID.activityNowRow(harborMist), in: app).exists, "The section leaves the game on screen out")
         keepScreenshot("The Now section over HarborMist's game", in: app)
 
-        let dropped = Date()
         post(.drop)
         XCTAssertFalse(pollUntil(timeout: 4) { self.query(ID.rootConnectionStatus, in: app).exists },
                        "No status row over the game")
@@ -722,11 +722,8 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         showIPadSidebar(false, in: app)
         backToHome(from: FixtureID.harborMistGameID, in: app)
         showIPadSidebar(true, in: app)
-        // A slow runner can come back after the outage's 30 s, when the row
-        // says Can’t reach OGS: either way it shows.
-        XCTAssertTrue(pollUntil(timeout: 10) {
-            [.reconnecting, .unreachable].contains(self.rootStatusReading(in: app).element)
-        }, "Back on Home, the status row shows: the outage is \(Int(Date().timeIntervalSince(dropped))) s old")
+        XCTAssertTrue(pollUntil(timeout: 10) { self.rootStatusReading(in: app).element == .reconnecting },
+                      "Back on Home, the status row shows: \(rootStatusReading(in: app))")
         post(.restore)
         #endif
     }
@@ -1305,8 +1302,9 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
     /// `several` on Home, scrolled down until the tab bar minimizes: iPhones
     /// on iOS 27, whose UIKit tab container minimizes as a list scrolls down,
     /// from 27.0. Beside the minimized tab bar the bar is inline, with
-    /// HarborMist's lead and +3; 30 s after a drop, its inline "Can’t reach
-    /// OGS" keeps Retry. Minimized, the tab bar lists the selected tab
+    /// HarborMist's lead and +3; once a drop's 30 s pass, which the journey
+    /// passes itself, its inline "Can’t reach OGS" keeps Retry. Minimized,
+    /// the tab bar lists the selected tab
     /// alone, so it expands before another tab is tapped. The Duo: its rail
     /// and its drawer never minimize, so Home scrolled down leaves the bar
     /// in its own form. Nothing minimizes before iOS 27 or on an iPad, and
@@ -1340,10 +1338,16 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         keepScreenshot("The inline bar: HarborMist's lead and +3", in: app)
 
         post(.drop)
-        XCTAssertTrue(pollUntil(timeout: 40) {
+        // The 30 s pass once the drop shows, whichever of the two commands
+        // would arrive first.
+        _ = pollUntil(timeout: 10) {
+            self.rootStatusReading(in: app).words == .reconnecting || self.leadSaysReconnecting(in: app)
+        }
+        post(.passUnreachableDelay)
+        XCTAssertTrue(pollUntil(timeout: 10) {
             reading = self.barReading(in: app)
             return (reading.state?.hasPrefix("unreachable ") ?? false) && reading.retry != nil
-        }, "30 s after the drop the inline bar says Can’t reach OGS, with Retry: \(reading.state ?? "no bar")")
+        }, "Past the drop's 30 s the inline bar says Can’t reach OGS, with Retry: \(reading.state ?? "no bar")")
         XCTAssertTrue(reading.state?.hasSuffix(" inline") ?? false, "Still inline: \(reading.state ?? "no bar")")
         XCTAssertEqual(reading.status?.label, cantReachOGS, "The inline status says Can’t reach OGS")
         XCTAssertEqual(reading.retry?.isEnabled, true, "The inline Can’t reach OGS keeps its Retry")
