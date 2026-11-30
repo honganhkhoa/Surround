@@ -135,6 +135,13 @@ enum SurroundUITestContract {
     /// `online` (default), or `offline`: an Activity state's socket starts down
     /// (`.reconnecting`), as after the connection is lost.
     static let activityConnectionLaunchArgument = "--surround-activity-connection"
+    /// DEBUG: holds every offline window's outage at "Reconnecting…". The
+    /// window waits an hour where the rule waits 30 s before "Can't reach
+    /// OGS" (`HeldOutageClock`), so what a journey reads there never depends
+    /// on how long its launch and its steps took;
+    /// `ConnectionCommand.passUnreachableDelay` passes the wait at once. The
+    /// 2 s rules keep real time.
+    static let connectionOutageHeldLaunchArgument = "--surround-connection-outage-held"
     static let widgetDeepLinkRoutingLaunchArgument =
         "--surround-widget-deep-link-routing"
     static let liveGameBannerNavigationLaunchArgument =
@@ -377,6 +384,11 @@ enum SurroundUITestContract {
     enum ConnectionCommand: String, CaseIterable {
         case drop = "com.honganhkhoa.Surround.debug.connection.drop"
         case restore = "com.honganhkhoa.Surround.debug.connection.restore"
+        /// With `connectionOutageHeldLaunchArgument`: the wait before "Can't
+        /// reach OGS" passes at once in every window, so an outage that says
+        /// "Reconnecting…" says "Can't reach OGS". One begun afterwards, by a
+        /// Retry too, is held again. Without the argument it does nothing.
+        case passUnreachableDelay = "com.honganhkhoa.Surround.debug.connection.pass-unreachable-delay"
     }
     /// Ticks every fixture game's clock each second, as OGSService's timer
     /// does for connected games, so performance runs see live clocks. With
@@ -607,6 +619,15 @@ enum SurroundUITestContract {
         isEnabled
             && ProcessInfo.processInfo.arguments.contains(
                 liveGameBannerNavigationLaunchArgument
+            )
+    }
+
+    /// Whether this offline run's windows keep their outage on the held
+    /// clock (`connectionOutageHeldLaunchArgument`).
+    static var holdsConnectionOutage: Bool {
+        isEnabled
+            && ProcessInfo.processInfo.arguments.contains(
+                connectionOutageHeldLaunchArgument
             )
     }
 

@@ -331,6 +331,147 @@ final class ConnectionStatusModelTests: XCTestCase {
         XCTAssertEqual(published, [false, true], "It changes once.")
     }
 
+    // MARK: - A UI test's held outage
+
+    func testAWindowWithItsOwnDelayWaitsThatLong() {
+        var window = Window.onScreen()
+        window.state.unreachableDelay = 3_600
+        window.send(.socket(isConnected: false))
+        let dropped = window.now
+        window.wait(600)
+        XCTAssertEqual(window.status, .reconnecting, "Ten minutes in, a held outage still says Reconnecting….")
+        XCTAssertEqual(window.deadline, dropped + 3_600, "Its one deadline is the held wait's end.")
+        window.wait(2_999.5)
+        XCTAssertEqual(window.status, .reconnecting)
+        window.wait(0.5)
+        XCTAssertEqual(window.status, .unreachable(.timedOut))
+        XCTAssertEqual(Model.State().unreachableDelay, 30, "Every other window waits the rule's 30 s.")
+    }
+
+    #if DEBUG
+    /// Runs scheduled work only when the test says so, oldest first, as real
+    /// time passing would.
+    private final class ManualScheduler: OGSWebsocketScheduling {
+        private var nextID = 0
+        private var work = [Int: (delay: TimeInterval, block: () -> Void)]()
+
+        var pendingDelays: [TimeInterval] { work.keys.sorted().compactMap { work[$0]?.delay } }
+
+        func async(_ block: @escaping () -> Void) { block() }
+
+        func schedule(after delay: TimeInterval, _ block: @escaping () -> Void) -> Cancellable {
+            nextID += 1
+            let id = nextID
+            work[id] = (delay, block)
+            return AnyCancellable { [weak self] in self?.work.removeValue(forKey: id) }
+        }
+
+        func scheduleRepeating(every interval: TimeInterval, _ block: @escaping () -> Void) -> Cancellable {
+            preconditionFailure("Nothing here repeats.")
+        }
+
+        func runNext() {
+            guard let id = work.keys.min(), let due = work.removeValue(forKey: id) else { return }
+            due.block()
+        }
+    }
+
+    /// A source on a held clock, as an offline UI-test window's is, with the
+    /// socket down from the start.
+    private func heldWindow() -> (source: ConnectionStatusSource, clock: HeldOutageClock, scheduler: ManualScheduler,
+                                   socket: CurrentValueSubject<Bool, Never>, pass: (TimeInterval) -> Void) {
+        let scheduler = ManualScheduler()
+        var uptime: TimeInterval = 1_000
+        let clock = HeldOutageClock(scheduler: scheduler, uptime: { uptime })
+        let socket = CurrentValueSubject<Bool, Never>(false)
+        let source = ConnectionStatusSource(
+            socketIsConnected: socket.eraseToAnyPublisher(), path: ConstantNetworkPath.satisfied,
+            reconnect: {}, scheduler: clock, now: { clock.now },
+            unreachableDelay: HeldOutageClock.unreachableDelay)
+        source.setVisible(true)
+        return (source, clock, scheduler, socket, { uptime += $0 })
+    }
+
+    func testAHeldOutageSaysReconnectingUntilItsWaitIsPassed() {
+        let window = heldWindow()
+        XCTAssertEqual(window.scheduler.pendingDelays, [2], "The reveal keeps its 2 s of real time.")
+        window.pass(2)
+        window.scheduler.runNext()
+        XCTAssertEqual(window.source.status, .reconnecting)
+
+        // A slow launch and slow steps: ten minutes, with events on the way.
+        window.pass(600)
+        window.source.setVisible(true)
+        XCTAssertEqual(window.source.status, .reconnecting, "However long the journey takes, it reads Reconnecting….")
+
+        window.clock.passUnreachableDelay()
+        XCTAssertEqual(window.source.status, .unreachable(.timedOut), "The passed wait wakes the source at once.")
+        XCTAssertEqual(window.scheduler.pendingDelays, [], "Nothing is left to wait for.")
+    }
+
+    func testRetryOnAHeldClockIsHeldAgain() {
+        let window = heldWindow()
+        window.pass(2)
+        window.scheduler.runNext()
+        window.clock.passUnreachableDelay()
+        XCTAssertEqual(window.source.status, .unreachable(.timedOut))
+
+        window.source.retry()
+        XCTAssertEqual(window.source.status, .reconnecting, "Retry reads Reconnecting… again.")
+        window.pass(600)
+        window.source.setVisible(true)
+        XCTAssertEqual(window.source.status, .reconnecting, "The new wait is held like the first.")
+        window.clock.passUnreachableDelay()
+        XCTAssertEqual(window.source.status, .unreachable(.timedOut))
+    }
+
+    func testAHeldClockKeepsTheTwoSecondRulesInRealTime() {
+        let window = heldWindow()
+        window.pass(2)
+        window.scheduler.runNext()
+        window.socket.send(true)
+        XCTAssertEqual(window.source.status, .hidden, "A first connection ends no outage someone saw.")
+        window.socket.send(false)
+        XCTAssertEqual(window.scheduler.pendingDelays, [2], "A drop waits 2 s before it shows.")
+        window.pass(2)
+        window.scheduler.runNext()
+        XCTAssertEqual(window.source.status, .reconnecting)
+        window.socket.send(true)
+        XCTAssertEqual(window.source.status, .connected)
+        XCTAssertEqual(window.scheduler.pendingDelays, [2], "Connected shows for 2 s.")
+        window.pass(2)
+        window.scheduler.runNext()
+        XCTAssertEqual(window.source.status, .hidden)
+    }
+
+    func testPassingTheWaitRunsOnlyWhatItReaches() {
+        let scheduler = ManualScheduler()
+        let clock = HeldOutageClock(scheduler: scheduler, uptime: { 1_000 })
+        var ran = [String]()
+        // A handle that goes away cancels its work, as the main queue's does.
+        var kept = [Cancellable]()
+        let cancelled = clock.schedule(after: 10) { ran.append("cancelled") }
+        kept.append(clock.schedule(after: HeldOutageClock.unreachableDelay) { ran.append("the held wait") })
+        kept.append(clock.schedule(after: HeldOutageClock.unreachableDelay * 2) { ran.append("two waits away") })
+        cancelled.cancel()
+        XCTAssertEqual(scheduler.pendingDelays, [3_600, 7_200], "Cancelling takes the real timer too.")
+
+        clock.passUnreachableDelay()
+        XCTAssertEqual(ran, ["the held wait"])
+        XCTAssertEqual(scheduler.pendingDelays, [3_600],
+                       "Work that ran leaves no timer behind, and work not reached waits the rest in real time.")
+        clock.passUnreachableDelay()
+        XCTAssertEqual(ran, ["the held wait", "two waits away"])
+        XCTAssertEqual(scheduler.pendingDelays, [])
+
+        kept.append(clock.schedule(after: 2) { ran.append("in real time") })
+        scheduler.runNext()
+        XCTAssertEqual(ran.last, "in real time", "Without a pass, work runs when its real timer fires.")
+        XCTAssertEqual(clock.now, 1_000 + 2 * HeldOutageClock.unreachableDelay)
+        XCTAssertEqual(kept.count, 3)
+    }
+    #endif
+
     // MARK: - Retry
 
     func testRetryReconnectsAndRestartsTheClock() {
