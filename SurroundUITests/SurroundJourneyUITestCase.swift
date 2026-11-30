@@ -89,12 +89,12 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         ] + additionalLaunchArguments
         #if DEBUG
         app.launchArguments += SurroundUITestContract.noticesHostProbeArguments(ProcessInfo.processInfo.environment)
-        #if !targetEnvironment(macCatalyst)
         // A journey's outage says "Reconnecting…" however long its launch
         // and its steps take: `post(.passUnreachableDelay)` passes its 30 s
         // (TESTING.md). The Mac's journeys can't post, and keep real time.
-        app.launchArguments.append(SurroundUITestContract.connectionOutageHeldLaunchArgument)
-        #endif
+        if launchHoldsConnectionOutage {
+            app.launchArguments.append(SurroundUITestContract.connectionOutageHeldLaunchArgument)
+        }
         #endif
         if animationDiagnosticsEnabled {
             app.launchArguments.append(
@@ -111,6 +111,19 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     }
 
     #if DEBUG
+    /// Whether `launchApp` holds an outage's 30 s for
+    /// `post(.passUnreachableDelay)` to pass: on iOS. On the Mac an outage
+    /// keeps real time, so a journey that runs there too allows "Can’t reach
+    /// OGS" wherever its steps could have taken the 30 s, and waits them out
+    /// where it needs those words.
+    var launchHoldsConnectionOutage: Bool {
+        #if targetEnvironment(macCatalyst)
+        return false
+        #else
+        return true
+        #endif
+    }
+
     /// Posts a Debug superchat command (TESTING.md) through the Darwin notify
     /// center. The runner shares the simulator's notify server, so every
     /// offline window's service in the app hears it.
