@@ -425,4 +425,16 @@ final class ThemeStoreTests: XCTestCase {
         XCTAssertEqual(service.supporterProducts.first { $0.id == service.supporterProductId }?.displayPrice, "$1.99")
         XCTAssertEqual(service.supporterProducts.first?.displayPrice, "$0.49", "The lowest tier is listed first.")
     }
+
+    @MainActor
+    func testATierWaitingForApprovalHoldsNoLock() {
+        // Ask to Buy: an approval comes later as a transaction, a refusal
+        // never comes. Nothing may stay locked for the answer.
+        let service = SurroundService.previewInstance()
+        let tier = "com.honganhkhoa.Surround.SurroundSupporter2"
+        service.tierPurchaseBecamePending(tier)
+        XCTAssertEqual(service.tiersWaitingForApproval, [tier])
+        XCTAssertFalse(service.processingTransaction)
+        XCTAssertTrue(service.processingProductIds.isEmpty)
+    }
 }

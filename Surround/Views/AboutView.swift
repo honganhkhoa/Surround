@@ -145,11 +145,16 @@ struct AboutView: View {
                     Text("Become a Supporter")
                         .font(.headline)
                         .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        // Room for a wrapped line at the largest text sizes.
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
                         .frame(maxWidth: .infinity, minHeight: 46)
                         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.accentColor))
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                // Answers a press, as the tiers' rows do.
+                .buttonStyle(SupportRowButtonStyle())
                 .padding(.top, 8)
                 .accessibilityIdentifier(ID.aboutBecomeSupporter)
                 if let lowest = sgs.supporterProducts.first {
