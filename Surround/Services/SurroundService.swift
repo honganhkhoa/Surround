@@ -22,13 +22,30 @@ enum SurroundServiceError: Error {
 struct SupporterProduct: Identifiable {
     let id: String
     let displayPrice: String
+
+    /// A tier's number, 1 to 4: the last character of its product id.
+    static func tierNumber(ofProductID id: String) -> String {
+        String(id.last ?? "1")
+    }
+
+    var tierNumber: String { Self.tierNumber(ofProductID: id) }
 }
 
 class SurroundService: NSObject, ObservableObject {
     static var shared = SurroundService(allowsRemoteActivity: true)
 
     #if DEBUG && MAIN_APP
-    static let offlineUITestInstance = SurroundService(allowsRemoteActivity: false)
+    /// A run that starts as a Supporter
+    /// (`SurroundUITestContract.themeAccessLaunchArgument`) is on Tier 2.
+    static let offlineUITestInstance: SurroundService = {
+        let isSupporter = SurroundUITestContract.isEnabled
+            && ThemeEntitlements.uiTesting(arguments: ProcessInfo.processInfo.arguments).hasSupporterTier
+        return SurroundService(
+            allowsRemoteActivity: false,
+            supporterProductIdOverride: isSupporter ? "com.honganhkhoa.Surround.SurroundSupporter2" : nil,
+            usesSupporterProductIdOverride: isSupporter
+        )
+    }()
     #endif
 
     /// The companion service only supports accounts from the production OGS site.

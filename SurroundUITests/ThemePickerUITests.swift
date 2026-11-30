@@ -151,7 +151,9 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
 
         // The first way to get it leads to the tiers, inside the same sheet.
         tap(ID.themeBecomeSupporter, in: app, matching: .button)
-        XCTAssertTrue(app.navigationBars["Become a Supporter"].exists(within: 5))
+        element(ID.screenSupporter, in: app)
+        XCTAssertFalse(app.buttons[ID.supporterAllThemes].exists,
+                       "Reached from a theme, Support Surround does not point back to the themes.")
         goBack(in: app)
         element(ID.screenThemePage, in: app)
 

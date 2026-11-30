@@ -138,6 +138,7 @@
 		A7E5E1000000000000000001 /* ThemeSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E5E1000000000000000002 /* ThemeSettings.swift */; };
 		7E57001220261129000000B2 /* ThemeBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E57001120261129000000B1 /* ThemeBrowser.swift */; };
 		A7E5E1000000000000000003 /* ThemePickerUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E5E1000000000000000004 /* ThemePickerUITests.swift */; };
+		7E57002220261129000000C2 /* SupportSurroundUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E57002120261129000000C1 /* SupportSurroundUITests.swift */; };
 		A7E5E1000000000000000005 /* ThemedScreensUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E5E1000000000000000006 /* ThemedScreensUITests.swift */; };
 		A7F100012026110900000001 /* ActivityFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F100022026110900000002 /* ActivityFixtures.swift */; };
 		A7F100032026110900000003 /* ActivityFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F100022026110900000002 /* ActivityFixtures.swift */; };
@@ -741,6 +742,7 @@
 		A7E5E1000000000000000002 /* ThemeSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeSettings.swift; sourceTree = "<group>"; };
 		7E57001120261129000000B1 /* ThemeBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeBrowser.swift; sourceTree = "<group>"; };
 		A7E5E1000000000000000004 /* ThemePickerUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemePickerUITests.swift; sourceTree = "<group>"; };
+		7E57002120261129000000C1 /* SupportSurroundUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupportSurroundUITests.swift; sourceTree = "<group>"; };
 		A7E5E1000000000000000006 /* ThemedScreensUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemedScreensUITests.swift; sourceTree = "<group>"; };
 		A7F100022026110900000002 /* ActivityFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityFixtures.swift; sourceTree = "<group>"; };
 		A7F100052026110900000005 /* ActivityFixturesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityFixturesTests.swift; sourceTree = "<group>"; };
@@ -1236,6 +1238,7 @@
 				AE4200023C00000000000002 /* CompatibilityScreenshotTests.swift */,
 				AE4600023C00000000000002 /* ProfileUITests.swift */,
 				A7E5E1000000000000000004 /* ThemePickerUITests.swift */,
+				7E57002120261129000000C1 /* SupportSurroundUITests.swift */,
 				A7E5E1000000000000000006 /* ThemedScreensUITests.swift */,
 				D03000042026093000000004 /* DuoSidebarUITests.swift */,
 				D10400022026100400000002 /* SceneActivationUITests.swift */,
@@ -2271,6 +2274,7 @@
 				AE4500013C00000000000001 /* SurroundJourneyUITestCase.swift in Sources */,
 				AE4600013C00000000000001 /* ProfileUITests.swift in Sources */,
 				A7E5E1000000000000000003 /* ThemePickerUITests.swift in Sources */,
+				7E57002220261129000000C2 /* SupportSurroundUITests.swift in Sources */,
 				A7E5E1000000000000000005 /* ThemedScreensUITests.swift in Sources */,
 				D03000032026093000000003 /* DuoSidebarUITests.swift in Sources */,
 				D10100112026100100000011 /* DuoProfileSidebarUITests.swift in Sources */,

@@ -565,7 +565,7 @@ struct AllThemesView: View {
             }
         }
         .appNavigationDestination(isPresented: $showingSupporter) {
-            SupporterView().environmentObject(store)
+            SupporterView(offersSingleThemes: false).environmentObject(store)
         }
         .onAppear {
             ThemeNews.markAllSeen(userDefaults)
@@ -674,7 +674,7 @@ struct ThemePageView: View {
         Group {
             if state == .failed {
                 Text("The purchase could not be completed. Try again.", comment: "Under the buy button after a theme's purchase failed")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Color.supportWarning)
             } else if state == .waitingForApproval {
                 Text("\(theme.title) will unlock when the purchase is approved.", comment: "Under the buy button while an Ask to Buy purchase waits for approval; %@ is a theme name")
                     .foregroundStyle(.secondary)
@@ -683,7 +683,7 @@ struct ThemePageView: View {
             } else if product == nil {
                 VStack(spacing: 4) {
                     Text("Prices could not be loaded from the App Store.", comment: "Under the buy button when the App Store could not be reached")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Color.supportWarning)
                     Button {
                         store.fetchProducts()
                     } label: {
@@ -789,7 +789,7 @@ struct ThemePageView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.screenThemePage)
         .appNavigationDestination(isPresented: $showingSupporter) {
-            SupporterView().environmentObject(store)
+            SupporterView(offersSingleThemes: false).environmentObject(store)
         }
         .onAppear {
             // Only where a price is shown, and again when either one is missing.

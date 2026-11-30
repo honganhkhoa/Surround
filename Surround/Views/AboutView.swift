@@ -6,7 +6,6 @@
 //
 
 import SwiftUI
-import StoreKit
 
 struct ThanksView: View {
     var body: some View {
@@ -56,112 +55,279 @@ struct ThanksView: View {
     }
 }
 
+/// Surround's two legal pages, opened inside the app.
+enum SurroundLegalPage: String, CaseIterable, Identifiable {
+    case terms
+    case privacy
+
+    var id: String { rawValue }
+
+    var title: Text {
+        switch self {
+        case .terms: Text("Terms of Use")
+        case .privacy: Text("Privacy Policy")
+        }
+    }
+
+    private var url: URL {
+        switch self {
+        case .terms: URL(string: "https://files.honganhkhoa.com/SurroundTerms.html")!
+        case .privacy: URL(string: "https://files.honganhkhoa.com/SurroundPrivacyPolicy.html")!
+        }
+    }
+
+    var destination: some View {
+        OGSBrowserView(initialURL: url)
+            .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// About & Support: Surround first, with the Support card right under it,
+/// then the links, then OGS. A Supporter's card thanks them and leads to
+/// their tier.
 struct AboutView: View {
     @EnvironmentObject var ogs: OGSService
-    
+    @EnvironmentObject var sgs: SurroundService
+    @State private var width: CGFloat = 0
+
+    private typealias ID = SurroundUITestContract.AccessibilityID
+
+    /// Two columns where there is room, as beside the iPad's sidebar.
+    private var isWide: Bool { width >= 700 }
+    private var sellsThemes: Bool { SurroundTheme.sellsPaidThemes }
+
+    // MARK: Parts
+
+    private var surround: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
+                Image("Surround")
+                    .resizable()
+                    .frame(width: 64, height: 64)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .accessibilityHidden(true)
+                Text(verbatim: "Surround")
+                    .font(.title2.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+            }
+            Text("**Surround** is an iOS app that aims to provide the best OGS experience on iOS devices. This app uses OGS's open API to talk to the server, and uses iOS native features to improve some aspects that OGS cannot provide due to their nature being a web app supporting every kinds of devices.")
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
+            Text("Currently, **Surround** only supports a small subset of features on OGS, and I plan to implement support for more features gradually.", comment: "Second paragraph about Surround on About")
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 4)
+    }
+
+    /// The offer, for someone who is not a Supporter.
+    private var offer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Support Surround", comment: "Title of the screen with the Supporter tiers, and heading of its offer on About")
+                .font(.title3.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+            Text("Following the spirit of OGS, most features are available for free, but I would really appreciate if you decide to support the development of the app.", comment: "In the Support Surround card on About")
+                .fixedSize(horizontal: false, vertical: true)
+            // Themes are named only once they are sold.
+            (sellsThemes
+                ? Text("Supporters get every theme and push notifications for correspondence games.", comment: "In the Support Surround card on About, once paid themes are sold")
+                : Text("Supporters get push notifications for correspondence games.", comment: "In the Support Surround card on About"))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
+            if sellsThemes {
+                PaidThemeThumbnails(side: 44)
+                    .padding(.top, 6)
+            }
+            if sgs.canMakePayments {
+                AppNavigationLink {
+                    SupporterView()
+                } label: {
+                    Text("Become a Supporter")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.accentColor))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 8)
+                .accessibilityIdentifier(ID.aboutBecomeSupporter)
+                if let lowest = sgs.supporterProducts.first {
+                    Text("From \(lowest.displayPrice) a month", comment: "The lowest Supporter tier's price; %@ is a price such as $0.49")
+                        .font(.footnote)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 2)
+                }
+            } else {
+                // Nothing can be bought here, but a tier bought elsewhere
+                // can still be restored.
+                Text("Purchases are not allowed on this device.", comment: "On Support Surround in place of the tiers, when purchases are turned off on the device")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+                RestoreThemePurchases(store: sgs)
+            }
+        }
+        .font(.subheadline)
+        .padding(16)
+        .modifier(SupportHighlight())
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(ID.aboutSupport)
+    }
+
+    /// The thank-you, and the way to their tier, for a Supporter.
+    private var thanks: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SupporterThanks(store: sgs)
+                .padding(.bottom, 14)
+            Divider()
+            AppNavigationLink {
+                SupporterView()
+            } label: {
+                HStack(spacing: 12) {
+                    Text("Your support", comment: "Link on About from a Supporter's thank-you card to their tier")
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.forward")
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(.tint)
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier(ID.aboutYourSupport)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .padding(.bottom, 4)
+        .modifier(SupportHighlight())
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(ID.aboutSupport)
+    }
+
+    @ViewBuilder private var support: some View {
+        if sgs.supporterProductId != nil {
+            thanks
+        } else {
+            offer
+        }
+    }
+
+    private enum RowKind {
+        /// Opens another app or a web page.
+        case leaves
+        /// Pushes a screen.
+        case pushes
+    }
+
+    private func rowLabel(_ title: Text, _ kind: RowKind) -> some View {
+        HStack(spacing: 12) {
+            title
+                .foregroundStyle(Color(.label))
+                .multilineTextAlignment(.leading)
+            Spacer(minLength: 8)
+            Image(systemName: kind == .leaves ? "arrow.up.right" : "chevron.forward")
+                .font(.subheadline.weight(.semibold))
+                // Not `.secondary`: inside a link that is a tint.
+                .foregroundStyle(Color(.secondaryLabel))
+                .accessibilityHidden(true)
+        }
+        .frame(minHeight: 48)
+        .contentShape(Rectangle())
+    }
+
+    private var links: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Link(destination: URL(string: "https://apps.apple.com/app/id1535010544?action=write-review")!) {
+                rowLabel(Text("Write a Review"), .leaves)
+            }
+            .accessibilityIdentifier(ID.aboutWriteReview)
+            Divider()
+            Link(destination: URL(string: "mailto:khoahong@hey.com")!) {
+                rowLabel(Text("Contact"), .leaves)
+            }
+            Divider()
+            AppNavigationLink(destination: ThanksView()) {
+                rowLabel(Text("Thanks to"), .pushes)
+            }
+            ForEach(SurroundLegalPage.allCases) { page in
+                Divider()
+                AppNavigationLink {
+                    page.destination
+                } label: {
+                    rowLabel(page.title, .pushes)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .modifier(SupportGroup(cornerRadius: 12))
+    }
+
+    private var onlineGo: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Image("ogs")
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(height: 36)
+                .accessibilityLabel(Text("OGS, the Online Go Server", comment: "Accessibility label of the OGS logo on About"))
+            Text("The **Online Go Server** (OGS) is a popular server to play Go online, accessed by visiting https://online-go.com. OGS features a modern user interface and a friendly, welcoming community of Go players.")
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
+            Divider()
+            Link(destination: URL(string: "https://online-go.com/user/supporter")!) {
+                rowLabel(Text("Support OGS"), .leaves)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .modifier(SupportGroup(cornerRadius: 12))
+    }
+
+    // MARK: Screen
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading) {
-                Group {
-                    Image("ogs")
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(height: 40)
-                    (Text("The **Online Go Server** (OGS) is a popular server to play Go online, accessed by visiting https://online-go.com. OGS features a modern user interface and a friendly, welcoming community of Go players."))
-                        .leadingAlignedInScrollView()
-                    Divider()
-                    Link(destination: URL(string: "https://online-go.com/user/supporter")!) {
-                        HStack {
-                            Text("Support OGS").bold()
-                            Spacer()
+            Group {
+                if isWide {
+                    HStack(alignment: .top, spacing: 24) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            surround
+                            links
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 14) {
+                            support
+                            onlineGo
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    Divider()
-                }
-                Spacer().frame(height: 20)
-                Group {
-                    Image("Surround")
-                        .cornerRadius(10)
-                    (Text("**Surround** is an iOS app that aims to provide the best OGS experience on iOS devices. This app uses OGS's open API to talk to the server, and uses iOS native features to improve some aspects that OGS cannot provide due to their nature being a web app supporting every kinds of devices."))
-                        .leadingAlignedInScrollView()
-                    Spacer().frame(height: 10)
-                    (Text("Currently, **Surround** only supports a small subset of features on OGS, and I plan to implement support for more features gradually. Following the spirit of OGS, most features are available for free, but I would really appreciate if you decide to support the development of the app."))
-                        .leadingAlignedInScrollView()
-                    Group {
-                        Divider()
-                        if AppStore.canMakePayments {
-                            AppNavigationLink(
-                                destination: SupporterView()
-                            ) {
-                                HStack {
-                                    Text("Support Surround").bold()
-                                    Spacer()
-                                    Image(systemName: "chevron.forward")
-                                }
-                            }
-                            Divider()
-                        }
-                        AppNavigationLink(
-                            destination: ThanksView()
-                        ) {
-                            HStack {
-                                Text("Thanks to").bold()
-                                Spacer()
-                                Image(systemName: "chevron.forward")
-                            }
-                        }
-                        Divider()
-                        AppNavigationLink(
-                            destination: OGSBrowserView(
-                                initialURL: URL(string: "https://files.honganhkhoa.com/SurroundTerms.html")!
-                            )
-                            .navigationBarTitleDisplayMode(.inline)
-                        ) {
-                            HStack {
-                                Text("Terms of Use").bold()
-                                Spacer()
-                                Image(systemName: "chevron.forward")
-                            }
-                        }
-                        Divider()
-                        AppNavigationLink(
-                            destination: OGSBrowserView(
-                                initialURL: URL(string: "https://files.honganhkhoa.com/SurroundPrivacyPolicy.html")!
-                            )
-                            .navigationBarTitleDisplayMode(.inline)
-                        ) {
-                            HStack {
-                                Text("Privacy Policy").bold()
-                                Spacer()
-                                Image(systemName: "chevron.forward")
-                            }
-                        }
-                        Divider()
-                        Link(destination: URL(string: "mailto:khoahong@hey.com")!) {
-                            HStack {
-                                Text("Contact").bold()
-                                Spacer()
-                            }
-                        }
-                        Divider()
-                        Link(destination: URL(string: "https://apps.apple.com/app/id1535010544?action=write-review")!) {
-                            HStack {
-                                Text("Write a Review").bold()
-                                Spacer()
-                            }
-                        }
-                        .accessibilityIdentifier(
-                            SurroundUITestContract.AccessibilityID.aboutWriteReview
-                        )
-                        Divider()
+                } else {
+                    VStack(alignment: .leading, spacing: 12) {
+                        surround
+                        support
+                            .padding(.top, 4)
+                        links
+                        onlineGo
                     }
                 }
             }
-            .frame(maxWidth: 600)
             .padding()
+            // Two columns start under the title and use the width; one
+            // column keeps a reading width in the middle.
+            .frame(maxWidth: isWide ? 1100 : 600, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: isWide ? .leading : .center)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .navigationTitle("About")
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.screenAbout)
+        .onAppear {
+            // The card names the lowest tier's price, or a Supporter's own.
+            if sgs.supporterProducts.isEmpty, sgs.canMakePayments {
+                sgs.fetchProducts()
+            }
+        }
     }
 }
 
