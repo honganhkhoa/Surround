@@ -27,6 +27,10 @@ final class DemoGameSession: ObservableObject {
     private var lastUtterance: String?
     private var lastUtteranceTime = Date.distantPast
     private var submission = 0
+    /// When the demo last left the screen, until it comes back.
+    private var pausedAt: Date?
+    /// The stone on its way to the board: its game and its commit's id.
+    private var commitInFlight: (game: Game, id: UUID)?
 
     init() {
         // The payload is the app's own; if it ever stops decoding, an empty
@@ -38,30 +42,52 @@ final class DemoGameSession: ObservableObject {
     /// Whether there is anything to take back.
     var canUndo: Bool { pendingMove != nil || game.currentPosition.previousPosition != nil }
 
-    /// Starts the clock. The side to move gets its turn from now, so time
-    /// spent on another screen is not counted against it.
+    /// Starts the clock, or lets it go on after a pause. The turn continues
+    /// from where it stopped: time on another screen is not counted, and
+    /// time already used is not given back.
     func start(voiceCountdown: @escaping () -> Bool) {
         guard timer == nil else { return }
         if let clock = game.clock {
-            game.clock = DemoGame.turned(clock, to: clock.currentPlayerColor)
+            if let pausedAt {
+                game.clock = DemoGame.resumed(clock, afterPause: Date().timeIntervalSince(pausedAt))
+            } else {
+                // The first turn starts when the board is first seen.
+                game.clock = DemoGame.turned(clock, to: clock.currentPlayerColor)
+            }
         }
+        pausedAt = nil
         timer = TimeUtilities.shared.timer.receive(on: RunLoop.main).sink { [weak self] _ in
             Task { @MainActor in self?.tick(speaks: voiceCountdown()) }
         }
     }
 
     func stop() {
+        guard timer != nil else { return }
         timer?.cancel()
         timer = nil
+        pausedAt = Date()
+        silence()
+    }
+
+    /// Ends a number being spoken, at once.
+    private func silence() {
+        speechSynthesizer?.stopSpeaking(at: .immediate)
         speechSynthesizer = nil
+        lastUtterance = nil
     }
 
     private func tick(speaks: Bool) {
         game.clock?.calculateTimeLeft(with: DemoGame.timeControlSystem, pauseControl: nil)
-        // A submitted move's clock is about to end its turn.
-        guard speaks, !isSubmitting, let clock = game.clock,
+        guard speaks else {
+            // Voice countdown was turned off: nothing more is said.
+            if speechSynthesizer != nil { silence() }
+            return
+        }
+        // A submitted move's clock is about to end its turn, and a clock
+        // that has run out has nothing left to count.
+        guard !isSubmitting, let clock = game.clock,
               let timeLeft = (clock.currentPlayerColor == .black ? clock.blackTime : clock.whiteTime).timeLeft,
-              timeLeft <= 10 else { return }
+              timeLeft > 0, timeLeft <= 10 else { return }
         let utterance = "\(Int(timeLeft))"
         // The same number is said once, unless three seconds have passed.
         guard utterance != lastUtterance || Date().timeIntervalSince(lastUtteranceTime) > 3 else { return }
@@ -82,10 +108,12 @@ final class DemoGameSession: ObservableObject {
         let committed = game.commitMove(move, from: game.currentPosition, id: requestID)
         if committed != nil {
             SystemMoveCommitHaptics.shared.playCommit()
+            commitInFlight = (game, requestID)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(300)) { [weak self] in
             // Clear the board, or an undo, came first.
             guard let self, self.submission == current, self.game === game else { return }
+            self.commitInFlight = nil
             do {
                 try game.makeMove(move: move)
                 if let clock = game.clock {
@@ -102,13 +130,24 @@ final class DemoGameSession: ObservableObject {
         }
     }
 
+    /// Calls off a stone that is on its way: its commit is withdrawn, so a
+    /// sound still due for it does not play and the same stone can sound
+    /// when it is placed again.
+    private func cancelSubmission() {
+        submission += 1
+        isSubmitting = false
+        if let commitInFlight {
+            commitInFlight.game.withdrawMoveCommit(id: commitInFlight.id)
+            self.commitInFlight = nil
+        }
+        pendingMove = nil
+        pendingPosition = nil
+    }
+
     /// Takes back the stone waiting for Submit, or else the last move.
     func undo() {
         if pendingMove != nil || isSubmitting {
-            submission += 1
-            isSubmitting = false
-            pendingMove = nil
-            pendingPosition = nil
+            cancelSubmission()
             return
         }
         guard game.currentPosition.previousPosition != nil else { return }
@@ -120,10 +159,7 @@ final class DemoGameSession: ObservableObject {
 
     /// An empty board and a fresh clock.
     func clear() {
-        submission += 1
-        isSubmitting = false
-        pendingMove = nil
-        pendingPosition = nil
+        cancelSubmission()
         if let fresh = try? DemoGame.makeGame(moves: []) {
             game = fresh
         }
@@ -166,6 +202,9 @@ private struct DemoThemeTile: View {
 
     private var value: String {
         var parts = [String]()
+        if theme.colorScheme == .dark {
+            parts.append(String(localized: "Always dark", comment: "Accessibility value of a theme that stays dark in Light Mode"))
+        }
         if isLocked {
             parts.append(String(localized: "Locked", comment: "Accessibility value of a theme that needs a purchase or a Supporter tier"))
         }
@@ -242,7 +281,9 @@ private struct DemoSettingCardStyle: ToggleStyle {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 9)
-            .frame(width: 108, height: 84, alignment: .leading)
+            // At least the drawn size; a longer name or larger text makes
+            // the card grow, and the row gives every card the tallest height.
+            .frame(minWidth: 108, maxWidth: 150, minHeight: 84, maxHeight: .infinity, alignment: .leading)
             .foregroundStyle(configuration.isOn ? theme.panel : theme.foreground)
             .background {
                 let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -268,9 +309,10 @@ private struct DemoSettingCardStyle: ToggleStyle {
 /// takes the tried theme's ink and mark for its text and buttons.
 private struct DemoPushedPageLook: ViewModifier {
     func body(content: Content) -> some View {
+        // `surroundTheme(.standard)` clears the theme's ink; buttons keep
+        // their own tinted labels.
         content
             .surroundTheme(.standard, ownsWindow: false)
-            .foregroundStyle(Color(.label))
             .tint(.accentColor)
     }
 }
@@ -298,14 +340,16 @@ struct DemoGameView: View {
         self.initialTheme = initialTheme
         self.store = store
         _tab = State(initialValue: tab)
-        // A locked theme is tried; one the person can use is simply theirs.
-        let locked = !store.themeEntitlements.unlocks(initialTheme)
-        _choice = State(initialValue: DemoThemeChoice(trying: locked ? initialTheme.pickerTheme : nil))
+        // The demo shows the theme it was opened on, locked or not, and
+        // saves nothing by opening.
+        let saved = SurroundTheme.current(storedID: userDefaults[.gameTheme] ?? SurroundTheme.standard.rawValue)
+        _choice = State(initialValue: DemoThemeChoice.opening(on: initialTheme, saved: saved))
     }
 
     private var saved: SurroundTheme { SurroundTheme.current(storedID: themeID) }
-    private var worn: SurroundTheme { choice.worn(saved: saved, entitlements: store.themeEntitlements) }
+    private var worn: SurroundTheme { choice.worn(saved: saved) }
     private var isTrying: Bool { choice.isTrying(saved: saved, entitlements: store.themeEntitlements) }
+    private var isShowingUnchosen: Bool { choice.isShowingUnchosen(saved: saved, entitlements: store.themeEntitlements) }
 
     private var showsCoordinates: Bool { Setting(.showsBoardCoordinates).wrappedValue }
     private var autoSubmits: Bool { Setting(.autoSubmitForLiveGames).wrappedValue }
@@ -323,6 +367,7 @@ struct DemoGameView: View {
         AppNavigationStack {
             DemoGameContent(
                 session: session, game: session.game, worn: worn, saved: saved, isTrying: isTrying,
+                isShowingUnchosen: isShowingUnchosen,
                 store: store, tab: $tab, showsCoordinates: showsCoordinates, autoSubmits: autoSubmits,
                 choose: choose,
                 unlock: { unlockPage = worn.pickerTheme },
@@ -385,8 +430,19 @@ struct DemoGameView: View {
         .onChange(of: worn) { _, theme in
             stoneSoundPlayer.prepare(theme: theme, enabled: playsStoneSounds)
         }
+        .onChange(of: playsStoneSounds) { _, plays in
+            // Off stops what is sounding; on readies the theme's sounds.
+            stoneSoundPlayer.prepare(theme: worn, enabled: plays)
+        }
         .onChange(of: session.pendingMove) { _, move in
             if move != nil, autoSubmits {
+                session.submit()
+            }
+        }
+        .onChange(of: autoSubmits) { _, autoSubmits in
+            // A stone already waiting for Submit is played, since Submit is
+            // gone with the setting on.
+            if autoSubmits, session.pendingMove != nil {
                 session.submit()
             }
         }
@@ -400,6 +456,7 @@ private struct DemoGameContent: View {
     let worn: SurroundTheme
     let saved: SurroundTheme
     let isTrying: Bool
+    let isShowingUnchosen: Bool
     @ObservedObject var store: SurroundService
     @Binding var tab: DemoTrayTab
     let showsCoordinates: Bool
@@ -533,6 +590,9 @@ private struct DemoGameContent: View {
         if isTrying {
             return Text("Trying \(worn.title). Your theme stays \(saved.title) until you unlock it.", comment: "Under the demo game's themes while a locked theme is shown; the first %@ is the theme being tried, the second the person's own theme")
         }
+        if isShowingUnchosen {
+            return Text("\(worn.title) is yours to use. Tap it to make it your theme in place of \(saved.title).", comment: "Under the demo game's themes while it shows a theme the person can use but has not chosen; the first %@ is that theme, the second their current theme")
+        }
         return Text("\(worn.title) is your theme.", comment: "Under the demo game's themes; %@ is a theme name")
     }
 
@@ -590,9 +650,12 @@ private struct DemoGameContent: View {
                                 .accessibilityIdentifier(ID.demoSetting(key))
                         }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 16)
                 }
                 .fixedSize(horizontal: false, vertical: true)
+                // The tray is short: beyond this size the cards would crowd out the board.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 gameplayNote
                     .padding(.horizontal, 16)
             }
@@ -614,6 +677,32 @@ private struct DemoGameContent: View {
         .accessibilityIdentifier(ID.demoTray)
     }
 
+    /// The ways to unlock the theme being tried. Unlock opens its page,
+    /// which holds Restore even where nothing can be bought.
+    @ViewBuilder private var unlockOffers: some View {
+        if store.canMakePayments {
+            Button(action: becomeSupporter) {
+                Text("Become a Supporter")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(onMark)
+                    .frame(maxWidth: .infinity, minHeight: 30)
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier(ID.themeBecomeSupporter)
+        }
+        Button(action: unlock) {
+            Label {
+                Text("Unlock", comment: "Button in the demo game that opens the page of the locked theme being tried")
+            } icon: {
+                Image(systemName: "lock.open.fill")
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity, minHeight: 30)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier(ID.demoUnlock)
+    }
+
     /// The same choices as a panel beside the board, where a game keeps its
     /// chat: every theme at once, and the two ways to unlock the one tried.
     private var panel: some View {
@@ -632,27 +721,12 @@ private struct DemoGameContent: View {
                             .font(.subheadline)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier(ID.demoCaption)
-                        if isTrying, store.canMakePayments {
-                            HStack(spacing: 8) {
-                                Button(action: becomeSupporter) {
-                                    Text("Become a Supporter")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(onMark)
-                                        .frame(maxWidth: .infinity, minHeight: 30)
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .accessibilityIdentifier(ID.themeBecomeSupporter)
-                                Button(action: unlock) {
-                                    Label {
-                                        Text("Unlock", comment: "Button in the demo game that opens the page of the locked theme being tried")
-                                    } icon: {
-                                        Image(systemName: "lock.open.fill")
-                                    }
-                                    .font(.subheadline.weight(.semibold))
-                                    .frame(maxWidth: .infinity, minHeight: 30)
-                                }
-                                .buttonStyle(.bordered)
-                                .accessibilityIdentifier(ID.demoUnlock)
+                        if isTrying {
+                            // Side by side where both fit, as in a wide
+                            // panel; one above the other in a narrow one.
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 8) { unlockOffers }
+                                VStack(spacing: 8) { unlockOffers }
                             }
                         }
                     case .gameplay:
@@ -776,5 +850,6 @@ private struct DemoGameContent: View {
 #Preview("Demo game") {
     DemoGameView(initialTheme: .standard, store: SurroundService.previewInstance())
         .environmentObject(OGSService.previewInstance())
+        .environmentObject(NavigationService())
 }
 #endif

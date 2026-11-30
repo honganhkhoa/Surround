@@ -460,6 +460,15 @@ class SurroundService: NSObject, ObservableObject {
         }
     }
     
+    /// A tier's purchase now waits for approval. The purchase itself is
+    /// over, so its lock is released and every tier can be chosen again.
+    @MainActor
+    func tierPurchaseBecamePending(_ productID: String) {
+        processingProductIds.remove(productID)
+        processingTransaction = false
+        tiersWaitingForApproval.insert(productID)
+    }
+
     /// How Restore Purchases ended, for the screen that asked for it. The
     /// answer goes to that screen alone: a shared flag would also raise its
     /// alert on every other screen that offers Restore.
@@ -482,15 +491,6 @@ class SurroundService: NSObject, ObservableObject {
     /// read, themes included, so the screen's spinner covers all of it and a
     /// second restore cannot start meanwhile.
     @discardableResult
-    /// A tier's purchase now waits for approval. The purchase itself is
-    /// over, so its lock is released and every tier can be chosen again.
-    @MainActor
-    func tierPurchaseBecamePending(_ productID: String) {
-        processingProductIds.remove(productID)
-        processingTransaction = false
-        tiersWaitingForApproval.insert(productID)
-    }
-
     func restorePurchases() async -> RestoreOutcome {
         guard allowsRemoteActivity else { return .notCompleted }
         let started = await MainActor.run { () -> Bool in
