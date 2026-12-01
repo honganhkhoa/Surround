@@ -289,4 +289,58 @@ final class DemoGameTests: XCTestCase {
         XCTAssertEqual(DemoGameLayout(size: CGSize(width: 867, height: 645), hasRail: true, fold: edge).arrangement,
                        .beside(columnWidth: 312, fold: 0))
     }
+
+    func testEveryArrangementHasOnePlaceForUnlock() {
+        // A phone: in the bar over the full tray, a link in the short one.
+        XCTAssertEqual(DemoGameLayout(size: CGSize(width: 402, height: 720), hasRail: false).unlockPlace, .bar)
+        XCTAssertEqual(DemoGameLayout(size: CGSize(width: 375, height: 603), hasRail: false).unlockPlace, .tray)
+        // A rail has no room for Unlock, whatever the tray: the Duo's cover
+        // screen, and a tall window beside a rail with room for the full tray.
+        XCTAssertEqual(DemoGameLayout(size: CGSize(width: 382, height: 657), hasRail: true).unlockPlace, .tray)
+        let tallBesideARail = DemoGameLayout(size: CGSize(width: 382, height: 700), hasRail: true)
+        XCTAssertEqual(tallBesideARail.arrangement, .stacked(.full))
+        XCTAssertEqual(tallBesideARail.unlockPlace, .tray)
+        // Beside the board and below the fold, the panel holds it.
+        XCTAssertEqual(DemoGameLayout(size: CGSize(width: 1180, height: 750), hasRail: false).unlockPlace, .panel)
+        XCTAssertEqual(DemoGameLayout(size: CGSize(width: 867, height: 645), hasRail: true).unlockPlace, .panel)
+        let across = CGRect(x: 0, y: 380, width: 669, height: 40)
+        XCTAssertEqual(DemoGameLayout(size: CGSize(width: 669, height: 840), hasRail: false, fold: across).unlockPlace, .panel)
+    }
+
+    // MARK: Which screen presents the demo
+
+    func testAScreenLeftInAnotherTabDoesNotPresentTheDemo() {
+        // The Duo's open screen and the Mac: About and Settings are tabs,
+        // and a tab keeps its stack mounted while the other is selected.
+        let window = DemoGamePresenter(id: UUID(), place: .window, depth: 0)
+        let pageInAbout = DemoGamePresenter(id: UUID(), place: .tab(.about), depth: 2)
+        let settings = DemoGamePresenter(id: UUID(), place: .tab(.settings), depth: 1)
+        let mounted = [window, pageInAbout, settings]
+        XCTAssertEqual(DemoGamePresenter.presenting(among: mounted, selectedTab: .settings), settings.id,
+                       "Settings presents its own demo, whatever is left open in About.")
+        XCTAssertEqual(DemoGamePresenter.presenting(among: mounted, selectedTab: .about), pageInAbout.id)
+        XCTAssertEqual(DemoGamePresenter.presenting(among: mounted, selectedTab: .home), window.id,
+                       "With neither tab selected the window's root keeps the demo open.")
+        XCTAssertNil(DemoGamePresenter.presenting(among: [pageInAbout], selectedTab: .settings))
+    }
+
+    func testAPresentedStackPresentsTheDemoBeforeTheTabUnderIt() {
+        // iPad: Settings is a sheet over the selected tab, here About with a
+        // theme's page open. The page cannot present from under the sheet.
+        let window = DemoGamePresenter(id: UUID(), place: .window, depth: 0)
+        let pageInAbout = DemoGamePresenter(id: UUID(), place: .tab(.about), depth: 2)
+        let settingsSheet = DemoGamePresenter(id: UUID(), place: .presented, depth: 1)
+        XCTAssertEqual(DemoGamePresenter.presenting(among: [window, pageInAbout, settingsSheet], selectedTab: .about),
+                       settingsSheet.id)
+        // A theme's page pushed inside that sheet is above Settings.
+        let pageInSheet = DemoGamePresenter(id: UUID(), place: .presented, depth: 2)
+        XCTAssertEqual(DemoGamePresenter.presenting(among: [window, pageInAbout, settingsSheet, pageInSheet], selectedTab: .about),
+                       pageInSheet.id)
+        // In one stack the deepest presents, and among equals the newest.
+        let settings = DemoGamePresenter(id: UUID(), place: .tab(.settings), depth: 1)
+        let page = DemoGamePresenter(id: UUID(), place: .tab(.settings), depth: 2)
+        let newerPage = DemoGamePresenter(id: UUID(), place: .tab(.settings), depth: 2)
+        XCTAssertEqual(DemoGamePresenter.presenting(among: [window, page, settings], selectedTab: .settings), page.id)
+        XCTAssertEqual(DemoGamePresenter.presenting(among: [window, page, newerPage], selectedTab: .settings), newerPage.id)
+    }
 }

@@ -44,6 +44,22 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         return element
     }
 
+    /// Drags the screen until the element's middle is inside the window,
+    /// clear of the bars and of Activity's bar. It reads frames and drags by
+    /// coordinate: on the Duo's open screen a swipe on the app scrolls nothing.
+    private func draggedIntoView(_ element: XCUIElement, in app: XCUIApplication) -> XCUIElement {
+        let window = app.windows.firstMatch
+        for _ in 0..<12 {
+            let frame = element.frame, bounds = window.frame
+            if frame.midY >= bounds.minY + 120, frame.midY <= bounds.maxY - 110 { break }
+            let isBelow = frame.midY > bounds.midY
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: isBelow ? 0.7 : 0.3))
+                .press(forDuration: 0.05,
+                       thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: isBelow ? 0.3 : 0.7)))
+        }
+        return element
+    }
+
     private func demoTheme(_ theme: String, in app: XCUIApplication) -> XCUIElement {
         element(ID.demoTheme(theme), in: app, matching: .button)
     }
@@ -261,6 +277,72 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         // From another theme the tile enters at the first look, as in the pickers.
         tap(revealedDemoTheme("flowingInk", in: app), description: "Choose Flowing Ink again", in: app)
         XCTAssertEqual(element(ID.demoLook, in: app, matching: .button).value as? String, "Monochrome with background")
+    }
+
+    /// A theme's page left open under About does not keep Settings from
+    /// opening the demo, and still opens its own. On iPad, Settings is a
+    /// sheet over that tab. On the Duo's open screen it is another tab and
+    /// the page stays mounted in its own: there the journey runs in the pose
+    /// the operator set (`TEST_RUNNER_SURROUND_DUO_POSE=open-wide`).
+    func testSettingsOpensTheDemoWhileAThemesPageIsLeftOpenInAbout() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("The journey reaches Settings and scrolls as iPad and the Duo do.")
+        #else
+        let onIPad = UIDevice.current.userInterfaceIdiom == .pad
+        if !onIPad, ProcessInfo.processInfo.environment["SURROUND_DUO_POSE"] != DuoPose.openWide.rawValue {
+            throw XCTSkip("Needs About beside Settings: an iPad, or a Duo set to open-wide (TEST_RUNNER_SURROUND_DUO_POSE).")
+        }
+        let app = launchApp(additionalLaunchArguments: [SurroundUITestContract.themeAccessLaunchArgument, "free"],
+                            orientation: .landscapeLeft)
+        selectMainNavigation(ID.navigationAbout, in: app)
+        element(ID.screenAbout, in: app)
+        tap(draggedIntoView(element(ID.aboutBecomeSupporter, in: app, matching: .button), in: app),
+            description: "Become a Supporter", in: app)
+        element(ID.screenSupporter, in: app)
+        tap(draggedIntoView(element(ID.supporterAllThemes, in: app, matching: .button), in: app),
+            description: "Open All themes", in: app)
+        let felt = element(ID.screenAllThemes, in: app).descendants(matching: .button)
+            .matching(identifier: ID.themeOption("feltMeadow")).firstMatch
+        tap(draggedIntoView(felt, in: app), description: "Open Felt Meadow's page", in: app)
+        element(ID.screenThemePage, in: app)
+
+        selectMainNavigation(ID.navigationSettings, in: app)
+        element(ID.screenSettings, in: app)
+        tap(draggedIntoView(element(ID.settingsTryDemo, in: app, matching: .button), in: app),
+            description: "Try it out", in: app)
+        element(ID.screenDemoGame, in: app)
+        XCTAssertTrue(app.staticTexts["These are your real settings. The demo plays as a live game."].exists(within: 5),
+                      "It is Settings' demo: it opens on Gameplay.")
+        tap(app.buttons["Theme"].firstMatch, description: "Show themes", in: app)
+        XCTAssertEqual(caption(in: app).label, "Classic is your theme.",
+                       "It wears their theme, not the theme of the page left open.")
+        keepScreenshot("Demo game – from Settings, a theme's page open in About", in: app)
+        tap(ID.demoClose, in: app, matching: .button)
+        XCTAssertTrue(pollUntil(timeout: 5) { !app.descendants(matching: .any)[ID.screenDemoGame].exists })
+        element(ID.screenSettings, in: app)
+
+        // Back on the page, its own demo opens, wearing its theme.
+        if onIPad {
+            tap(app.buttons["account.sheet.done"].firstMatch, description: "Close Settings", in: app)
+        } else {
+            // Settings was dragged to its Gameplay group, and on the Duo's
+            // open screen the bar that holds the sidebar's button went with it.
+            let window = app.windows.firstMatch
+            for _ in 0..<4 {
+                window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                    .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)))
+            }
+            selectMainNavigation(ID.navigationAbout, in: app)
+        }
+        element(ID.screenThemePage, in: app)
+        tap(draggedIntoView(element(ID.themeTryDemo, in: app, matching: .button), in: app),
+            description: "Try it in a demo game", in: app)
+        element(ID.screenDemoGame, in: app)
+        XCTAssertEqual(caption(in: app).label, "Trying Felt Meadow. Your theme stays Classic until you unlock it.")
+        tap(ID.demoClose, in: app, matching: .button)
+        XCTAssertTrue(pollUntil(timeout: 5) { !app.descendants(matching: .any)[ID.screenDemoGame].exists })
+        element(ID.screenThemePage, in: app)
+        #endif
     }
 
     // MARK: The Duo

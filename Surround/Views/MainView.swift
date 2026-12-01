@@ -390,7 +390,7 @@ struct MainView: View {
         }
         // The last host of the demo game: when the screen that opened it is
         // gone after the window's layout changed, the demo stays open here.
-        .demoGameHost(nav.demoGames, depth: 0)
+        .demoGameWindowHost(nav.demoGames)
         #if DEBUG
         .modifier(ActivityDebugOpener())
         .modifier(ThemePageDebugOpener())

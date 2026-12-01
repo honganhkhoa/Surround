@@ -195,25 +195,17 @@ final class DemoGamePresentation: ObservableObject, Identifiable {
 /// changes under them: the Duo switches between its screens when it folds,
 /// and between a rail and a bar when it turns. A cover presented from one of
 /// them goes with it. So each such screen is a host (`demoGameHost`), the
-/// deepest mounted host presents the demo, and when that host goes the next
-/// one presents it again, with the same game.
+/// topmost host the person can see presents the demo
+/// (`DemoGamePresenter.presenting`), and when that host goes the next one
+/// presents it again, with the same game.
 final class DemoGameCoordinator: ObservableObject {
-    struct Host: Equatable {
-        let id: UUID
-        /// How far inside the window's presentations the host sits. A host
-        /// inside a sheet must present over that sheet, so it outranks the
-        /// window's root.
-        let depth: Int
-    }
-
     @Published private(set) var presentation: DemoGamePresentation?
-    @Published private(set) var hosts: [Host] = []
+    @Published private(set) var hosts: [DemoGamePresenter] = []
 
-    /// The host that presents: the deepest, and among equals the newest.
-    var presentingHost: UUID? {
-        hosts.reduce(nil as Host?) { best, host in
-            best.map { host.depth >= $0.depth ? host : $0 } ?? host
-        }?.id
+    /// The host that presents while `selectedTab` is the window's tab. A
+    /// host left in another tab stays mounted there and is passed over.
+    func presentingHost(selectedTab: RootView) -> UUID? {
+        DemoGamePresenter.presenting(among: hosts, selectedTab: selectedTab)
     }
 
     @MainActor
@@ -225,9 +217,12 @@ final class DemoGameCoordinator: ObservableObject {
         presentation = nil
     }
 
-    func add(_ host: Host) {
-        guard !hosts.contains(where: { $0.id == host.id }) else { return }
-        hosts.append(host)
+    func add(_ host: DemoGamePresenter) {
+        if let index = hosts.firstIndex(where: { $0.id == host.id }) {
+            if hosts[index] != host { hosts[index] = host }
+        } else {
+            hosts.append(host)
+        }
     }
 
     func removeHost(_ id: UUID) {
@@ -249,22 +244,36 @@ extension EnvironmentValues {
 
 private struct DemoGameHost: ViewModifier {
     @ObservedObject var coordinator: DemoGameCoordinator
-    let depth: Int
+    /// Nil for the window's root.
+    let depth: Int?
+    /// The window's selected tab: a change of it chooses the host again.
+    @EnvironmentObject private var nav: NavigationService
+    /// The tab whose own stack holds this screen; a presented stack has none.
+    @Environment(\.owningTabRoot) private var owningTabRoot
     @State private var id = UUID()
     /// Takes this host off the list once its view state is gone. An
     /// `onDisappear` would also run while the demo covers the host.
     @StateObject private var lifetime = ViewLifetime()
 
+    private var place: DemoGamePresenter.Place {
+        guard depth != nil else { return .window }
+        return owningTabRoot.map(DemoGamePresenter.Place.tab) ?? .presented
+    }
+
+    private var presents: Bool {
+        coordinator.presentingHost(selectedTab: nav.main.rootView) == id
+    }
+
     func body(content: Content) -> some View {
         content
             .fullScreenCover(item: Binding(
-                get: { coordinator.presentingHost == id ? coordinator.presentation : nil },
-                set: { if $0 == nil, coordinator.presentingHost == id { coordinator.close() } }
+                get: { presents ? coordinator.presentation : nil },
+                set: { if $0 == nil, presents { coordinator.close() } }
             )) { presentation in
                 DemoGameView(presentation: presentation) { coordinator.close() }
             }
             .onAppear {
-                coordinator.add(.init(id: id, depth: depth))
+                coordinator.add(.init(id: id, place: place, depth: depth ?? 0))
                 lifetime.release = { [weak coordinator, id] in coordinator?.removeHost(id) }
             }
     }
@@ -272,13 +281,21 @@ private struct DemoGameHost: ViewModifier {
 
 extension View {
     /// Lets this screen present the window's demo game. Apply it to the
-    /// screens that open the demo and to the window's root.
+    /// screens that open the demo. `depth` is how far inside its stack the
+    /// screen sits; whether that stack is a tab's own or a presented one is
+    /// read from the environment.
     @ViewBuilder func demoGameHost(_ coordinator: DemoGameCoordinator?, depth: Int) -> some View {
         if let coordinator {
             modifier(DemoGameHost(coordinator: coordinator, depth: depth))
         } else {
             self
         }
+    }
+
+    /// The window's root as the last host of the demo: it presents when no
+    /// screen above it can.
+    func demoGameWindowHost(_ coordinator: DemoGameCoordinator) -> some View {
+        modifier(DemoGameHost(coordinator: coordinator, depth: nil))
     }
 }
 
@@ -837,9 +854,10 @@ private struct DemoGameContent: View {
     }
 
     /// The tray under the board, on a phone and in any tall window. Where
-    /// height is tight it is short: smaller tiles, the caption beside an
-    /// Unlock link, and the settings' cards without their note.
-    private func tray(_ form: DemoGameLayout.Tray) -> some View {
+    /// height is tight it is short: smaller tiles and the settings' cards
+    /// without their note. Where the bar does not hold Unlock (a short tray,
+    /// or a rail for a toolbar), it is a link beside the caption.
+    private func tray(_ form: DemoGameLayout.Tray, linksUnlock: Bool) -> some View {
         let short = form == .short
         return VStack(alignment: .leading, spacing: short ? 6 : 10) {
             tabs
@@ -847,15 +865,15 @@ private struct DemoGameContent: View {
             switch tab {
             case .theme:
                 themeRow(tile: short ? 62 : 70)
-                if short {
+                if short || linksUnlock {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         caption
                             .font(.footnote)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(maxWidth: .infinity, minHeight: short ? nil : 36, alignment: short ? .leading : .topLeading)
                             .accessibilityIdentifier(ID.demoCaption)
-                        if isTrying {
+                        if isTrying, linksUnlock {
                             // Unlock is a link here: the rail, or a short
                             // phone's bar, keeps its room for the board.
                             Button(action: unlock) {
@@ -869,7 +887,7 @@ private struct DemoGameContent: View {
                             .accessibilityIdentifier(ID.demoUnlock)
                         }
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, short ? 14 : 16)
                 } else {
                     caption
                         .font(.footnote)
@@ -1079,7 +1097,7 @@ private struct DemoGameContent: View {
             .padding(.bottom, 8)
             .frame(maxWidth: DemoGameLayout.stackedMaximumWidth)
             .frame(maxWidth: .infinity)
-            .safeAreaInset(edge: .bottom, spacing: 0) { tray(form) }
+            .safeAreaInset(edge: .bottom, spacing: 0) { tray(form, linksUnlock: layout.unlockPlace == .tray) }
         }
     }
 
@@ -1097,8 +1115,9 @@ private struct DemoGameContent: View {
                         ToolbarItem(placement: .topBarTrailing) { lookButton }
                     }
                     // With no panel beside the board and room in the bar,
-                    // Unlock sits there; the short tray has its own link.
-                    if isTrying, layout.arrangement == .stacked(.full), !layout.actionsInRail {
+                    // Unlock sits there; elsewhere the tray or the panel
+                    // holds it (`DemoGameLayout.unlockPlace`).
+                    if isTrying, layout.unlockPlace == .bar {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button(action: unlock) {
                                 // A plain row: a bar would show a

@@ -192,6 +192,48 @@ struct DemoThemeChoice: Equatable {
     }
 }
 
+/// A mounted screen that can present the window's demo game, and the rule
+/// for which of them does.
+struct DemoGamePresenter: Equatable {
+    /// Where in the window the screen sits.
+    enum Place: Equatable {
+        /// The window's root, under everything: the last to present.
+        case window
+        /// A tab's own stack. The tab keeps its stack mounted while another
+        /// tab is selected, and nothing can be presented from it then.
+        case tab(RootView)
+        /// A sheet or another presented stack. It is above every tab, and a
+        /// screen under it cannot present without closing it.
+        case presented
+
+        fileprivate var level: Int {
+            switch self {
+            case .window: 0
+            case .tab: 1
+            case .presented: 2
+            }
+        }
+    }
+
+    let id: UUID
+    let place: Place
+    /// How far inside its stack the screen sits: a theme's page is above the
+    /// Settings that led to it.
+    let depth: Int
+
+    /// The one that presents the demo: of the screens the person can see,
+    /// the topmost. A presented stack comes before the selected tab's own,
+    /// and the window's root last; in the same place the deepest, and among
+    /// equals the newest.
+    static func presenting(among presenters: [DemoGamePresenter], selectedTab: RootView) -> UUID? {
+        presenters.reduce(nil as DemoGamePresenter?) { best, presenter in
+            if case .tab(let tab) = presenter.place, tab != selectedTab { return best }
+            guard let best else { return presenter }
+            return (presenter.place.level, presenter.depth) >= (best.place.level, best.depth) ? presenter : best
+        }?.id
+    }
+}
+
 /// How the demo game arranges itself in its window: the board over a tray,
 /// or clocks and a panel beside the board, and where Undo and Clear go. It
 /// reads the window's size, never the device: a phone on its side, an iPad's
@@ -219,12 +261,32 @@ struct DemoGameLayout: Equatable {
         case acrossFold(top: CGFloat, fold: CGFloat)
     }
 
+    /// Where Unlock sits while a locked theme is tried.
+    enum UnlockPlace: Equatable {
+        /// In the bar: a tall window with the full tray and a bar of its own.
+        case bar
+        /// A link beside the tray's caption: where the tray is short, and
+        /// where the toolbar is a rail, which has no room for it.
+        case tray
+        /// With the offers in the panel, beside the board or below the fold.
+        case panel
+    }
+
     var arrangement: Arrangement
     /// Whether Undo and Clear sit in the toolbar's rail (the Duo) and not
     /// beside the hint.
     var actionsInRail: Bool
     /// How many themes the panel shows across.
     var panelColumns: Int
+
+    /// Every arrangement has one place for Unlock, with a rail or without.
+    var unlockPlace: UnlockPlace {
+        switch arrangement {
+        case .stacked(.full) where !actionsInRail: .bar
+        case .stacked: .tray
+        case .beside, .acrossFold: .panel
+        }
+    }
 
     /// What the stacked arrangement needs besides the board with the full
     /// tray: the clocks, the hint's row, the tray and the gaps between them.
