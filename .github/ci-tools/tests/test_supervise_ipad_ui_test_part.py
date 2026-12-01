@@ -123,6 +123,56 @@ CRASH_AND_TOUCH_SUMMARY = {
 RUNNER_RESTARTED = "Restarting after unexpected exit, crash, or test timeout; summary will include totals."
 UNREAD = b"; the simulator's log was not read for a cancelled touch: "
 
+LOST = "SurroundUITests/testOwnGameNavigationAndSwitchingRemainResponsive()"
+LOST_SELECTOR = "SurroundUITests/SurroundUITests/testOwnGameNavigationAndSwitchingRemainResponsive"
+# What CI run 46453896857 recorded on iPadOS 18.6 when XCTest's own code ended the app under a
+# query that had run for 65 s: the failure, the console's lines for the test in the runner's
+# UTC, and below the app's crash report.
+LOST_CONNECTION_SUMMARY = {
+    "result": "Failed", "failedTests": 1, "passedTests": 16, "skippedTests": 0,
+    "testFailures": [{
+        "failureText": "Failed to get matching snapshots: Lost connection to the application (pid 46746). "
+                       "(Underlying Error: Couldn’t communicate with a helper application. Try your operation "
+                       "again. If that fails, quit and relaunch the application and try again. connection to "
+                       "service with pid 46746 created from an endpoint)",
+        "targetName": "SurroundUITests",
+        "testIdentifierString": LOST,
+        "testName": "testOwnGameNavigationAndSwitchingRemainResponsive()",
+    }],
+}
+LOST_CONNECTION_STARTED = datetime(2026, 11, 30, 18, 6, 8, 390000, tzinfo=timezone.utc).timestamp()
+LOST_CONNECTION_CONSOLE = [
+    "Test Case '-[SurroundUITests.SurroundUITests testOwnGameNavigationAndSwitchingRemainResponsive]' started.",
+    "    t =     0.00s Start Test at 2026-11-30 18:06:08.390",
+    "Test Case '-[SurroundUITests.SurroundUITests testOwnGameNavigationAndSwitchingRemainResponsive]' "
+    "failed (143.451 seconds).",
+]
+APP_BUNDLE = ("/Users/USER/Library/Developer/CoreSimulator/Devices/E4B6DC26-41F9-4160-89BE-40D30F1ADAD8/data/"
+              "Containers/Bundle/Application/B9570C3F-6224-439C-8F5D-80AFE39C0C7B/Surround.app/")
+# The last exception backtrace of that report, and of CI run 46019541236's on iPadOS 26.5, from
+# the top: each frame's image and symbol. Of its 32 frames, sixteen stand for the rest: five of
+# XCTAutomationSupport's query frames, two of Foundation's predicate frames and nine under the
+# run loop's block are left out.
+XCTEST_ENDED_FRAMES = [
+    ("CoreFoundation", "__exceptionPreprocess"),
+    ("libobjc.A.dylib", "objc_exception_throw"),
+    ("Foundation", "_userInfoForFileAndLine"),
+    ("XCTAutomationSupport", "-[XCElementSnapshot _fetchSimpleValueForKey:].cold.2"),
+    ("XCTAutomationSupport", "-[XCElementSnapshot _fetchSimpleValueForKey:]"),
+    ("XCTAutomationSupport", "-[XCElementSnapshot placeholderValue]"),
+    ("XCTAutomationSupport", "-[XCElementSnapshot identifiers]"),
+    ("Foundation", "-[NSObject(NSKeyValueCoding) valueForKey:]"),
+    ("Foundation", "-[NSComparisonPredicate evaluateWithObject:substitutionVariables:]"),
+    ("XCTAutomationSupport", "-[XCTFilteringTransformerIterator nextMatch]"),
+    ("XCTAutomationSupport", "__XCTPerformOnMainRunLoop_block_invoke"),
+    ("CoreFoundation", "__CFRunLoopDoBlocks"),
+    ("UIKitCore", "UIApplicationMain"),
+    ("SwiftUI", "static App.main()"),
+    ("Surround.debug.dylib", "static SurroundApp.$main()"),
+    ("dyld", "start"),
+]
+APP_FRAME = ("Surround.debug.dylib", "GameRow.accessibilityLabel.getter")
+
 
 def touch_log(*entries):
     """The simulator's answer as `log show --style ndjson` gives it."""
@@ -136,6 +186,22 @@ def moved(entry, seconds=0, sender=None):
     if sender:
         message = message.replace("0x1029186E00167", sender).replace("0x1029186e00167", sender.lower())
     return dict(entry, timestamp=when.strftime("%Y-%m-%d %H:%M:%S.%f%z"), eventMessage=message)
+
+
+def app_report(frames=XCTEST_ENDED_FRAMES, name="Surround-2026-11-30-180903.ips", **body):
+    """The app's crash report after an uncaught exception with this backtrace, as CI's .ips gave it."""
+    names = sorted({image for image, _ in frames})
+    images = [{"name": image, "path": (APP_BUNDLE if image.startswith("Surround") else "/Volumes/VOLUME/*/") + image}
+              for image in names]
+    described = {"pid": 46746, "procName": "Surround", "procPath": APP_BUNDLE + "Surround",
+                 "captureTime": "2026-11-30 18:08:30.4542 +0000",
+                 "exception": {"type": "EXC_CRASH", "signal": "SIGABRT"}, "asi": None,
+                 "lastExceptionBacktrace": [{"imageIndex": names.index(image), "symbol": symbol}
+                                            for image, symbol in frames],
+                 "usedImages": images}
+    described.update(body)
+    return {"name": name, "header": {"app_name": "Surround", "bundleID": "com.honganhkhoa.Surround",
+                                     "bug_type": "309"}, "body": described}
 
 
 # A same-group helper stands in for xcodebuild's app-launch workers: when only
@@ -479,6 +545,123 @@ class DecisionTests(unittest.TestCase):
         self.assertIn("no SimRenderServer", self.cancelled(summary=crashed)[1])
         self.assertIn("needs 300 s", self.cancelled(summary=crashed, reports=("SimRenderServer",), remaining=299)[1])
 
+    # The app's crash report of CI run 46453896857, as the supervisor describes it.
+    ENDED = {"process": "Surround", "bundleID": "com.honganhkhoa.Surround", "pid": 46746,
+             "capturedAt": "2026-11-30 18:08:30.4542 +0000", "raisedByXCTest": True}
+    NOT_ON_A_QUERY = ("a crash report names the tested process Surround: XCTest's own code ended it, "
+                      "but not during a test that failed on a UI query")
+
+    def lost(self, summary=LOST_CONNECTION_SUMMARY, reports=None, remaining=1802, attempt=None):
+        attempt = attempt or dict(self.ATTEMPT, failedTestSeconds={LOST_SELECTOR: 143.451},
+                                  failedTestStarts={LOST_SELECTOR: LOST_CONNECTION_STARTED})
+        return supervise.rerun_decision(attempt, summary, None, [self.ENDED] if reports is None else reports,
+                                        False, remaining, 300)
+
+    def lost_text(self, text):
+        return dict(LOST_CONNECTION_SUMMARY, testFailures=[dict(LOST_CONNECTION_SUMMARY["testFailures"][0],
+                                                                failureText=text)])
+
+    def test_a_lost_connection_reruns_beside_the_report_of_xctest_ending_that_process(self):
+        self.assertEqual(self.lost(), ([LOST_SELECTOR], None))
+        # CI's test ran 143 s before it failed: xcodebuild's overhead and that, not the 300-s floor.
+        self.assertEqual(self.lost(remaining=244), ([LOST_SELECTOR], None))
+        self.assertIn("the rerun needs 243 s", self.lost(remaining=243)[1])
+        # The pid ties the report to the failure, whenever the report was captured.
+        self.assertEqual(self.lost(reports=[dict(self.ENDED, capturedAt=None)]), ([LOST_SELECTOR], None))
+        for text in ("Failed to get matching snapshot: Lost connection to the application (pid 46746).",
+                     "Failed to resolve query: Lost connection to the application (pid 46746). (Underlying Error: "
+                     "Couldn’t communicate with a helper application.)"):
+            self.assertEqual(self.lost(summary=self.lost_text(text)), ([LOST_SELECTOR], None), text)
+
+    def test_a_lost_connection_without_such_a_report_never_reruns(self):
+        unexplained = (LOST_SELECTOR + " lost its connection to the application (pid 46746), and no crash report "
+                       "shows XCTest's own code ending that process")
+        self.assertEqual(self.lost(reports=[]), (None, unexplained))
+        self.assertEqual(self.lost(reports=[{"process": "SimRenderServer", "bundleID": None}]), (None, unexplained))
+        # XCTest's own code ended another launch of the app, not the one this failure lost.
+        self.assertEqual(self.lost(reports=[dict(self.ENDED, pid=46700)]), (None, unexplained))
+        # The app's own crash, the test runner's, or another report of the app beside XCTest's.
+        crashed = dict(self.ENDED, raisedByXCTest=False)
+        self.assertEqual(self.lost(reports=[crashed])[1], "a crash report names the tested process Surround")
+        self.assertEqual(self.lost(reports=[self.ENDED, dict(crashed, pid=46800)])[1],
+                         "a crash report names the tested process Surround")
+        runner = dict(self.ENDED, process="SurroundUITests-Runner", bundleID="com.honganhkhoa.SurroundUITests.xctrunner")
+        self.assertEqual(self.lost(reports=[self.ENDED, runner])[1],
+                         "a crash report names the tested process SurroundUITests-Runner")
+        # A second launch that XCTest ended, which no failure lost and no failed query was running for.
+        self.assertEqual(self.lost(reports=[self.ENDED, dict(self.ENDED, pid=46800,
+                                                              capturedAt="2026-11-30 18:20:00.0000 +0000")])[1],
+                         self.NOT_ON_A_QUERY)
+
+    def test_only_a_ui_query_that_lost_the_app_names_the_cause(self):
+        for text in ("Failed to synthesize event: Lost connection to the application (pid 46746).",
+                     "XCTAssertTrue failed - Failed to get matching snapshots: Lost connection to the application "
+                     "(pid 46746).",
+                     "Failed to get matching snapshots: Lost connection to the application.",
+                     "Failed to get matching snapshots: Lost connection to the application (pid 46746)"):
+            tests, reason = self.lost(summary=self.lost_text(text))
+            self.assertIsNone(tests, text)
+            self.assertIn("failed with", reason)
+        # Beside a failure of another kind the report forbids a rerun, as any report of the app does.
+        self.assertEqual(self.cancelled(), ([CANCELLED_SELECTOR], None))
+        self.assertEqual(supervise.rerun_decision(
+            dict(self.ATTEMPT, failedTestSeconds={CANCELLED_SELECTOR: 32.738}), CANCELLED_TOUCH_SUMMARY, None,
+            [self.ENDED], False, 1200, 300, (CANCELLED_SELECTOR,))[1], self.NOT_ON_A_QUERY)
+
+    def test_a_lost_connection_keeps_the_other_gates(self):
+        timed = {"failedTestSeconds": {LOST_SELECTOR: 143.451}, "failedTestStarts": {LOST_SELECTOR: LOST_CONNECTION_STARTED}}
+        not_idle = dict(self.ATTEMPT, appNotIdle={LOST_SELECTOR: "App event loop idle notification not received"},
+                        **timed)
+        self.assertEqual(self.lost(attempt=not_idle)[1],
+                         "the app did not go idle before " + LOST_SELECTOR + " failed (\"App event loop idle "
+                         "notification not received\"), so its lost connection may be a hang")
+        over = dict(self.ATTEMPT, consoleMarkers={"executionTimeAllowanceFailures": 1}, **timed)
+        self.assertIn("execution time allowance", self.lost(attempt=over)[1])
+        self.assertIn("deadline", self.lost(attempt=dict(self.ATTEMPT, stoppedAtDeadline=True, **timed))[1])
+        mixed = dict(LOST_CONNECTION_SUMMARY, failedTests=2,
+                     testFailures=LOST_CONNECTION_SUMMARY["testFailures"] + ASSERTION_SUMMARY["testFailures"])
+        self.assertIn("XCTAssertTrue failed", self.lost(summary=mixed)[1])
+        # Beside a cancelled touch each test keeps its own gate, and both run again.
+        both = dict(LOST_CONNECTION_SUMMARY, failedTests=2,
+                    testFailures=LOST_CONNECTION_SUMMARY["testFailures"] + CANCELLED_TOUCH_SUMMARY["testFailures"])
+        attempt = dict(self.ATTEMPT, failedTestSeconds={LOST_SELECTOR: 143.451, CANCELLED_SELECTOR: 32.738},
+                       failedTestStarts={LOST_SELECTOR: LOST_CONNECTION_STARTED})
+        self.assertEqual(supervise.rerun_decision(attempt, both, None, [self.ENDED], False, 1200, 300,
+                                                  (CANCELLED_SELECTOR,)),
+                         (sorted([LOST_SELECTOR, CANCELLED_SELECTOR]), None))
+
+    def test_a_query_timeout_reruns_beside_the_report_of_xctest_ending_the_app_during_it(self):
+        # As in CI run 46019541236: XCTest's own timeout came first, and its failure names no pid.
+        started = datetime(2026, 11, 27, 21, 22, 6, tzinfo=timezone.utc).timestamp()
+        timed = dict(self.ATTEMPT, failedTestSeconds={QUERY_SELECTOR: 199.819}, failedTestStarts={QUERY_SELECTOR: started})
+
+        def captured(seconds):
+            when = datetime.fromtimestamp(started + seconds, timezone.utc)
+            return dict(self.ENDED, pid=76362, capturedAt=when.strftime("%Y-%m-%d %H:%M:%S.%f")[:-2] + " +0000")
+
+        def decide(report, attempt=timed, summary=QUERY_TIMEOUT_SUMMARY):
+            return supervise.rerun_decision(attempt, summary, None, [report], False, 1091, 300)
+
+        for seconds in (-1, 0, 150, 199.8, 229.8):
+            self.assertEqual(decide(captured(seconds)), ([QUERY_SELECTOR], None), seconds)
+        for seconds in (-2, 230, 3600):
+            self.assertEqual(decide(captured(seconds)), (None, self.NOT_ON_A_QUERY), seconds)
+        # A report with no time, or a test whose start or duration the console did not give, places nothing.
+        self.assertEqual(decide(dict(captured(150), capturedAt=None))[1], self.NOT_ON_A_QUERY)
+        self.assertEqual(decide(dict(captured(150), capturedAt="yesterday"))[1], self.NOT_ON_A_QUERY)
+        self.assertEqual(decide(captured(150), attempt=dict(timed, failedTestStarts={}))[1], self.NOT_ON_A_QUERY)
+        self.assertEqual(decide(captured(150), attempt=dict(timed, failedTestSeconds={}))[1], self.NOT_ON_A_QUERY)
+        # The app's own crash during the query still forbids the rerun, and so does a hang.
+        self.assertEqual(decide(dict(captured(150), raisedByXCTest=False))[1],
+                         "a crash report names the tested process Surround")
+        hung = dict(timed, appNotIdle={QUERY_SELECTOR: "App animations complete notification not received"})
+        self.assertIn("so its query timeout may be a hang", decide(captured(150), attempt=hung)[1])
+        # A simulator crash explains no report of the app, whoever raised its exception.
+        crashed = dict(self.ATTEMPT, failedTestSeconds={SELECTOR: 20}, failedTestStarts={SELECTOR: started})
+        self.assertEqual(supervise.rerun_decision(
+            crashed, CRASH_SUMMARY, None, [{"process": "SimRenderServer", "bundleID": None}, captured(10)],
+            False, 1200, 300)[1], self.NOT_ON_A_QUERY)
+
 
 class EvidenceTests(unittest.TestCase):
     def test_reports_are_described_from_header_body_or_file_name(self):
@@ -496,6 +679,60 @@ class EvidenceTests(unittest.TestCase):
                 described = supervise.describe_report(str(path))
                 self.assertEqual(described["process"], process)
                 self.assertTrue(supervise.is_tested_process(described))
+                self.assertEqual((described["pid"], described["capturedAt"], described["raisedByXCTest"]),
+                                 (None, None, False))
+
+    def test_a_report_says_whether_xctests_own_code_raised_its_exception(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def described(report):
+                path = Path(directory) / report["name"]
+                path.write_text(json.dumps(report["header"]) + "\n" + json.dumps(report["body"]))
+                return supervise.describe_report(str(path))
+
+            ended = described(app_report())
+            self.assertEqual((ended["process"], ended["exception"], ended["reason"]),
+                             ("Surround", "EXC_CRASH SIGABRT", None))
+            self.assertEqual((ended["pid"], ended["capturedAt"], ended["raisedByXCTest"]),
+                             (46746, "2026-11-30 18:08:30.4542 +0000", True))
+            self.assertTrue(supervise.xctest_ended_app(ended))
+            self.assertEqual(supervise.report_seconds(ended["capturedAt"]),
+                             datetime(2026, 11, 30, 18, 8, 30, 454200, tzinfo=timezone.utc).timestamp())
+            for text in (None, "", "2026-11-30 18:08:30", 1796062110):
+                self.assertIsNone(supervise.report_seconds(text))
+            # The frames that raise, XCTest's query on the main run loop, and what runs the loop.
+            top, query, loop = XCTEST_ENDED_FRAMES[:3], XCTEST_ENDED_FRAMES[3:11], XCTEST_ENDED_FRAMES[11:]
+            self.assertEqual({image for image, _ in top}, set(supervise.EXCEPTION_FRAMES))
+            self.assertEqual(query[-1], ("XCTAutomationSupport", "__XCTPerformOnMainRunLoop_block_invoke"))
+            # The app's own frames lie below XCTest's last one: its entry point.
+            self.assertIn(("Surround.debug.dylib", "static SurroundApp.$main()"), loop)
+            accessibility = ("UIKitCore", "-[UIView(AXPrivate) _accessibilityLabel]")
+            others = {
+                "the app's code raised it under XCTest's query": top + [APP_FRAME] + query + loop,
+                "the app's code sits between XCTest's frames": top + query[:4] + [APP_FRAME] + query[4:] + loop,
+                "a system framework raised it under XCTest's query": top + [accessibility] + query + loop,
+                "the app raised it and XCTest is nowhere": top + [APP_FRAME] + loop,
+                "only the frames that raise": top,
+            }
+            for name, frames in others.items():
+                self.assertFalse(described(app_report(frames))["raisedByXCTest"], name)
+            bodies = {
+                "no backtrace": {"lastExceptionBacktrace": None},
+                "an empty backtrace": {"lastExceptionBacktrace": []},
+                "a frame without an image": {"lastExceptionBacktrace": [{"symbol": "start"}]},
+                "an image index past the list": {"lastExceptionBacktrace": [{"imageIndex": 99}]},
+                "an image index before the list": {"lastExceptionBacktrace": [{"imageIndex": -1}]},
+                "no images": {"usedImages": None},
+                "no path of the process": {"procPath": None},
+                "a path with no folder": {"procPath": "Surround"},
+                "another signal": {"exception": {"type": "EXC_BAD_ACCESS", "signal": "SIGSEGV"}},
+                "no exception": {"exception": None},
+            }
+            for name, body in bodies.items():
+                self.assertFalse(described(app_report(**body))["raisedByXCTest"], name)
+            # The same exception in the test runner is not the app's.
+            runner = described(dict(app_report(), header={"app_name": "SurroundUITests-Runner"}))
+            self.assertTrue(runner["raisedByXCTest"])
+            self.assertFalse(supervise.xctest_ended_app(runner))
 
     def test_new_reports_ignore_reports_that_existed_before_the_run(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1123,6 +1360,104 @@ class SupervisorProcessTests(unittest.TestCase):
         self.assertIn(b"::error title=UI query timeout::The rerun of " + QUERY_SELECTOR.encode() +
                       b" after a UI query timeout did not pass", result.stdout)
         self.assertEqual(len(self.calls()), 2)
+
+    def lost_connection(self, **changes):
+        # CI's console is in the runner's UTC; so is this supervisor.
+        self.env["TZ"] = "UTC"
+        first = {"exit": 65, "summary": LOST_CONNECTION_SUMMARY, "console": LOST_CONNECTION_CONSOLE,
+                 "reports": [app_report()]}
+        first.update(changes)
+        return first
+
+    def test_an_app_that_xctest_ended_under_a_query_reruns_the_test_and_recovers(self):
+        result = self.run_supervisor({"first": self.lost_connection(),
+                                      "rerun": {"exit": 0, "summary": PASSED_SUMMARY}})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn(b"[SurroundCI] XCTest's own code ended the app during " + LOST_SELECTOR.encode() +
+                      b"; rerunning only it into ", result.stdout)
+        self.assertIn(b"::warning title=App ended by XCTest recovered::XCTest's own code ended the app during " +
+                      LOST_SELECTOR.encode() + b"; it passed on a rerun.", result.stdout)
+        first, rerun = self.calls()
+        self.assertEqual([value for value in rerun if "-testing" in value], ["-only-testing:" + LOST_SELECTOR])
+        # The failure's own text names its cause, so the simulator's log is not asked for a touch.
+        self.assertEqual(self.touch_log_calls(), [])
+        self.assertNotIn(["simctl", "boot", UDID], self.calls("xcrun.jsonl"))
+        self.assertIn(["simctl", "bootstatus", UDID], self.calls("xcrun.jsonl"))
+        status = self.status()
+        self.assertEqual(status["exitCode"], 0)
+        self.assertEqual(status["rerun"]["tests"], [LOST_SELECTOR])
+        self.assertEqual(status["rerun"]["causes"], ["lostConnection"])
+        self.assertEqual(status["rerun"]["neededSeconds"], 243)
+        self.assertEqual(status["causeSummary"], "XCTest's own code ended the app")
+        self.assertIsNone(status["crashSummary"])
+        self.assertEqual(status["attempts"][0]["failedTestStarts"], {LOST_SELECTOR: LOST_CONNECTION_STARTED})
+        report, = status["crashReports"]
+        self.assertEqual((report["process"], report["pid"], report["capturedAt"], report["raisedByXCTest"]),
+                         ("Surround", 46746, "2026-11-30 18:08:30.4542 +0000", True))
+        self.assertTrue((self.diagnostics / "DiagnosticReports" / "Surround-2026-11-30-180903.ips").exists())
+
+    def test_a_lost_connection_reruns_only_when_xctest_ended_that_process_and_must_pass(self):
+        raised_by_the_app = XCTEST_ENDED_FRAMES[:3] + [APP_FRAME] + XCTEST_ENDED_FRAMES[3:]
+        scenarios = {
+            "no report": ([], b" lost its connection to the application (pid 46746), and no crash report shows "
+                              b"XCTest's own code ending that process."),
+            "another launch of the app": ([app_report(pid=46700)], b" lost its connection to the application "
+                                                                   b"(pid 46746), and no crash report shows"),
+            "the app's own exception": ([app_report(raised_by_the_app)],
+                                        b"No rerun: a crash report names the tested process Surround."),
+            "a report without a backtrace": ([APP_REPORT],
+                                             b"No rerun: a crash report names the tested process Surround."),
+        }
+        for name, (reports, reason) in scenarios.items():
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                result = self.run_supervisor({"first": self.lost_connection(reports=reports)})
+                self.assertEqual(result.returncode, 65, result.stdout)
+                self.assertEqual(len(self.calls()), 1)
+                self.assertIn(b"[SurroundCI] No rerun: ", result.stdout)
+                self.assertIn(reason, result.stdout)
+                self.assertIsNone(self.status()["rerun"]["tests"])
+        self.tearDown()
+        self.setUp()
+        result = self.run_supervisor({"first": self.lost_connection(),
+                                      "rerun": {"exit": 65, "summary": LOST_CONNECTION_SUMMARY}})
+        self.assertEqual(result.returncode, 65, result.stdout)
+        self.assertIn(b"::error title=App ended by XCTest::The rerun of " + LOST_SELECTOR.encode() +
+                      b" after XCTest's own code ended the app did not pass", result.stdout)
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_a_query_timeout_reruns_beside_the_report_of_xctest_ending_the_app_during_it(self):
+        # As in CI run 46019541236 on iPadOS 26.5: XCTest's own timeout came first, and the app's
+        # report was captured while the test still ran.
+        console = [QUERY_TIMEOUT_STARTED, "    t =     0.00s Start Test at 2026-11-27 21:22:06.000",
+                   QUERY_TIMEOUT_CONSOLE]
+
+        def report(captured):
+            return app_report(name="Surround-2026-11-27-212749.ips", pid=76362, captureTime=captured)
+
+        self.env["TZ"] = "UTC"
+        result = self.run_supervisor({
+            "first": self.query_timeout(console=console, reports=[report("2026-11-27 21:24:10.4026 +0000")]),
+            "rerun": {"exit": 0, "summary": PASSED_SUMMARY}})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn(b"[SurroundCI] A UI query timed out and XCTest's own code ended the app during " +
+                      QUERY_SELECTOR.encode() + b"; rerunning only it into ", result.stdout)
+        self.assertIn(b"::warning title=UI query timeout recovered::A UI query timed out and XCTest's own code "
+                      b"ended the app during ", result.stdout)
+        status = self.status()
+        self.assertEqual(status["rerun"]["causes"], ["queryTimeout"])
+        self.assertTrue(status["crashReports"][0]["raisedByXCTest"])
+        # Captured long after the test ended, the same report explains nothing.
+        self.tearDown()
+        self.setUp()
+        self.env["TZ"] = "UTC"
+        result = self.run_supervisor({
+            "first": self.query_timeout(console=console, reports=[report("2026-11-27 21:30:00.0000 +0000")])})
+        self.assertEqual(result.returncode, 65, result.stdout)
+        self.assertIn(b"[SurroundCI] No rerun: a crash report names the tested process Surround: XCTest's own "
+                      b"code ended it, but not during a test that failed on a UI query.", result.stdout)
+        self.assertEqual(len(self.calls()), 1)
 
     def cancelled_touch(self, log=None, **changes):
         # CI's console is in the runner's UTC; so is this supervisor.

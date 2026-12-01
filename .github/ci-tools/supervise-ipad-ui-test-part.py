@@ -10,17 +10,20 @@ limit. When the first run fails, DIR keeps its console, the crash reports and
 CoreSimulator.log lines written during it, and status.json with the rerun
 decision; a failed rerun adds its own under a rerun- prefix. Tests are rerun
 once, into NAME-Rerun.xcresult, only when every failure is a test crashed by
-SIGTERM or SIGKILL, XCTest timing out while it evaluated a UI query, or a
-failure of a test during which the simulator cancelled a synthesized touch;
-neither the app nor its test runner left a crash report; and, for a crash, a
+SIGTERM or SIGKILL, XCTest timing out while it evaluated a UI query, XCTest
+losing its connection to the app under a UI query, or a failure of a test
+during which the simulator cancelled a synthesized touch; neither the app nor
+its test runner left a crash report, but the app's when XCTest's own in-app
+code raised its exception under a failed UI query; and, for a crash, a
 SimRenderServer crash report or CoreSimulator's rendering-service recovery
-appeared during the run; for a query timeout, XCTest never reported the app
-failing to go idle during that test; for a cancelled touch, the simulator's
-own log shows it between that test's start and its end. Before the rerun, the
-simulator must read Booted and `simctl bootstatus` must report its boot
-finished; a simulator that xcodebuild left shut down is booted the same way
-before its log is read, when a rerun could still follow. Python 3.9+; macOS
-xcrun.
+appeared during the run; for a query timeout or a lost connection, XCTest
+never reported the app failing to go idle during that test; for a lost
+connection, such a crash report names the process it lost; for a cancelled
+touch, the simulator's own log shows it between that test's start and its
+end. Before the rerun, the simulator must read Booted and `simctl bootstatus`
+must report its boot finished; a simulator that xcodebuild left shut down is
+booted the same way before its log is read, when a rerun could still follow.
+Python 3.9+; macOS xcrun.
 """
 
 import argparse
@@ -50,6 +53,33 @@ CRASH_FAILURE = re.compile(r"Test crashed with signal (?:term|kill)\.?")
 # rerun; a hang that only makes queries time out reads like a stall.
 QUERY_TIMEOUT_FAILURE = re.compile(
     r"Failed to (?:get matching snapshots?|resolve query): Timed out while evaluating UI query\.?")
+# The failure text XCTest records when the app goes away under a UI query. It
+# names a rerun cause only beside the app's crash report for one fault of
+# XCTest's own. XCTest's library inside the app, XCTAutomationSupport,
+# evaluates a query on the app's main thread. When one evaluation outlasts 60
+# seconds the library gives up and detaches the snapshot's data source, but the
+# block on the main thread goes on, asks for one more attribute and asserts
+# ("Illegal fault request ... snapshot has no data source", in
+# -[XCElementSnapshot _fetchSimpleValueForKey:]). Nothing catches the
+# exception, so the app aborts. Its crash report names no reason, but its last
+# exception backtrace has XCTAutomationSupport raising the exception under the
+# main run loop, with none of the app's code above. The test fails with this
+# text, or with the query timeout above when XCTest's own timeout came first.
+# In the hosted runs of November 13-30, 2026 this happened twice, on iPadOS
+# 26.5 and iPadOS 18.6. In the second the app's main thread ran nothing but
+# that search for 65 seconds, while the whole simulator ran at about 8% of its
+# pace. Any other crash report of the app still forbids a rerun.
+LOST_CONNECTION_FAILURE = re.compile(
+    r"Failed to (?:get matching snapshots?|resolve query): "
+    r"Lost connection to the application \(pid (\d+)\)\..*", re.DOTALL)
+XCTEST_IN_APP = "XCTAutomationSupport"
+# The frames that raise an Objective-C exception, above the code that asked for it.
+EXCEPTION_FRAMES = ("CoreFoundation", "libobjc.A.dylib", "Foundation")
+# In both hosted cases the report was captured while its test still ran, 1.4
+# and 3.8 s before the test ended. The search goes on in the app after the
+# test runner gives it up, so it could end the app after its test did: a
+# report this long after a test still belongs to it.
+ABORT_WITHIN_SECONDS = 30
 FAILED_TEST_CASE = re.compile(r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' failed \((\d+(?:\.\d+)?) seconds\)")
 STARTED_TEST_CASE = re.compile(r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' started")
 ENDED_TEST_CASE = re.compile(r"Test Case '-\[[^]]+\]' (?:passed|failed|skipped)")
@@ -195,12 +225,24 @@ def selector_of(failure):
 
 
 def cause_of(text):
-    """The rerun cause a failure's own text names: "crash", "queryTimeout" or None."""
+    """The rerun cause a failure's own text names: "crash", "queryTimeout", "lostConnection" or None."""
     if CRASH_FAILURE.fullmatch(text):
         return "crash"
     if QUERY_TIMEOUT_FAILURE.fullmatch(text):
         return "queryTimeout"
+    if LOST_CONNECTION_FAILURE.fullmatch(text):
+        return "lostConnection"
     return None
+
+
+def lost_connection_pids(summary):
+    """{selector: {pid}} for the failures that lost their connection to the app under a UI query."""
+    lost = {}
+    for failure in summary.get("testFailures") or []:
+        match = LOST_CONNECTION_FAILURE.fullmatch((failure.get("failureText") or "").strip())
+        if match and selector_of(failure):
+            lost.setdefault(selector_of(failure), set()).add(int(match.group(1)))
+    return lost
 
 
 def tests_needing_touch_evidence(summary):
@@ -212,10 +254,11 @@ def tests_needing_touch_evidence(summary):
 
 def rerun_candidates(summary, cancelled=(), unread=None):
     """Return ({selector: causes}, None) when every failure is a signal crash,
-    a UI query timeout, or in one of the `cancelled` tests, during which the
-    simulator cancelled a touch; else (None, reason). A cause is "crash",
-    "queryTimeout" or "cancelledTouch". `unread` says why the simulator's log
-    was not read: a failure whose text names no cause then ends the reason
+    a UI query timeout, a connection to the app lost under a UI query, or in
+    one of the `cancelled` tests, during which the simulator cancelled a
+    touch; else (None, reason). A cause is "crash", "queryTimeout",
+    "lostConnection" or "cancelledTouch". `unread` says why the simulator's
+    log was not read: a failure whose text names no cause then ends the reason
     with it, since the log could not say whether a touch was cancelled."""
     failures = summary.get("testFailures") or []
     if not failures:
@@ -244,12 +287,13 @@ def rerun_candidates(summary, cancelled=(), unread=None):
 def rerun_seconds(tests, durations, min_rerun):
     """The time a rerun of `tests` ({selector: causes}) needs before the deadline.
 
-    A rerun after a query timeout or a cancelled touch needs xcodebuild's
-    overhead plus the time each test ran in the first attempt, until it failed.
-    A long journey that failed early can take longer to pass; the deadline then
-    stops the rerun, and the step fails as it would have without one. A crash
-    rerun follows a reboot, and a crashed test's duration is cut short, so a
-    rerun with a crash or an unknown duration needs at least `min_rerun`.
+    A rerun after a query timeout, a lost connection or a cancelled touch needs
+    xcodebuild's overhead plus the time each test ran in the first attempt,
+    until it failed. A long journey that failed early can take longer to pass;
+    the deadline then stops the rerun, and the step fails as it would have
+    without one. A crash rerun follows a reboot, and a crashed test's duration
+    is cut short, so a rerun with a crash or an unknown duration needs at least
+    `min_rerun`.
     """
     timed_out = [test for test, causes in tests.items() if "crash" not in causes]
     needed = RERUN_OVERHEAD_SECONDS + sum(durations.get(test, 0) for test in timed_out) if timed_out else 0
@@ -279,9 +323,48 @@ def new_reports(directories, before, started_at):
                   if before.get(path) != modified and modified >= started_at - 1)
 
 
+def raised_by_xctest(body):
+    """Whether XCTest's own in-app code raised the exception that ended the process.
+
+    True only for an abort after an uncaught exception whose backtrace, under
+    the frames that raise it, starts in XCTAutomationSupport, with no frame of
+    the process's own bundle above XCTAutomationSupport's last one. An
+    exception from the app's code that XCTest called, or from a system
+    framework under it, is not XCTest's.
+    """
+    try:
+        exception = body.get("exception") or {}
+        if exception.get("type") != "EXC_CRASH" or exception.get("signal") != "SIGABRT":
+            return False
+        images = body["usedImages"]
+        indexes = [frame["imageIndex"] for frame in body["lastExceptionBacktrace"]]
+        if not indexes or not all(isinstance(index, int) and 0 <= index < len(images) for index in indexes):
+            return False
+        names = [images[index].get("name") for index in indexes]
+        paths = [images[index].get("path") or "" for index in indexes]
+        bundle = os.path.dirname(body["procPath"]) + "/"
+    except (AttributeError, KeyError, TypeError):
+        return False
+    raiser = next((index for index, name in enumerate(names) if name not in EXCEPTION_FRAMES), None)
+    if raiser is None or names[raiser] != XCTEST_IN_APP:
+        return False
+    last = max(index for index, name in enumerate(names) if name == XCTEST_IN_APP)
+    return len(bundle) > 1 and not any(path.startswith(bundle) for path in paths[:last])
+
+
+def report_seconds(text):
+    """Epoch seconds of a crash report's capture time, such as "2026-11-30 18:08:30.4542 +0000", or None."""
+    try:
+        return datetime.strptime(text, "%Y-%m-%d %H:%M:%S.%f %z").timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
 def describe_report(path):
-    """Process, bundle and crash reason of an .ips report; never raises."""
-    described = {"path": path, "process": None, "bundleID": None, "exception": None, "reason": None}
+    """Process, bundle and crash reason of an .ips report, with its pid, when it
+    was captured and whether XCTest's own code raised its exception; never raises."""
+    described = {"path": path, "process": None, "bundleID": None, "exception": None, "reason": None,
+                 "pid": None, "capturedAt": None, "raisedByXCTest": False}
     try:
         with open(path, "rb") as stream:
             header = json.loads(stream.readline(65536))
@@ -292,6 +375,9 @@ def describe_report(path):
         described["exception"] = " ".join(filter(None, (exception.get("type"), exception.get("signal")))) or None
         reasons = [text for values in (body.get("asi") or {}).values() for text in values]
         described["reason"] = "; ".join(reasons[:2])[:300] or None
+        described["pid"] = body["pid"] if isinstance(body.get("pid"), int) else None
+        described["capturedAt"] = body["captureTime"] if isinstance(body.get("captureTime"), str) else None
+        described["raisedByXCTest"] = raised_by_xctest(body)
     except (OSError, ValueError, AttributeError, TypeError):
         pass
     if not described["process"]:
@@ -302,6 +388,46 @@ def describe_report(path):
 
 def is_tested_process(report):
     return report["process"] in TESTED_PROCESSES or report["bundleID"] in TESTED_BUNDLES
+
+
+def xctest_ended_app(report):
+    """Whether the report is the app's and XCTest's own code raised its exception."""
+    return bool(report.get("raisedByXCTest")) and (
+        report["process"] == TESTED_PROCESSES[0] or report["bundleID"] == TESTED_BUNDLES[0])
+
+
+def crash_report_reason(tests, summary, reports, attempt):
+    """Why the crash reports of the app and its test runner forbid a rerun of `tests`, or None.
+
+    Any such report forbids it, but the app's when XCTest's own code raised
+    its exception under a failed UI query: the report's pid is the one a
+    failure lost its connection to, or the report was captured while a test
+    that failed on a UI query ran, or within ABORT_WITHIN_SECONDS of its end.
+    A failure that lost its connection needs such a report for its pid.
+    """
+    tested = [report for report in reports if is_tested_process(report)]
+    others = sorted({report["process"] for report in tested if not xctest_ended_app(report)})
+    if others:
+        return "a crash report names the tested process " + ", ".join(others)
+    lost = lost_connection_pids(summary)
+    ended = {report.get("pid") for report in tested}
+    for test in sorted(lost):
+        missing = sorted(lost[test] - ended)
+        if missing:
+            return ("{} lost its connection to the application (pid {}), and no crash report shows "
+                    "XCTest's own code ending that process".format(test, missing[0]))
+    starts, seconds = attempt.get("failedTestStarts") or {}, attempt.get("failedTestSeconds") or {}
+    on_a_query = [test for test, causes in tests.items()
+                  if causes & {"queryTimeout", "lostConnection"} and test in starts and test in seconds]
+    explained = set().union(*lost.values()) if lost else set()
+    for report in tested:
+        captured = report_seconds(report.get("capturedAt"))
+        if report.get("pid") not in explained and not (captured is not None and any(
+                starts[test] - 1 <= captured <= starts[test] + seconds[test] + ABORT_WITHIN_SECONDS
+                for test in on_a_query)):
+            return ("a crash report names the tested process {}: XCTest's own code ended it, but not "
+                    "during a test that failed on a UI query".format(report["process"]))
+    return None
 
 
 def log_position(path):
@@ -459,17 +585,17 @@ def rerun_decision(attempt, summary, summary_error, reports, recovered, remainin
         return None, reason
     if attempt["consoleMarkers"].get("executionTimeAllowanceFailures"):
         return None, "a test exceeded its execution time allowance"
-    tested = sorted({report["process"] for report in reports if is_tested_process(report)})
-    if tested:
-        return None, "a crash report names the tested process " + ", ".join(tested)
+    reason = crash_report_reason(tests, summary, reports, attempt)
+    if reason:
+        return None, reason
     if (any("crash" in causes for causes in tests.values()) and not recovered
             and not any(report["process"] == SIMULATOR_CRASH_PROCESS for report in reports)):
         return None, "no SimRenderServer crash report or rendering-service recovery appeared"
     not_idle = attempt.get("appNotIdle") or {}
     for test in sorted(tests):
-        if "queryTimeout" in tests[test] and test in not_idle:
-            return None, "the app did not go idle before {} failed (\"{}\"), so its query timeout may be a hang".format(
-                test, not_idle[test])
+        if tests[test] & {"queryTimeout", "lostConnection"} and test in not_idle:
+            return None, "the app did not go idle before {} failed (\"{}\"), so its {} may be a hang".format(
+                test, not_idle[test], "query timeout" if "queryTimeout" in tests[test] else "lost connection")
     needed = rerun_seconds(tests, attempt.get("failedTestSeconds") or {}, min_rerun)
     if remaining < needed:
         return None, "only {:.0f} s remain before the deadline, and the rerun needs {:.0f} s".format(
@@ -780,8 +906,10 @@ def crash_summary(reports):
 
 
 def cause_summary(causes, reports):
+    ended = "lostConnection" in causes or any(xctest_ended_app(report) for report in reports)
     parts = ([crash_summary(reports)] if "crash" in causes else []) + (
         ["a UI query timed out"] if "queryTimeout" in causes else []) + (
+        ["XCTest's own code ended the app"] if ended else []) + (
         ["the simulator cancelled a touch"] if "cancelledTouch" in causes else [])
     summary = " and ".join(parts)
     return summary[:1].upper() + summary[1:]
@@ -791,13 +919,17 @@ def cause_title(causes):
     """The annotation's title: the cause that asks most of a rerun comes first."""
     if "crash" in causes:
         return "Simulator crash"
-    return "UI query timeout" if "queryTimeout" in causes else "Cancelled touch"
+    if "queryTimeout" in causes:
+        return "UI query timeout"
+    return "App ended by XCTest" if "lostConnection" in causes else "Cancelled touch"
 
 
 def cause_phrase(causes):
     if "crash" in causes:
         return "a simulator crash"
-    return "a UI query timeout" if "queryTimeout" in causes else "a touch the simulator cancelled"
+    if "queryTimeout" in causes:
+        return "a UI query timeout"
+    return "XCTest's own code ended the app" if "lostConnection" in causes else "a touch the simulator cancelled"
 
 
 def touch_evidence(supervisor, args, summary, attempt, output, status, rerun_with):
