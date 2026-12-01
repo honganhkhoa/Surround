@@ -62,9 +62,10 @@ QUERY_TIMEOUT_FAILURE = re.compile(
 # ("Illegal fault request ... snapshot has no data source", in
 # -[XCElementSnapshot _fetchSimpleValueForKey:]). Nothing catches the
 # exception, so the app aborts. Its crash report names no reason, but its last
-# exception backtrace has XCTAutomationSupport raising the exception under the
-# main run loop, with none of the app's code above. The test fails with this
-# text, or with the query timeout above when XCTest's own timeout came first.
+# exception backtrace starts with that assertion, frame by frame (below),
+# under the main run loop and with none of the app's code above. The test
+# fails with this text, or with the query timeout above when XCTest's own
+# timeout came first.
 # In the hosted runs of November 13-30, 2026 this happened twice, on iPadOS
 # 26.5 and iPadOS 18.6. In the second the app's main thread ran nothing but
 # that search for 65 seconds, while the whole simulator ran at about 8% of its
@@ -73,8 +74,23 @@ LOST_CONNECTION_FAILURE = re.compile(
     r"Failed to (?:get matching snapshots?|resolve query): "
     r"Lost connection to the application \(pid (\d+)\)\..*", re.DOTALL)
 XCTEST_IN_APP = "XCTAutomationSupport"
-# The frames that raise an Objective-C exception, above the code that asked for it.
-EXCEPTION_FRAMES = ("CoreFoundation", "libobjc.A.dylib", "Foundation")
+# How that assertion starts the report's last exception backtrace: the throw,
+# Foundation's assertion handler, and the fetch. The two hosted reports and
+# one provoked on iOS 18.6 under Xcode 27.2 start alike. Nothing else may lie
+# above XCTest's frames. Foundation and CoreFoundation can raise exceptions of
+# their own under a query, for a key that a snapshot does not have, say, and
+# such a report starts with their frames instead: it is not XCTest's.
+THROW_FRAMES = (("CoreFoundation", "__exceptionPreprocess"), ("libobjc.A.dylib", "objc_exception_throw"))
+# A report names the handler's frame by the function after the handler in
+# Foundation, at offset 0: the throw is the handler's last instruction, so the
+# address it would return to is the next function's first (iOS 18.6 and 26.5).
+ASSERTION_HANDLER = "-[NSAssertionHandler handleFailureInMethod:object:file:lineNumber:description:]"
+AFTER_ASSERTION_HANDLER = "_userInfoForFileAndLine"
+# The compiler keeps the assertion in a part of the fetch that it numbers,
+# ".cold.2" in each report. The fetch holds two more assertions of XCTest's
+# own in other parts (Xcode 27.2), and the numbers are the compiler's to
+# change, so any part of the fetch counts.
+XCTEST_FETCH = re.compile(r"-\[XCElementSnapshot _fetchSimpleValueForKey:\](?:\.cold\.\d+)?")
 # In both hosted cases the report was captured while its test still ran, 1.4
 # and 3.8 s before the test ended. The search goes on in the app after the
 # test runner gives it up, so it could end the app after its test did: a
@@ -326,27 +342,37 @@ def new_reports(directories, before, started_at):
 def raised_by_xctest(body):
     """Whether XCTest's own in-app code raised the exception that ended the process.
 
-    True only for an abort after an uncaught exception whose backtrace, under
-    the frames that raise it, starts in XCTAutomationSupport, with no frame of
-    the process's own bundle above XCTAutomationSupport's last one. An
-    exception from the app's code that XCTest called, or from a system
-    framework under it, is not XCTest's.
+    True only for an abort after an uncaught exception whose backtrace starts
+    with the one assertion of XCTest's that is known to end the app: the
+    throw, Foundation's assertion handler, and XCTAutomationSupport's fetch of
+    a snapshot's attribute, with no frame of the process's own bundle above
+    XCTAutomationSupport's last one. An exception from the app's code that
+    XCTest called, one that a system framework raised under XCTest's call,
+    Foundation and CoreFoundation among them, and any other exception of
+    XCTest's are not read as that fault.
     """
     try:
         exception = body.get("exception") or {}
         if exception.get("type") != "EXC_CRASH" or exception.get("signal") != "SIGABRT":
             return False
         images = body["usedImages"]
-        indexes = [frame["imageIndex"] for frame in body["lastExceptionBacktrace"]]
+        frames = body["lastExceptionBacktrace"]
+        indexes = [frame["imageIndex"] for frame in frames]
         if not indexes or not all(isinstance(index, int) and 0 <= index < len(images) for index in indexes):
             return False
         names = [images[index].get("name") for index in indexes]
         paths = [images[index].get("path") or "" for index in indexes]
+        symbols = [frame.get("symbol") for frame in frames]
+        offsets = [frame.get("symbolLocation") for frame in frames]
         bundle = os.path.dirname(body["procPath"]) + "/"
     except (AttributeError, KeyError, TypeError):
         return False
-    raiser = next((index for index, name in enumerate(names) if name not in EXCEPTION_FRAMES), None)
-    if raiser is None or names[raiser] != XCTEST_IN_APP:
+    if len(names) < 4 or tuple(zip(names[:2], symbols[:2])) != THROW_FRAMES:
+        return False
+    by_handler = names[2] == "Foundation" and (
+        symbols[2] == ASSERTION_HANDLER or (symbols[2] == AFTER_ASSERTION_HANDLER and offsets[2] == 0))
+    in_fetch = names[3] == XCTEST_IN_APP and isinstance(symbols[3], str) and XCTEST_FETCH.fullmatch(symbols[3])
+    if not (by_handler and in_fetch):
         return False
     last = max(index for index, name in enumerate(names) if name == XCTEST_IN_APP)
     return len(bundle) > 1 and not any(path.startswith(bundle) for path in paths[:last])
