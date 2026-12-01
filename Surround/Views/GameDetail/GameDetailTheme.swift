@@ -34,11 +34,11 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
     /// The themes the next release adds: Flowing Ink, free, then the paid ones.
     static let nextRelease: [SurroundTheme] = [.flowingInk] + paid
 
-    /// Whether the next release's themes ship. Turn it on together with moving
-    /// their art from `DebugThemes.xcassets` to `Assets.xcassets` and with
-    /// pickers that show a locked theme: from then on a paid theme needs an
-    /// entitlement (`needsEntitlement`). Until then all of them stay Debug-only.
-    static let shipsNextRelease = false
+    /// Whether the next release's themes ship. It is on: their art is in
+    /// `Assets.xcassets`, and a paid theme needs an entitlement
+    /// (`needsEntitlement`). To hold them back again, turn it off and move
+    /// their art back to `DebugThemes.xcassets`.
+    static let shipsNextRelease = true
 
     /// The themes that ship, in the order pickers show them.
     static let released: [SurroundTheme] = shipping + (shipsNextRelease ? nextRelease : [])

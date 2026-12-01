@@ -71,8 +71,9 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
                        "\(option.identifier) should\(selected ? "" : " not") be selected", file: file, line: line)
     }
 
-    /// The themes a Debug build offers, in the pickers' order.
-    private let debugThemes = ["standard", "surroundStudio", "rakedGarden", "nebulaPearl", "frostPine", "feltMeadow", "nightGarden", "christmasKeepsakes", "paperBlossoms", "flowingInk", "sakuraStream", "whittledWoodland", "reefLight", "koiPond", "goldenCrumb"]
+    /// The themes a Debug build offers: the ones that ship, then the
+    /// unreleased ones. A row puts the locked ones last.
+    private let debugThemes = ["standard", "surroundStudio", "rakedGarden", "nebulaPearl", "flowingInk", "frostPine", "feltMeadow", "christmasKeepsakes", "nightGarden", "paperBlossoms", "sakuraStream", "whittledWoodland", "reefLight", "koiPond", "goldenCrumb"]
 
     /// Every tile's preview keeps its full size in the row, whatever height
     /// the picker's host can give: a host shorter than its options scrolls
@@ -160,6 +161,28 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
         tap(ID.themeSheetDone, in: app, matching: .button)
         assertSelected(themeOption("standard", in: app), true)
         keepScreenshot("Settings – the row with locked themes", in: app)
+    }
+
+    /// When the App Store could not be reached, a theme's page names no
+    /// price: the buy button waits, and the page says why and offers to try
+    /// again.
+    func testAThemesPageSaysWhenPricesCouldNotBeLoaded() throws {
+        try skipUnlessCompactPhone()
+        let app = launchSelling("free", [SurroundUITestContract.storeUnreachableLaunchArgument])
+        openSettings(in: app)
+
+        let frost = lockedOption("frostPine", in: app)
+        XCTAssertEqual(frost.value as? String, "Locked")
+        tap(revealed(frost, in: app), description: "Open Frost & Pine's page", in: app)
+        element(ID.screenThemePage, in: app)
+        let buy = element(ID.themeBuy, in: app, matching: .button)
+        XCTAssertEqual(buy.label, "Buy only Frost & Pine")
+        XCTAssertFalse(buy.isEnabled, "Nothing can be bought before its price is known.")
+        XCTAssertTrue(app.staticTexts["Prices could not be loaded from the App Store."].exists(within: 5))
+        XCTAssertTrue(app.buttons["Try again"].exists)
+        XCTAssertFalse(app.staticTexts["From $0.49 a month"].exists, "The Supporter offer names no price either.")
+        XCTAssertTrue(element(ID.themeBecomeSupporter, in: app, matching: .button).exists)
+        keepScreenshot("A locked theme's page – prices not loaded", in: app)
     }
 
     /// All themes: the person's themes, the offer, then the ones for sale with
@@ -464,12 +487,15 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
         assertSelected(classic, true)
         XCTAssertFalse(scopeControl(in: app).isEnabled,
                        "Classic looks the same everywhere, so where it applies waits for another theme.")
+        // A run that names no theme access is free: the paid themes are locked.
+        for paid in ["frostPine", "feltMeadow", "christmasKeepsakes"] {
+            XCTAssertEqual(lockedOption(paid, in: app).value as? String, "Locked", "\(paid) is sold.")
+        }
+        let ink = lockedOption("flowingInk", in: app)
+        XCTAssertTrue(ink.exists, "Flowing Ink has one picker tile for its four modes.")
+        XCTAssertNotEqual(ink.value as? String, "Locked", "Flowing Ink is free.")
         #if DEBUG
-        XCTAssertTrue(themeOption("frostPine", in: app).exists, "Debug builds offer the unreleased themes.")
-        XCTAssertTrue(themeOption("feltMeadow", in: app).exists, "Debug builds offer the unreleased themes.")
         XCTAssertTrue(themeOption("nightGarden", in: app).exists, "Debug builds offer the unreleased themes.")
-        XCTAssertTrue(themeOption("christmasKeepsakes", in: app).exists, "Debug builds offer the unreleased themes.")
-        XCTAssertTrue(themeOption("flowingInk", in: app).exists, "Flowing Ink has one picker tile for its four modes.")
         XCTAssertTrue(themeOption("paperBlossoms", in: app).exists, "Debug builds offer Paper Blossoms.")
         XCTAssertTrue(themeOption("sakuraStream", in: app).exists, "Debug builds offer Sakura Stream.")
         XCTAssertTrue(themeOption("whittledWoodland", in: app).exists, "Debug builds offer Whittled Woodland.")
@@ -547,7 +573,6 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
 
     func testFlowingInkToolbarCyclesAndRetainsTheSelectedVariant() throws {
         try skipUnlessCompactPhone()
-        #if DEBUG
         let originalOrientation = XCUIDevice.shared.orientation
         defer { XCUIDevice.shared.orientation = originalOrientation }
         let app = launchApp(orientation: .portrait)
@@ -670,9 +695,6 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
         XCTAssertEqual(restoredCycle.value as? String, "Monochrome with background")
         XCTAssertLessThan(restoredCycle.frame.maxX, app.buttons[ID.gameOptions].frame.minX)
         XCTAssertEqual(element(ID.gameBoard, in: app).value as? String, position)
-        #else
-        throw XCTSkip("Flowing Ink is currently a Debug theme.")
-        #endif
     }
 
     /// Plain modes keep the theme on the whole app; only the landscape is
@@ -681,7 +703,6 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
     /// which accessibility does not describe; theme units guard its scene semantics.
     func testFlowingInkPlainModesKeepTheWholeAppTheme() throws {
         try skipUnlessCompactPhone()
-        #if DEBUG
         for appearance in ["light", "dark"] {
             for (theme, mode) in [
                 ("flowingInkPlain", "Monochrome without background"),
@@ -742,9 +763,6 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
                 app.terminate()
             }
         }
-        #else
-        throw XCTSkip("Flowing Ink is currently a Debug theme.")
-        #endif
     }
 
     func testHomeAppearanceChoosesLayoutAndTheme() throws {
