@@ -84,7 +84,8 @@ class SurroundService: NSObject, ObservableObject {
                arguments.indices.contains(index + 1) {
                 tiersWaitingForApproval = ["com.honganhkhoa.Surround.SurroundSupporter\(arguments[index + 1])"]
             }
-            if SurroundTheme.sellsPaidThemes {
+            if SurroundTheme.sellsPaidThemes,
+               !arguments.contains(SurroundUITestContract.storeUnreachableLaunchArgument) {
                 // The offline run reaches no App Store: the prices are the previews'.
                 initializeProductsForPreview()
             }

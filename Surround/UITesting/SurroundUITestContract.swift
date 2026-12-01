@@ -95,8 +95,9 @@ enum SurroundUITestContract {
     /// theme selected: `--surround-ui-theme nebulaPearl`.
     static let themeLaunchArgument = "--surround-ui-theme"
     /// Starts the offline run with these theme entitlements: `free` (the
-    /// default), `supporter`, `owns:<theme>[,<theme>]`, or `lapsed:<theme>`
-    /// (free, after a Supporter tier that included `<theme>` ended).
+    /// default, so a run that names none has the paid themes locked),
+    /// `supporter`, `owns:<theme>[,<theme>]`, or `lapsed:<theme>` (free,
+    /// after a Supporter tier that included `<theme>` ended).
     static let themeAccessLaunchArgument = "--surround-ui-theme-access"
     /// Starts the offline run as an install that was in use before the
     /// themes of the next release came: the All themes link counts them as new.
@@ -105,6 +106,9 @@ enum SurroundUITestContract {
     /// (Screen Time, a managed device): nothing is offered for sale, and
     /// Restore Purchases stays.
     static let purchasesNotAllowedLaunchArgument = "--surround-ui-purchases-not-allowed"
+    /// Starts the offline run with no prices, as when the App Store could
+    /// not be reached: no tier is listed and no theme names its price.
+    static let storeUnreachableLaunchArgument = "--surround-ui-store-unreachable"
     /// Starts the offline run with the purchase of Supporter tier `<1...4>`
     /// waiting for a family organizer's approval (Ask to Buy).
     static let tierWaitingForApprovalLaunchArgument = "--surround-ui-tier-waiting"

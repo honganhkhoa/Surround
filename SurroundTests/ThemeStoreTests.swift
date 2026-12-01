@@ -27,14 +27,25 @@ final class ThemeStoreTests: XCTestCase {
         }
     }
 
-    func testTheNextReleaseStaysDebugOnlyUntilItsSwitchIsOn() {
-        // The art of these themes is still in the Debug catalog, and the
-        // pickers cannot show a locked theme yet.
-        XCTAssertFalse(SurroundTheme.shipsNextRelease)
-        XCTAssertEqual(SurroundTheme.released, [.standard, .surroundStudio, .rakedGarden, .nebulaPearl])
+    func testTheNextReleaseShipsAndItsPaidThemesNeedAnEntitlement() {
+        // The switch is on: the four themes ship, after the free ones that
+        // shipped before, and only the paid ones are locked.
+        XCTAssertTrue(SurroundTheme.shipsNextRelease)
+        XCTAssertTrue(SurroundTheme.sellsPaidThemes)
+        XCTAssertEqual(SurroundTheme.released, [.standard, .surroundStudio, .rakedGarden, .nebulaPearl,
+                                                .flowingInk, .frostPine, .feltMeadow, .christmasKeepsakes])
         for theme in SurroundTheme.nextRelease {
-            XCTAssertTrue(theme.isDebugOnly, "\(theme)")
+            XCTAssertFalse(theme.isDebugOnly, "\(theme)")
+            XCTAssertEqual(theme.needsEntitlement, theme.isPaid, "\(theme)")
+        }
+        for theme in SurroundTheme.allCases where !theme.isPaid {
             XCTAssertFalse(theme.needsEntitlement, "\(theme)")
+            XCTAssertTrue(ThemeEntitlements().unlocks(theme), "\(theme)")
+        }
+        for theme in SurroundTheme.paid {
+            XCTAssertFalse(ThemeEntitlements().unlocks(theme), "\(theme)")
+            XCTAssertTrue(ThemeEntitlements(hasSupporterTier: true).unlocks(theme), "\(theme)")
+            XCTAssertTrue(ThemeEntitlements(ownedThemeIDs: [theme.rawValue]).unlocks(theme), "\(theme)")
         }
         // Flowing Ink's four looks ship, or stay behind, together.
         for look: SurroundTheme in [.flowingInk, .flowingInkJade, .flowingInkJadePlain, .flowingInkPlain] {
@@ -171,11 +182,11 @@ final class ThemeStoreTests: XCTestCase {
         }
     }
 
-    func testNothingIsLockedBeforePaidThemesShip() {
+    func testNothingIsLockedWhilePaidThemesAreNotSold() {
+        // The rule for a build with the next release's switch off.
         let nothing = ThemeEntitlements()
         for theme in SurroundTheme.allCases {
             XCTAssertTrue(nothing.unlocks(theme, enforcing: false), "\(theme)")
-            XCTAssertTrue(nothing.unlocks(theme), "\(theme)")
         }
     }
 
@@ -266,11 +277,26 @@ final class ThemeStoreTests: XCTestCase {
         XCTAssertNil(defaults[.lostTheme])
     }
 
-    func testNothingIsTakenAwayBeforePaidThemesShip() {
+    func testNothingIsTakenAwayWhilePaidThemesAreNotSold() {
+        // The rule for a build with the next release's switch off.
         defaults[.gameTheme] = "frostPine"
-        XCTAssertNil(ThemeAccess.settle(defaults, previous: ThemeEntitlements(hasSupporterTier: true), current: ThemeEntitlements()))
+        XCTAssertNil(ThemeAccess.settle(defaults, previous: ThemeEntitlements(hasSupporterTier: true),
+                                        current: ThemeEntitlements(), enforcing: false))
         XCTAssertEqual(defaults[.gameTheme], "frostPine")
         XCTAssertNil(defaults[.lostTheme])
+    }
+
+    func testAThemeInUseLocksAgainByDefaultNowThatThemesAreSold() {
+        // With the switch on, the rules apply without being asked for.
+        defaults[.gameTheme] = "frostPine"
+        let lost = ThemeAccess.settle(defaults, previous: ThemeEntitlements(hasSupporterTier: true),
+                                      current: ThemeEntitlements())
+        XCTAssertEqual(lost, LostTheme(themeID: "frostPine", reason: .tierEnded))
+        XCTAssertEqual(defaults[.gameTheme], "standard")
+        // Flowing Ink is free and stays.
+        defaults[.gameTheme] = "flowingInkJade"
+        XCTAssertNil(ThemeAccess.settle(defaults, previous: ThemeEntitlements(), current: ThemeEntitlements()))
+        XCTAssertEqual(defaults[.gameTheme], "flowingInkJade")
     }
 
     // MARK: Storage
@@ -325,9 +351,13 @@ final class ThemeStoreTests: XCTestCase {
     }
 
     func testTheNewThemesCatalogLeavesOutDebugOnlyThemes() {
-        // With the next release's switch off, only the four that ship count.
-        XCTAssertEqual(ThemeNews.catalog, [.standard, .surroundStudio, .rakedGarden, .nebulaPearl])
-        XCTAssertFalse(SurroundTheme.sellsPaidThemes)
+        // The eight that ship count, Flowing Ink once; an unreleased theme
+        // that a Debug build offers does not.
+        XCTAssertEqual(ThemeNews.catalog, [.standard, .surroundStudio, .rakedGarden, .nebulaPearl,
+                                           .flowingInk, .frostPine, .feltMeadow, .christmasKeepsakes])
+        // An install that was in use before the release has four new themes.
+        ThemeNews.seedIfNeeded(defaults, inUseBefore: true)
+        XCTAssertEqual(ThemeNews.unseen(defaults[.seenThemes] ?? ""), SurroundTheme.nextRelease)
     }
 
     // MARK: The local StoreKit configuration

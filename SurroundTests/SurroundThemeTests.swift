@@ -5178,14 +5178,16 @@ final class SurroundThemeTests: XCTestCase {
         XCTAssertEqual(SurroundTheme.current(storedID: "reefLight"), .reefLight)
         XCTAssertEqual(SurroundTheme.current(storedID: "koiPond"), .koiPond)
         XCTAssertEqual(SurroundTheme.current(storedID: "goldenCrumb"), .goldenCrumb)
+        XCTAssertEqual(SurroundTheme.current(storedID: "flowingInk"), .flowingInk)
+        XCTAssertEqual(SurroundTheme.current(storedID: "flowingInkJadePlain"), .flowingInkJadePlain)
         #else
         XCTAssertEqual(SurroundTheme.current(storedID: "nebulaPearl"), .nebulaPearl)
         XCTAssertEqual(SurroundTheme.current(storedID: "rakedGarden"), .rakedGarden)
         XCTAssertEqual(SurroundTheme.current(storedID: "surroundStudio"), .surroundStudio)
-        XCTAssertEqual(SurroundTheme.current(storedID: "frostPine"), .standard)
-        XCTAssertEqual(SurroundTheme.current(storedID: "feltMeadow"), .standard)
+        XCTAssertEqual(SurroundTheme.current(storedID: "frostPine"), .frostPine)
+        XCTAssertEqual(SurroundTheme.current(storedID: "feltMeadow"), .feltMeadow)
         XCTAssertEqual(SurroundTheme.current(storedID: "nightGarden"), .standard)
-        XCTAssertEqual(SurroundTheme.current(storedID: "christmasKeepsakes"), .standard)
+        XCTAssertEqual(SurroundTheme.current(storedID: "christmasKeepsakes"), .christmasKeepsakes)
         XCTAssertEqual(SurroundTheme.current(storedID: "paperBlossoms"), .standard)
         XCTAssertEqual(SurroundTheme.current(storedID: "sakuraStream"), .standard)
         XCTAssertEqual(SurroundTheme.current(storedID: "whittledWoodland"), .standard)
@@ -5195,17 +5197,22 @@ final class SurroundThemeTests: XCTestCase {
         #endif
     }
 
-    /// Classic and three scenes ship, in the pickers' order; Debug builds
-    /// append the unreleased themes.
+    /// Classic and seven scenes ship, in the pickers' order: the free ones,
+    /// then the paid ones. Flowing Ink's other looks come with it, and Debug
+    /// builds append the unreleased themes.
     func testPickersOfferTheReleasedThemesFirst() {
-        XCTAssertEqual(SurroundTheme.released, [.standard, .surroundStudio, .rakedGarden, .nebulaPearl])
-        let unreleased: [SurroundTheme] = [.frostPine, .feltMeadow, .nightGarden, .christmasKeepsakes,
-                                          .paperBlossoms, .flowingInk, .flowingInkJade, .flowingInkJadePlain, .flowingInkPlain, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb]
+        XCTAssertEqual(SurroundTheme.released, [.standard, .surroundStudio, .rakedGarden, .nebulaPearl,
+                                                .flowingInk, .frostPine, .feltMeadow, .christmasKeepsakes])
+        let otherLooks: [SurroundTheme] = [.flowingInkJade, .flowingInkJadePlain, .flowingInkPlain]
+        let unreleased: [SurroundTheme] = [.nightGarden, .paperBlossoms, .sakuraStream, .whittledWoodland,
+                                          .reefLight, .koiPond, .goldenCrumb]
         XCTAssertEqual(SurroundTheme.allCases.filter(\.isDebugOnly), unreleased)
         #if DEBUG
-        XCTAssertEqual(SurroundTheme.available, SurroundTheme.released + unreleased)
+        XCTAssertEqual(SurroundTheme.available, SurroundTheme.released + otherLooks + unreleased)
+        XCTAssertEqual(SurroundTheme.pickerThemes, SurroundTheme.released + unreleased)
         #else
-        XCTAssertEqual(SurroundTheme.available, SurroundTheme.released)
+        XCTAssertEqual(SurroundTheme.available, SurroundTheme.released + otherLooks)
+        XCTAssertEqual(SurroundTheme.pickerThemes, SurroundTheme.released)
         #endif
         XCTAssertEqual(SurroundTheme.standard.title, "Classic")
     }
@@ -5472,7 +5479,8 @@ final class SurroundThemeTests: XCTestCase {
 
     func testChristmasKeepsakesPaletteAndGlassMarkersAdaptToAppearance() throws {
         let theme = SurroundTheme.christmasKeepsakes
-        XCTAssertTrue(theme.isDebugOnly)
+        XCTAssertFalse(theme.isDebugOnly)
+        XCTAssertTrue(theme.isPaid)
         XCTAssertTrue(theme.hasScene)
         XCTAssertNil(theme.colorScheme, "Christmas Keepsakes follows system appearance")
         assertAdaptiveColorsFollowRepeatedTraitChanges(theme)
