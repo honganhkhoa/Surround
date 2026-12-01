@@ -147,16 +147,61 @@ readonly activity_bar_deadline_seconds=$((26 * 60))
 readonly short_test_allowance_seconds=300
 readonly long_test_allowance_seconds=900
 
+# xcodebuild boots a simulator that is shut down and shuts it down again as it
+# ends, so every test step would wait for a boot of its own, and after a
+# failure the supervisor would have to boot the simulator once more before it
+# could read its log. In a hosted run of November 30, 2026 an iOS 26 iPhone
+# step reached its first test 151 to 173 seconds in, against 30 to 80 on an
+# iPad lane, whose keyboard helper boots the simulator once. So each test
+# phase first boots the simulator if it is shut down and waits for the boot;
+# xcodebuild then finds it booted and leaves it so. The job's first test step
+# waits for the one boot, as it did inside xcodebuild, and the later steps
+# find it done.
+#
+# The build phase does not boot. A hosted runner has no processor time to
+# spare for a boot beside a build: in run 46453896857 the build phase started
+# the boot and built meanwhile, and the iOS 26 build, at most seven and a half
+# minutes in 58 earlier jobs, was not finished at the step's 15 minutes.
+#
+# The wait is limited to five minutes, which the longest of 429 first boots on
+# hosted iPad lanes from November 13 to 30 stayed under (297 seconds). After
+# it xcodebuild waits for the boot itself, or boots the simulator for the
+# step, as before.
+readonly boot_wait_seconds=300
+
+boot_simulator() {
+  local started=$SECONDS boot_wait
+  echo "Making sure the simulator is booted."
+  xcrun simctl boot "$simulator_id" 2>/dev/null || true
+  xcrun simctl bootstatus "$simulator_id" -b &
+  boot_wait=$!
+  while kill -0 "$boot_wait" 2>/dev/null && (( SECONDS - started < boot_wait_seconds )); do
+    sleep 1
+  done
+  if kill -0 "$boot_wait" 2>/dev/null; then
+    kill "$boot_wait" 2>/dev/null || true
+    wait "$boot_wait" 2>/dev/null || true
+    echo "Warning: the simulator had not finished booting after ${boot_wait_seconds} seconds; xcodebuild waits for it." >&2
+  elif ! wait "$boot_wait"; then
+    echo "Warning: simctl bootstatus failed; xcodebuild boots the simulator for this step." >&2
+  else
+    echo "The simulator is booted; the wait took $((SECONDS - started)) s."
+  fi
+}
+
 # Runs the selected tests under the supervisor into one result bundle; its
-# failure evidence goes beside the bundle.
+# failure evidence goes beside the bundle. The supervisor counts its deadline
+# from its own start, so it gets what the wait for the boot left: the deadline
+# stays where it was in the step.
 run_supervised_tests() {
   local deadline_seconds="$1" allowance_seconds="$2" result_name="$3"
   shift 3
   local result_bundle="TestResults/SurroundUITests-${result_label}-${result_name}.xcresult"
   mkdir -p TestResults
+  boot_simulator
   python3 .github/ci-tools/supervise-ipad-ui-test-part.py \
     --simulator "$simulator_id" \
-    --deadline-seconds "$deadline_seconds" \
+    --deadline-seconds "$((deadline_seconds - SECONDS))" \
     --diagnostics "${result_bundle%.xcresult}-Diagnostics" \
     -- \
     xcodebuild test-without-building \
@@ -168,44 +213,12 @@ run_supervised_tests() {
     -resultBundlePath "$result_bundle"
 }
 
-# xcodebuild boots a simulator that is shut down and shuts it down again as it
-# ends, so every test step would wait for a boot of its own, and after a
-# failure the supervisor would have to boot the simulator once more before it
-# could read its log. In a hosted run of November 30, 2026 an iOS 26 iPhone
-# step reached its first test 151 to 173 seconds in, against 30 to 80 on an
-# iPad lane, whose keyboard helper boots the simulator once. So the build
-# phase starts the boot, builds while the simulator boots, and then waits for
-# the boot to finish; the test steps find the simulator booted and leave it
-# so. The wait is limited: a boot that has not finished three minutes after
-# the build only costs each step its own boot again, as before.
-readonly boot_wait_seconds=180
-
-wait_for_boot() {
-  local waited=0 boot_wait
-  xcrun simctl bootstatus "$simulator_id" -b &
-  boot_wait=$!
-  while kill -0 "$boot_wait" 2>/dev/null && (( waited < boot_wait_seconds )); do
-    sleep 2
-    waited=$((waited + 2))
-  done
-  if kill -0 "$boot_wait" 2>/dev/null; then
-    kill "$boot_wait" 2>/dev/null || true
-    wait "$boot_wait" 2>/dev/null || true
-    echo "Warning: the simulator had not finished booting ${boot_wait_seconds} seconds after the build; each test step boots it for itself." >&2
-  elif ! wait "$boot_wait"; then
-    echo "Warning: simctl bootstatus failed; each test step boots the simulator for itself." >&2
-  fi
-}
-
 case "$phase" in
   build)
-    echo "Booting the simulator for the test steps."
-    xcrun simctl boot "$simulator_id" 2>/dev/null || true
     echo "Building the iPhone UI-test products."
     xcodebuild build-for-testing \
       "${common_arguments[@]}" \
       "-only-testing:${test_target}"
-    wait_for_boot
     ;;
 
   navigation)
