@@ -157,8 +157,22 @@ struct DemoThemeChoice: Equatable {
     /// The theme the demo shows. Once the shown theme is the person's own
     /// (bought from the demo, which saves it), their saved look of it is worn.
     func worn(saved: SurroundTheme) -> SurroundTheme {
-        guard let showing, showing != saved.pickerTheme else { return saved }
+        guard let showing, showing.pickerTheme != saved.pickerTheme else { return saved }
         return showing
+    }
+
+    /// What the look button does while the demo wears Flowing Ink: the next
+    /// of its four looks. A look the person can use is saved, as the button
+    /// saves it in a game, and Flowing Ink becomes their theme if it was not.
+    /// A look they cannot use is only worn. Nil for any other theme.
+    static func cyclingLook(worn: SurroundTheme, entitlements: ThemeEntitlements,
+                            enforcing: Bool = SurroundTheme.sellsPaidThemes) -> (choice: DemoThemeChoice, saves: SurroundTheme?)? {
+        guard worn.isFlowingInk else { return nil }
+        let next = worn.nextFlowingInkTheme
+        guard entitlements.unlocks(next, enforcing: enforcing) else {
+            return (DemoThemeChoice(showing: next), nil)
+        }
+        return (DemoThemeChoice(), next)
     }
 
     /// Whether the demo shows a theme the person cannot use yet.
@@ -175,5 +189,84 @@ struct DemoThemeChoice: Equatable {
                            enforcing: Bool = SurroundTheme.sellsPaidThemes) -> Bool {
         let worn = worn(saved: saved)
         return worn.pickerTheme != saved.pickerTheme && entitlements.unlocks(worn, enforcing: enforcing)
+    }
+}
+
+/// How the demo game arranges itself in its window: the board over a tray,
+/// or clocks and a panel beside the board, and where Undo and Clear go. It
+/// reads the window's size, never the device: a phone on its side, an iPad's
+/// narrow window and the Duo's screens all come out of the same rules.
+struct DemoGameLayout: Equatable {
+    enum Tray: Equatable {
+        /// Tabs, the row of themes with its caption, or the settings' cards
+        /// with their note.
+        case full
+        /// Where height is tight, as on a short phone or the Duo's cover
+        /// screen: tabs, the row and one line.
+        case short
+    }
+
+    enum Arrangement: Equatable {
+        /// The board over the tray: a tall window.
+        case stacked(Tray)
+        /// Clocks and the panel in a column beside the board: a wide window.
+        /// Where the Duo's fold divides the window (Book), the column fills
+        /// the leading screen and `fold` is the width kept free between the
+        /// two; otherwise `fold` is zero.
+        case beside(columnWidth: CGFloat, fold: CGFloat)
+        /// Book turned on its side: clocks and the board in the `top` points
+        /// above the fold, the panel below it.
+        case acrossFold(top: CGFloat, fold: CGFloat)
+    }
+
+    var arrangement: Arrangement
+    /// Whether Undo and Clear sit in the toolbar's rail (the Duo) and not
+    /// beside the hint.
+    var actionsInRail: Bool
+    /// How many themes the panel shows across.
+    var panelColumns: Int
+
+    /// What the stacked arrangement needs besides the board with the full
+    /// tray: the clocks, the hint's row, the tray and the gaps between them.
+    static let stackedChromeWithFullTray: CGFloat = 300
+    /// The widest the stacked content gets, and the margin beside the board.
+    static let stackedMaximumWidth: CGFloat = 700
+    static let margin: CGFloat = 8
+    /// A pane of the Duo must be at least this large to hold a part of the demo.
+    static let minimumPane: CGFloat = 200
+
+    /// - Parameters:
+    ///   - size: The demo's content area, inside the safe area.
+    ///   - hasRail: Whether the toolbar is a rail beside the content.
+    ///   - fold: The Duo's fold where it divides the content (Book), in the
+    ///     content's coordinates.
+    init(size: CGSize, hasRail: Bool, fold: CGRect? = nil) {
+        actionsInRail = hasRail
+        if let fold, fold.height > fold.width,
+           fold.minX >= Self.minimumPane, size.width - fold.maxX >= Self.minimumPane {
+            arrangement = .beside(columnWidth: fold.minX, fold: fold.width)
+            panelColumns = Self.columns(across: fold.minX)
+        } else if let fold, fold.width >= fold.height,
+                  fold.minY >= Self.minimumPane, size.height - fold.maxY >= Self.minimumPane {
+            arrangement = .acrossFold(top: fold.minY, fold: fold.height)
+            panelColumns = Self.columns(across: size.width)
+        } else if size.width > size.height {
+            // As wide as a third of the window and what the board leaves
+            // free, between 240 pt (three themes across) and 400.
+            let board = size.height - 2 * Self.margin - (hasRail ? 0 : 54)
+            let column = min(400, max(240, (size.width * 0.36).rounded(), size.width - board - 40))
+            arrangement = .beside(columnWidth: column, fold: 0)
+            panelColumns = Self.columns(across: column)
+        } else {
+            let board = min(size.width, Self.stackedMaximumWidth) - 2 * Self.margin
+            arrangement = .stacked(size.height < board + Self.stackedChromeWithFullTray ? .short : .full)
+            panelColumns = Self.columns(across: min(size.width, Self.stackedMaximumWidth))
+        }
+    }
+
+    /// Tiles of about 70 pt inside the panel's padding: five across the
+    /// iPad's column, four across the Duo's, three in a narrow one.
+    static func columns(across width: CGFloat) -> Int {
+        min(6, max(3, Int((width - 28) / 68)))
     }
 }

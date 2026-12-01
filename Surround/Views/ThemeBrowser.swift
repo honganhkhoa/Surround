@@ -608,7 +608,7 @@ struct ThemePageView: View {
     /// False where the page was opened from the demo game itself.
     var offersDemo = true
     @State private var showingSupporter = false
-    @State private var showingDemo = false
+    @Environment(\.demoGames) private var demoGames
 
     private var state: ThemePurchaseState { store.purchaseState(for: theme) }
     private var product: ThemeProduct? { store.themeProducts[theme.pickerTheme.rawValue] }
@@ -751,7 +751,7 @@ struct ThemePageView: View {
                 }
                 if offersDemo {
                     Button {
-                        showingDemo = true
+                        demoGames?.open(on: theme, store: store)
                     } label: {
                         Text("Try it in a demo game", comment: "Link on a theme's page that opens the demo game wearing the theme")
                             .foregroundStyle(.tint)
@@ -820,9 +820,9 @@ struct ThemePageView: View {
         .onDisappear {
             store.clearFailedPurchase(of: theme)
         }
-        .fullScreenCover(isPresented: $showingDemo) {
-            DemoGameView(initialTheme: theme, store: store)
-        }
+        // The page presents the demo it offers, over whatever sheet holds
+        // it. A page opened from the demo itself offers none and hosts none.
+        .demoGameHost(offersDemo ? demoGames : nil, depth: 2)
     }
 }
 

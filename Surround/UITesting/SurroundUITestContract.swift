@@ -105,6 +105,11 @@ enum SurroundUITestContract {
     /// (Screen Time, a managed device): nothing is offered for sale, and
     /// Restore Purchases stays.
     static let purchasesNotAllowedLaunchArgument = "--surround-ui-purchases-not-allowed"
+    /// Starts the offline run with the demo game open on the person's theme
+    /// and its Theme tab, presented from the window itself. Journeys that
+    /// change the window under the demo use it: the way through Settings
+    /// differs with the window's layout.
+    static let demoGameLaunchArgument = "--surround-ui-demo-game"
     /// Starts the offline run with the purchase of Supporter tier `<1...4>`
     /// waiting for a family organizer's approval (Ask to Buy).
     static let tierWaitingForApprovalLaunchArgument = "--surround-ui-tier-waiting"
@@ -1142,6 +1147,8 @@ enum SurroundUITestContract {
         static let demoTabs = "demo.tabs"
         static let demoCaption = "demo.caption"
         static let demoUnlock = "demo.unlock"
+        /// Flowing Ink's look button, in the bar or the Duo's rail.
+        static let demoLook = "demo.flowingInkCycle"
         static func demoTheme(_ theme: String) -> String {
             "demo.theme.\(theme)"
         }

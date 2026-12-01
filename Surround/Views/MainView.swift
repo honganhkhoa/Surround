@@ -203,6 +203,7 @@ struct MainView: View {
             .environmentObject(sgs)
             .environmentObject(nav)
             .environmentObject(gameChatSessions)
+            .environment(\.demoGames, nav.demoGames)
             .environment(\.openURL, environment.openURL)
             .environment(\.locale, environment.locale)
             .environment(\.layoutDirection, environment.layoutDirection)
@@ -387,6 +388,9 @@ struct MainView: View {
         .sheet(item: $nav.main.accountSheet) { destination in
             IPadAccountSheet(destination: destination)
         }
+        // The last host of the demo game: when the screen that opened it is
+        // gone after the window's layout changed, the demo stays open here.
+        .demoGameHost(nav.demoGames, depth: 0)
         #if DEBUG
         .modifier(ActivityDebugOpener())
         #endif
