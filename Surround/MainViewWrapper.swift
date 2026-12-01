@@ -185,8 +185,11 @@ private struct OfflineUITestRootView: View {
             sgs.initializeProductsForPreview()
             nav.configureForCompatibilityScreenshot(compatibilityScene)
         }
-        if ProcessInfo.processInfo.arguments.contains(SurroundUITestContract.demoGameLaunchArgument) {
-            nav.demoGames.open(on: SurroundTheme.current(
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains(SurroundUITestContract.demoGameLaunchArgument) {
+            // On the theme the argument names, or else on the person's own.
+            let named = SurroundTheme.uiTesting(named: SurroundUITestContract.demoGameLaunchArgument, in: arguments)
+            nav.demoGames.open(on: named ?? SurroundTheme.current(
                 storedID: userDefaults[.gameTheme] ?? SurroundTheme.standard.rawValue
             ), store: sgs)
         }

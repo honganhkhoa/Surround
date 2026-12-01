@@ -233,6 +233,42 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
         keepScreenshot("All themes – bought Felt Meadow", in: app)
     }
 
+    /// The page of a theme the person can use says how they have it. Bought,
+    /// it is theirs. With a Supporter tier only, it comes with the tier: it
+    /// locks again when the tier ends, so no screen calls it theirs. An
+    /// offline run buys nothing, so `--surround-ui-theme-page` opens the page.
+    func testAThemesPageSaysWhetherItWasBoughtOrComesWithATier() throws {
+        try skipUnlessCompactPhone()
+        let page = [SurroundUITestContract.themePageLaunchArgument, "feltMeadow"]
+        func shows(_ label: String, in app: XCUIApplication) -> Bool {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch.exists
+        }
+
+        var app = launchSelling("owns:feltMeadow", page)
+        element(ID.screenThemePage, in: app)
+        XCTAssertEqual(element(ID.themeHolding, in: app).label, "Felt Meadow is yours")
+        XCTAssertTrue(shows("Purchased", in: app))
+        XCTAssertTrue(shows("Every other theme with Supporter", in: app))
+        XCTAssertFalse(app.buttons[ID.themeBuy].exists)
+        keepScreenshot("A theme's page – bought", in: app)
+        app.terminate()
+
+        app = launchSelling("supporter", page)
+        element(ID.screenThemePage, in: app)
+        XCTAssertEqual(element(ID.themeHolding, in: app).label, "Felt Meadow comes with your Supporter tier")
+        XCTAssertFalse(shows("Purchased", in: app))
+        XCTAssertFalse(shows("Every other theme with Supporter", in: app))
+        XCTAssertFalse(app.buttons[ID.themeBuy].exists)
+        keepScreenshot("A theme's page – with a Supporter tier", in: app)
+
+        // The demo the page opens wears the theme and offers it as their own.
+        tap(element(ID.themeTryDemo, in: app, matching: .button), description: "Try it in a demo game", in: app)
+        element(ID.screenDemoGame, in: app)
+        XCTAssertEqual(element(ID.demoCaption, in: app).label,
+                       "Felt Meadow is yours to use. Tap it to make it your theme in place of Classic.")
+        keepScreenshot("Demo game – a theme that comes with a tier", in: app)
+    }
+
     /// After a tier ended while one of its themes was in use: Home says why
     /// once, and the picker keeps a line while the theme stays locked.
     func testHomeSaysOnceWhyAThemeLockedAgain() throws {

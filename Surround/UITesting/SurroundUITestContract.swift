@@ -108,8 +108,14 @@ enum SurroundUITestContract {
     /// Starts the offline run with the demo game open on the person's theme
     /// and its Theme tab, presented from the window itself. Journeys that
     /// change the window under the demo use it: the way through Settings
-    /// differs with the window's layout.
+    /// differs with the window's layout. A theme after it is the theme the
+    /// demo wears instead: `--surround-ui-demo-game feltMeadow`.
     static let demoGameLaunchArgument = "--surround-ui-demo-game"
+    /// Starts the offline run with a theme's page open in the sheet a theme
+    /// row opens it in: `--surround-ui-theme-page feltMeadow`. With
+    /// `themeAccessLaunchArgument` it is the page of a theme the person can
+    /// already use, which nothing else reaches in a run that buys nothing.
+    static let themePageLaunchArgument = "--surround-ui-theme-page"
     /// Starts the offline run with the purchase of Supporter tier `<1...4>`
     /// waiting for a family organizer's approval (Ask to Buy).
     static let tierWaitingForApprovalLaunchArgument = "--surround-ui-tier-waiting"
@@ -1180,8 +1186,11 @@ enum SurroundUITestContract {
         static let screenAllThemes = "screen.allThemes"
         /// Done on All themes or a theme's page where it is a sheet.
         static let themeSheetDone = "theme.sheetDone"
-        /// A locked theme's own page.
+        /// A theme's own page.
         static let screenThemePage = "screen.themePage"
+        /// The page's heading once the person can use the theme: that it is
+        /// theirs, or that it comes with their Supporter tier.
+        static let themeHolding = "theme.holding"
         static let themeBuy = "theme.buy"
         static let themeBecomeSupporter = "theme.becomeSupporter"
         static let themeRestore = "theme.restore"

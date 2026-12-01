@@ -171,6 +171,43 @@ final class ThemeStoreTests: XCTestCase {
         }
     }
 
+    /// A theme's page calls it theirs only when it stays: bought, or shared
+    /// by a family member. A theme that only comes with a tier locks again
+    /// when the tier ends.
+    func testAThemeThatOnlyComesWithATierIsNotCalledTheirs() {
+        let supporter = ThemeEntitlements(hasSupporterTier: true)
+        for theme in SurroundTheme.paid {
+            XCTAssertTrue(supporter.comesOnlyWithTier(theme), "\(theme)")
+        }
+        for theme in SurroundTheme.allCases where !theme.isPaid {
+            XCTAssertFalse(supporter.comesOnlyWithTier(theme), "\(theme) is free, with a tier or without")
+        }
+
+        // Bought, it is theirs, whether a tier is active as well or not.
+        let both = ThemeEntitlements(hasSupporterTier: true, ownedThemeIDs: ["feltMeadow"])
+        XCTAssertFalse(both.comesOnlyWithTier(.feltMeadow))
+        XCTAssertTrue(both.comesOnlyWithTier(.frostPine))
+        XCTAssertFalse(ThemeEntitlements(ownedThemeIDs: ["feltMeadow"]).comesOnlyWithTier(.feltMeadow))
+
+        // Locked: its page says neither.
+        XCTAssertFalse(ThemeEntitlements().comesOnlyWithTier(.feltMeadow))
+    }
+
+    #if DEBUG
+    func testALaunchArgumentNamesItsTheme() {
+        let page = SurroundUITestContract.themePageLaunchArgument
+        XCTAssertEqual(SurroundTheme.uiTesting(named: page, in: ["Surround", page, "feltMeadow"]), .feltMeadow)
+        XCTAssertNil(SurroundTheme.uiTesting(named: page, in: ["Surround", "feltMeadow"]))
+        XCTAssertNil(SurroundTheme.uiTesting(named: page, in: ["Surround", page]))
+        // The demo's argument stands alone too: what follows is another argument.
+        let demo = SurroundUITestContract.demoGameLaunchArgument
+        XCTAssertNil(SurroundTheme.uiTesting(
+            named: demo, in: ["Surround", demo, SurroundUITestContract.themeAccessLaunchArgument, "supporter"]
+        ))
+        XCTAssertEqual(SurroundTheme.uiTesting(named: demo, in: ["Surround", demo, "frostPine"]), .frostPine)
+    }
+    #endif
+
     func testNothingIsLockedBeforePaidThemesShip() {
         let nothing = ThemeEntitlements()
         for theme in SurroundTheme.allCases {

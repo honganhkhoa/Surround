@@ -100,6 +100,14 @@ struct ThemeEntitlements: Codable, Equatable {
         !(enforcing && theme.isPaid) || hasSupporterTier || owns(theme)
     }
 
+    /// Whether the theme is this person's only for as long as their Supporter
+    /// tier lasts: a paid theme they have not bought. Its page then says that
+    /// it comes with the tier, not that it is theirs, because it locks again
+    /// when the tier ends.
+    func comesOnlyWithTier(_ theme: SurroundTheme) -> Bool {
+        hasSupporterTier && theme.isPaid && !owns(theme)
+    }
+
     var isEmpty: Bool { !hasSupporterTier && ownedThemeIDs.isEmpty }
 }
 
@@ -270,6 +278,15 @@ extension ThemeEntitlements {
             return nil
         }
         return arguments[index + 1]
+    }
+}
+
+extension SurroundTheme {
+    /// The theme a launch argument names, as in
+    /// `--surround-ui-theme-page feltMeadow`: nil without the argument, and
+    /// where no theme follows it.
+    static func uiTesting(named argument: String, in arguments: [String]) -> SurroundTheme? {
+        ThemeEntitlements.value(after: argument, in: arguments).flatMap(SurroundTheme.init(rawValue:))
     }
 }
 

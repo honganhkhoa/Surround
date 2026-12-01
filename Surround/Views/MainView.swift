@@ -393,6 +393,7 @@ struct MainView: View {
         .demoGameHost(nav.demoGames, depth: 0)
         #if DEBUG
         .modifier(ActivityDebugOpener())
+        .modifier(ThemePageDebugOpener())
         #endif
         .onAppear(perform: attachActivity)
         .onChange(of: ogs.user?.id) { _, accountID in
