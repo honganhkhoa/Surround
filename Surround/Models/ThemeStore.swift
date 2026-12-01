@@ -28,10 +28,11 @@ extension SurroundTheme {
     /// Every theme product, to load beside the Supporter tiers.
     static var storeProductIDs: Set<String> { Set(paid.compactMap(\.storeProductID)) }
 
-    /// Whether paid themes are sold, and so locked, in this run: once the
-    /// next release's themes ship. A Debug UI-test run that names a starting
-    /// state (`SurroundUITestContract.themeAccessLaunchArgument`) sells them
-    /// too, so the screens for a locked theme can be tested before that.
+    /// Whether paid themes are sold, and so locked, in this run: they are,
+    /// now that the next release's themes ship. With the switch off, a Debug
+    /// UI-test run that names a starting state
+    /// (`SurroundUITestContract.themeAccessLaunchArgument`) still sells them,
+    /// so the screens for a locked theme can be tested either way.
     static let sellsPaidThemes: Bool = {
         if shipsNextRelease { return true }
         #if DEBUG

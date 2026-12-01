@@ -3,7 +3,7 @@
 //  SurroundUITests
 //
 //  About & Support and Support Surround: the offer and the tiers, what a
-//  Supporter sees, and what is left out before themes are sold or where
+//  Supporter sees, and what is left out while prices are not loaded or where
 //  purchases are turned off.
 //
 
@@ -162,28 +162,27 @@ final class SupportSurroundUITests: SurroundJourneyUITestCase {
         keepScreenshot("Support Surround – a tier waits for approval", in: app)
     }
 
-    /// Until paid themes are sold, neither screen names them, and an offline
-    /// run that sells nothing has no prices: the tiers give way to one line
-    /// and Try again.
-    func testThemesAreNotNamedBeforeTheyAreSold() throws {
+    /// When the App Store could not be reached there are no prices: About's
+    /// offer names none, and on Support Surround one line and Try again
+    /// stand in place of the tiers. What a tier includes is still listed.
+    func testWithoutPricesTheTiersGiveWayToTryAgain() throws {
         try skipUnlessCompactPhone()
-        let app = launchApp(orientation: .portrait)
+        let app = launchSelling("free", [SurroundUITestContract.storeUnreachableLaunchArgument])
         openAbout(in: app)
 
         element(ID.aboutSupport, in: app)
-        XCTAssertTrue(app.staticTexts["Supporters get push notifications for correspondence games."].exists)
-        XCTAssertFalse(labelContaining("every theme", in: app).exists)
+        XCTAssertTrue(app.staticTexts["Supporters get every theme and push notifications for correspondence games."].exists)
         XCTAssertFalse(labelContaining("a month", in: app).exists, "With no prices loaded the offer names none.")
 
         tap(scrolledTo(element(ID.aboutBecomeSupporter, in: app, matching: .button), in: app),
             description: "Become a Supporter", in: app)
         element(ID.screenSupporter, in: app)
-        XCTAssertTrue(app.staticTexts["Push notifications for correspondence games"].exists(within: 5))
-        XCTAssertFalse(app.staticTexts["Every theme"].exists)
+        XCTAssertTrue(app.staticTexts["Every theme"].exists(within: 5))
+        XCTAssertTrue(app.staticTexts["Push notifications for correspondence games"].exists)
+        let tryAgain = scrolledTo(element(ID.supporterTryAgain, in: app, matching: .button), in: app)
+        XCTAssertTrue(tryAgain.isHittable)
         XCTAssertTrue(app.staticTexts["The tiers could not be loaded from the App Store."].exists)
-        XCTAssertTrue(element(ID.supporterTryAgain, in: app, matching: .button).exists)
         XCTAssertFalse(app.buttons[ID.supporterTier("1")].exists)
-        XCTAssertFalse(app.buttons[ID.supporterAllThemes].exists)
         keepScreenshot("Support Surround – tiers not loaded", in: app)
     }
 
