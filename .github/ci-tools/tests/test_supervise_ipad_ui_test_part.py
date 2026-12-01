@@ -149,29 +149,34 @@ LOST_CONNECTION_CONSOLE = [
 ]
 APP_BUNDLE = ("/Users/USER/Library/Developer/CoreSimulator/Devices/E4B6DC26-41F9-4160-89BE-40D30F1ADAD8/data/"
               "Containers/Bundle/Application/B9570C3F-6224-439C-8F5D-80AFE39C0C7B/Surround.app/")
-# The last exception backtrace of that report, and of CI run 46019541236's on iPadOS 26.5, from
-# the top: each frame's image and symbol. Of its 32 frames, sixteen stand for the rest: five of
-# XCTAutomationSupport's query frames, two of Foundation's predicate frames and nine under the
-# run loop's block are left out.
+# The last exception backtrace of that report from the top: each frame's image, its symbol and
+# the offset in the symbol. CI run 46019541236's on iPadOS 26.5 has the same images and symbols.
+# Of its 32 frames, sixteen stand for the rest: five of XCTAutomationSupport's query frames, two
+# of Foundation's predicate frames and nine under the run loop's block are left out.
 XCTEST_ENDED_FRAMES = [
-    ("CoreFoundation", "__exceptionPreprocess"),
-    ("libobjc.A.dylib", "objc_exception_throw"),
-    ("Foundation", "_userInfoForFileAndLine"),
-    ("XCTAutomationSupport", "-[XCElementSnapshot _fetchSimpleValueForKey:].cold.2"),
-    ("XCTAutomationSupport", "-[XCElementSnapshot _fetchSimpleValueForKey:]"),
-    ("XCTAutomationSupport", "-[XCElementSnapshot placeholderValue]"),
-    ("XCTAutomationSupport", "-[XCElementSnapshot identifiers]"),
-    ("Foundation", "-[NSObject(NSKeyValueCoding) valueForKey:]"),
-    ("Foundation", "-[NSComparisonPredicate evaluateWithObject:substitutionVariables:]"),
-    ("XCTAutomationSupport", "-[XCTFilteringTransformerIterator nextMatch]"),
-    ("XCTAutomationSupport", "__XCTPerformOnMainRunLoop_block_invoke"),
-    ("CoreFoundation", "__CFRunLoopDoBlocks"),
-    ("UIKitCore", "UIApplicationMain"),
-    ("SwiftUI", "static App.main()"),
-    ("Surround.debug.dylib", "static SurroundApp.$main()"),
-    ("dyld", "start"),
+    ("CoreFoundation", "__exceptionPreprocess", 160),
+    ("libobjc.A.dylib", "objc_exception_throw", 72),
+    ("Foundation", "_userInfoForFileAndLine", 0),
+    ("XCTAutomationSupport", "-[XCElementSnapshot _fetchSimpleValueForKey:].cold.2", 84),
+    ("XCTAutomationSupport", "-[XCElementSnapshot _fetchSimpleValueForKey:]", 828),
+    ("XCTAutomationSupport", "-[XCElementSnapshot placeholderValue]", 108),
+    ("XCTAutomationSupport", "-[XCElementSnapshot identifiers]", 312),
+    ("Foundation", "-[NSObject(NSKeyValueCoding) valueForKey:]", 260),
+    ("Foundation", "-[NSComparisonPredicate evaluateWithObject:substitutionVariables:]", 284),
+    ("XCTAutomationSupport", "-[XCTFilteringTransformerIterator nextMatch]", 88),
+    ("XCTAutomationSupport", "__XCTPerformOnMainRunLoop_block_invoke", 368),
+    ("CoreFoundation", "__CFRunLoopDoBlocks", 348),
+    ("UIKitCore", "UIApplicationMain", 124),
+    ("SwiftUI", "static App.main()", 148),
+    ("Surround.debug.dylib", "static SurroundApp.$main()", 40),
+    ("dyld", "start", 6076),
 ]
-APP_FRAME = ("Surround.debug.dylib", "GameRow.accessibilityLabel.getter")
+APP_FRAME = ("Surround.debug.dylib", "GameRow.accessibilityLabel.getter", 52)
+# A report that Foundation's own exception starts, raised under XCTest's query for a key that a
+# snapshot does not have: Foundation's frames lie where XCTest's assertion would.
+UNDEFINED_KEY_FRAMES = (XCTEST_ENDED_FRAMES[:2]
+                        + [("Foundation", "-[NSObject(NSKeyValueCoding) valueForUndefinedKey:]", 252)]
+                        + XCTEST_ENDED_FRAMES[7:])
 
 
 def touch_log(*entries):
@@ -190,14 +195,15 @@ def moved(entry, seconds=0, sender=None):
 
 def app_report(frames=XCTEST_ENDED_FRAMES, name="Surround-2026-11-30-180903.ips", **body):
     """The app's crash report after an uncaught exception with this backtrace, as CI's .ips gave it."""
-    names = sorted({image for image, _ in frames})
+    names = sorted({image for image, _, _ in frames})
     images = [{"name": image, "path": (APP_BUNDLE if image.startswith("Surround") else "/Volumes/VOLUME/*/") + image}
               for image in names]
     described = {"pid": 46746, "procName": "Surround", "procPath": APP_BUNDLE + "Surround",
                  "captureTime": "2026-11-30 18:08:30.4542 +0000",
                  "exception": {"type": "EXC_CRASH", "signal": "SIGABRT"}, "asi": None,
-                 "lastExceptionBacktrace": [{"imageIndex": names.index(image), "symbol": symbol}
-                                            for image, symbol in frames],
+                 "lastExceptionBacktrace": [{"imageIndex": names.index(image), "symbol": symbol,
+                                             "symbolLocation": offset}
+                                            for image, symbol, offset in frames],
                  "usedImages": images}
     described.update(body)
     return {"name": name, "header": {"app_name": "Surround", "bundleID": "com.honganhkhoa.Surround",
@@ -701,20 +707,54 @@ class EvidenceTests(unittest.TestCase):
                 self.assertIsNone(supervise.report_seconds(text))
             # The frames that raise, XCTest's query on the main run loop, and what runs the loop.
             top, query, loop = XCTEST_ENDED_FRAMES[:3], XCTEST_ENDED_FRAMES[3:11], XCTEST_ENDED_FRAMES[11:]
-            self.assertEqual({image for image, _ in top}, set(supervise.EXCEPTION_FRAMES))
-            self.assertEqual(query[-1], ("XCTAutomationSupport", "__XCTPerformOnMainRunLoop_block_invoke"))
+            throw, fetch = top[:2], query[0]
+            self.assertEqual(tuple(frame[:2] for frame in throw), supervise.THROW_FRAMES)
+            self.assertEqual(top[2], ("Foundation", supervise.AFTER_ASSERTION_HANDLER, 0))
+            self.assertEqual(query[-1], ("XCTAutomationSupport", "__XCTPerformOnMainRunLoop_block_invoke", 368))
             # The app's own frames lie below XCTest's last one: its entry point.
-            self.assertIn(("Surround.debug.dylib", "static SurroundApp.$main()"), loop)
-            accessibility = ("UIKitCore", "-[UIView(AXPrivate) _accessibilityLabel]")
+            self.assertIn(("Surround.debug.dylib", "static SurroundApp.$main()", 40), loop)
+            # The same assertion, as another report could name its frames.
+            same = {
+                "the handler under its own name":
+                    throw + [("Foundation", supervise.ASSERTION_HANDLER, 284)] + query + loop,
+                "the assertion kept in the fetch itself": top + query[1:] + loop,
+                "another number for the fetch's part":
+                    top + [(fetch[0], fetch[1].replace(".cold.2", ".cold.11"), 84)] + query[1:] + loop,
+            }
+            for name, frames in same.items():
+                self.assertTrue(described(app_report(frames))["raisedByXCTest"], name)
+            accessibility = ("UIKitCore", "-[UIView(AXPrivate) _accessibilityLabel]", 96)
             others = {
                 "the app's code raised it under XCTest's query": top + [APP_FRAME] + query + loop,
                 "the app's code sits between XCTest's frames": top + query[:4] + [APP_FRAME] + query[4:] + loop,
                 "a system framework raised it under XCTest's query": top + [accessibility] + query + loop,
+                # Foundation and CoreFoundation also hold the frames that raise, so their own
+                # exceptions have to be told from XCTest's assertion by those frames' symbols.
+                "Foundation raised it under XCTest's query": UNDEFINED_KEY_FRAMES,
+                "Foundation raised it under XCTest's fetch":
+                    throw + [("Foundation", "-[NSString stringByAppendingString:]", 120)] + query[1:] + loop,
+                "CoreFoundation raised it under XCTest's fetch":
+                    throw + [("CoreFoundation", "-[__NSArrayM objectAtIndex:]", 204)] + query[1:] + loop,
+                "the function after the handler, past its start":
+                    throw + [("Foundation", supervise.AFTER_ASSERTION_HANDLER, 36)] + query + loop,
+                "the handler in another library":
+                    throw + [("CoreFoundation", supervise.AFTER_ASSERTION_HANDLER, 0)] + query + loop,
+                "another assertion of XCTest's own":
+                    top + [("XCTAutomationSupport", "-[XCTElementQuery matchingSnapshotsInSnapshotTree:"
+                            "relatedElements:noMatchesMessage:error:].cold.1", 64)] + query[6:] + loop,
+                "XCTest's fetch of a privileged value, which no report has shown":
+                    top + [("XCTAutomationSupport", "-[XCElementSnapshot _fetchPrivilegedValueForKey:].cold.1", 84),
+                           ("XCTAutomationSupport", "-[XCElementSnapshot label]", 216)] + query[3:] + loop,
+                "the fetch in another library": top + [("Surround.debug.dylib", fetch[1], 84)] + query[1:] + loop,
+                "the fetch only further down": top + [query[2], fetch] + query[1:] + loop,
+                "frames without symbols": [(image, None, None) for image, _, _ in XCTEST_ENDED_FRAMES],
+                "a fetch frame whose symbol is not text": top + [(fetch[0], 7, 84)] + query[1:] + loop,
                 "the app raised it and XCTest is nowhere": top + [APP_FRAME] + loop,
                 "only the frames that raise": top,
             }
             for name, frames in others.items():
                 self.assertFalse(described(app_report(frames))["raisedByXCTest"], name)
+                self.assertIs(supervise.raised_by_xctest(app_report(frames)["body"]), False, name)
             bodies = {
                 "no backtrace": {"lastExceptionBacktrace": None},
                 "an empty backtrace": {"lastExceptionBacktrace": []},
@@ -1405,6 +1445,8 @@ class SupervisorProcessTests(unittest.TestCase):
                                                                    b"(pid 46746), and no crash report shows"),
             "the app's own exception": ([app_report(raised_by_the_app)],
                                         b"No rerun: a crash report names the tested process Surround."),
+            "Foundation's own exception": ([app_report(UNDEFINED_KEY_FRAMES)],
+                                           b"No rerun: a crash report names the tested process Surround."),
             "a report without a backtrace": ([APP_REPORT],
                                              b"No rerun: a crash report names the tested process Surround."),
         }
