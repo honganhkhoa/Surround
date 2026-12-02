@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import UIKit
 
 /// Lightweight routes. Editable forms and selection callbacks live outside the path.
 enum StackRoute: Hashable {
@@ -741,7 +742,10 @@ private struct AppTabBarVisibility: ViewModifier {
     @Environment(\.iPadTabContext) private var iPadTabs
     @Environment(\.swiftUITabStack) private var tabStack
     @Environment(\.owningStackRoute) private var owningStackRoute
+    @Environment(\.swiftUITabBarEarlyHide) private var tabBarEarlyHide
+    @Environment(\.owningTabRoot) private var owningTabRoot
     @State private var owner = UUID()
+    @State private var hasAppeared = false
     /// Ends this screen's request to its stack in SwiftUI's `TabView` with
     /// the screen's state. The request outlasts `onDisappear`, which also
     /// comes when the tab is left and when another screen covers this one.
@@ -755,6 +759,16 @@ private struct AppTabBarVisibility: ViewModifier {
             .toolbar(hidden ? .hidden : .automatic, for: .tabBar)
             .onAppear {
                 tellSwiftUITabStack(hidden)
+                // The stack's request reaches the tab bar too late for UIKit
+                // as the screen is pushed (`SwiftUITabBarEarlyHide`). When
+                // the screen shows again, uncovered or with its tab selected
+                // again, the stack's request applies alone, as before.
+                if !hasAppeared {
+                    hasAppeared = true
+                    if hidden, let owningTabRoot {
+                        tabBarEarlyHide?.hideTabBar(for: owningTabRoot)
+                    }
+                }
                 iPadTabs?.setTabBarHidden(hidden, owner: owner)
                 #if canImport(SwiftUI, _version: 8.0)
                 if #available(iOS 27.0, *) {
@@ -829,6 +843,102 @@ private struct SwiftUITabStackTabBar: ViewModifier {
             selectedTabHidesTabBar: tabStacks.screensHideTabBar(in: selectedTab)
         )
     }
+}
+
+/// SwiftUI's `TabView` on an iPhone before iOS 26 hides its tab bar for a
+/// pushed screen, as the screen's stack asks
+/// (`StackRouter.hidesTabBar(tabIsSelected:selectedTabHidesTabBar:)`), only
+/// once the push is under way, after UIKit has placed the screen's bottom
+/// toolbar above the tab bar; UIKit brings the toolbar down to its place
+/// only as the push ends. A push that ends late, as some do under load,
+/// leaves the toolbar 49 points high over an empty band for seconds. So a
+/// screen of the selected tab's own stack that hides the tab bar
+/// (`appTabBarHidden(_:)`) hides it here as it is pushed, before UIKit
+/// places its toolbar.
+///
+/// `setTabBarHidden(_:animated:)` makes the same call to the controller as
+/// SwiftUI's own hide, so that hide then changes nothing, and SwiftUI's
+/// show once the screen is popped brings the tab bar back as before.
+/// Nothing is hidden while something is presented: a screen in a sheet
+/// must never hide the tab bar behind it.
+struct SwiftUITabBarEarlyHide: Equatable {
+    let selectedTab: RootView
+    fileprivate let anchor: WindowAnchor
+
+    func hideTabBar(for tab: RootView) {
+        guard tab == selectedTab,
+              let window = anchor.view?.window,
+              let root = window.rootViewController,
+              root.presentedViewController == nil,
+              let tabs = Self.tabBarController(under: root, in: window),
+              !tabs.isTabBarHidden else { return }
+        tabs.setTabBarHidden(true, animated: false)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.selectedTab == rhs.selectedTab && lhs.anchor === rhs.anchor
+    }
+
+    private static func tabBarController(under controller: UIViewController,
+                                         in window: UIWindow) -> UITabBarController? {
+        if let tabs = controller as? UITabBarController, tabs.viewIfLoaded?.window === window { return tabs }
+        for child in controller.children {
+            if let found = tabBarController(under: child, in: window) { return found }
+        }
+        return nil
+    }
+}
+
+private struct SwiftUITabBarEarlyHideKey: EnvironmentKey {
+    static let defaultValue: SwiftUITabBarEarlyHide? = nil
+}
+
+extension EnvironmentValues {
+    /// Set only by SwiftUI's `TabView` on an iPhone before iOS 26.
+    var swiftUITabBarEarlyHide: SwiftUITabBarEarlyHide? {
+        get { self[SwiftUITabBarEarlyHideKey.self] }
+        set { self[SwiftUITabBarEarlyHideKey.self] = newValue }
+    }
+}
+
+/// Gives the screens of SwiftUI's `TabView` on an iPhone before iOS 26 the
+/// early hide of its tab bar (`SwiftUITabBarEarlyHide`), with a view behind
+/// the `TabView` that finds its window.
+struct SwiftUITabBarEarlyHideHost: ViewModifier {
+    let selectedTab: RootView
+    @State private var anchor = WindowAnchor()
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+        } else {
+            content
+                .environment(\.swiftUITabBarEarlyHide,
+                             SwiftUITabBarEarlyHide(selectedTab: selectedTab, anchor: anchor))
+                .background {
+                    WindowAnchorView(anchor: anchor)
+                        .frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
+                }
+        }
+    }
+}
+
+private final class WindowAnchor {
+    weak var view: UIView?
+}
+
+private struct WindowAnchorView: UIViewRepresentable {
+    let anchor: WindowAnchor
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        anchor.view = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
 }
 #endif
 

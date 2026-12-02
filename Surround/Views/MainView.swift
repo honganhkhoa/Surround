@@ -373,6 +373,7 @@ struct MainView: View {
         // selected tab's screens count
         // (`StackRouter.hidesTabBar(tabIsSelected:selectedTabHidesTabBar:)`).
         .environment(\.usesSwiftUITabBar, true)
+        .modifier(SwiftUITabBarEarlyHideHost(selectedTab: nav.main.rootView))
         #endif
     }
 
