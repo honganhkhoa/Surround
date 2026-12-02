@@ -947,3 +947,167 @@ extension StackRouterTests {
         XCTAssertEqual(reports, [false, true, false, true, false, true], "Nil stops the reports.")
     }
 }
+
+extension StackRouterTests {
+    /// A tab's stack in SwiftUI's TabView asks the tab bar for its screens,
+    /// and only the selected tab's screens count. A link pops the game a
+    /// tab shows as it opens a game in another tab; were the tab's request
+    /// to change with that pop, SwiftUI would show the tab bar again over
+    /// the other tab's game. The tab that was left keeps asking for no tab
+    /// bar until its game has gone, and then asks for what the selected tab
+    /// asks, so its request is already its list's when it is selected again.
+    func testATabThatIsLeftNeverAsksForTheTabBarOverAnotherTabsGame() {
+        let router = Router()
+        let game = UUID()
+        XCTAssertFalse(router.hidesTabBar(tabIsSelected: true, selectedTabHidesTabBar: false),
+                       "A list asks for the tab bar.")
+
+        router.present(.publicGame)
+        XCTAssertFalse(router.hidesTabBar(tabIsSelected: true, selectedTabHidesTabBar: false),
+                       "The game asks as it appears, after the push.")
+        router.setTabBarHidden(true, at: .publicGame, owner: game)
+        XCTAssertTrue(router.hidesTabBar(tabIsSelected: true, selectedTabHidesTabBar: true))
+
+        // The link: the tab is left in the pass before its game is popped,
+        // while the other tab still shows its list.
+        XCTAssertTrue(router.hidesTabBar(tabIsSelected: false, selectedTabHidesTabBar: false))
+        router.reset(preserving: nil)
+        XCTAssertTrue(router.hidesTabBar(tabIsSelected: false, selectedTabHidesTabBar: false),
+                      "The popped game still asks while it goes.")
+        // The other tab shows its game by the time the pop is over.
+        router.removeTabBarRequest(owner: game)
+        XCTAssertFalse(router.screensHideTabBar, "The list is on top, and asks for the tab bar.")
+        XCTAssertTrue(router.hidesTabBar(tabIsSelected: false, selectedTabHidesTabBar: true),
+                      "The tab that was left asks for what the selected tab's game asks.")
+
+        // Back in the other tab, and then this tab again: nothing changes
+        // as it is selected, so the tab bar stays as it is.
+        XCTAssertFalse(router.hidesTabBar(tabIsSelected: false, selectedTabHidesTabBar: false))
+        XCTAssertFalse(router.hidesTabBar(tabIsSelected: true, selectedTabHidesTabBar: false))
+        XCTAssertFalse(router.hidesTabBar(tabIsSelected: false, selectedTabHidesTabBar: true),
+                       "Left again from its list, it asks for the tab bar whatever the other tab shows.")
+    }
+
+    /// A game that stays in the tab that is left keeps its request: the tab
+    /// asks for no tab bar while another tab shows its list, and hides the
+    /// tab bar at once when it is selected again.
+    func testATabLeftWithItsGameKeepsItsRequest() {
+        let router = Router()
+        router.present(.publicGame)
+        router.setTabBarHidden(true, at: .publicGame, owner: UUID())
+        XCTAssertTrue(router.hidesTabBar(tabIsSelected: true, selectedTabHidesTabBar: true))
+
+        XCTAssertTrue(router.hidesTabBar(tabIsSelected: false, selectedTabHidesTabBar: false))
+        XCTAssertTrue(router.hidesTabBar(tabIsSelected: false, selectedTabHidesTabBar: true))
+        XCTAssertTrue(router.hidesTabBar(tabIsSelected: false, selectedTabHidesTabBar: false))
+        XCTAssertTrue(router.hidesTabBar(tabIsSelected: true, selectedTabHidesTabBar: true))
+    }
+
+    /// The other way round: a tab left from a screen that shows the tab bar
+    /// never hides it when a reset brings its game back on top, as
+    /// All messages does to Home's stack. The game counts once the tab is
+    /// selected.
+    func testATabThatIsLeftNeverHidesTheTabBarWhenAGameComesOnTop() {
+        let router = Router()
+        router.present(.homeGame)
+        router.setTabBarHidden(true, at: .homeGame, owner: UUID())
+        router.openProfile(firstPlayer)
+        XCTAssertFalse(router.hidesTabBar(tabIsSelected: true, selectedTabHidesTabBar: false),
+                       "A profile over the game asks for the tab bar.")
+
+        XCTAssertFalse(router.hidesTabBar(tabIsSelected: false, selectedTabHidesTabBar: false))
+        router.reset(preserving: .homeGame)
+        XCTAssertTrue(router.screensHideTabBar, "The game is on top again.")
+        XCTAssertFalse(router.hidesTabBar(tabIsSelected: false, selectedTabHidesTabBar: false),
+                       "The tab asks for the tab bar that the selected tab shows.")
+
+        XCTAssertTrue(router.hidesTabBar(tabIsSelected: true, selectedTabHidesTabBar: true))
+        XCTAssertTrue(router.hidesTabBar(tabIsSelected: false, selectedTabHidesTabBar: false),
+                      "Left again from its game, it asks for no tab bar.")
+    }
+
+    /// Among a stack's screens the one on top counts, and a popped one for
+    /// as long as it lasts: the tab bar comes back when a pop is over, not
+    /// as it starts, and stays away while one game takes another's place.
+    func testTheTopScreenAsksAndAPoppedOneUntilItHasGone() {
+        let router = Router()
+        let list = UUID(), history = UUID(), game = UUID(), next = UUID()
+        var changes = [Bool]()
+        let observation = router.$screensHideTabBar.dropFirst().sink { changes.append($0) }
+        defer { observation.cancel() }
+
+        router.setTabBarHidden(false, at: nil, owner: list)
+        router.present(.gameHistory)
+        router.setTabBarHidden(false, at: .gameHistory, owner: history)
+        router.present(.historyGame)
+        XCTAssertEqual(changes, [], "Nothing asks to hide the tab bar before the game appears.")
+        router.setTabBarHidden(true, at: .historyGame, owner: game)
+        XCTAssertEqual(changes, [true])
+        router.setTabBarHidden(true, at: .historyGame, owner: game)
+        XCTAssertEqual(changes, [true], "The same request again changes nothing.")
+
+        // A profile over the game shows the tab bar, and Back hides it.
+        router.openProfile(firstPlayer)
+        XCTAssertEqual(changes, [true, false], "A screen that is covered asks for nothing.")
+        router.returnTo(.historyGame)
+        XCTAssertEqual(changes, [true, false, true])
+
+        // Home's own game takes the history game's place, as a banner's does.
+        router.present(.homeGame)
+        XCTAssertEqual(router.path, [.homeGame])
+        XCTAssertTrue(router.screensHideTabBar, "The popped game still asks while it goes.")
+        router.setTabBarHidden(true, at: .homeGame, owner: next)
+        router.removeTabBarRequest(owner: game)
+        router.removeTabBarRequest(owner: history)
+        XCTAssertEqual(changes, [true, false, true], "One game took the other's place with no tab bar between.")
+
+        // Back: the tab bar returns when the game has gone.
+        router.path = []
+        XCTAssertTrue(router.screensHideTabBar)
+        router.removeTabBarRequest(owner: next)
+        XCTAssertEqual(changes, [true, false, true, false])
+
+        // The root asks while nothing covers it, as no root does today.
+        router.setTabBarHidden(true, at: nil, owner: list)
+        XCTAssertTrue(router.screensHideTabBar)
+        router.openProfile(firstPlayer)
+        XCTAssertFalse(router.screensHideTabBar)
+    }
+
+    /// A window's tab stacks tell one another what the selected tab's
+    /// screens ask, and draw again as any tab's screens change that.
+    func testAWindowsTabStacksPublishWhatEachTabsScreensAsk() {
+        let stacks = SwiftUITabStacks()
+        var home: Router? = Router()
+        let publicGames = Router()
+        var publications = 0
+        let observation = stacks.objectWillChange.sink { publications += 1 }
+        defer { observation.cancel() }
+
+        XCTAssertFalse(stacks.screensHideTabBar(in: .home), "A tab that was never shown asks for nothing.")
+        stacks.add(home!, for: .home)
+        stacks.add(home!, for: .home)
+        stacks.add(publicGames, for: .publicGames)
+        XCTAssertEqual(publications, 0, "A stack that joins changes nothing by itself.")
+
+        let game = UUID()
+        home?.present(.homeGame)
+        home?.setTabBarHidden(true, at: .homeGame, owner: game)
+        XCTAssertEqual(publications, 1)
+        XCTAssertTrue(stacks.screensHideTabBar(in: .home))
+        XCTAssertFalse(stacks.screensHideTabBar(in: .publicGames))
+        // The tab that isn't selected still shows its list, so it keeps
+        // asking for the tab bar, whatever Home asks.
+        XCTAssertFalse(publicGames.hidesTabBar(tabIsSelected: false,
+                                               selectedTabHidesTabBar: stacks.screensHideTabBar(in: .home)))
+
+        home?.path = []
+        XCTAssertEqual(publications, 1, "The popped game still asks while it goes.")
+        home?.removeTabBarRequest(owner: game)
+        XCTAssertEqual(publications, 2)
+        XCTAssertFalse(stacks.screensHideTabBar(in: .home))
+
+        home = nil
+        XCTAssertFalse(stacks.screensHideTabBar(in: .home), "A stack that has gone asks for nothing.")
+    }
+}

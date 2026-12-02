@@ -100,6 +100,7 @@ final class StackRouter: ObservableObject {
         didSet {
             discardInactiveState()
             reportTopRouteShowsGame()
+            updateScreensHideTabBar()
         }
     }
 
@@ -148,6 +149,79 @@ final class StackRouter: ObservableObject {
     /// (MessagesConversationView's read marking and composer focus).
     func isOnTop(_ route: StackRoute?) -> Bool {
         path.last == route
+    }
+
+    /// What one screen of this stack asks of the tab bar, and where it is.
+    private struct TabBarRequest: Equatable {
+        let route: StackRoute?
+        let hidden: Bool
+    }
+
+    /// What this stack's screens ask of the tab bar (`appTabBarHidden(_:)`),
+    /// by the screen that asks. Only a tab's stack in SwiftUI's `TabView`
+    /// is told; see `hidesTabBar(tabIsSelected:selectedTabHidesTabBar:)`.
+    private var tabBarRequests: [UUID: TabBarRequest] = [:]
+    /// Whether those screens ask for the tab bar to hide: the screen on top
+    /// does, or one that was popped and has not gone yet. A popped screen's
+    /// request lasts as long as the screen does, so the tab bar comes back
+    /// when a pop is over, not as it starts, and stays away while one game
+    /// takes another's place. Published, so the stack draws again.
+    @Published private(set) var screensHideTabBar = false
+    /// What this stack last asked of the tab bar while its tab was selected.
+    private var hidTabBarWhileSelected = false
+    /// The window's tab stacks in SwiftUI's `TabView`, which draw again as
+    /// this one's screens start or stop asking for the tab bar to hide.
+    fileprivate weak var tabStacks: SwiftUITabStacks?
+
+    /// The screen at `route`, nil for the root, asks for the tab bar to hide
+    /// or to show.
+    func setTabBarHidden(_ hidden: Bool, at route: StackRoute?, owner: UUID) {
+        let request = TabBarRequest(route: route, hidden: hidden)
+        guard tabBarRequests[owner] != request else { return }
+        tabBarRequests[owner] = request
+        updateScreensHideTabBar()
+    }
+
+    /// That screen has gone, and asks for nothing more.
+    func removeTabBarRequest(owner: UUID) {
+        guard tabBarRequests.removeValue(forKey: owner) != nil else { return }
+        updateScreensHideTabBar()
+    }
+
+    private func updateScreensHideTabBar() {
+        let hide = tabBarRequests.values.contains { request in
+            guard request.hidden else { return false }
+            guard let route = request.route else { return path.isEmpty }
+            return route == path.last || !path.contains(route)
+        }
+        guard hide != screensHideTabBar else { return }
+        tabStacks?.objectWillChange.send()
+        screensHideTabBar = hide
+    }
+
+    /// Whether this stack asks for the tab bar to hide. For a tab's stack
+    /// in SwiftUI's `TabView`, which asks the tab bar for this each time it
+    /// draws, in its screens' place.
+    ///
+    /// SwiftUI gives every tab's request to the one tab bar as the request
+    /// changes, whether or not the tab is selected, and the latest wins. A
+    /// tab's request used to be its top screen's own, so a tab that wasn't
+    /// selected changed it when that screen did: a link pops the game a tab
+    /// shows as it opens a game in another tab. That pop ends after the
+    /// other tab asked to hide the tab bar for its game, so the tab that was
+    /// left showed the tab bar again, over that game.
+    ///
+    /// So only the selected tab asks for what its screens ask. A tab that
+    /// isn't selected keeps the request it last made while it was, for as
+    /// long as its screens still ask for that. Once they ask for something
+    /// else, as after such a pop, it asks for what the selected tab asks:
+    /// nothing it says then can differ from the selected tab, and when it
+    /// is selected again its request is already the one its screens make.
+    /// Kept instead, the old request would be applied first on its return,
+    /// and the tab bar would hide and show again.
+    func hidesTabBar(tabIsSelected: Bool, selectedTabHidesTabBar: Bool) -> Bool {
+        if tabIsSelected { hidTabBarWhileSelected = screensHideTabBar }
+        return screensHideTabBar == hidTabBarWhileSelected ? hidTabBarWhileSelected : selectedTabHidesTabBar
     }
 
     func present(_ route: StackRoute) {
@@ -452,6 +526,34 @@ final class StackRouter: ObservableObject {
     }
 }
 
+/// The stacks of one window's tabs in SwiftUI's `TabView`, so that a tab
+/// that isn't selected can ask the tab bar for what the selected tab asks
+/// (`StackRouter.hidesTabBar(tabIsSelected:selectedTabHidesTabBar:)`).
+/// Publishes as the screens of any of them start or stop asking for the tab
+/// bar to hide. A constant of the window's navigation, so its changes never
+/// publish through that.
+final class SwiftUITabStacks: ObservableObject {
+    private struct Stack {
+        weak var router: StackRouter?
+    }
+
+    private var stacks: [RootView: Stack] = [:]
+
+    /// `router` is `tab`'s own stack. A tab's stack tells this each time it
+    /// draws, which changes nothing after the first.
+    func add(_ router: StackRouter, for tab: RootView) {
+        guard stacks[tab]?.router !== router else { return }
+        stacks[tab] = Stack(router: router)
+        router.tabStacks = self
+    }
+
+    /// Whether `tab`'s screens ask for the tab bar to hide. A tab that has
+    /// not been shown yet has no stack, and asks for nothing.
+    func screensHideTabBar(in tab: RootView) -> Bool {
+        stacks[tab]?.router?.screensHideTabBar ?? false
+    }
+}
+
 /// Distinguish a drawer's added occlusion from the closed host's own chrome.
 /// Content reclaims the drawer inset while retaining the window's physical edges.
 struct AppSidebarInsets: Equatable {
@@ -572,19 +674,65 @@ private struct SidebarNavigationContentLayout: ViewModifier {
 
 #endif
 
+private struct UsesSwiftUITabBarKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Whether SwiftUI's `TabView` draws this window's tab bar, as on an
+    /// iPhone before iOS 27. Set on that `TabView`, so false in the UIKit
+    /// tab containers.
+    var usesSwiftUITabBar: Bool {
+        get { self[UsesSwiftUITabBarKey.self] }
+        set { self[UsesSwiftUITabBarKey.self] = newValue }
+    }
+}
+
+/// A tab's own stack in SwiftUI's `TabView`, for its screens that hide the
+/// tab bar: they tell its router, and the stack asks the tab bar for them
+/// (`StackRouter.hidesTabBar(tabIsSelected:selectedTabHidesTabBar:)`).
+/// Empty in a presented stack and in the UIKit tab containers.
+struct SwiftUITabStack: Equatable {
+    fileprivate(set) weak var router: StackRouter?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.router === rhs.router
+    }
+}
+
+private struct SwiftUITabStackKey: EnvironmentKey {
+    static let defaultValue = SwiftUITabStack()
+}
+
+extension EnvironmentValues {
+    var swiftUITabStack: SwiftUITabStack {
+        get { self[SwiftUITabStackKey.self] }
+        set { self[SwiftUITabStackKey.self] = newValue }
+    }
+}
+
 #if os(iOS) && !targetEnvironment(macCatalyst)
 private struct AppTabBarVisibility: ViewModifier {
     #if canImport(SwiftUI, _version: 8.0)
     @Environment(\.duoTabContext) private var tabs
     #endif
     @Environment(\.iPadTabContext) private var iPadTabs
+    @Environment(\.swiftUITabStack) private var tabStack
+    @Environment(\.owningStackRoute) private var owningStackRoute
     @State private var owner = UUID()
+    /// Ends this screen's request to its stack in SwiftUI's `TabView` with
+    /// the screen's state. The request outlasts `onDisappear`, which also
+    /// comes when the tab is left and when another screen covers this one.
+    @StateObject private var lifetime = ViewLifetime()
     let hidden: Bool
 
     func body(content: Content) -> some View {
         content
+            // In SwiftUI's `TabView` the stack's own request, made outside
+            // this one, takes its place.
             .toolbar(hidden ? .hidden : .automatic, for: .tabBar)
             .onAppear {
+                tellSwiftUITabStack(hidden)
                 iPadTabs?.setTabBarHidden(hidden, owner: owner)
                 #if canImport(SwiftUI, _version: 8.0)
                 if #available(iOS 27.0, *) {
@@ -593,12 +741,16 @@ private struct AppTabBarVisibility: ViewModifier {
                 #endif
             }
             .onChange(of: hidden) { _, value in
+                tellSwiftUITabStack(value)
                 iPadTabs?.setTabBarHidden(value, owner: owner)
                 #if canImport(SwiftUI, _version: 8.0)
                 if #available(iOS 27.0, *) {
                     tabs?.setTabBarHidden(value, owner: owner)
                 }
                 #endif
+            }
+            .onChange(of: owningStackRoute) { _, _ in
+                tellSwiftUITabStack(hidden)
             }
             .onDisappear {
                 iPadTabs?.removeTabBarHiddenRequest(owner: owner)
@@ -608,6 +760,52 @@ private struct AppTabBarVisibility: ViewModifier {
                 }
                 #endif
             }
+    }
+
+    /// Tells a tab's stack in SwiftUI's `TabView` what this screen asks of
+    /// the tab bar, until the screen has gone.
+    private func tellSwiftUITabStack(_ hidden: Bool) {
+        guard let router = tabStack.router else { return }
+        let owner = owner
+        if lifetime.release == nil {
+            lifetime.release = { [weak router] in router?.removeTabBarRequest(owner: owner) }
+        }
+        router.setTabBarHidden(hidden, at: owningStackRoute, owner: owner)
+    }
+}
+
+/// A tab's own stack in SwiftUI's `TabView` asks the tab bar for its
+/// screens: a request made here, outside the stack, takes the place of any
+/// that a screen inside makes
+/// (`StackRouter.hidesTabBar(tabIsSelected:selectedTabHidesTabBar:)`).
+/// Other stacks ask for nothing here. Which kind a stack is never changes
+/// in its life, so the branch keeps the stack's identity.
+private struct SwiftUITabStackTabBar: ViewModifier {
+    /// The tab whose own stack this is; nil for any other stack.
+    let tab: RootView?
+    /// Read as the stack draws, so a tab that is left holds its request in
+    /// the same pass, before its screens change.
+    let selectedTab: RootView
+    let router: StackRouter
+    /// Draws the stack again as any tab's screens change what they ask.
+    @ObservedObject var tabStacks: SwiftUITabStacks
+
+    func body(content: Content) -> some View {
+        if let tab {
+            content.toolbar(hidesTabBar(for: tab) ? .hidden : .automatic, for: .tabBar)
+        } else {
+            content
+        }
+    }
+
+    /// Joins the window's tab stacks as the stack first draws, before any
+    /// of its screens can ask, so every later change draws it again.
+    private func hidesTabBar(for tab: RootView) -> Bool {
+        tabStacks.add(router, for: tab)
+        return router.hidesTabBar(
+            tabIsSelected: tab == selectedTab,
+            selectedTabHidesTabBar: tabStacks.screensHideTabBar(in: selectedTab)
+        )
     }
 }
 #endif
@@ -846,6 +1044,7 @@ struct AppNavigationStack<Content: View>: View {
     #if os(iOS) && !targetEnvironment(macCatalyst) && canImport(SwiftUI, _version: 8.0)
     @Environment(\.duoTabContext) private var duoTabContext
     #endif
+    @Environment(\.usesSwiftUITabBar) private var usesSwiftUITabBar
     @StateObject private var navigation = StackRouter()
     @State private var isVisible = false
     var rootView: RootView? = nil
@@ -872,6 +1071,12 @@ struct AppNavigationStack<Content: View>: View {
         default: false
         }
         return hasLoadedGame ? theme.foreground : nil
+    }
+
+    /// Whether this is a tab's own stack in SwiftUI's `TabView`. A presented
+    /// stack is not, though it inherits its presenter's environment.
+    private var isSwiftUITabStack: Bool {
+        usesSwiftUITabBar && rootView != nil
     }
 
     var body: some View {
@@ -903,6 +1108,13 @@ struct AppNavigationStack<Content: View>: View {
         // Presented stacks have their own safe area and chrome ownership.
         .environment(\.duoTabContext, rootView == nil ? nil : duoTabContext)
         #endif
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        .modifier(SwiftUITabStackTabBar(
+            tab: isSwiftUITabStack ? rootView : nil, selectedTab: nav.main.rootView,
+            router: navigation, tabStacks: nav.swiftUITabStacks
+        ))
+        #endif
+        .environment(\.swiftUITabStack, isSwiftUITabStack ? SwiftUITabStack(router: navigation) : SwiftUITabStack())
         .environment(\.openPlayerProfile) { navigation.openProfile($0) }
         .environment(\.openPlayerConversation) { navigation.openConversation($0) }
         .onAppear {

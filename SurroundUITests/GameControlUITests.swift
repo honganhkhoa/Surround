@@ -182,19 +182,16 @@ final class GameControlUITests: SurroundJourneyUITestCase {
     /// the new game's control could again open nothing. Such an open now
     /// closes what the screens present first, and runs once it has gone.
     ///
-    /// An iPhone on iOS 26 skips it. There a link that opens a game on Home
-    /// from a game in another tab leaves the tab bar on screen, with or
-    /// without anything presented, and iOS 26's tab bar lies over the game's
-    /// bottom bar, so the control takes no touch. iOS 18 leaves the tab bar
-    /// too, below the game's bar, where the control still works.
+    /// The link also pops the watched game as it opens the linked one in
+    /// another tab. On an iPhone before iOS 27 that used to leave the tab
+    /// bar on screen, with or without anything presented: over the game's
+    /// bottom bar on iOS 26, where the control then took no touch, and
+    /// below it on iOS 18
+    /// (`StackRouter.hidesTabBar(tabIsSelected:selectedTabHidesTabBar:)`).
     func testTheControlOpensAfterALinkLeftWhatAWatchedGamePresents() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip(Self.iOSOnly)
         #else
-        if #available(iOS 27.0, *) {} else if #available(iOS 26.0, *) {
-            try XCTSkipIf(isPhone, "An iPhone on iOS 26 keeps the tab bar over a game that a link opens "
-                          + "from another tab's game, so the game's control takes no touch.")
-        }
         let linked = SurroundUITestContract.liveBannerCorrespondenceGameIDs[0]
         for presents in ["Settings", "a clock's details", "Delete branch?"] {
             let app = launchLiveBanner()
@@ -226,6 +223,7 @@ final class GameControlUITests: SurroundJourneyUITestCase {
 
             XCTAssertTrue(pollUntil(timeout: 10) { !presented.exists }, "\(context): the link closes it")
             assertTheControlOpens(in: [linked], opened: "by a link", context: context, in: app)
+            if presents == "Settings" { assertTheTabBarReturns(after: linked, context: context, in: app) }
             app.terminate()
         }
         #endif
@@ -305,6 +303,7 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         let bar = app.descendants(matching: .any).matching(identifier: ID.activityBar).firstMatch
         XCTAssertTrue(pollUntil(timeout: 5) { !bar.exists }, "\(context): the game shows no Activity bar",
                       file: file, line: line)
+        assertTheGameShowsNoTabBar(context: context, in: app, file: file, line: line)
         keepScreenshot("\(context) – one of your games, \(opened)", in: app)
 
         for opening in 1...2 {
@@ -318,6 +317,50 @@ final class GameControlUITests: SurroundJourneyUITestCase {
             XCTAssertTrue(pollUntil(timeout: 10) { !popover.exists },
                           "\(context), opening \(opening): the popover closes", file: file, line: line)
         }
+    }
+
+    /// A game hides the tab bar. Checked where SwiftUI's TabView draws it,
+    /// on an iPhone before iOS 27: there a tab that was left could show the
+    /// tab bar again over a game in another tab, and on iOS 18 the game's
+    /// control works under it all the same, so only this check sees it.
+    private func assertTheGameShowsNoTabBar(context: String, in app: XCUIApplication,
+                                            file: StaticString = #filePath, line: UInt = #line) {
+        if #available(iOS 27.0, *) { return }
+        guard isPhone else { return }
+        // The pushed game takes the tab bar away a moment after it shows,
+        // and a tab bar that came back would stay.
+        XCTAssertTrue(pollUntil(timeout: 5) { !tabBarShows(in: app) }, "\(context): the game shows no tab bar",
+                      file: file, line: line)
+        XCTAssertFalse(pollUntil(timeout: 2) { tabBarShows(in: app) }, "\(context): the tab bar stays away",
+                       file: file, line: line)
+    }
+
+    /// Whether a tab of the tab bar takes a touch.
+    private func tabBarShows(in app: XCUIApplication) -> Bool {
+        app.tabBars.buttons.allElementsBoundByIndex.contains { $0.isHittable }
+    }
+
+    /// The tab that the link left kept asking for no tab bar while the
+    /// link's game showed. Back from that game the tab bar shows on Home,
+    /// and Public games, whose game the link popped, shows its list with
+    /// the tab bar. Checked where SwiftUI's TabView draws the tab bar, as
+    /// `assertTheGameShowsNoTabBar` is. A request still kept from the
+    /// popped game would hide the tab bar for a third of a second as the
+    /// tab returns, which only a screen recording shows reliably.
+    private func assertTheTabBarReturns(after gameID: Int, context: String, in app: XCUIApplication,
+                                        file: StaticString = #filePath, line: UInt = #line) {
+        if #available(iOS 27.0, *) { return }
+        guard isPhone else { return }
+        backToHome(from: gameID, in: app, file: file, line: line)
+        XCTAssertTrue(pollUntil(timeout: 5) { tabBarShows(in: app) }, "\(context): Home's list shows the tab bar",
+                      file: file, line: line)
+        selectMainNavigation(ID.navigationPublicGames, in: app)
+        element(ID.screenPublicGames, in: app, matching: .scrollView, file: file, line: line)
+        XCTAssertFalse(query(ID.gameDetail(publicGameID), in: app).exists,
+                       "\(context): the link popped the game you watched", file: file, line: line)
+        XCTAssertFalse(pollUntil(timeout: 2) { !tabBarShows(in: app) },
+                       "\(context): Public games' list keeps the tab bar", file: file, line: line)
+        keepScreenshot("\(context) – Public games after the link", in: app)
     }
 
     /// Scrolls the Activity list on screen to its correspondence row and
