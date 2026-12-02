@@ -52,8 +52,8 @@ struct OGSBlockedPlayer: Codable, Equatable, Identifiable {
         // before a key is looked up, and a flag read as off by mistake would
         // show what should be hidden, so look under both spellings.
         let container = try decoder.container(keyedBy: FlagKey.self)
-        func flag(_ key: CodingKeys, _ convertedName: String) -> Bool {
-            for name in [key.rawValue, convertedName] {
+        func flag(_ key: CodingKeys, _ otherNames: String...) -> Bool {
+            for name in [key.rawValue] + otherNames {
                 let key = FlagKey(stringValue: name)
                 if let value = try? container.decode(Bool.self, forKey: key) { return value }
                 if let value = try? container.decode(Int.self, forKey: key) { return value != 0 }
@@ -62,7 +62,10 @@ struct OGSBlockedPlayer: Codable, Equatable, Identifiable {
         }
         blockChat = flag(.blockChat, "blockChat")
         blockGames = flag(.blockGames, "blockGames")
-        blockAnnouncements = flag(.blockAnnouncements, "blockAnnouncements")
+        // The server answers `announcements_blocked` (OGS Beta, 2 Dec 2026);
+        // the web client reads and sets `block_announcements`.
+        blockAnnouncements = flag(.blockAnnouncements, "blockAnnouncements",
+                                  "announcements_blocked", "announcementsBlocked")
     }
 
     /// The entries of a `me/blocks` response. An entry that can't be read is
