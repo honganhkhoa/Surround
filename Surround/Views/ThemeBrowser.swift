@@ -208,6 +208,7 @@ struct AllThemesLink: View {
                             }
                         }
                 }
+                .reportsScreenPresentation { showingAllThemes = false }
             }
         }
     }
@@ -305,9 +306,11 @@ struct ThemeStrip: View {
             ThemePageSheet(theme: theme, store: store) {
                 page = nil
             }
+            .reportsScreenPresentation { page = nil }
         }
         .sheet(isPresented: $showingSupporter) {
             SupporterSheet(isPresented: $showingSupporter, store: store)
+                .reportsScreenPresentation { showingSupporter = false }
         }
     }
 
@@ -454,6 +457,7 @@ struct RestoreThemePurchases: View {
         } message: {
             Text("No Supporter tier or theme purchase was found for this Apple Account.", comment: "Message of the alert after Restore Purchases found nothing")
         }
+        .reportsScreenDialog(isPresented: foundNothing) { foundNothing = false }
     }
 }
 
@@ -870,6 +874,7 @@ struct ThemePageDebugOpener: ViewModifier {
                 ThemePageSheet(theme: theme, store: store) {
                     page = nil
                 }
+                .reportsScreenPresentation { page = nil }
             }
     }
 }
