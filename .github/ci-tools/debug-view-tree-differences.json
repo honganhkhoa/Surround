@@ -1,0 +1,294 @@
+{
+  "about": "Known places where a Debug build's SwiftUI view tree differs from the Release build's. validate-debug-view-tree.py fails when this list and the sources disagree. Remove an entry when its block goes, and add one only with its purpose (TESTING.md, Debug and Release view trees).",
+  "differences": [
+    {
+      "file": "Surround/Components/BoardView.swift",
+      "where": "BoardView.withMarkerAudit",
+      "class": "view",
+      "starts": "content.environment(\\.boardMarkerAuditState,",
+      "parts": 2,
+      "purpose": "Debug marker gallery: hands its fixed highlights to the board's layers."
+    },
+    {
+      "file": "Surround/Components/ChallengeCell.swift",
+      "where": "ChallengeCell.playerInfos",
+      "class": "view",
+      "starts": "if SurroundUITestContract.isCapturingAppStoreScreenshots { AppStoreScreenshotAvatar(player",
+      "parts": 2,
+      "count": 2,
+      "purpose": "App Store capture: bundled avatar art in place of the remote image."
+    },
+    {
+      "file": "Surround/Components/PrivateMessageLog.swift",
+      "where": "PrivateMessageTranscript.body",
+      "class": "modifier",
+      "starts": ".messagesHistoryReplayUITestHarness()",
+      "purpose": "UI tests: delivers an opt-in offline Messages history in steps."
+    },
+    {
+      "file": "Surround/MainViewWrapper.swift",
+      "where": "MainViewWrapper.body",
+      "class": "view",
+      "starts": "if let previewDependencies { previewRootView(using:",
+      "parts": 2,
+      "purpose": "The offline UI-test root, or a preview's root, in place of the production root."
+    },
+    {
+      "file": "Surround/MainViewWrapper.swift",
+      "where": "MainViewWrapper.productionRootView",
+      "class": "modifier",
+      "starts": ".onAppear { BetaSimulatorLoginBridge.startIfRequested(service",
+      "purpose": "Beta Debug simulator builds: starts the login bridge when its launch arguments ask."
+    },
+    {
+      "file": "Surround/MainViewWrapper.swift",
+      "where": "MainViewWrapper.productionRootView",
+      "class": "modifier",
+      "starts": ".overlay(alignment: .top)",
+      "purpose": "The connection status probe, behind --surround-connection-status-probe."
+    },
+    {
+      "file": "Surround/Services/ActivityAccessoryHost.swift",
+      "where": "ActivityAccessoryHostedBar.body",
+      "class": "modifier",
+      "starts": ".background { ActivityBarStateElement(text: applied",
+      "purpose": "UI tests: hidden element with the Activity bar state UIKit's accessory applied."
+    },
+    {
+      "file": "Surround/Services/NavigationService.swift",
+      "where": "RootView.view",
+      "class": "view",
+      "starts": "if SurroundUITestContract.isEnabled { VStack(spacing",
+      "parts": 2,
+      "purpose": "Offline UI tests: a placeholder in place of the web view."
+    },
+    {
+      "file": "Surround/SurroundApp.swift",
+      "where": "SurroundApp.body",
+      "class": "modifier",
+      "starts": ".commands { SuperchatDebugMenu() }",
+      "purpose": "The Superchat (Debug) menu of offline UI-test runs."
+    },
+    {
+      "file": "Surround/SurroundApp.swift",
+      "where": "SurroundApp.body",
+      "class": "view",
+      "starts": "if SurroundUITestContract.isClearingAppStoreScreenshotWidgetFixture { EmptyView()",
+      "parts": 2,
+      "purpose": "Debug launch modes in place of the app: widget fixture clean-up, theme preview export, marker gallery."
+    },
+    {
+      "file": "Surround/Views/ActivityBarHosts.swift",
+      "where": "ActivityAccessoryBar.body",
+      "class": "modifier",
+      "starts": ".background { ActivityBarStateElement(text: ActivityBarAppliedState",
+      "purpose": "UI tests: hidden element with the state of SwiftUI's accessory bar."
+    },
+    {
+      "file": "Surround/Views/ActivityBarHosts.swift",
+      "where": "ActivityBottomAccessoryHost.body",
+      "class": "modifier",
+      "starts": ".onAppear { DispatchQueue.main.async",
+      "purpose": "Notices host flags: notes that the window has appeared, for the minimize flag's after-launch value."
+    },
+    {
+      "file": "Surround/Views/ActivityBarHosts.swift",
+      "where": "ActivityCustomBarInset.body",
+      "class": "modifier",
+      "starts": ".background { ActivityBarStateElement(text: ActivityBarAppliedState",
+      "purpose": "UI tests: hidden element with the state of the custom Activity bar."
+    },
+    {
+      "file": "Surround/Views/ActivityBarHosts.swift",
+      "where": "ActivityCustomBarInset.body",
+      "class": "modifier",
+      "starts": ".onChange(of: shown != nil",
+      "purpose": "Notices host probe log: when the custom bar comes and goes."
+    },
+    {
+      "file": "Surround/Views/AppReviewPresentation.swift",
+      "where": "AppReviewHostedPresentation.body",
+      "class": "modifier",
+      "starts": ".overlay(alignment: .bottomTrailing)",
+      "purpose": "UI tests: the hosted App review probe, behind --surround-app-review-presentation."
+    },
+    {
+      "file": "Surround/Views/AppReviewPresentation.swift",
+      "where": "AppReviewScene.body",
+      "class": "modifier",
+      "starts": ".overlay(alignment: .bottomLeading)",
+      "purpose": "UI tests: element with the App review context, behind --surround-app-review-presentation."
+    },
+    {
+      "file": "Surround/Views/DemoGameView.swift",
+      "where": "DemoGameContent.board",
+      "class": "modifier",
+      "starts": ".overlay { if SurroundUITestContract.isEnabled {",
+      "purpose": "UI tests: an accessibility element for the demo game's board canvas, with the position as its value."
+    },
+    {
+      "file": "Surround/Views/GameDetail/AppStoreScreenshotAvatar.swift",
+      "where": "View.appStoreScreenshotAvatar",
+      "class": "view",
+      "starts": "if (SurroundUITestContract.isCapturingAppStoreScreenshots || SurroundUITestContract.",
+      "parts": 2,
+      "purpose": "App Store capture: bundled avatar art in place of the wrapped avatar."
+    },
+    {
+      "file": "Surround/Views/GameDetail/GameDetailPlayers.swift",
+      "where": "GameDetailAvatar.body",
+      "class": "view",
+      "starts": "if SurroundUITestContract.gameDetailDesignArtboard != nil, let",
+      "parts": 2,
+      "purpose": "Design artboards and App Store capture: their avatars in place of the remote avatar."
+    },
+    {
+      "file": "Surround/Views/GameDetail/GameDetailPlayers.swift",
+      "where": "GameDetailPlayerIdentity.body",
+      "class": "modifier",
+      "starts": ".onGeometryChange(for: CGSize.self",
+      "purpose": "UI tests: measures the identity chip for the name-fit element."
+    },
+    {
+      "file": "Surround/Views/GameDetail/GameDetailPlayers.swift",
+      "where": "GameDetailPlayerIdentity.body",
+      "class": "modifier",
+      "starts": ".overlay(alignment: .topLeading)",
+      "purpose": "UI tests: hidden name-fit element, which says whether a player's name shows in full."
+    },
+    {
+      "file": "Surround/Views/GameDetail/GameDetailPlayers.swift",
+      "where": "GameDetailPlayerIdentity.stackedIdentityText",
+      "class": "modifier",
+      "starts": ".onGeometryChange(for: CGFloat.self",
+      "count": 2,
+      "purpose": "UI tests: measures the name, its second line and its column for the name-fit element."
+    },
+    {
+      "file": "Surround/Views/GameDetail/GameDetailPlayers.swift",
+      "where": "GameDetailPlayerIdentity.stackedIdentityText",
+      "class": "modifier",
+      "starts": ".onGeometryChange(for: CGFloat.self",
+      "parts": 2,
+      "purpose": "UI tests: measures the name, its second line and its column for the name-fit element."
+    },
+    {
+      "file": "Surround/Views/GameDetail/GameDetailView.swift",
+      "where": "GameControlPopoverLifecycle.body",
+      "class": "modifier",
+      "starts": ".onReceive(nav.debugGameControlPopoverRequests) {",
+      "parts": 2,
+      "purpose": "UI tests and captures: opens the control's popover on request, and a hidden element with the Activity request's source."
+    },
+    {
+      "file": "Surround/Views/GameDetail/GameDetailView.swift",
+      "where": "GameDetailView.measuredContent",
+      "class": "modifier",
+      "starts": ".modifier(GameControlCycleScreen(id: gameControlCycleScreen",
+      "purpose": "UI tests: steps the in-game control's state cycle as the screen opens and leaves."
+    },
+    {
+      "file": "Surround/Views/GameDetail/GameDetailView.swift",
+      "where": "GameDetailView.measuredContent",
+      "class": "modifier",
+      "starts": ".modifier(OwnGameFreezeControlItem(control: SurroundUITestContract",
+      "purpose": "The own-game freeze regression: version 2.4's bottom bar item, brought only by its flag."
+    },
+    {
+      "file": "Surround/Views/GameDetail/GameDetailView.swift",
+      "where": "GameToolbarLayout.body",
+      "class": "modifier",
+      "starts": ".modifier(GameControlFirstStateRecorder(gameID: game",
+      "parts": 2,
+      "purpose": "UI tests: records the in-game control's first state and steps its state cycle."
+    },
+    {
+      "file": "Surround/Views/GameDetail/GameDetailView.swift",
+      "where": "View.surroundUITestZenShortcut",
+      "class": "view",
+      "starts": "if SurroundUITestContract.isEnabled { keyboardShortcut(\"z\"",
+      "parts": 2,
+      "purpose": "UI tests on the Mac: a keyboard shortcut for the Zen control, which ignores synthesized clicks there."
+    },
+    {
+      "file": "Surround/Views/GameDetail/SingleGameView.swift",
+      "where": "SingleGameView.boardView",
+      "class": "view",
+      "starts": "if SurroundUITestContract.isEnabled { Color.clear",
+      "purpose": "UI tests: an accessibility element for the board's canvas, with the position as its value."
+    },
+    {
+      "file": "Surround/Views/GameDetail/SingleGameView.swift",
+      "where": "SingleGameView.conversationPanel",
+      "class": "modifier",
+      "starts": ".onGeometryChange(for: CGSize.self",
+      "parts": 2,
+      "purpose": "UI tests: records every size the conversation laid out at."
+    },
+    {
+      "file": "Surround/Views/GameDetail/SingleGameView.swift",
+      "where": "SingleGameView.gameContent",
+      "class": "modifier",
+      "starts": ".overlay(alignment: .topLeading)",
+      "purpose": "UI tests: hidden elements with the layout geometry, the chat panel's sizes and the clock model."
+    },
+    {
+      "file": "Surround/Views/HomeView.swift",
+      "where": "HomeView.body",
+      "class": "modifier",
+      "starts": ".modifier(CompatibilityScreenshotReadinessModifier(scene: SurroundUITestContract",
+      "purpose": "Capture runs: marks a New game scene ready for its screenshot."
+    },
+    {
+      "file": "Surround/Views/MainView.swift",
+      "where": "MainView.body",
+      "class": "modifier",
+      "starts": ".modifier(ActivityDebugOpener()).",
+      "parts": 2,
+      "purpose": "UI tests and captures: opens Activity, or a theme's page, once at launch, behind --surround-activity-open and --surround-ui-theme-page."
+    },
+    {
+      "file": "Surround/Views/NewGameView.swift",
+      "where": "NewGameView.body",
+      "class": "view",
+      "starts": "if SurroundUITestContract.isEnabled { Text(verbatim",
+      "purpose": "UI tests: hidden element that names the New game screen."
+    },
+    {
+      "file": "Surround/Views/PlayerProfileView.swift",
+      "where": "PlayerProfileView.identityHeader",
+      "class": "modifier",
+      "starts": ".accessibilityValue(Text(verbatim: SurroundUITestContract",
+      "purpose": "UI tests: the profile's color scheme as the value of its identity element."
+    },
+    {
+      "file": "Surround/Views/PrivateMessagesView.swift",
+      "where": "PrivateMessagesView.body",
+      "class": "modifier",
+      "starts": ".onChange(of: [CGRect(",
+      "purpose": "Duo sidebar diagnostics: logs the Messages layout when SURROUND_DUO_SIDEBAR_DIAGNOSTICS is 1."
+    },
+    {
+      "file": "Surround/Views/ThemeBrowser.swift",
+      "where": "ThemeTileButton.body",
+      "class": "view",
+      "starts": "if theme.isDebugOnly { Text(verbatim",
+      "purpose": "Marks a Debug-only theme in the theme pickers."
+    },
+    {
+      "file": "Surround/Views/ThemeSettings.swift",
+      "where": "HomeAppearanceOptions.body",
+      "class": "modifier",
+      "starts": ".frame(maxHeight: SurroundUITestContract.appearancePopoverHeight",
+      "purpose": "UI tests: caps the Appearance popover's height, behind --surround-ui-appearance-popover-height."
+    },
+    {
+      "file": "SurroundWidgets/SurroundWidgets.swift",
+      "where": "CorrespondenceGamesWidgetView.applyingScreenshotReadinessIdentifier",
+      "class": "view",
+      "starts": "content.accessibilityElement(children: .contain",
+      "parts": 2,
+      "purpose": "Capture runs: the identifier that says the widget's screenshot fixture is drawn."
+    }
+  ]
+}

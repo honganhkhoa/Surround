@@ -18,6 +18,21 @@ Friendship journeys opt into `--surround-friendship` for three incoming requests
 
 Navigation content layout is centralized in `AppNavigationStack`, `AppNavigationLink` for direct-view pushes, and `appNavigationDestination` for Boolean pushes. Use these shared entry points instead of applying layout modifiers in individual screens; value links using `StackRoute` are already covered by the stack’s destination builder. The content hosts publish `isVerticalToolbar` synchronously for game controls and backgrounds. Keep SDK-specific toolbar presentation in the shared navigation helpers; `AppNavigationLayout.reclaimsEmptyVerticalBarTopInset` remains the single switch for the optional top-inset reclamation. The Preferred Settings editor journey exercises Boolean editor presentation, a nested rules link, retained edits after Back, and the Create route.
 
+## Debug and Release view trees
+
+A simulator run, a UI test or a Debug install says something about the app that ships only where the Debug build makes the same SwiftUI view tree as the Release build. Version 2.4 froze on opening one's own game, and only in Release builds. In Game Detail, three animation-diagnostics modifiers sat under `#if DEBUG && MAIN_APP` between an inner `onAppear`, which fills the Active games list, and the modifier outside it that hides the tab bar. Each was a `@ViewBuilder` function with an `if`, so it wrapped the view in conditional content even while switched off, and that reversed the order of the two `onAppear` callbacks. A Debug build hid the tab bar while the list was still empty. A Release build filled the list first and then never left `UITabBarController.setTabBarHidden`. No simulator run, UI test or Debug install on a phone could show it.
+
+So Debug-only code must not add, remove or wrap a view or a modifier. Keep it in closures and functions that build no views, such as an `onAppear` or `onChange` the Release build also has, or a model's method: there it changes values, not the tree. `.github/ci-tools/validate-debug-view-tree.py` reads the sources for every `#if` block whose condition names `DEBUG` or `targetEnvironment(simulator)`. It fails on a block that continues a modifier chain, adds statements to a body that builds views, or declares a view differently by configuration. CI's `debug-view-tree` job runs it with its tests:
+
+```sh
+python3 .github/ci-tools/tests/test_validate_debug_view_tree.py
+python3 .github/ci-tools/validate-debug-view-tree.py
+```
+
+The blocks that still change a view tree are listed in `.github/ci-tools/debug-view-tree-differences.json`, each with its purpose: UI-test probes, and fixture and capture views that take a production view's place. The check fails when the sources and that list disagree either way, so a new difference needs a reviewed entry and a removed one leaves the list. `--update` rewrites the list and keeps the purposes; `--list` prints every Debug-only block with its class. A journey that passes one of the listed blocks still runs on a tree the Release build does not make there, so remove a block from the tree in preference to listing another. The animation diagnostics are no longer among them: only a build that asks for them compiles them (see [Opt-in animation-stall diagnostics](#opt-in-animation-stall-diagnostics)).
+
+The check reads tokens, not types. It does not see a view held in a local or type-erased value that differs by configuration, a view built for UIKit outside a view-returning declaration, or a flag read at run time.
+
 ## Opt-in Beta simulator authentication
 
 Debug Beta simulator builds include a local login bridge for preparing a real test account before a UI journey. It is compiled only with `DEBUG`, `OGS_BETA`, `MAIN_APP`, and `targetEnvironment(simulator)`. It is inactive without explicit launch arguments and rejects production origins and offline fixture mode. Release, physical-device, Catalyst, and production app builds omit the bridge. This prepares native authentication; it does not exercise the embedded sign-in form. Use a dedicated simulator and a correctly signed Beta installation.
