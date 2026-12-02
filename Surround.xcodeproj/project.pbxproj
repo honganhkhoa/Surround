@@ -12,11 +12,14 @@
 		1373C1F45AB341E3BE209866 /* FriendshipControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06D2A58E5E3E4C3695A597A0 /* FriendshipControls.swift */; };
 		1A57865CFAAC482C8638C865 /* FinishedGamePreviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F7C61D62C184BB98B5E7338 /* FinishedGamePreviewTests.swift */; };
 		274ACDD01C764687872BE0D2 /* MessagesLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0A4377DA93A47D3BEA90CC7 /* MessagesLayoutTests.swift */; };
+		291BA9B1413D9F4E623A583A /* OGSBlockedPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 016FC8994EDC8E17F051FE6F /* OGSBlockedPlayer.swift */; };
 		2BD98F4D00EE4081AF3AF851 /* FinishedGamePreviewLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 686F061F637F46B6B7F51343 /* FinishedGamePreviewLoader.swift */; };
 		2C140ECF70E64EA99531999F /* GameDetailInteraction.swift in Sources */ = {isa = PBXBuildFile; fileRef = B28F685884334E3EA7C2DDD6 /* GameDetailInteraction.swift */; };
 		2EF4B2A77DEA455E8A8CE345 /* GameLayoutUITestHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B77C59F81B64243879D948F /* GameLayoutUITestHarness.swift */; };
 		31918698BFEB4CE09EE2C520 /* GameDetailIPadArtboardAuditTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C4C93033626462FA2E9EDC6 /* GameDetailIPadArtboardAuditTests.swift */; };
 		33D3DFBAA384CA900DFCD5B9 /* GameDetailTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C16B1C83F38A637972CA7A3 /* GameDetailTheme.swift */; };
+		47C2CA8D4D268F0DA157830E /* OGSBlockedPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 016FC8994EDC8E17F051FE6F /* OGSBlockedPlayer.swift */; };
+		7DE58552E48480E07C18EA92 /* OGSBlockedPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 016FC8994EDC8E17F051FE6F /* OGSBlockedPlayer.swift */; };
 		7E57000220261129000000A2 /* ThemeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E57000120261129000000A1 /* ThemeStore.swift */; };
 		7E57003220261130000000D2 /* DemoGame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E57003120261130000000D1 /* DemoGame.swift */; };
 		7E57003320261130000000D3 /* DemoGame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E57003120261130000000D1 /* DemoGame.swift */; };
@@ -133,6 +136,7 @@
 		8B5F21EBE5A5494DBCB11929 /* ChatSessionStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0982EB6654F4DB084896E94 /* ChatSessionStateTests.swift */; };
 		91F3C27239326B704A6E6AD2 /* OGSBetaGamePlayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86971D4A49F43DD2EDD4BFE4 /* OGSBetaGamePlayTests.swift */; };
 		96BD71A30B7D334BB8E64426 /* SurroundThemeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C0AD3E8262AC421242AB561 /* SurroundThemeTests.swift */; };
+		99095D019F65823B4B5BA2DE /* OGSBlockedPlayersTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D657E871C72D78334A69C14B /* OGSBlockedPlayersTests.swift */; };
 		9A4452C3CF1040DEB2F1B612 /* GameDetailDesignFixtureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0189D12871764C28AF2D6CE0 /* GameDetailDesignFixtureTests.swift */; };
 		9E9D055A19B544A88B5DDE1D /* GameDetailClockState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C70DA827D5C4B4FA1029CF7 /* GameDetailClockState.swift */; };
 		A0F800AD9C00B59EA66EFD40 /* GameDetailTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C16B1C83F38A637972CA7A3 /* GameDetailTheme.swift */; };
@@ -556,6 +560,8 @@
 		E0859B1543664105A57101FA /* GameDetailClockState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C70DA827D5C4B4FA1029CF7 /* GameDetailClockState.swift */; };
 		E2E175CF0BB4463E8E450CBF /* MessagesFoldLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07613D00CC3F4C05A355028B /* MessagesFoldLayout.swift */; };
 		E7B75B1A24C841E8AD7DB50C /* SurroundUITestContract.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE3100043A00000000000004 /* SurroundUITestContract.swift */; };
+		EE01600BB55A6382F68EB1AA /* OGSBlockedPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 016FC8994EDC8E17F051FE6F /* OGSBlockedPlayer.swift */; };
+		EECD3D72F76456D5B12C35E5 /* OGSBlockedPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 016FC8994EDC8E17F051FE6F /* OGSBlockedPlayer.swift */; };
 		EF2611210000000000000002 /* ReefLight.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF2611210000000000000001 /* ReefLight.swift */; };
 		EC2611260000000000000002 /* GoldenCrumbScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC2611260000000000000001 /* GoldenCrumbScene.swift */; };
 		ED2612010000000000000002 /* SummitMistScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED2612010000000000000001 /* SummitMistScene.swift */; };
@@ -644,6 +650,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		016FC8994EDC8E17F051FE6F /* OGSBlockedPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OGSBlockedPlayer.swift; sourceTree = "<group>"; };
 		0189D12871764C28AF2D6CE0 /* GameDetailDesignFixtureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameDetailDesignFixtureTests.swift; sourceTree = "<group>"; };
 		06D2A58E5E3E4C3695A597A0 /* FriendshipControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendshipControls.swift; sourceTree = "<group>"; };
 		07613D00CC3F4C05A355028B /* MessagesFoldLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesFoldLayout.swift; sourceTree = "<group>"; };
@@ -964,6 +971,7 @@
 		D10100122026100100000012 /* DuoProfileSidebarUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuoProfileSidebarUITests.swift; sourceTree = "<group>"; };
 		D10400022026100400000002 /* SceneActivationUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneActivationUITests.swift; sourceTree = "<group>"; };
 		D55D3CC0016A4475B4C3881B /* OGSFriendship.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OGSFriendship.swift; sourceTree = "<group>"; };
+		D657E871C72D78334A69C14B /* OGSBlockedPlayersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OGSBlockedPlayersTests.swift; sourceTree = "<group>"; };
 		D90700022026090700000002 /* AppReviewPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppReviewPolicy.swift; sourceTree = "<group>"; };
 		D90700052026090700000005 /* AppReviewPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppReviewPresentation.swift; sourceTree = "<group>"; };
 		D90700072026090700000007 /* AppReviewPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppReviewPolicyTests.swift; sourceTree = "<group>"; };
@@ -1227,6 +1235,7 @@
 				AE10000C39A000000000000C /* OGSUserTests.swift */,
 				AA1500032026091500000003 /* OGSPlayerProfileTests.swift */,
 				37BD0194F1BB4F278C6BABA3 /* OGSFriendshipTests.swift */,
+				D657E871C72D78334A69C14B /* OGSBlockedPlayersTests.swift */,
 				AA1700042026091700000004 /* ProfileRatingTests.swift */,
 				AFA600012026100400000004 /* ProfileBiographyTests.swift */,
 				AA1600032026091600000003 /* StackRouterTests.swift */,
@@ -1360,6 +1369,7 @@
 				BC042B3724AB2DD00050B2D1 /* OGSUser.swift */,
 				AA1500012026091500000001 /* OGSPlayerProfile.swift */,
 				D55D3CC0016A4475B4C3881B /* OGSFriendship.swift */,
+				016FC8994EDC8E17F051FE6F /* OGSBlockedPlayer.swift */,
 				BC042B3924AB2DD00050B2D1 /* OGSClock.swift */,
 				BC0F1C4C2526EF6600E3E66B /* OGSChallenge.swift */,
 				BC361AB5256246B4000C47F4 /* OGSChatLine.swift */,
@@ -2065,6 +2075,7 @@
 				BCFA1151000000000000000F /* SeekGraphSendHold.swift in Sources */,
 				AA1500102026091500000000 /* OGSPlayerProfile.swift in Sources */,
 				4FE5842749544ABF9C79D912 /* OGSFriendship.swift in Sources */,
+				EE01600BB55A6382F68EB1AA /* OGSBlockedPlayer.swift in Sources */,
 				BC92008225CE5BF600C14433 /* UserSelectionView.swift in Sources */,
 				BC042B5124AB2DD10050B2D1 /* OGSClock.swift in Sources */,
 				BC042B5324AB2DD10050B2D1 /* TimeControl.swift in Sources */,
@@ -2218,6 +2229,7 @@
 				AE20000C39A000000000000C /* OGSUserTests.swift in Sources */,
 				AA1500202026091500000002 /* OGSPlayerProfileTests.swift in Sources */,
 				DC54F11B65C8433CAF5354CD /* OGSFriendshipTests.swift in Sources */,
+				99095D019F65823B4B5BA2DE /* OGSBlockedPlayersTests.swift in Sources */,
 				AA1700142026091700000004 /* ProfileRatingTests.swift in Sources */,
 				AFA600022026100400000004 /* ProfileBiographyTests.swift in Sources */,
 				AA1600132026091600000003 /* StackRouterTests.swift in Sources */,
@@ -2248,6 +2260,7 @@
 				BCFA11510000000000000010 /* SeekGraphSendHold.swift in Sources */,
 				AA1500102026091500000003 /* OGSPlayerProfile.swift in Sources */,
 				F24668BF7717401ABC1B359E /* OGSFriendship.swift in Sources */,
+				7DE58552E48480E07C18EA92 /* OGSBlockedPlayer.swift in Sources */,
 				BC8CE87F2657B1B100E4BE1A /* GameTests.swift in Sources */,
 				BC463AF9265CB08300D40D3A /* BoardPositionTests.swift in Sources */,
 				BC463AF7265B710E00D40D3A /* Goban.cc in Sources */,
@@ -2334,6 +2347,7 @@
 				BC285B852557FD57005378F9 /* OGSService.swift in Sources */,
 				AA1500102026091500000001 /* OGSPlayerProfile.swift in Sources */,
 				4A70F0CEAA1A421A91A36B87 /* OGSFriendship.swift in Sources */,
+				47C2CA8D4D268F0DA157830E /* OGSBlockedPlayer.swift in Sources */,
 				BC285B6B2557FCBA005378F9 /* UserDefaults+SurroundModels.swift in Sources */,
 				BC463B082662515800D40D3A /* OGSPuzzle.swift in Sources */,
 				BCB98CC1256D144000B1F8FD /* TestData.swift in Sources */,
@@ -2373,6 +2387,7 @@
 				BC6493AC25380DE9002B2200 /* OGSService.swift in Sources */,
 				AA1500102026091500000002 /* OGSPlayerProfile.swift in Sources */,
 				7531C54A7F254432BCAE7BBA /* OGSFriendship.swift in Sources */,
+				291BA9B1413D9F4E623A583A /* OGSBlockedPlayer.swift in Sources */,
 				BCC3276127BB69B1005EB2E3 /* OGSChatMessage.swift in Sources */,
 				BC6493D325381089002B2200 /* TimeUtilities.swift in Sources */,
 				BC64939B25380DC3002B2200 /* BoardPosition.swift in Sources */,
@@ -2407,6 +2422,7 @@
 				BCD214FE255A94A400F78E2A /* OGSService.swift in Sources */,
 				AA1500102026091500000004 /* OGSPlayerProfile.swift in Sources */,
 				F25D04D509B847029CD1EB05 /* OGSFriendship.swift in Sources */,
+				EECD3D72F76456D5B12C35E5 /* OGSBlockedPlayer.swift in Sources */,
 				BCD214EE255A948E00F78E2A /* BoardPosition.swift in Sources */,
 				AA9000064000000000000006 /* BoardMarkup.swift in Sources */,
 				BCD214F2255A948E00F78E2A /* OGSPauseControl.swift in Sources */,

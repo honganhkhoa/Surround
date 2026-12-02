@@ -1,0 +1,894 @@
+//
+//  OGSBlockedPlayersTests.swift
+//  SurroundTests
+//
+//  The account's OGS block list (`me/blocks`), read through a real
+//  OGSService on a fake socket and a stubbed HTTP session, and what it
+//  hides: game chat, private messages, friend requests and open challenges.
+//
+
+import Alamofire
+import Combine
+import DictionaryCoding
+import XCTest
+
+final class OGSBlockedPlayersTests: XCTestCase {
+    /// The socket as OGSService sees it. The test delivers server events and
+    /// reads what the service asked OGS for.
+    private final class FakeWebsocket: OGSWebsocketProtocol {
+        var serverEventCallback: ((String, Any?) -> Void)?
+        var onConnectTasks: [() -> Void] = []
+        var onStatusChanged: (() -> Void)?
+        var authenticationConfigProvider: () -> OGSUIConfig? = { nil }
+        var authenticated = false
+        var opened = false
+        var status = OGSWebsocketStatus.disconnected
+        var drift = 0.0
+        var latency = 0.0
+        var authenticatedUserID: Int?
+        private(set) var loadedConversations = [Int]()
+
+        func connect() {}
+        func close() {}
+        func reconnectIfNeeded() {}
+        func closeThenReconnect() {}
+        func emit(command: String, data: Any?, resultCallback: OGSWebsocketResultCallback?) {
+            if command == "chat/pm/load", let peerID = (data as? [String: Any])?["player_id"] as? Int {
+                loadedConversations.append(peerID)
+            }
+            resultCallback?(nil, nil)
+        }
+
+        func deliver(_ name: String, _ data: Any? = nil) {
+            serverEventCallback?(name, data)
+        }
+
+        func authenticate() {
+            deliver("surround/socketAuthenticated")
+        }
+
+        /// The web client's `ITC.send("update-blocks", true)`, as OGS relays
+        /// it to the account's other connections.
+        func deliverBlocksChanged() {
+            deliver("itc", ["event": "update-blocks", "data": true])
+        }
+    }
+
+    private final class IdleScheduler: OGSWebsocketScheduling {
+        func async(_ block: @escaping () -> Void) { block() }
+        func schedule(after delay: TimeInterval, _ block: @escaping () -> Void) -> Cancellable { AnyCancellable {} }
+        func scheduleRepeating(every interval: TimeInterval, _ block: @escaping () -> Void) -> Cancellable {
+            AnyCancellable {}
+        }
+    }
+
+    /// Answers `me/blocks` as the test says, and anything else with `{}`.
+    private final class BlocksURLProtocol: URLProtocol {
+        enum Answer {
+            case body(String)
+            case status(Int)
+            /// Keeps the request until `releaseHeld(with:)`.
+            case hold
+        }
+
+        private static let lock = NSLock()
+        private static var answer = Answer.body("[]")
+        private static var blocksRequests = 0
+        private static var held = [BlocksURLProtocol]()
+
+        /// The service's read keeps its session until the read ends, so a
+        /// read still held when a test ends is ended here.
+        static func reset() {
+            lock.lock()
+            let requests = held
+            answer = .body("[]")
+            blocksRequests = 0
+            held = []
+            lock.unlock()
+            requests.forEach { $0.fail() }
+        }
+
+        static func answer(_ answer: Answer) {
+            lock.lock()
+            defer { lock.unlock() }
+            self.answer = answer
+        }
+
+        static var blocksRequestCount: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return blocksRequests
+        }
+
+        static var heldCount: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return held.count
+        }
+
+        static func releaseHeld(with body: String) {
+            lock.lock()
+            let requests = held
+            held = []
+            lock.unlock()
+            requests.forEach { $0.respond(body) }
+        }
+
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+        override func startLoading() {
+            guard request.url?.path == "/api/v1/me/blocks" else { return respond("{}") }
+            Self.lock.lock()
+            Self.blocksRequests += 1
+            let answer = Self.answer
+            if case .hold = answer { Self.held.append(self) }
+            Self.lock.unlock()
+            switch answer {
+            case .body(let body): respond(body)
+            case .status(let code): respond("", statusCode: code)
+            case .hold: break
+            }
+        }
+
+        private var isStopped = false
+
+        override func stopLoading() {
+            Self.lock.lock()
+            isStopped = true
+            Self.lock.unlock()
+        }
+
+        /// Whether the task still waits for an answer. A cancelled task has
+        /// been told so by the system already.
+        private var isLoading: Bool {
+            Self.lock.lock()
+            defer { Self.lock.unlock() }
+            return !isStopped
+        }
+
+        func fail() {
+            guard isLoading else { return }
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+        }
+
+        func respond(_ body: String, statusCode: Int = 200) {
+            guard isLoading else { return }
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: statusCode, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            if !body.isEmpty { client?.urlProtocol(self, didLoad: Data(body.utf8)) }
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    private let viewerID = 7
+    private let otherAccountID = 8
+    /// Ignored: "block_chat".
+    private let ignoredID = 11
+    /// Only "block_games".
+    private let gamesBlockedID = 12
+    private let strangerID = 21
+    private let moderatorID = 301
+
+    private var cancellables = Set<AnyCancellable>()
+    private var preferenceSuites = [String]()
+
+    override func setUp() {
+        super.setUp()
+        BlocksURLProtocol.reset()
+    }
+
+    override func tearDown() {
+        cancellables.removeAll()
+        BlocksURLProtocol.reset()
+        preferenceSuites.forEach { UserDefaults.standard.removePersistentDomain(forName: $0) }
+        preferenceSuites.removeAll()
+        super.tearDown()
+    }
+
+    // MARK: Reading `me/blocks`
+
+    func testAListReadsFlagsAsBooleansOrNumbersAndLeavesOutWhatItCannotRead() throws {
+        let players = try OGSBlockedPlayer.list(from: Data(#"""
+            [
+              {"blocked": 11, "block_chat": true, "block_games": false, "block_announcements": false},
+              {"blocked": 12, "block_chat": 0, "block_games": 1, "block_announcements": 1},
+              {"blocked": "13", "block_chat": true},
+              {"block_chat": true},
+              {"blocked": 0, "block_chat": true},
+              "14",
+              {"blocked": 15}
+            ]
+            """#.utf8))
+        XCTAssertEqual(players, [
+            OGSBlockedPlayer(playerID: 11, blockChat: true),
+            OGSBlockedPlayer(playerID: 12, blockGames: true, blockAnnouncements: true),
+            OGSBlockedPlayer(playerID: 15),
+        ], "One entry that can't be read must not unblock the others.")
+        XCTAssertEqual(try OGSBlockedPlayer.list(from: Data("[]".utf8)), [])
+    }
+
+    func testAnAnswerThatIsNotAListIsAnError() {
+        XCTAssertThrowsError(try OGSBlockedPlayer.list(from: Data("{}".utf8)))
+        XCTAssertThrowsError(try OGSBlockedPlayer.list(from: Data(#"{"detail":"Authentication required"}"#.utf8)))
+        XCTAssertThrowsError(try OGSBlockedPlayer.list(from: Data()))
+    }
+
+    func testTheStoredListKeepsOGSNamesWhateverTheDecoder() throws {
+        let preferences = makePreferences()
+        let list = [OGSBlockedPlayer(playerID: 11, blockChat: true), OGSBlockedPlayer(playerID: 12, blockGames: true)]
+        preferences[.blockedPlayersByOGSAccountID] = [viewerID: list]
+        XCTAssertEqual(preferences[.blockedPlayersByOGSAccountID], [viewerID: list])
+
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let encoded = try JSONEncoder().encode(list)
+        XCTAssertEqual(try decoder.decode([OGSBlockedPlayer].self, from: encoded), list)
+        XCTAssertTrue(String(decoding: encoded, as: UTF8.self).contains(#""block_chat":true"#))
+    }
+
+    // MARK: The list's lifecycle
+
+    func testSocketAuthenticationOverviewAndUpdateBlocksEachReadTheList() throws {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        try signIn(service, as: viewerID)
+        XCTAssertEqual(BlocksURLProtocol.blocksRequestCount, 0, "Signing in reads nothing before the socket authenticates.")
+
+        BlocksURLProtocol.answer(.body(blocks(chat: [ignoredID])))
+        socket.authenticate()
+        waitUntil("the list read at socket authentication") { service.chatBlockedPlayerIDs == [self.ignoredID] }
+        XCTAssertEqual(BlocksURLProtocol.blocksRequestCount, 1)
+
+        // Another kind of message between the account's tabs reads nothing.
+        socket.deliver("itc", ["event": "logout", "data": true])
+        socket.deliver("itc", "update-blocks")
+        XCTAssertEqual(BlocksURLProtocol.blocksRequestCount, 1)
+
+        BlocksURLProtocol.answer(.body(blocks(chat: [ignoredID], games: [gamesBlockedID])))
+        socket.deliverBlocksChanged()
+        waitUntil("the list read after update-blocks") { service.blockedPlayersByID.count == 2 }
+        XCTAssertEqual(service.blockedPlayersByID[gamesBlockedID],
+                       OGSBlockedPlayer(playerID: gamesBlockedID, blockGames: true))
+        XCTAssertEqual(service.chatBlockedPlayerIDs, [ignoredID], "Blocking a player's games does not ignore their chat.")
+
+        // The overview loads at launch and each time the app comes forward.
+        BlocksURLProtocol.answer(.body("[]"))
+        service.loadOverview()
+        waitUntil("the list read with the overview") { service.blockedPlayersByID.isEmpty }
+        XCTAssertEqual(BlocksURLProtocol.blocksRequestCount, 3)
+    }
+
+    func testAFailedReadOrAnAnswerThatIsNotAListKeepsTheList() throws {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        try signIn(service, as: viewerID)
+        var history = [Set<Int>]()
+        service.$chatBlockedPlayerIDs.sink { history.append($0) }.store(in: &cancellables)
+        BlocksURLProtocol.answer(.body(blocks(chat: [ignoredID])))
+        socket.authenticate()
+        waitUntil("the first list") { service.chatBlockedPlayerIDs == [self.ignoredID] }
+
+        for (count, answer) in [BlocksURLProtocol.Answer.status(503), .body("{}"), .body("null")].enumerated() {
+            BlocksURLProtocol.answer(answer)
+            socket.deliverBlocksChanged()
+            waitUntil("the request was answered") { BlocksURLProtocol.blocksRequestCount == count + 2 }
+            settle()
+            XCTAssertEqual(service.chatBlockedPlayerIDs, [ignoredID])
+        }
+
+        // A list, even an empty one, is believed.
+        BlocksURLProtocol.answer(.body(blocks(chat: [strangerID])))
+        socket.deliverBlocksChanged()
+        waitUntil("the next list") { service.chatBlockedPlayerIDs == [self.strangerID] }
+        XCTAssertEqual(history, [[], [ignoredID], [strangerID]], "No failed read may empty the list on the way.")
+        XCTAssertEqual(service.preferences[.blockedPlayersByOGSAccountID]?[viewerID],
+                       [OGSBlockedPlayer(playerID: strangerID, blockChat: true)])
+    }
+
+    func testTheListIsStoredByAccountAndHidesFromLaunchBeforeItIsReadAgain() throws {
+        let preferences = makePreferences()
+        let socket = FakeWebsocket()
+        let service = makeService(preferences: preferences, socket: socket)
+        try signIn(service, as: viewerID)
+        BlocksURLProtocol.answer(.body(blocks(chat: [ignoredID], games: [gamesBlockedID])))
+        socket.authenticate()
+        waitUntil("the list") { service.blockedPlayersByID.count == 2 }
+        XCTAssertEqual(preferences[.blockedPlayersByOGSAccountID], [viewerID: [
+            OGSBlockedPlayer(playerID: ignoredID, blockChat: true),
+            OGSBlockedPlayer(playerID: gamesBlockedID, blockGames: true),
+        ]])
+
+        // The next launch: the same stored sign-in, and OGS not answering.
+        BlocksURLProtocol.reset()
+        BlocksURLProtocol.answer(.hold)
+        let nextSocket = FakeWebsocket()
+        let relaunched = makeService(preferences: preferences, socket: nextSocket)
+        XCTAssertEqual(relaunched.chatBlockedPlayerIDs, [ignoredID], "The stored list is there as the service starts.")
+        XCTAssertEqual(relaunched.blockedPlayersByID[gamesBlockedID]?.blockGames, true)
+        try restoreSignIn(relaunched, as: viewerID)
+        XCTAssertEqual(relaunched.chatBlockedPlayerIDs, [ignoredID])
+        XCTAssertEqual(BlocksURLProtocol.blocksRequestCount, 0)
+
+        // A game opened at once filters by the stored list.
+        let game = makeGame(id: 42, service: relaunched)
+        game.addChatLine(try chatLine(id: "a", from: ignoredID, at: 1))
+        game.addChatLine(try chatLine(id: "b", from: strangerID, at: 2))
+        XCTAssertEqual(game.visibleChatLog.map(\.id), ["b"])
+        XCTAssertEqual(game.chatUnreadCount, 1)
+
+        // An empty list read later clears what was stored.
+        BlocksURLProtocol.answer(.body("[]"))
+        nextSocket.authenticate()
+        waitUntil("the emptied list") { relaunched.blockedPlayersByID.isEmpty }
+        XCTAssertNil(preferences[.blockedPlayersByOGSAccountID]?[viewerID])
+        XCTAssertEqual(game.visibleChatLog.map(\.id), ["a", "b"])
+    }
+
+    func testAccountChangeAndSignOutClearTheListAndAnEarlierAccountsAnswerIsDropped() throws {
+        let preferences = makePreferences()
+        let socket = FakeWebsocket()
+        let service = makeService(preferences: preferences, socket: socket)
+        try signIn(service, as: viewerID)
+        BlocksURLProtocol.answer(.body(blocks(chat: [ignoredID])))
+        socket.authenticate()
+        waitUntil("the first account's list") { service.chatBlockedPlayerIDs == [self.ignoredID] }
+        let game = makeGame(id: 43, service: service)
+        game.addChatLine(try chatLine(id: "a", from: ignoredID, at: 1))
+        XCTAssertTrue(game.visibleChatLog.isEmpty)
+
+        // A read for the first account is still out when the account changes.
+        BlocksURLProtocol.answer(.hold)
+        socket.deliverBlocksChanged()
+        waitUntil("the read was sent") { BlocksURLProtocol.heldCount == 1 }
+        try signIn(service, as: otherAccountID)
+        XCTAssertTrue(service.blockedPlayersByID.isEmpty, "Another account starts with no one blocked.")
+        XCTAssertTrue(service.chatBlockedPlayerIDs.isEmpty)
+        XCTAssertEqual(game.visibleChatLog.map(\.id), ["a"])
+        BlocksURLProtocol.releaseHeld(with: blocks(chat: [ignoredID, strangerID]))
+        settle()
+        XCTAssertTrue(service.blockedPlayersByID.isEmpty, "The first account's answer must not block for the second.")
+        XCTAssertEqual(preferences[.blockedPlayersByOGSAccountID]?[viewerID],
+                       [OGSBlockedPlayer(playerID: ignoredID, blockChat: true)])
+        XCTAssertNil(preferences[.blockedPlayersByOGSAccountID]?[otherAccountID])
+
+        BlocksURLProtocol.answer(.body(blocks(chat: [strangerID])))
+        socket.authenticate()
+        waitUntil("the second account's list") { service.chatBlockedPlayerIDs == [self.strangerID] }
+        XCTAssertEqual(preferences[.blockedPlayersByOGSAccountID]?[otherAccountID],
+                       [OGSBlockedPlayer(playerID: strangerID, blockChat: true)])
+
+        service.logout()
+        XCTAssertNil(service.user)
+        XCTAssertTrue(service.blockedPlayersByID.isEmpty, "Signed out, nothing is blocked.")
+        XCTAssertTrue(service.chatBlockedPlayerIDs.isEmpty)
+        BlocksURLProtocol.answer(.body(blocks(chat: [moderatorID])))
+        let requests = BlocksURLProtocol.blocksRequestCount
+        socket.authenticate()
+        socket.deliverBlocksChanged()
+        service.loadOverview()
+        XCTAssertEqual(BlocksURLProtocol.blocksRequestCount, requests, "Signed out, there is no list to read.")
+
+        // Each account's list waits for its next sign-in.
+        BlocksURLProtocol.answer(.hold)
+        try signIn(service, as: viewerID)
+        XCTAssertEqual(service.chatBlockedPlayerIDs, [ignoredID])
+        try signIn(service, as: otherAccountID)
+        XCTAssertEqual(service.chatBlockedPlayerIDs, [strangerID])
+    }
+
+    func testTheAccountItselfIsNeverBlocked() throws {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        try signIn(service, as: viewerID)
+        BlocksURLProtocol.answer(.body(blocks(chat: [viewerID, ignoredID])))
+        socket.authenticate()
+        waitUntil("the list") { !service.chatBlockedPlayerIDs.isEmpty }
+        XCTAssertEqual(service.chatBlockedPlayerIDs, [ignoredID])
+    }
+
+    // MARK: Game chat
+
+    func testGameChatLeavesOutIgnoredPlayersInEveryChannelAndUnblockingBringsThemBack() throws {
+        let socket = FakeWebsocket()
+        let service = makeFixtureService(socket: socket, blocked: [
+            OGSBlockedPlayer(playerID: ignoredID, blockChat: true),
+            OGSBlockedPlayer(playerID: gamesBlockedID, blockGames: true),
+        ])
+        let game = makeGame(id: 44, service: service)
+        game.addChatLine(try chatLine(id: "a", from: strangerID, at: 1, move: 1))
+        game.addChatLine(try chatLine(id: "b", from: ignoredID, at: 2, move: 2))
+        game.addChatLine(try chatLine(id: "c", from: ignoredID, at: 3, move: 2, channel: "malkovich"))
+        game.addChatLine(try chatLine(id: "d", from: ignoredID, at: 4, move: 3, channel: "spectator", body: [
+            "type": "analysis", "from": 0, "moves": "aa", "name": "1",
+        ]))
+        game.addChatLine(try chatLine(id: "e", from: gamesBlockedID, at: 5, move: 3))
+        XCTAssertEqual(game.chatLog.map(\.id), ["a", "b", "c", "d", "e"], "The log itself keeps every line.")
+        XCTAssertNotNil(game.chatLog[3].variationData, "The hidden variation still takes its number.")
+        XCTAssertEqual(game.visibleChatLog.map(\.id), ["a", "e"])
+        XCTAssertEqual(game.chatUnreadCount, 2)
+        XCTAssertEqual(ChatLogRow.snapshot(of: game.visibleChatLog).compactMap(\.moveDividerNumber), [1, 3],
+                       "A move with only hidden lines has no divider.")
+
+        // Unblocked on the web: the lines come back without reloading the game.
+        BlocksURLProtocol.answer(.body("[]"))
+        socket.deliverBlocksChanged()
+        waitUntil("the unblock") { service.chatBlockedPlayerIDs.isEmpty }
+        XCTAssertEqual(game.visibleChatLog.map(\.id), ["a", "b", "c", "d", "e"])
+        XCTAssertEqual(game.chatUnreadCount, 5)
+
+        // And blocked again: they go at once.
+        BlocksURLProtocol.answer(.body(blocks(chat: [ignoredID])))
+        socket.deliverBlocksChanged()
+        waitUntil("the block") { service.chatBlockedPlayerIDs == [self.ignoredID] }
+        XCTAssertEqual(game.visibleChatLog.map(\.id), ["a", "e"])
+        XCTAssertEqual(game.chatUnreadCount, 2)
+    }
+
+    func testAnIgnoredPlayersNewLinesAreNeverUnread() throws {
+        let service = makeFixtureService(blocked: [OGSBlockedPlayer(playerID: ignoredID, blockChat: true)])
+        let game = makeGame(id: 45, service: service)
+        game.addChatLine(try chatLine(id: "a", from: strangerID, at: 1))
+        game.addChatLine(try chatLine(id: "b", from: ignoredID, at: 2))
+        XCTAssertEqual(game.chatUnreadCount, 1)
+        game.markAllChatAsRead()
+        XCTAssertEqual(game.chatUnreadCount, 0)
+        XCTAssertEqual(service.preferences[.lastSeenChatIdByOGSGameId]?[45], "b",
+                       "The read position is the log's last line, shown or not.")
+
+        var counts = [Int]()
+        game.$chatUnreadCount.dropFirst().sink { counts.append($0) }.store(in: &cancellables)
+        game.addChatLine(try chatLine(id: "c", from: ignoredID, at: 3))
+        game.addChatLine(try chatLine(id: "d", from: ignoredID, at: 4))
+        XCTAssertEqual(game.chatUnreadCount, 0)
+        XCTAssertEqual(Set(counts), [0], "A hidden line must never show as an unread one, even for a moment.")
+        game.addChatLine(try chatLine(id: "e", from: strangerID, at: 5))
+        XCTAssertEqual(game.chatUnreadCount, 1)
+        // A hidden line that arrives late, before lines already there.
+        game.addChatLine(try chatLine(id: "f", from: ignoredID, at: 4.5))
+        XCTAssertEqual(game.chatLog.map(\.id), ["a", "b", "c", "d", "f", "e"])
+        XCTAssertEqual(game.chatUnreadCount, 1)
+    }
+
+    func testTheReadPositionCountsOnlyShownLinesAfterIt() throws {
+        let service = makeFixtureService(blocked: [OGSBlockedPlayer(playerID: ignoredID, blockChat: true)])
+        service.preferences[.lastSeenChatIdByOGSGameId] = [46: "b"]
+        let game = makeGame(id: 46, service: service)
+        game.resetChats()
+        // The lines after the read one arrive first, as a replay out of order.
+        game.addChatLine(try chatLine(id: "c", from: ignoredID, at: 3))
+        game.addChatLine(try chatLine(id: "d", from: strangerID, at: 4))
+        game.addChatLine(try chatLine(id: "e", from: ignoredID, at: 5))
+        XCTAssertEqual(game.chatUnreadCount, 1)
+        game.addChatLine(try chatLine(id: "a", from: ignoredID, at: 1))
+        game.addChatLine(try chatLine(id: "b", from: strangerID, at: 2))
+        XCTAssertEqual(game.chatLog.map(\.id), ["a", "b", "c", "d", "e"])
+        XCTAssertEqual(game.chatUnreadCount, 1, "Only d is shown after the line last read.")
+    }
+
+    // MARK: Private messages
+
+    func testMessagesWithAnIgnoredPlayerAreDroppedInBothDirectionsBeforeAnythingIsKept() throws {
+        let preferences = makePreferences()
+        let socket = FakeWebsocket()
+        let service = makeService(preferences: preferences, socket: socket)
+        try signIn(service, as: viewerID)
+        BlocksURLProtocol.answer(.body(blocks(chat: [ignoredID], games: [gamesBlockedID])))
+        socket.authenticate()
+        waitUntil("the list") { service.blockedPlayersByID.count == 2 }
+
+        socket.deliver("private-message", message(from: ignoredID, to: viewerID, id: "in"))
+        socket.deliver("private-message", message(from: viewerID, to: ignoredID, id: "out"))
+        socket.deliver("private-message", message(from: gamesBlockedID, to: viewerID, id: "games"))
+        socket.deliver("private-message", message(from: strangerID, to: viewerID, id: "stranger"))
+
+        XCTAssertEqual(Set(service.privateMessagesByPeerId.keys), [gamesBlockedID, strangerID])
+        XCTAssertEqual(service.privateMessagesActivePeerIds, [gamesBlockedID, strangerID])
+        XCTAssertEqual(service.privateMessagesUnreadPeerIds, [gamesBlockedID, strangerID])
+        XCTAssertEqual(service.privateMessagesUnreadCount, 2)
+        XCTAssertFalse(socket.loadedConversations.contains(ignoredID), "No conversation is asked for with an ignored player.")
+        XCTAssertEqual(Set(preferences[.recentPrivateMessagePeerIDsByOGSAccountID]?[viewerID] ?? []),
+                       [gamesBlockedID, strangerID])
+        XCTAssertNil(preferences[.latestPrivateMessageTimestampByOGSAccountAndPeerID]?[viewerID]?[ignoredID])
+    }
+
+    func testIgnoringAPlayerRemovesTheirConversationFromTheServiceAndFromWhatIsStored() throws {
+        let preferences = makePreferences()
+        let socket = FakeWebsocket()
+        let service = makeService(preferences: preferences, socket: socket)
+        try signIn(service, as: viewerID)
+        socket.authenticate()
+        waitUntil("the empty list was read") { BlocksURLProtocol.blocksRequestCount == 1 }
+        settle()
+        socket.deliver("private-message", message(from: ignoredID, to: viewerID, id: "first"))
+        socket.deliver("private-message", message(from: strangerID, to: viewerID, id: "second"))
+        XCTAssertEqual(service.privateMessagesUnreadCount, 2)
+        XCTAssertEqual(Set(preferences[.recentPrivateMessagePeerIDsByOGSAccountID]?[viewerID] ?? []), [ignoredID, strangerID])
+
+        var unreadCounts = [Int]()
+        service.$privateMessagesUnreadCount.dropFirst().sink { unreadCounts.append($0) }.store(in: &cancellables)
+        BlocksURLProtocol.answer(.body(blocks(chat: [ignoredID])))
+        socket.deliverBlocksChanged()
+        waitUntil("the block") { service.chatBlockedPlayerIDs == [self.ignoredID] }
+        XCTAssertEqual(Set(service.privateMessagesByPeerId.keys), [strangerID])
+        XCTAssertEqual(service.privateMessagesActivePeerIds, [strangerID])
+        XCTAssertEqual(service.privateMessagesUnreadPeerIds, [strangerID])
+        XCTAssertEqual(service.privateMessagesUnreadCount, 1)
+        XCTAssertEqual(unreadCounts.last, 1, "The tab's count and Activity follow the block.")
+        XCTAssertEqual(preferences[.recentPrivateMessagePeerIDsByOGSAccountID]?[viewerID], [strangerID])
+        XCTAssertNil(preferences[.latestPrivateMessageTimestampByOGSAccountAndPeerID]?[viewerID]?[ignoredID])
+
+        // The next launch asks OGS only for the conversation that is left.
+        let nextSocket = FakeWebsocket()
+        BlocksURLProtocol.answer(.hold)
+        let relaunched = makeService(preferences: preferences, socket: nextSocket)
+        try restoreSignIn(relaunched, as: viewerID)
+        nextSocket.authenticate()
+        XCTAssertEqual(nextSocket.loadedConversations, [strangerID])
+        XCTAssertEqual(relaunched.privateMessagesActivePeerIds, [strangerID])
+
+        // No longer ignored: the conversation returns with the player's next
+        // message, not before.
+        BlocksURLProtocol.answer(.body("[]"))
+        socket.deliverBlocksChanged()
+        waitUntil("the unblock") { service.chatBlockedPlayerIDs.isEmpty }
+        XCTAssertEqual(Set(service.privateMessagesByPeerId.keys), [strangerID])
+        socket.deliver("private-message", message(from: ignoredID, to: viewerID, id: "third"))
+        XCTAssertEqual(service.privateMessagesByPeerId[ignoredID]?.map(\.content.id), ["third"])
+        XCTAssertTrue(socket.loadedConversations.contains(ignoredID))
+    }
+
+    func testAStoredConversationWithAPlayerIgnoredElsewhereIsNotLoadedAtLaunch() throws {
+        // What is stored can still name a conversation with a player the
+        // stored list ignores, when another window's service wrote it.
+        let preferences = makePreferences()
+        let socket = FakeWebsocket()
+        let service = makeService(preferences: preferences, socket: socket)
+        try signIn(service, as: viewerID)
+        preferences[.recentPrivateMessagePeerIDsByOGSAccountID] = [viewerID: [ignoredID, strangerID]]
+        preferences[.blockedPlayersByOGSAccountID] = [viewerID: [OGSBlockedPlayer(playerID: ignoredID, blockChat: true)]]
+
+        let nextSocket = FakeWebsocket()
+        BlocksURLProtocol.answer(.hold)
+        let relaunched = makeService(preferences: preferences, socket: nextSocket)
+        try restoreSignIn(relaunched, as: viewerID)
+        nextSocket.authenticate()
+        XCTAssertEqual(nextSocket.loadedConversations, [strangerID])
+        XCTAssertEqual(relaunched.privateMessagesActivePeerIds, [strangerID])
+        // The list as OGS has it: reading it drops the stored place too.
+        waitUntil("the read was sent") { BlocksURLProtocol.heldCount == 1 }
+        BlocksURLProtocol.releaseHeld(with: blocks(chat: [ignoredID]))
+        waitUntil("the stored place went") {
+            preferences[.recentPrivateMessagePeerIDsByOGSAccountID]?[self.viewerID] == [self.strangerID]
+        }
+    }
+
+    func testASuperchatsConversationIsShownWhateverTheBlockListSays() throws {
+        let preferences = makePreferences()
+        let secondModeratorID = 302
+        let socket = FakeWebsocket()
+        let service = makeService(preferences: preferences, socket: socket)
+        try signIn(service, as: viewerID)
+        socket.authenticatedUserID = viewerID
+        BlocksURLProtocol.answer(.body(blocks(chat: [moderatorID, secondModeratorID, ignoredID])))
+        socket.authenticate()
+        waitUntil("the list") { service.chatBlockedPlayerIDs.count == 3 }
+
+        // Without a superchat an ignored moderator is ignored like anyone
+        // else, as on the web client.
+        socket.deliver("private-message", message(from: moderatorID, to: viewerID, id: "before", senderClass: "moderator"))
+        XCTAssertNil(service.privateMessagesByPeerId[moderatorID])
+        XCTAssertFalse(socket.loadedConversations.contains(moderatorID))
+
+        // A superchat names its moderator, and its conversation is asked
+        // for: OGS re-sends a superchat only with that replay.
+        socket.deliver("private-superchat", superchat(moderatorID, enable: true))
+        XCTAssertTrue(socket.loadedConversations.contains(moderatorID))
+        socket.deliver("private-message", message(from: moderatorID, to: viewerID, id: "before", senderClass: "moderator"))
+        socket.deliver("private-message", message(from: moderatorID, to: viewerID, id: "during"))
+        socket.deliver("private-message", message(from: viewerID, to: moderatorID, id: "answer"))
+        XCTAssertEqual(Set(service.privateMessagesByPeerId[moderatorID]?.map(\.content.id) ?? []),
+                       ["before", "during", "answer"])
+
+        // The list read again, and the superchat's end, leave it in place
+        // for the rest of the session.
+        socket.deliverBlocksChanged()
+        waitUntil("the list was read again") { BlocksURLProtocol.blocksRequestCount == 2 }
+        settle()
+        socket.deliver("private-superchat", superchat(moderatorID, enable: false))
+        socket.deliver("private-message", message(from: moderatorID, to: viewerID, id: "after"))
+        XCTAssertEqual(service.privateMessagesByPeerId[moderatorID]?.count, 4)
+        XCTAssertTrue(preferences[.recentPrivateMessagePeerIDsByOGSAccountID]?[viewerID]?.contains(moderatorID) == true)
+
+        // A superchat still on from an earlier launch, on the account's
+        // cover: its conversation is asked for at the next connection.
+        let store = SuperchatStore(preferences: nil, scheduler: IdleScheduler(), now: { 1_000 })
+        store.receive(enable: true, moderatorID: secondModeratorID, username: "second", accountID: viewerID)
+        let nextSocket = FakeWebsocket()
+        nextSocket.authenticatedUserID = viewerID
+        BlocksURLProtocol.answer(.hold)
+        let relaunched = makeService(preferences: preferences, socket: nextSocket)
+        relaunched.superchatStore = store
+        try restoreSignIn(relaunched, as: viewerID)
+        XCTAssertTrue(relaunched.chatBlockedPlayerIDs.contains(secondModeratorID))
+        nextSocket.authenticate()
+        XCTAssertTrue(nextSocket.loadedConversations.contains(secondModeratorID))
+        XCTAssertFalse(nextSocket.loadedConversations.contains(moderatorID),
+                       "A superchat that ended in an earlier launch no longer shows an ignored moderator.")
+        XCTAssertFalse(nextSocket.loadedConversations.contains(ignoredID))
+        nextSocket.deliver("private-message", message(from: secondModeratorID, to: viewerID, id: "still on"))
+        XCTAssertEqual(relaunched.privateMessagesByPeerId[secondModeratorID]?.map(\.content.id), ["still on"])
+
+        // Everyone else on the list stays hidden.
+        socket.deliver("private-message", message(from: ignoredID, to: viewerID, id: "ignored"))
+        XCTAssertNil(service.privateMessagesByPeerId[ignoredID])
+    }
+
+    func testAFixtureServicesMessagesAreFilteredByItsOwnList() {
+        var state = signedInState()
+        state.blockedPlayers = [OGSBlockedPlayer(playerID: ignoredID, blockChat: true)]
+        let viewer = OGSUser(username: "viewer", id: viewerID)
+        state.privateMessages = [ignoredID, strangerID].map { peerID in
+            OGSPrivateMessage(from: OGSUser(username: "player-\(peerID)", id: peerID), to: viewer,
+                              content: OGSPrivateMessageContent(id: "m\(peerID)", message: "hello", timestamp: 100))
+        }
+        let service = makeFixtureService(state: state)
+        XCTAssertEqual(Set(service.privateMessagesByPeerId.keys), [strangerID])
+        XCTAssertEqual(service.privateMessagesUnreadCount, 1)
+    }
+
+    // MARK: Friend requests
+
+    func testFriendRequestsFromIgnoredPlayersAreNeitherListedNorCounted() {
+        var state = signedInState()
+        state.blockedPlayers = [
+            OGSBlockedPlayer(playerID: ignoredID, blockChat: true),
+            OGSBlockedPlayer(playerID: gamesBlockedID, blockGames: true),
+        ]
+        state.friendInvitations = [ignoredID, gamesBlockedID, strangerID].map {
+            OGSFriendInvitation(fromUser: OGSUser(username: "player-\($0)", id: $0))
+        }
+        state.friendshipByPlayerID = [ignoredID: .requestReceived]
+        let socket = FakeWebsocket()
+        let service = makeFixtureService(socket: socket, state: state)
+        XCTAssertEqual(service.visibleFriendInvitations.map(\.id), [gamesBlockedID, strangerID])
+        XCTAssertEqual(service.friendInvitations.count, 3, "The request itself still waits on OGS.")
+        XCTAssertEqual(service.friendship(for: ignoredID), .requestReceived,
+                       "The player's profile still says that a request waits.")
+
+        BlocksURLProtocol.answer(.body("[]"))
+        socket.deliverBlocksChanged()
+        waitUntil("the unblock") { service.chatBlockedPlayerIDs.isEmpty }
+        XCTAssertEqual(service.visibleFriendInvitations.map(\.id), [ignoredID, gamesBlockedID, strangerID])
+    }
+
+    // MARK: Challenges
+
+    func testOpenChallengesFromGameBlockedPlayersAreHiddenAndComeBack() {
+        let socket = FakeWebsocket()
+        let service = makeFixtureService(socket: socket, blocked: [
+            OGSBlockedPlayer(playerID: gamesBlockedID, blockGames: true),
+            OGSBlockedPlayer(playerID: ignoredID, blockChat: true),
+        ])
+        socket.deliver("seekgraph/global", [
+            seekGraphChallenge(51, challengerID: gamesBlockedID),
+            seekGraphChallenge(52, challengerID: ignoredID),
+            seekGraphChallenge(53, challengerID: strangerID),
+        ])
+        XCTAssertEqual(Set(service.eligibleOpenChallengeById.keys), [52, 53],
+                       "Only block_games hides a player's open challenges.")
+
+        // Blocked while their challenge is listed.
+        BlocksURLProtocol.answer(.body(blocks(games: [gamesBlockedID, strangerID])))
+        socket.deliverBlocksChanged()
+        waitUntil("the block") { service.blockedPlayersByID[self.strangerID]?.blockGames == true }
+        XCTAssertEqual(Set(service.eligibleOpenChallengeById.keys), [52])
+
+        // A challenge withdrawn while hidden stays gone when its player is unblocked.
+        socket.deliver("seekgraph/global", [["challenge_id": 53, "delete": 1]])
+        BlocksURLProtocol.answer(.body("[]"))
+        socket.deliverBlocksChanged()
+        waitUntil("the unblock") { service.blockedPlayersByID.isEmpty }
+        XCTAssertEqual(Set(service.eligibleOpenChallengeById.keys), [51, 52])
+    }
+
+    func testAFixtureServicesOpenChallengesAreFilteredAndDirectChallengesAreNot() throws {
+        let decoder = DictionaryDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        var state = signedInState()
+        state.blockedPlayers = [OGSBlockedPlayer(playerID: gamesBlockedID, blockChat: true, blockGames: true)]
+        for (id, challengerID) in [(51, gamesBlockedID), (52, strangerID)] {
+            state.eligibleOpenChallengeById[id] = try decoder.decode(
+                OGSSeekgraphChallenge.self, from: seekGraphChallenge(id, challengerID: challengerID))
+        }
+        var direct = OGSChallengeSampleData.sampleChallenge
+        direct.challenger = OGSUser(username: "player-\(gamesBlockedID)", id: gamesBlockedID)
+        state.challengesReceived = [direct]
+        let service = makeFixtureService(state: state)
+        XCTAssertEqual(Set(service.eligibleOpenChallengeById.keys), [52])
+        XCTAssertEqual(service.challengesReceived.map(\.challenger?.id), [gamesBlockedID],
+                       "A challenge sent to the user directly is shown, as on the web client.")
+    }
+
+    // MARK: Builders
+
+    private func makePreferences() -> UserDefaults {
+        let suite = "com.honganhkhoa.Surround.BlockedPlayersTests.\(UUID().uuidString)"
+        preferenceSuites.append(suite)
+        return UserDefaults(suiteName: suite)!
+    }
+
+    private func makeHTTPClient() -> AlamofireOGSHTTPClient {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [BlocksURLProtocol.self]
+        return AlamofireOGSHTTPClient(
+            session: Session(configuration: configuration),
+            cookieStorage: configuration.httpCookieStorage
+        )
+    }
+
+    /// A service as the app makes it: it keeps its account's state in its
+    /// preferences, and starts signed in when they hold a sign-in.
+    private func makeService(preferences: UserDefaults? = nil, socket: FakeWebsocket) -> OGSService {
+        makeService(preferences: preferences ?? makePreferences(), socket: socket, state: nil)
+    }
+
+    /// A signed-in service from a bootstrap state, as previews and offline
+    /// UI tests make it. It reads `me/blocks` like any other.
+    private func makeFixtureService(
+        socket: FakeWebsocket = FakeWebsocket(),
+        blocked: [OGSBlockedPlayer] = [],
+        state: OGSService.BootstrapState? = nil
+    ) -> OGSService {
+        var state = state ?? signedInState()
+        if !blocked.isEmpty { state.blockedPlayers = blocked }
+        return makeService(preferences: makePreferences(), socket: socket, state: state)
+    }
+
+    private func signedInState() -> OGSService.BootstrapState {
+        var state = OGSService.BootstrapState()
+        state.isLoggedIn = true
+        state.user = OGSUser(username: "viewer", id: viewerID, rank: 25)
+        return state
+    }
+
+    private func makeService(
+        preferences: UserDefaults, socket: FakeWebsocket, state: OGSService.BootstrapState?
+    ) -> OGSService {
+        OGSService(
+            environment: OGSEnvironment(rootURL: URL(string: "https://blocks.ogs.test")!),
+            httpClient: makeHTTPClient(),
+            preferences: preferences,
+            ogsWebsocket: socket,
+            connectsAutomatically: false,
+            usesSurroundOverviewService: false,
+            enablesAppSideEffects: false,
+            startsTimers: false,
+            installsObservers: false,
+            keepAliveScheduler: IdleScheduler(),
+            initialState: state
+        )
+    }
+
+    private func signIn(_ service: OGSService, as userID: Int) throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        service.preferences[.ogsSessionId] = "test-session-\(userID)"
+        service.ogsUIConfig = try decoder.decode(OGSUIConfig.self, from: Data(
+            #"{"csrf_token":"test-csrf","user_jwt":"test-jwt-\#(userID)","user":{"id":\#(userID),"username":"player-\#(userID)","anonymous":false}}"#.utf8
+        ))
+        XCTAssertEqual(service.user?.id, userID)
+    }
+
+    /// What a launch does once its observers are in: a service made here
+    /// without them reads the stored sign-in when it is given again. The
+    /// account is the same, so nothing is reset.
+    private func restoreSignIn(_ service: OGSService, as userID: Int) throws {
+        XCTAssertEqual(service.preferences[.ogsUIConfig]?.user.id, userID)
+        try signIn(service, as: userID)
+    }
+
+    private func makeGame(id: Int, service: OGSService) -> Game {
+        let game = Game(width: 5, height: 5, blackName: "black", whiteName: "white", gameId: .OGS(id))
+        game.ogs = service
+        return game
+    }
+
+    /// A `me/blocks` answer, in the two shapes a flag has been seen in.
+    private func blocks(chat: [Int] = [], games: [Int] = []) -> String {
+        let entries = chat.map { #"{"blocked":\#($0),"block_chat":true,"block_games":false,"block_announcements":false}"# }
+            + games.map { #"{"blocked":\#($0),"block_chat":0,"block_games":1,"block_announcements":0}"# }
+        return "[" + entries.joined(separator: ",") + "]"
+    }
+
+    private func chatLine(
+        id: String, from playerID: Int, at timestamp: Double, move: Int? = nil,
+        channel: String = "main", body: Any = "Hello"
+    ) throws -> OGSChatLine {
+        let decoder = DictionaryDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        var line: [String: Any] = [
+            "chat_id": id, "date": timestamp, "player_id": playerID,
+            "username": "player-\(playerID)", "body": body,
+        ]
+        if let move { line["move_number"] = move }
+        return try decoder.decode(OGSChatLine.self, from: ["channel": channel, "line": line])
+    }
+
+    private func message(from senderID: Int, to recipientID: Int, id: String, senderClass: String? = nil) -> [String: Any] {
+        var sender: [String: Any] = ["id": senderID, "username": "player-\(senderID)"]
+        if let senderClass { sender["ui_class"] = senderClass }
+        return [
+            "from": sender,
+            "to": ["id": recipientID, "username": "player-\(recipientID)"],
+            "message": ["i": id, "m": id, "t": 100.0],
+        ]
+    }
+
+    private func superchat(_ moderatorID: Int, enable: Bool) -> [String: Any] {
+        [
+            "moderator_id": moderatorID, "moderator_username": "moderator-\(moderatorID)", "enable": enable,
+            "player_id": viewerID, "player_username": "viewer",
+        ]
+    }
+
+    private func seekGraphChallenge(_ id: Int, challengerID: Int) -> [String: Any] {
+        [
+            "challenge_id": id,
+            "user_id": challengerID,
+            "username": "player-\(challengerID)",
+            "rank": 25.0,
+            "min_rank": 5,
+            "max_rank": 38,
+            "game_id": id + 1_000,
+            "name": "Blocked players",
+            "ranked": false,
+            "handicap": 0,
+            "komi": NSNull(),
+            "rules": "japanese",
+            "width": 9,
+            "height": 9,
+            "challenger_color": "black",
+            "disable_analysis": false,
+            "time_control_parameters": [
+                "per_move": 20,
+                "pause_on_weekends": false,
+                "speed": "live",
+                "system": "simple",
+                "time_control": "simple",
+            ],
+            "rengo": false,
+            "rengo_nominees": [],
+            "rengo_black_team": [],
+            "rengo_white_team": [],
+            "rengo_auto_start": 0,
+        ]
+    }
+
+    // MARK: Waiting
+
+    /// Runs the main run loop, where the service hears its answers, until
+    /// `condition` holds.
+    private func waitUntil(
+        _ what: String, timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line,
+        _ condition: () -> Bool
+    ) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertTrue(condition(), "Timed out waiting for \(what)", file: file, line: line)
+    }
+
+    /// Gives an answer that must change nothing the time to arrive. A check
+    /// after it can only pass early, never fail by timing.
+    private func settle(_ interval: TimeInterval = 0.3) {
+        let deadline = Date().addingTimeInterval(interval)
+        while Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        }
+    }
+}

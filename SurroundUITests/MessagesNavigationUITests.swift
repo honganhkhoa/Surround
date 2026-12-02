@@ -1869,6 +1869,46 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         inboxElement(SurroundUITestContract.AccessibilityID.friendRequestAccept(ids[2]), in: app)
     }
 
+    /// A player the account blocks on OGS (`--surround-blocked-players`,
+    /// TESTING.md) shows nowhere they would write to the user: not in a
+    /// game's chat, not among the conversations and not among the friend
+    /// requests. Everyone else's lines, conversations and requests stay.
+    func testBlockedPlayersChatConversationAndRequestAreNotShown() {
+        let opponentID = SurroundUITestContract.profileFixtureOpponentID
+        let game = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.compatibilityScreenshotLaunchArgument,
+            SurroundUITestContract.compatibilitySceneLaunchArgument,
+            SurroundUITestContract.CompatibilityScene.gameChat.rawValue,
+            SurroundUITestContract.blockedPlayersLaunchArgument, "\(opponentID)",
+        ])
+        // The account's own lines stand on both sides of the opponent's
+        // "Thanks, you too." at move 1, so the chat is drawn past its place.
+        revealChatItem(SurroundUITestContract.AccessibilityID.gameChatLine("app-store-chat-1"),
+                       in: game, matching: .button)
+        revealChatItem(SurroundUITestContract.AccessibilityID.gameChatLine("app-store-chat-variation"),
+                       in: game, matching: .button)
+        XCTAssertFalse(query(SurroundUITestContract.AccessibilityID.gameChatLine("app-store-chat-2"), in: game).exists,
+                       "A blocked player's chat line must not be shown.")
+        XCTAssertFalse(query(SurroundUITestContract.AccessibilityID.gameChatMove(1), in: game).exists,
+                       "A move with only a blocked player's line gets no divider.")
+
+        let requests = SurroundUITestContract.friendshipFixtureRequestPlayerIDs
+        let app = launchMessages(additionalLaunchArguments: [
+            SurroundUITestContract.friendshipLaunchArgument,
+            SurroundUITestContract.blockedPlayersLaunchArgument, "\(firstPeerID),\(requests[0])",
+        ])
+        inboxElement(SurroundUITestContract.AccessibilityID.privateMessageRow(secondPeerID), in: app)
+        inboxElement(SurroundUITestContract.AccessibilityID.friendRequestProfile(requests[1]), in: app)
+        XCTAssertFalse(query(SurroundUITestContract.AccessibilityID.privateMessageRow(firstPeerID), in: app).exists,
+                       "A blocked player's conversation must not be listed.")
+        XCTAssertFalse(query(SurroundUITestContract.AccessibilityID.friendRequestProfile(requests[0]), in: app).exists,
+                       "A blocked player's friend request must not be listed.")
+        if usesColumns(in: app) {
+            // The wide root opens the latest conversation left: the other peer's.
+            assertConversation("khoahong", peerID: secondPeerID, presentation: .wideRoot, in: app)
+        }
+    }
+
     private func launchMessages(additionalLaunchArguments: [String] = [],
                                 launchEnvironment: [String: String] = [:],
                                 orientation: UIDeviceOrientation? = nil) -> XCUIApplication {

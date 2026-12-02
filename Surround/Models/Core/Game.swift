@@ -326,6 +326,7 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     }
     
     var playerCacheObservingCancellable: AnyCancellable?
+    private var chatBlockObservingCancellable: AnyCancellable?
     var preferences: UserDefaults = userDefaults
     weak var ogs: OGSService? {
         didSet {
@@ -342,9 +343,16 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
                         self.mergeCachedPlayers(cachedPlayersById)
                     }
                 })
+                // Sends the service's list now, and again whenever the
+                // account's block list changes.
+                chatBlockObservingCancellable = ogs.$chatBlockedPlayerIDs.sink { [weak self] playerIDs in
+                    self?.hideChat(ofPlayers: playerIDs)
+                }
             } else {
                 playerCacheObservingCancellable?.cancel()
                 playerCacheObservingCancellable = nil
+                chatBlockObservingCancellable?.cancel()
+                chatBlockObservingCancellable = nil
             }
         }
     }
@@ -438,7 +446,24 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     lazy var computeQueue = DispatchQueue(label: "com.honganhkhoa.Surround.computeQueue", qos: .default)
     private(set) var scoringRevision: UInt64 = 0
     
+    /// Every chat line OGS sent, a blocked player's included. Show
+    /// `visibleChatLog`; this one keeps what the log itself needs whoever is
+    /// blocked: the order of the lines, the read position and the numbers
+    /// already given to shared variations.
     @Published var chatLog = [OGSChatLine]()
+    /// The players whose chat the account ignores (`block_chat` on OGS), as
+    /// the game's service last gave them.
+    @Published private(set) var chatHiddenPlayerIDs = Set<Int>()
+    /// The chat as it is shown: `chatLog` without the lines of players the
+    /// account ignores, in every channel and with their variations. A change
+    /// to the block list changes it at once, in both directions.
+    var visibleChatLog: [OGSChatLine] {
+        Self.chatLines(chatLog, hidingPlayers: chatHiddenPlayerIDs)
+    }
+
+    static func chatLines(_ lines: [OGSChatLine], hidingPlayers playerIDs: Set<Int>) -> [OGSChatLine] {
+        playerIDs.isEmpty ? lines : lines.filter { !playerIDs.contains($0.user.id) }
+    }
     var positionByLastMoveNumber = [Int: BoardPosition]()
     
     var rengo: Bool { gameData?.rengo ?? false }
@@ -1480,7 +1505,34 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     
     private var lastSeenChatId: String? = nil
     private var lastSeenChatIndex: Int? = nil
+    /// The lines among the unread ones that are hidden, and so not counted.
+    private var hiddenUnreadChatLineCount = 0
+    /// The visible lines that arrived after the last one read.
     @Published var chatUnreadCount: Int = 0
+
+    private var unreadChatLineCount: Int {
+        (lastSeenChatIndex.map { chatLog.count - $0 - 1 } ?? chatLog.count) - hiddenUnreadChatLineCount
+    }
+
+    private func hiddenChatLineCount(after index: Int?) -> Int {
+        guard !chatHiddenPlayerIDs.isEmpty else { return 0 }
+        let lines = chatLog
+        let start = min(lines.count, max(0, (index ?? -1) + 1))
+        return lines[start...].reduce(into: 0) { count, line in
+            if chatHiddenPlayerIDs.contains(line.user.id) { count += 1 }
+        }
+    }
+
+    /// Takes the account's block list from the game's service. Lines come
+    /// back when a player is no longer blocked, and the unread count follows
+    /// either way.
+    private func hideChat(ofPlayers playerIDs: Set<Int>) {
+        guard chatHiddenPlayerIDs != playerIDs else { return }
+        chatHiddenPlayerIDs = playerIDs
+        hiddenUnreadChatLineCount = hiddenChatLineCount(after: lastSeenChatIndex)
+        let unread = unreadChatLineCount
+        if chatUnreadCount != unread { chatUnreadCount = unread }
+    }
 
     func addChatLine(_ line: OGSChatLine) {
         var line = line
@@ -1506,6 +1558,9 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
             self.chatLog.append(line)
             if line.id == lastSeenChatId {
                 lastSeenChatIndex = self.chatLog.count - 1
+                hiddenUnreadChatLineCount = 0
+            } else if chatHiddenPlayerIDs.contains(line.user.id) {
+                hiddenUnreadChatLineCount += 1
             }
         } else {
             var i = self.chatLog.count - 1
@@ -1515,18 +1570,19 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
             self.chatLog.insert(line, at: i + 1)
             if line.id == lastSeenChatId {
                 lastSeenChatIndex = i + 1
+                hiddenUnreadChatLineCount = hiddenChatLineCount(after: i + 1)
+            } else if chatHiddenPlayerIDs.contains(line.user.id) {
+                hiddenUnreadChatLineCount += 1
             }
         }
-        
-        if let lastSeenChatIndex = lastSeenChatIndex {
-            chatUnreadCount = chatLog.count - lastSeenChatIndex - 1
-        } else {
-            chatUnreadCount = chatLog.count
-        }
+
+        // A hidden line is in the log and is never counted as unread.
+        chatUnreadCount = unreadChatLineCount
     }
     
     func resetChats() {
         self.chatLog.removeAll()
+        hiddenUnreadChatLineCount = 0
         if let ogsId = self.ogsID {
             lastSeenChatId = preferences[.lastSeenChatIdByOGSGameId]?[ogsId]
         }
@@ -1543,6 +1599,7 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
             chatUnreadCount = 0
         }
         lastSeenChatIndex = chatLog.count - 1
+        hiddenUnreadChatLineCount = 0
         if lastSeenChatId != lastChat.id {
             var lastSeenChatIdByOGSGameId = preferences[.lastSeenChatIdByOGSGameId] ?? [Int: String]()
             lastSeenChatIdByOGSGameId[ogsId] = lastChat.id

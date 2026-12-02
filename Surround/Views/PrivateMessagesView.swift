@@ -180,7 +180,7 @@ struct PrivateMessagesView: View {
             clearRequestResults()
         }
         .onReceive(ogs.$friendshipNotice.compactMap { $0 }) { keepRequestResult($0) }
-        .onChange(of: ogs.friendInvitations.map(\.id)) { _, ids in dropSupersededResults(listing: ids) }
+        .onChange(of: ogs.visibleFriendInvitations.map(\.id)) { _, ids in dropSupersededResults(listing: ids) }
     }
 
     /// A request accepted or rejected here keeps its row, showing what came
@@ -221,7 +221,7 @@ struct PrivateMessagesView: View {
     /// in its place.
     private var requestRowIDs: [Int] {
         ResolvedRowOrder.merge(
-            live: ogs.friendInvitations.map(\.id),
+            live: ogs.visibleFriendInvitations.map(\.id),
             resolved: requestResults.values.sorted { $0.order < $1.order }.map { (id: $0.user.id, after: $0.after) }
         )
     }
@@ -329,7 +329,7 @@ struct PrivateMessagesView: View {
     private func inboxSections(expanded: Bool, availableHeight: CGFloat) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                if !ogs.friendInvitations.isEmpty || ogs.friendInvitationsError != nil || !requestResults.isEmpty {
+                if !ogs.visibleFriendInvitations.isEmpty || ogs.friendInvitationsError != nil || !requestResults.isEmpty {
                     requestsSection.id("messages.requests")
                 }
 
@@ -341,7 +341,7 @@ struct PrivateMessagesView: View {
                         .id("messages.friends")
                 }
 
-                if data.isEmpty && ogs.friends.isEmpty && ogs.friendInvitations.isEmpty && requestResults.isEmpty {
+                if data.isEmpty && ogs.friends.isEmpty && ogs.visibleFriendInvitations.isEmpty && requestResults.isEmpty {
                     discoveryEmptyState(expanded: expanded)
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: max(300, availableHeight - 170))
@@ -364,8 +364,8 @@ struct PrivateMessagesView: View {
             HStack(spacing: 6) {
                 Text("Friend requests")
                     .font(.headline)
-                if !ogs.friendInvitations.isEmpty {
-                    Text(verbatim: "\(ogs.friendInvitations.count)")
+                if !ogs.visibleFriendInvitations.isEmpty {
+                    Text(verbatim: "\(ogs.visibleFriendInvitations.count)")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(MessagesStyle.accent)
                         .padding(.horizontal, 6)
@@ -379,7 +379,7 @@ struct PrivateMessagesView: View {
             }
             let ids = requestRowIDs
             if !ids.isEmpty {
-                let invitations = Dictionary(ogs.friendInvitations.map { ($0.id, $0) },
+                let invitations = Dictionary(ogs.visibleFriendInvitations.map { ($0.id, $0) },
                                              uniquingKeysWith: { first, _ in first })
                 VStack(spacing: 0) {
                     ForEach(ids, id: \.self) { id in
