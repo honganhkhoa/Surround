@@ -200,7 +200,7 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
                 && window.insetBy(dx: -1, dy: -1).contains(actions.frame)
                 && actions.isHittable && !board.frame.intersects(actions.frame)
         }, object: nil)
-        guard XCTWaiter.wait(for: [visible], timeout: 10) == .completed else {
+        guard Self.whileWaiting({ XCTWaiter.wait(for: [visible], timeout: 10) }) == .completed else {
             keepScreenshot("Largest-text native landscape board failure", in: app)
             let hierarchy = XCTAttachment(string: app.debugDescription)
             hierarchy.name = "Largest-text native landscape board hierarchy"
