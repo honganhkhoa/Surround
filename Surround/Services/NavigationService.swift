@@ -254,6 +254,13 @@ class NavigationService: ObservableObject {
     /// what each shows; correspondence and spectator screens still need
     /// notices. Each window has its own service.
     @Published var gameDetailNotificationContexts: [UUID: GameDetailNotificationContext] = [:]
+    #if MAIN_APP
+    /// This window's demo game, while it is open. It lives here, above the
+    /// screens that open it: they are rebuilt when the window's layout
+    /// changes (the Duo folded, unfolded or turned), and the demo stays open
+    /// with its board. A constant, so it never publishes through this service.
+    let demoGames = DemoGameCoordinator()
+    #endif
     #if MAIN_APP || TESTING
     /// This window's screens that hide Activity's bar: Game Detail and
     /// conversations, pushed or in Messages' side pane. A constant, so its

@@ -166,6 +166,139 @@ final class DemoGameSession: ObservableObject {
     }
 }
 
+// MARK: - Staying open
+
+/// One opening of the demo game: what it was opened with, and everything
+/// that must outlive the view that draws it.
+@MainActor
+final class DemoGamePresentation: ObservableObject, Identifiable {
+    let store: SurroundService
+    let session = DemoGameSession()
+    @Published var tab: DemoTrayTab
+    @Published var choice: DemoThemeChoice
+
+    /// - Parameter initialTheme: The theme the demo opens in: the one whose
+    ///   page offered it, or the person's own from Settings. It is shown,
+    ///   locked or not, and nothing is saved by opening.
+    init(initialTheme: SurroundTheme, tab: DemoTrayTab, store: SurroundService) {
+        self.store = store
+        self.tab = tab
+        let saved = SurroundTheme.current(storedID: userDefaults[.gameTheme] ?? SurroundTheme.standard.rawValue)
+        choice = DemoThemeChoice.opening(on: initialTheme, saved: saved)
+    }
+}
+
+/// Holds one window's demo game while it is open, and says which of the
+/// mounted screens presents it.
+///
+/// The screens that open the demo are rebuilt when the window's layout
+/// changes under them: the Duo switches between its screens when it folds,
+/// and between a rail and a bar when it turns. A cover presented from one of
+/// them goes with it. So each such screen is a host (`demoGameHost`), the
+/// topmost host the person can see presents the demo
+/// (`DemoGamePresenter.presenting`), and when that host goes the next one
+/// presents it again, with the same game.
+final class DemoGameCoordinator: ObservableObject {
+    @Published private(set) var presentation: DemoGamePresentation?
+    @Published private(set) var hosts: [DemoGamePresenter] = []
+
+    /// The host that presents while `selectedTab` is the window's tab. A
+    /// host left in another tab stays mounted there and is passed over.
+    func presentingHost(selectedTab: RootView) -> UUID? {
+        DemoGamePresenter.presenting(among: hosts, selectedTab: selectedTab)
+    }
+
+    @MainActor
+    func open(on theme: SurroundTheme, tab: DemoTrayTab = .theme, store: SurroundService = .active) {
+        presentation = DemoGamePresentation(initialTheme: theme, tab: tab, store: store)
+    }
+
+    func close() {
+        presentation = nil
+    }
+
+    func add(_ host: DemoGamePresenter) {
+        if let index = hosts.firstIndex(where: { $0.id == host.id }) {
+            if hosts[index] != host { hosts[index] = host }
+        } else {
+            hosts.append(host)
+        }
+    }
+
+    func removeHost(_ id: UUID) {
+        hosts.removeAll { $0.id == id }
+    }
+}
+
+private struct DemoGameCoordinatorKey: EnvironmentKey {
+    static let defaultValue: DemoGameCoordinator? = nil
+}
+
+extension EnvironmentValues {
+    /// The window's demo game. Nil outside a window, as in a preview.
+    var demoGames: DemoGameCoordinator? {
+        get { self[DemoGameCoordinatorKey.self] }
+        set { self[DemoGameCoordinatorKey.self] = newValue }
+    }
+}
+
+private struct DemoGameHost: ViewModifier {
+    @ObservedObject var coordinator: DemoGameCoordinator
+    /// Nil for the window's root.
+    let depth: Int?
+    /// The window's selected tab: a change of it chooses the host again.
+    @EnvironmentObject private var nav: NavigationService
+    /// The tab whose own stack holds this screen; a presented stack has none.
+    @Environment(\.owningTabRoot) private var owningTabRoot
+    @State private var id = UUID()
+    /// Takes this host off the list once its view state is gone. An
+    /// `onDisappear` would also run while the demo covers the host.
+    @StateObject private var lifetime = ViewLifetime()
+
+    private var place: DemoGamePresenter.Place {
+        guard depth != nil else { return .window }
+        return owningTabRoot.map(DemoGamePresenter.Place.tab) ?? .presented
+    }
+
+    private var presents: Bool {
+        coordinator.presentingHost(selectedTab: nav.main.rootView) == id
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .fullScreenCover(item: Binding(
+                get: { presents ? coordinator.presentation : nil },
+                set: { if $0 == nil, presents { coordinator.close() } }
+            )) { presentation in
+                DemoGameView(presentation: presentation) { coordinator.close() }
+            }
+            .onAppear {
+                coordinator.add(.init(id: id, place: place, depth: depth ?? 0))
+                lifetime.release = { [weak coordinator, id] in coordinator?.removeHost(id) }
+            }
+    }
+}
+
+extension View {
+    /// Lets this screen present the window's demo game. Apply it to the
+    /// screens that open the demo. `depth` is how far inside its stack the
+    /// screen sits; whether that stack is a tab's own or a presented one is
+    /// read from the environment.
+    @ViewBuilder func demoGameHost(_ coordinator: DemoGameCoordinator?, depth: Int) -> some View {
+        if let coordinator {
+            modifier(DemoGameHost(coordinator: coordinator, depth: depth))
+        } else {
+            self
+        }
+    }
+
+    /// The window's root as the last host of the demo: it presents when no
+    /// screen above it can.
+    func demoGameWindowHost(_ coordinator: DemoGameCoordinator) -> some View {
+        modifier(DemoGameHost(coordinator: coordinator, depth: nil))
+    }
+}
+
 // MARK: - The tray
 
 enum DemoTrayTab: String, CaseIterable, Identifiable {
@@ -183,6 +316,9 @@ private struct DemoThemeTile: View {
     let isWorn: Bool
     let isMine: Bool
     let isLocked: Bool
+    /// The panel beside the board names its themes; the tray's row has no
+    /// room for names.
+    var showsName = false
     let action: () -> Void
     @Environment(\.surroundTheme) private var surroundingTheme
 
@@ -219,31 +355,42 @@ private struct DemoThemeTile: View {
 
     var body: some View {
         Button(action: action) {
-            ThemePreviewTile(theme: theme)
-                .overlay(alignment: .bottomLeading) {
-                    if theme.colorScheme == .dark { badge("moon.fill") }
-                }
-                .overlay(alignment: .topLeading) {
-                    if isLocked { badge("lock.fill") }
-                }
-                .overlay(alignment: .topTrailing) {
-                    if isMine {
-                        Image(systemName: "checkmark.circle.fill")
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(surroundingTheme.panel, markColor)
-                            .font(.system(size: 20))
-                            .padding(3)
-                            .accessibilityHidden(true)
+            VStack(spacing: 2) {
+                ThemePreviewTile(theme: theme)
+                    .overlay(alignment: .bottomLeading) {
+                        if theme.colorScheme == .dark { badge("moon.fill") }
                     }
-                }
-                .padding(4)
-                .overlay {
-                    if isWorn {
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(markColor, lineWidth: 2.5)
+                    .overlay(alignment: .topLeading) {
+                        if isLocked { badge("lock.fill") }
                     }
+                    .overlay(alignment: .topTrailing) {
+                        if isMine {
+                            Image(systemName: "checkmark.circle.fill")
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(surroundingTheme.panel, markColor)
+                                .font(.system(size: 20))
+                                .padding(3)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .padding(4)
+                    .overlay {
+                        if isWorn {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .strokeBorder(markColor, lineWidth: 2.5)
+                        }
+                    }
+                if showsName {
+                    // Two lines for every name, so the rows of the grid line up.
+                    Text(verbatim: theme.title)
+                        .font(.caption2)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2, reservesSpace: true)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 2)
                 }
-                .contentShape(Rectangle())
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: theme.title))
@@ -318,34 +465,37 @@ private struct DemoPushedPageLook: ViewModifier {
 }
 
 struct DemoGameView: View {
-    /// The theme the demo opens in: the one whose page offered it, or the
-    /// person's own from Settings.
-    let initialTheme: SurroundTheme
+    /// This opening of the demo: its game, its tab and what it wears. It
+    /// belongs to the window, so all three outlive this view.
+    @ObservedObject var presentation: DemoGamePresentation
     @ObservedObject var store: SurroundService
-    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var session: DemoGameSession
+    /// Closes the demo for good, as its Back does.
+    let close: () -> Void
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
     private var themeID = SurroundTheme.standard.rawValue
     @ObservedObject private var preferences = userDefaults
-    @StateObject private var session = DemoGameSession()
     @StateObject private var stoneSoundPlayer = StonePlacementSoundPlayer()
-    @State private var choice: DemoThemeChoice
-    @State private var tab: DemoTrayTab
     @State private var unlockPage: SurroundTheme?
     @State private var showingSupporter = false
     @State private var isVisible = false
+    /// Counts the look button's taps: only they animate the theme's change.
+    @State private var lookRevision = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private typealias ID = SurroundUITestContract.AccessibilityID
 
-    init(initialTheme: SurroundTheme, tab: DemoTrayTab = .theme, store: SurroundService = .active) {
-        self.initialTheme = initialTheme
-        self.store = store
-        _tab = State(initialValue: tab)
-        // The demo shows the theme it was opened on, locked or not, and
-        // saves nothing by opening.
-        let saved = SurroundTheme.current(storedID: userDefaults[.gameTheme] ?? SurroundTheme.standard.rawValue)
-        _choice = State(initialValue: DemoThemeChoice.opening(on: initialTheme, saved: saved))
+    init(presentation: DemoGamePresentation, close: @escaping () -> Void) {
+        self.presentation = presentation
+        self.store = presentation.store
+        self.session = presentation.session
+        self.close = close
     }
 
+    private var choice: DemoThemeChoice {
+        get { presentation.choice }
+        nonmutating set { presentation.choice = newValue }
+    }
     private var saved: SurroundTheme { SurroundTheme.current(storedID: themeID) }
     private var worn: SurroundTheme { choice.worn(saved: saved) }
     private var isTrying: Bool { choice.isTrying(saved: saved, entitlements: store.themeEntitlements) }
@@ -363,13 +513,24 @@ struct DemoGameView: View {
         }
     }
 
+    /// Flowing Ink's next look, saved as the game's own button saves it.
+    private func cycleLook() {
+        guard let result = DemoThemeChoice.cyclingLook(worn: worn, entitlements: store.themeEntitlements) else { return }
+        choice = result.choice
+        if let saves = result.saves {
+            themeID = saves.rawValue
+        }
+        lookRevision += 1
+    }
+
     var body: some View {
         AppNavigationStack {
             DemoGameContent(
                 session: session, game: session.game, worn: worn, saved: saved, isTrying: isTrying,
                 isShowingUnchosen: isShowingUnchosen,
-                store: store, tab: $tab, showsCoordinates: showsCoordinates, autoSubmits: autoSubmits,
+                store: store, tab: $presentation.tab, showsCoordinates: showsCoordinates, autoSubmits: autoSubmits,
                 choose: choose,
+                cycleLook: cycleLook,
                 unlock: { unlockPage = worn.pickerTheme },
                 becomeSupporter: { showingSupporter = true }
             )
@@ -378,7 +539,7 @@ struct DemoGameView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button {
-                        dismiss()
+                        close()
                     } label: {
                         Label {
                             Text("Close")
@@ -402,6 +563,8 @@ struct DemoGameView: View {
                 stoneSoundPlayer.reset()
             }
             .surroundTheme(worn)
+            // As in a game, only the look button animates the theme.
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.38), value: lookRevision)
             // Pushed, not presented: a sheet opened from this screen does
             // not appear and restarts it, while a push in its own stack is
             // sound. The pages keep the app's own look, not the tried theme's.
@@ -462,9 +625,12 @@ private struct DemoGameContent: View {
     let showsCoordinates: Bool
     let autoSubmits: Bool
     let choose: (SurroundTheme) -> Void
+    let cycleLook: () -> Void
     let unlock: () -> Void
     let becomeSupporter: () -> Void
     @ObservedObject private var preferences = userDefaults
+    /// The Duo draws the toolbar as a rail beside the content.
+    @Environment(\.isVerticalToolbar) private var isVerticalToolbar
 
     private typealias ID = SurroundUITestContract.AccessibilityID
 
@@ -482,8 +648,8 @@ private struct DemoGameContent: View {
 
     // MARK: Parts
 
-    private func clocks(_ style: GameDetailClockStyle) -> some View {
-        GameDetailClockPair(game: game, topLeftPlayerColor: .black, style: style, alwaysConnected: true)
+    private func clocks(_ style: GameDetailClockStyle, stacked: Bool = false) -> some View {
+        GameDetailClockPair(game: game, topLeftPlayerColor: .black, stacked: stacked, style: style, alwaysConnected: true)
             // A clock opens a game's details; the demo has none.
             .allowsHitTesting(false)
     }
@@ -535,7 +701,7 @@ private struct DemoGameContent: View {
         .accessibilityIdentifier(id)
     }
 
-    private var actions: some View {
+    private func actions(withBoardActions: Bool) -> some View {
         HStack(spacing: 8) {
             if session.pendingMove != nil, !autoSubmits, !session.isSubmitting {
                 Button {
@@ -562,14 +728,65 @@ private struct DemoGameContent: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .modifier(GameChromeButtonSurface(shape: RoundedRectangle(cornerRadius: 22)))
             }
-            roundButton("arrow.uturn.backward", label: Text("Undo", comment: "Button in the demo game that takes back the last stone"), id: ID.demoUndo) {
-                session.undo()
-            }
-            .disabled(!session.canUndo)
-            roundButton("trash", label: Text("Clear the board", comment: "Button in the demo game that removes every stone"), id: ID.demoClear) {
-                session.clear()
+            if withBoardActions {
+                roundButton("arrow.uturn.backward", label: Text("Undo", comment: "Button in the demo game that takes back the last stone"), id: ID.demoUndo) {
+                    session.undo()
+                }
+                .disabled(!session.canUndo)
+                roundButton("trash", label: Text("Clear the board", comment: "Button in the demo game that removes every stone"), id: ID.demoClear) {
+                    session.clear()
+                }
             }
         }
+    }
+
+    /// Undo and Clear as the rail's own items, where the Duo keeps a game's
+    /// toolbar. With Flowing Ink its look button joins them.
+    @ViewBuilder private var railActions: some View {
+        if worn.isFlowingInk {
+            lookButton
+        }
+        Button {
+            session.undo()
+        } label: {
+            Label {
+                Text("Undo", comment: "Button in the demo game that takes back the last stone")
+            } icon: {
+                Image(systemName: "arrow.uturn.backward")
+            }
+        }
+        .disabled(!session.canUndo)
+        .accessibilityIdentifier(ID.demoUndo)
+        Button {
+            session.clear()
+        } label: {
+            Label {
+                Text("Clear the board", comment: "Button in the demo game that removes every stone")
+            } icon: {
+                Image(systemName: "trash")
+            }
+        }
+        .accessibilityIdentifier(ID.demoClear)
+    }
+
+    /// The game's own button for Flowing Ink's four looks, shown while the
+    /// demo wears that theme. Built as the game builds it: a native bar item
+    /// made from the label alone drops the live accessibility value.
+    private var lookButton: some View {
+        ZStack {
+            Button(action: cycleLook) {
+                Label("Flowing Ink", systemImage: "paintbrush.pointed")
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(worn.isFlowingInk ? worn.flowingInkModeDescription : "")
+            .accessibilityHint(Text("Cycles the color and landscape background.",
+                                    comment: "Accessibility hint for the Flowing Ink toolbar button, which cycles monochrome/color and landscape/no landscape"))
+            .accessibilityIdentifier(ID.demoLook)
+        }
+        .accessibilityElement(children: .contain)
     }
 
     private var tabs: some View {
@@ -583,9 +800,9 @@ private struct DemoGameContent: View {
         .accessibilityIdentifier(ID.demoTabs)
     }
 
-    private func tile(_ theme: SurroundTheme) -> some View {
+    private func tile(_ theme: SurroundTheme, showsName: Bool = false) -> some View {
         DemoThemeTile(theme: theme, isWorn: theme == worn.pickerTheme, isMine: theme == saved.pickerTheme,
-                      isLocked: !entitlements.unlocks(theme)) {
+                      isLocked: !entitlements.unlocks(theme), showsName: showsName) {
             choose(theme)
         }
     }
@@ -616,35 +833,69 @@ private struct DemoGameContent: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// The tray under the board, on a phone and in portrait.
-    private var tray: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            tabs
-                .padding(.horizontal, 16)
-            switch tab {
-            case .theme:
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 2) {
-                            ForEach(themes) { theme in
-                                tile(theme)
-                                    .frame(width: 70, height: 70)
-                                    .id(theme)
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                    }
-                    // Opening the row brings the theme the demo wears into view.
-                    .onAppear {
-                        proxy.scrollTo(worn.pickerTheme, anchor: .center)
+    /// The row of themes, the ones the person can use first.
+    private func themeRow(tile side: CGFloat) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    ForEach(themes) { theme in
+                        tile(theme)
+                            .frame(width: side, height: side)
+                            .id(theme)
                     }
                 }
-                caption
-                    .font(.footnote)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .topLeading)
-                    .padding(.horizontal, 16)
-                    .accessibilityIdentifier(ID.demoCaption)
+                .padding(.horizontal, 12)
+            }
+            // Opening the row brings the theme the demo wears into view.
+            .onAppear {
+                proxy.scrollTo(worn.pickerTheme, anchor: .center)
+            }
+        }
+    }
+
+    /// The tray under the board, on a phone and in any tall window. Where
+    /// height is tight it is short: smaller tiles and the settings' cards
+    /// without their note. Where the bar does not hold Unlock (a short tray,
+    /// or a rail for a toolbar), it is a link beside the caption.
+    private func tray(_ form: DemoGameLayout.Tray, linksUnlock: Bool) -> some View {
+        let short = form == .short
+        return VStack(alignment: .leading, spacing: short ? 6 : 10) {
+            tabs
+                .padding(.horizontal, short ? 12 : 16)
+            switch tab {
+            case .theme:
+                themeRow(tile: short ? 62 : 70)
+                if short || linksUnlock {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        caption
+                            .font(.footnote)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, minHeight: short ? nil : 36, alignment: short ? .leading : .topLeading)
+                            .accessibilityIdentifier(ID.demoCaption)
+                        if isTrying, linksUnlock {
+                            // Unlock is a link here: the rail, or a short
+                            // phone's bar, keeps its room for the board.
+                            Button(action: unlock) {
+                                Text("Unlock", comment: "Button in the demo game that opens the page of the locked theme being tried")
+                                    .font(.footnote.weight(.semibold))
+                                    // A themed screen's ink would make the link read as a label.
+                                    .foregroundStyle(.tint)
+                                    .frame(minHeight: 30)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityIdentifier(ID.demoUnlock)
+                        }
+                    }
+                    .padding(.horizontal, short ? 14 : 16)
+                } else {
+                    caption
+                        .font(.footnote)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, minHeight: 36, alignment: .topLeading)
+                        .padding(.horizontal, 16)
+                        .accessibilityIdentifier(ID.demoCaption)
+                }
             case .gameplay:
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -660,13 +911,18 @@ private struct DemoGameContent: View {
                 .fixedSize(horizontal: false, vertical: true)
                 // The tray is short: beyond this size the cards would crowd out the board.
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                gameplayNote
-                    .padding(.horizontal, 16)
+                if !short {
+                    gameplayNote
+                        .padding(.horizontal, 16)
+                }
             }
         }
-        .padding(.top, 12)
-        .padding(.bottom, 8)
+        .padding(.top, short ? 8 : 12)
+        .padding(.bottom, short ? 6 : 8)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // A row that scrolls sideways would otherwise show under the Duo's
+        // rail, beyond the tray's own edge.
+        .clipped()
         .background {
             UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous)
                 .fill(GameDetailAppearance.panel)
@@ -709,16 +965,16 @@ private struct DemoGameContent: View {
 
     /// The same choices as a panel beside the board, where a game keeps its
     /// chat: every theme at once, and the two ways to unlock the one tried.
-    private var panel: some View {
+    private func panel(columns: Int) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             tabs
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     switch tab {
                     case .theme:
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 5), spacing: 2) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: columns), spacing: 6) {
                             ForEach(themes) { theme in
-                                tile(theme)
+                                tile(theme, showsName: true)
                             }
                         }
                         caption
@@ -755,67 +1011,134 @@ private struct DemoGameContent: View {
 
     // MARK: Layout
 
+    /// The column beside the board: the clocks over the panel.
+    private func column(width: CGFloat, columns: Int) -> some View {
+        VStack(spacing: 12) {
+            // Two full cards need the iPad's or the open Duo's column. In a
+            // narrower one a pair side by side cuts its times short, so the
+            // compact cards sit one above the other.
+            if width >= 300 {
+                clocks(.full)
+            } else {
+                clocks(.compact, stacked: true)
+            }
+            panel(columns: columns)
+        }
+    }
+
+    private func boardColumn(_ layout: DemoGameLayout) -> some View {
+        VStack(spacing: 10) {
+            board
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            actions(withBoardActions: !layout.actionsInRail)
+                .frame(maxWidth: 560)
+        }
+    }
+
+    @ViewBuilder private func arranged(_ layout: DemoGameLayout) -> some View {
+        switch layout.arrangement {
+        case .beside(let columnWidth, let fold) where fold > 0:
+            // Book: the column fills the leading screen, the board the
+            // trailing one, and nothing sits in the fold.
+            HStack(alignment: .top, spacing: 0) {
+                column(width: columnWidth - 28, columns: layout.panelColumns)
+                    .padding(.leading, 16)
+                    .padding(.trailing, 12)
+                    .frame(width: columnWidth)
+                Color.clear
+                    .frame(width: fold)
+                boardColumn(layout)
+                    .padding(.leading, 12)
+                    .padding(.trailing, 16)
+            }
+            .padding(.vertical, 12)
+        case .beside(let columnWidth, _):
+            HStack(alignment: .top, spacing: 16) {
+                column(width: columnWidth, columns: layout.panelColumns)
+                    .frame(width: columnWidth)
+                boardColumn(layout)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        case .acrossFold(let top, let fold):
+            // Book on its side: the game above the fold, the panel below.
+            VStack(spacing: 0) {
+                VStack(spacing: 8) {
+                    clocks(.compact)
+                    board
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .padding(8)
+                .frame(maxWidth: 700)
+                .frame(maxWidth: .infinity)
+                .frame(height: top)
+                Color.clear
+                    .frame(height: fold)
+                VStack(spacing: 10) {
+                    actions(withBoardActions: !layout.actionsInRail)
+                    panel(columns: layout.panelColumns)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .frame(maxWidth: 700)
+                .frame(maxWidth: .infinity)
+            }
+        case .stacked(let form):
+            VStack(spacing: 8) {
+                clocks(.compact)
+                board
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .layoutPriority(1)
+                actions(withBoardActions: !layout.actionsInRail)
+                    .padding(.horizontal, 4)
+            }
+            .padding(.horizontal, DemoGameLayout.margin)
+            .padding(.top, 8)
+            .padding(.bottom, 8)
+            .frame(maxWidth: DemoGameLayout.stackedMaximumWidth)
+            .frame(maxWidth: .infinity)
+            .safeAreaInset(edge: .bottom, spacing: 0) { tray(form, linksUnlock: layout.unlockPlace == .tray) }
+        }
+    }
+
     var body: some View {
         GeometryReader { geometry in
-            // Landscape with room for a column beside the board, as Game
-            // Detail has on iPad; otherwise the board over the tray.
-            let wide = geometry.size.width >= 820 && geometry.size.width > geometry.size.height
-            Group {
-                if wide {
-                    HStack(alignment: .top, spacing: 16) {
-                        VStack(spacing: 12) {
-                            clocks(.full)
-                            panel
-                        }
-                        .frame(width: min(400, geometry.size.width * 0.36))
-                        VStack(spacing: 10) {
-                            board
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            actions
-                                .frame(maxWidth: 560)
-                        }
+            let layout = DemoGameLayout(size: geometry.size, hasRail: isVerticalToolbar,
+                                        fold: SingleGameView.activeDivision(in: geometry))
+            arranged(layout)
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                // The rail has no room for a title beside its items; the
+                // screen keeps its name for VoiceOver.
+                .toolbar(removing: layout.actionsInRail ? .title : nil)
+                .toolbar {
+                    if worn.isFlowingInk, !layout.actionsInRail {
+                        ToolbarItem(placement: .topBarTrailing) { lookButton }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                } else {
-                    VStack(spacing: 8) {
-                        clocks(.compact)
-                        board
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .layoutPriority(1)
-                        actions
-                            .padding(.horizontal, 4)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.top, 8)
-                    .padding(.bottom, 8)
-                    .frame(maxWidth: 700)
-                    .frame(maxWidth: .infinity)
-                    .safeAreaInset(edge: .bottom, spacing: 0) { tray }
-                    // With no panel beside the board, Unlock sits in the bar.
-                    .toolbar {
+                    // With no panel beside the board and room in the bar,
+                    // Unlock sits there; elsewhere the tray or the panel
+                    // holds it (`DemoGameLayout.unlockPlace`).
+                    if isTrying, layout.unlockPlace == .bar {
                         ToolbarItem(placement: .topBarTrailing) {
-                            if isTrying {
-                                Button(action: unlock) {
-                                    // A plain row: a bar would show a
-                                    // label's icon alone.
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "lock.open.fill")
-                                            .accessibilityHidden(true)
-                                        Text("Unlock", comment: "Button in the demo game that opens the page of the locked theme being tried")
-                                    }
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(onMark)
+                            Button(action: unlock) {
+                                // A plain row: a bar would show a
+                                // label's icon alone.
+                                HStack(spacing: 6) {
+                                    Image(systemName: "lock.open.fill")
+                                        .accessibilityHidden(true)
+                                    Text("Unlock", comment: "Button in the demo game that opens the page of the locked theme being tried")
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .buttonBorderShape(.capsule)
-                                .accessibilityIdentifier(ID.demoUnlock)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(onMark)
                             }
+                            .buttonStyle(.borderedProminent)
+                            .buttonBorderShape(.capsule)
+                            .accessibilityIdentifier(ID.demoUnlock)
                         }
+                    }
+                    if layout.actionsInRail {
+                        AppVerticalToolbarGroup { railActions }
                     }
                 }
-            }
-            .frame(width: geometry.size.width, height: geometry.size.height)
         }
         // Submit, Unlock and the settings' cards take the worn theme's mark,
         // as its selection ring does; Classic keeps the app's accent.
@@ -852,7 +1175,8 @@ private struct DemoGameContent: View {
 
 #if DEBUG
 #Preview("Demo game") {
-    DemoGameView(initialTheme: .standard, store: SurroundService.previewInstance())
+    DemoGameView(presentation: DemoGamePresentation(initialTheme: .standard, tab: .theme,
+                                                    store: SurroundService.previewInstance())) {}
         .environmentObject(OGSService.previewInstance())
         .environmentObject(NavigationService())
 }

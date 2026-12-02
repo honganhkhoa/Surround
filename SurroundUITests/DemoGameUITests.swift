@@ -44,6 +44,22 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         return element
     }
 
+    /// Drags the screen until the element's middle is inside the window,
+    /// clear of the bars and of Activity's bar. It reads frames and drags by
+    /// coordinate: on the Duo's open screen a swipe on the app scrolls nothing.
+    private func draggedIntoView(_ element: XCUIElement, in app: XCUIApplication) -> XCUIElement {
+        let window = app.windows.firstMatch
+        for _ in 0..<12 {
+            let frame = element.frame, bounds = window.frame
+            if frame.midY >= bounds.minY + 120, frame.midY <= bounds.maxY - 110 { break }
+            let isBelow = frame.midY > bounds.midY
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: isBelow ? 0.7 : 0.3))
+                .press(forDuration: 0.05,
+                       thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: isBelow ? 0.3 : 0.7)))
+        }
+        return element
+    }
+
     private func demoTheme(_ theme: String, in app: XCUIApplication) -> XCUIElement {
         element(ID.demoTheme(theme), in: app, matching: .button)
     }
@@ -221,5 +237,249 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(element(ID.themeBecomeSupporter, in: app, matching: .button).exists)
         XCTAssertTrue(element(ID.demoUnlock, in: app, matching: .button).exists)
         keepScreenshot("iPad – Demo game, trying Felt Meadow", in: app)
+    }
+
+    /// Flowing Ink is free and keeps four looks behind one tile. While the
+    /// demo wears it, the bar shows the game's own look button: each tap is
+    /// the next look, saved as it is in a game, and another theme takes the
+    /// button away. The demo is opened by its launch argument here.
+    func testFlowingInksLookButtonGoesThroughItsLooks() throws {
+        try skipUnlessCompactPhone()
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.themeAccessLaunchArgument, "free",
+            SurroundUITestContract.demoGameLaunchArgument,
+        ], orientation: .portrait)
+        element(ID.screenDemoGame, in: app)
+        XCTAssertEqual(caption(in: app).label, "Classic is your theme.", "The argument opens the demo on Theme.")
+        XCTAssertFalse(app.buttons[ID.demoLook].exists, "Classic has no looks to go through.")
+
+        tap(revealedDemoTheme("flowingInk", in: app), description: "Choose Flowing Ink", in: app)
+        let look = element(ID.demoLook, in: app, matching: .button)
+        XCTAssertEqual(look.value as? String, "Monochrome with background")
+        XCTAssertEqual(caption(in: app).label, "Flowing Ink is your theme.")
+        keepScreenshot("Demo game – Flowing Ink", in: app)
+
+        for expected in ["Color with background", "Color without background",
+                         "Monochrome without background", "Monochrome with background"] {
+            tap(look, description: "Next look", in: app)
+            XCTAssertTrue(pollUntil(timeout: 5) { look.value as? String == expected },
+                          "The look button goes on to \(expected): \(String(describing: look.value))")
+            XCTAssertEqual(demoTheme("flowingInk", in: app).value as? String, "Your theme, Showing now",
+                           "Each look is saved: Flowing Ink stays the person's theme.")
+        }
+        tap(look, description: "Next look", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { look.value as? String == "Color with background" })
+        keepScreenshot("Demo game – Flowing Ink in color", in: app)
+
+        tap(revealedDemoTheme("standard", in: app), description: "Choose Classic", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { !app.buttons[ID.demoLook].exists },
+                      "Another theme takes the look button away.")
+        // From another theme the tile enters at the first look, as in the pickers.
+        tap(revealedDemoTheme("flowingInk", in: app), description: "Choose Flowing Ink again", in: app)
+        XCTAssertEqual(element(ID.demoLook, in: app, matching: .button).value as? String, "Monochrome with background")
+    }
+
+    /// A theme's page left open under About does not keep Settings from
+    /// opening the demo, and still opens its own. On iPad, Settings is a
+    /// sheet over that tab. On the Duo's open screen it is another tab and
+    /// the page stays mounted in its own: there the journey runs in the pose
+    /// the operator set (`TEST_RUNNER_SURROUND_DUO_POSE=open-wide`).
+    func testSettingsOpensTheDemoWhileAThemesPageIsLeftOpenInAbout() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("The journey reaches Settings and scrolls as iPad and the Duo do.")
+        #else
+        let onIPad = UIDevice.current.userInterfaceIdiom == .pad
+        if !onIPad, ProcessInfo.processInfo.environment["SURROUND_DUO_POSE"] != DuoPose.openWide.rawValue {
+            throw XCTSkip("Needs About beside Settings: an iPad, or a Duo set to open-wide (TEST_RUNNER_SURROUND_DUO_POSE).")
+        }
+        let app = launchApp(additionalLaunchArguments: [SurroundUITestContract.themeAccessLaunchArgument, "free"],
+                            orientation: .landscapeLeft)
+        selectMainNavigation(ID.navigationAbout, in: app)
+        element(ID.screenAbout, in: app)
+        tap(draggedIntoView(element(ID.aboutBecomeSupporter, in: app, matching: .button), in: app),
+            description: "Become a Supporter", in: app)
+        element(ID.screenSupporter, in: app)
+        tap(draggedIntoView(element(ID.supporterAllThemes, in: app, matching: .button), in: app),
+            description: "Open All themes", in: app)
+        let felt = element(ID.screenAllThemes, in: app).descendants(matching: .button)
+            .matching(identifier: ID.themeOption("feltMeadow")).firstMatch
+        tap(draggedIntoView(felt, in: app), description: "Open Felt Meadow's page", in: app)
+        element(ID.screenThemePage, in: app)
+
+        selectMainNavigation(ID.navigationSettings, in: app)
+        element(ID.screenSettings, in: app)
+        tap(draggedIntoView(element(ID.settingsTryDemo, in: app, matching: .button), in: app),
+            description: "Try it out", in: app)
+        element(ID.screenDemoGame, in: app)
+        XCTAssertTrue(app.staticTexts["These are your real settings. The demo plays as a live game."].exists(within: 5),
+                      "It is Settings' demo: it opens on Gameplay.")
+        tap(app.buttons["Theme"].firstMatch, description: "Show themes", in: app)
+        XCTAssertEqual(caption(in: app).label, "Classic is your theme.",
+                       "It wears their theme, not the theme of the page left open.")
+        keepScreenshot("Demo game – from Settings, a theme's page open in About", in: app)
+        tap(ID.demoClose, in: app, matching: .button)
+        XCTAssertTrue(pollUntil(timeout: 5) { !app.descendants(matching: .any)[ID.screenDemoGame].exists })
+        element(ID.screenSettings, in: app)
+
+        // Back on the page, its own demo opens, wearing its theme.
+        if onIPad {
+            tap(app.buttons["account.sheet.done"].firstMatch, description: "Close Settings", in: app)
+        } else {
+            // Settings was dragged to its Gameplay group, and on the Duo's
+            // open screen the bar that holds the sidebar's button went with it.
+            let window = app.windows.firstMatch
+            for _ in 0..<4 {
+                window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                    .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)))
+            }
+            selectMainNavigation(ID.navigationAbout, in: app)
+        }
+        element(ID.screenThemePage, in: app)
+        tap(draggedIntoView(element(ID.themeTryDemo, in: app, matching: .button), in: app),
+            description: "Try it in a demo game", in: app)
+        element(ID.screenDemoGame, in: app)
+        XCTAssertEqual(caption(in: app).label, "Trying Felt Meadow. Your theme stays Classic until you unlock it.")
+        tap(ID.demoClose, in: app, matching: .button)
+        XCTAssertTrue(pollUntil(timeout: 5) { !app.descendants(matching: .any)[ID.screenDemoGame].exists })
+        element(ID.screenThemePage, in: app)
+        #endif
+    }
+
+    // MARK: The Duo
+
+    /// The Duo's poses, by the names its other journeys take
+    /// (`SURROUND_DUO_POSE`, TESTING.md).
+    private enum DuoPose: String {
+        case closedPortrait = "closed-portrait", closedLandscape = "closed-landscape"
+        case bookWide = "book-wide", bookTall = "book-tall", openWide = "open-wide", openTall = "open-tall"
+
+        var orientation: UIDeviceOrientation {
+            switch self {
+            case .closedLandscape, .bookWide, .openWide: .landscapeLeft
+            case .closedPortrait, .bookTall, .openTall: .portrait
+            }
+        }
+
+        /// The toolbar is a rail beside the content in these poses.
+        var hasRail: Bool { self != .bookTall && self != .openTall }
+    }
+
+    /// Opt-in: the demo game in the pose the operator set on the Duo before
+    /// the run (`TEST_RUNNER_SURROUND_DUO_POSE`). Where the toolbar is a
+    /// rail, Undo and Clear sit in it. The cover screen keeps the board
+    /// large over a short tray; the wide poses put the panel beside the
+    /// board; Book keeps its fold free.
+    func testTheDemoGameFitsTheDuosPose() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("The Duo's poses need its Simulator.")
+        #else
+        guard let requested = ProcessInfo.processInfo.environment["SURROUND_DUO_POSE"],
+              let pose = DuoPose(rawValue: requested) else {
+            throw XCTSkip("Set TEST_RUNNER_SURROUND_DUO_POSE to the pose set on the Duo.")
+        }
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.themeAccessLaunchArgument, "free",
+            SurroundUITestContract.demoGameLaunchArgument,
+        ], orientation: pose.orientation)
+        element(ID.screenDemoGame, in: app)
+        let window = windowFrame(in: app)
+        let board = element(ID.demoBoard, in: app)
+        let tray = element(ID.demoTray, in: app)
+        let undo = element(ID.demoUndo, in: app, matching: .button)
+        let facts = XCTAttachment(string: "pose \(pose.rawValue)\nwindow \(window)\nboard \(board.frame)\ntray \(tray.frame)\nundo \(undo.frame)")
+        facts.name = "Duo \(pose.rawValue) – demo game frames"
+        facts.lifetime = .keepAlways
+        add(facts)
+
+        if pose.hasRail {
+            XCTAssertGreaterThanOrEqual(undo.frame.minX, board.frame.maxX,
+                                        "Undo sits in the rail, beside the board.")
+            XCTAssertFalse(app.navigationBars.staticTexts["Demo game"].exists, "The rail leaves no room for a title.")
+        } else {
+            XCTAssertGreaterThanOrEqual(undo.frame.minY, board.frame.maxY, "Undo sits under the board.")
+        }
+        switch pose {
+        case .closedPortrait:
+            XCTAssertGreaterThanOrEqual(tray.frame.minY, board.frame.maxY, "The tray sits under the board.")
+            XCTAssertLessThan(tray.frame.height, 190, "The cover screen is short, so the tray is too.")
+            XCTAssertGreaterThan(board.frame.width, window.width - 120, "The board keeps the width beside the rail.")
+        case .closedLandscape, .openWide:
+            XCTAssertLessThanOrEqual(tray.frame.maxX, board.frame.minX + 1, "The panel sits beside the board.")
+        case .bookWide:
+            XCTAssertLessThanOrEqual(tray.frame.maxX, window.midX, "The panel stays on the leading screen.")
+            XCTAssertGreaterThanOrEqual(board.frame.minX, window.midX, "The board stays on the trailing screen.")
+        case .bookTall:
+            XCTAssertLessThanOrEqual(board.frame.maxY, window.midY, "The board stays above the fold.")
+            XCTAssertGreaterThanOrEqual(tray.frame.minY, window.midY, "The panel stays below the fold.")
+        case .openTall:
+            XCTAssertGreaterThanOrEqual(tray.frame.minY, board.frame.maxY, "The tray sits under the board.")
+            XCTAssertGreaterThan(board.frame.width, 500, "The board takes what the height leaves it.")
+        }
+        keepScreenshot("Duo \(pose.rawValue) – demo game", in: app)
+
+        // A locked theme can be tried and unlocked from every pose. In a
+        // short panel its tile is further down the grid.
+        let felt = demoTheme("feltMeadow", in: app)
+        for _ in 0..<6 where felt.frame.maxY > min(tray.frame.maxY, window.maxY) - 4 {
+            tray.swipeUp()
+        }
+        tap(revealedInTrayRow(felt, in: app), description: "Try Felt Meadow", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            self.caption(in: app).label == "Trying Felt Meadow. Your theme stays Classic until you unlock it."
+        })
+        XCTAssertTrue(element(ID.demoUnlock, in: app, matching: .button).exists)
+        keepScreenshot("Duo \(pose.rawValue) – demo game, trying Felt Meadow", in: app)
+        #endif
+    }
+
+    /// Opt-in: the demo stays open, with its board and its tab, while the
+    /// operator changes the Duo's pose under it
+    /// (`TEST_RUNNER_SURROUND_DUO_POSES=<how many changes>`). The window is
+    /// rebuilt when the Duo switches screens or turns; the demo belongs to
+    /// the window, not to the screen that opened it. The run prints
+    /// `DEMO_DUO waiting for pose change <n>` when it is ready for each.
+    func testTheDemoGameStaysOpenWhileTheDuoChangesPose() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("The Duo's poses need its Simulator.")
+        #else
+        guard let changes = ProcessInfo.processInfo.environment["SURROUND_DUO_POSES"].flatMap(Int.init), changes > 0 else {
+            throw XCTSkip("Set TEST_RUNNER_SURROUND_DUO_POSES to the number of pose changes the operator will make.")
+        }
+        // Through Settings, as a person opens it: Settings is rebuilt with
+        // the window, and the demo it opened must not go with it.
+        // It starts on the cover screen, upright, where Settings opens from
+        // the account menu.
+        let app = launchApp(additionalLaunchArguments: [SurroundUITestContract.themeAccessLaunchArgument, "free"],
+                            orientation: .portrait)
+        openSettings(in: app)
+        tap(scrolledTo(element(ID.settingsTryDemo, in: app, matching: .button), in: app),
+            description: "Try it out", in: app)
+        element(ID.screenDemoGame, in: app)
+        let board = element(ID.demoBoard, in: app)
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        tap(element(ID.demoSubmit, in: app, matching: .button), description: "Submit", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == "move 11, white to play" })
+        tap(app.buttons["Theme"].firstMatch, description: "Show themes", in: app)
+        XCTAssertEqual(caption(in: app).label, "Classic is your theme.")
+
+        for change in 1...changes {
+            let before = windowFrame(in: app).size
+            print("DEMO_DUO waiting for pose change \(change), window \(before)")
+            XCTAssertTrue(pollUntil(timeout: 180) { self.windowFrame(in: app).size != before },
+                          "The operator changes the Duo's pose (change \(change)).")
+            XCTAssertTrue(pollUntil(timeout: 20) {
+                app.descendants(matching: .any)[ID.demoBoard].firstMatch.exists
+            }, "The demo is still open after pose change \(change).")
+            XCTAssertTrue(pollUntil(timeout: 10) {
+                self.element(ID.demoBoard, in: app).value as? String == "move 11, white to play"
+            }, "The board keeps its stones after pose change \(change).")
+            XCTAssertEqual(caption(in: app).label, "Classic is your theme.", "The demo stays on its Theme tab.")
+            keepScreenshot("Duo – demo game after pose change \(change)", in: app)
+        }
+        // Back still leaves the demo.
+        let close = app.buttons[ID.demoClose].firstMatch
+        tap(close, description: "Close the demo", in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !app.descendants(matching: .any)[ID.demoBoard].firstMatch.exists })
+        #endif
     }
 }

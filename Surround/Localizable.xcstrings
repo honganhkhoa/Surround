@@ -4630,6 +4630,89 @@
         }
       }
     },
+    "%@ comes with your Supporter tier" : {
+      "comment" : "Heading on a theme's page for a Supporter who has not bought the theme itself; %@ is a theme name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ist in deiner Supporter-Stufe enthalten"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ viene con tu nivel de colaborador"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ est inclus dans votre niveau de support"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ sudah termasuk dalam tingkat Pendukung Anda"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@はサポーターティアに含まれています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 테마는 후원자 등급에 포함되어 있습니다"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ disertakan dengan tahap Penyokong anda"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está incluído no seu nível de Apoiador"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está incluído no seu nível de Apoiante"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ รวมอยู่ในระดับ Supporter ของคุณแล้ว"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ có trong cấp hỗ trợ của bạn"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "您的支持者等级已包含“%@”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的支持者方案已包含「%@」"
+          }
+        }
+      }
+    },
     "%@ in Light and Dark" : {
       "comment" : "Accessibility label of a theme's two previews; %@ is a theme name",
       "localizations" : {
@@ -5212,7 +5295,7 @@
       }
     },
     "%@ is yours" : {
-      "comment" : "Heading on a theme's page once the person can use it; %@ is a theme name",
+      "comment" : "Heading on a theme's page once the person has bought it, or a family member shares it; %@ is a theme name",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -5312,13 +5395,13 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ ya es tuyo. Tócalo para usarlo como tema en lugar de %2$@."
+            "value" : "Ya puedes usar %1$@. Tócalo para usarlo como tema en lugar de %2$@."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ est à vous. Touchez-le pour l’utiliser comme thème à la place de %2$@."
+            "value" : "Vous pouvez utiliser %1$@. Touchez-le pour l’utiliser comme thème à la place de %2$@."
           }
         },
         "id" : {
@@ -5348,13 +5431,13 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ já é seu. Toque nele para usá-lo como tema no lugar de %2$@."
+            "value" : "Você já pode usar %1$@. Toque nele para usá-lo como tema no lugar de %2$@."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ já é seu. Toque-lhe para o usar como tema em vez de %2$@."
+            "value" : "Já pode usar %1$@. Toque-lhe para o usar como tema em vez de %2$@."
           }
         },
         "th" : {

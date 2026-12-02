@@ -76,6 +76,7 @@ struct MainViewWrapper: View {
             .environmentObject(ogs)
             .environmentObject(sgs)
             .environmentObject(nav)
+            .environment(\.demoGames, nav.demoGames)
             #if DEBUG && OGS_BETA && MAIN_APP && targetEnvironment(simulator)
             .onAppear { BetaSimulatorLoginBridge.startIfRequested(service: ogs) }
             #endif
@@ -184,6 +185,14 @@ private struct OfflineUITestRootView: View {
             sgs.initializeProductsForPreview()
             nav.configureForCompatibilityScreenshot(compatibilityScene)
         }
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains(SurroundUITestContract.demoGameLaunchArgument) {
+            // On the theme the argument names, or else on the person's own.
+            let named = SurroundTheme.uiTesting(named: SurroundUITestContract.demoGameLaunchArgument, in: arguments)
+            nav.demoGames.open(on: named ?? SurroundTheme.current(
+                storedID: userDefaults[.gameTheme] ?? SurroundTheme.standard.rawValue
+            ), store: sgs)
+        }
 
         _ogs = StateObject(wrappedValue: ogs)
         _sgs = StateObject(wrappedValue: sgs)
@@ -219,6 +228,7 @@ private struct OfflineUITestRootView: View {
             .environmentObject(ogs)
             .environmentObject(sgs)
             .environmentObject(nav)
+            .environment(\.demoGames, nav.demoGames)
             .environment(\.openURL, OpenURLAction { _ in .discarded })
             .environment(\.surroundAllowsRemoteActivity, false)
             .overlay(alignment: .topLeading) {

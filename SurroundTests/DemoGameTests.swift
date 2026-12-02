@@ -200,4 +200,147 @@ final class DemoGameTests: XCTestCase {
         // Opened on Flowing Ink while a look of it is theirs: that look is worn.
         XCTAssertEqual(DemoThemeChoice.opening(on: .flowingInk, saved: .flowingInkJade).worn(saved: .flowingInkJade), .flowingInkJade)
     }
+
+    func testTheLookButtonGoesThroughFlowingInksFourLooksAndSavesEach() throws {
+        var worn = SurroundTheme.flowingInk
+        var looks = [SurroundTheme]()
+        for _ in 0..<4 {
+            let result = try XCTUnwrap(DemoThemeChoice.cyclingLook(worn: worn, entitlements: free, enforcing: true))
+            XCTAssertEqual(result.choice, DemoThemeChoice(), "A look they can use is theirs, not only shown.")
+            let saved = try XCTUnwrap(result.saves)
+            // The demo wears what was saved.
+            worn = result.choice.worn(saved: saved)
+            looks.append(worn)
+        }
+        XCTAssertEqual(looks, [.flowingInkJade, .flowingInkJadePlain, .flowingInkPlain, .flowingInk])
+    }
+
+    func testTheLookButtonIsOnlyForFlowingInk() {
+        for theme in SurroundTheme.allCases where !theme.isFlowingInk {
+            XCTAssertNil(DemoThemeChoice.cyclingLook(worn: theme, entitlements: supporter, enforcing: true), "\(theme)")
+        }
+    }
+
+    func testALookShownInPlaceOfAnotherThemeIsWorn() {
+        // The demo can show one of Flowing Ink's looks while another theme
+        // is the person's own.
+        let showing = DemoThemeChoice(showing: .flowingInkJadePlain)
+        XCTAssertEqual(showing.worn(saved: .rakedGarden), .flowingInkJadePlain)
+        // Once a look of the family is saved, the saved look is worn.
+        XCTAssertEqual(showing.worn(saved: .flowingInkPlain), .flowingInkPlain)
+    }
+
+    // MARK: How the demo arranges itself
+
+    func testATallWindowStacksTheBoardOverTheTray() {
+        // An iPhone 17 inside its bars: room for the full tray.
+        let phone = DemoGameLayout(size: CGSize(width: 402, height: 720), hasRail: false)
+        XCTAssertEqual(phone.arrangement, .stacked(.full))
+        XCTAssertFalse(phone.actionsInRail)
+        // A short phone: the board keeps the width and the tray gives way.
+        let short = DemoGameLayout(size: CGSize(width: 375, height: 603), hasRail: false)
+        XCTAssertEqual(short.arrangement, .stacked(.short))
+        // An iPad upright: the board stops at 700 pt, so the full tray fits.
+        let pad = DemoGameLayout(size: CGSize(width: 1024, height: 1250), hasRail: false)
+        XCTAssertEqual(pad.arrangement, .stacked(.full))
+    }
+
+    func testTheDuosCoverScreenKeepsTheBoardLargeAndPutsItsActionsInTheRail() {
+        // 466 × 678 less the 84 pt rail.
+        let closed = DemoGameLayout(size: CGSize(width: 382, height: 657), hasRail: true)
+        XCTAssertEqual(closed.arrangement, .stacked(.short))
+        XCTAssertTrue(closed.actionsInRail)
+        // The same screen on its side: a column beside the board, three themes across.
+        let sideways = DemoGameLayout(size: CGSize(width: 594, height: 445), hasRail: true)
+        XCTAssertEqual(sideways.arrangement, .beside(columnWidth: 240, fold: 0))
+        XCTAssertEqual(sideways.panelColumns, 3)
+    }
+
+    func testAWideWindowPutsThePanelBesideTheBoard() {
+        // The iPad on its side: the column stops at 400 pt, five themes across.
+        let pad = DemoGameLayout(size: CGSize(width: 1180, height: 750), hasRail: false)
+        XCTAssertEqual(pad.arrangement, .beside(columnWidth: 400, fold: 0))
+        XCTAssertEqual(pad.panelColumns, 5)
+        // The Duo open flat, beside its rail: four across, as designed.
+        let open = DemoGameLayout(size: CGSize(width: 867, height: 645), hasRail: true)
+        XCTAssertEqual(open.arrangement, .beside(columnWidth: 312, fold: 0))
+        XCTAssertEqual(open.panelColumns, 4)
+        // A phone on its side has no tray under a board that small.
+        let phone = DemoGameLayout(size: CGSize(width: 750, height: 360), hasRail: false)
+        guard case .beside(let column, 0) = phone.arrangement else {
+            return XCTFail("A phone on its side puts the panel beside the board: \(phone.arrangement)")
+        }
+        XCTAssertGreaterThanOrEqual(column, 240)
+        XCTAssertLessThanOrEqual(column, 400)
+    }
+
+    func testTheDuosFoldStaysFreeInBook() {
+        // Half open: the fold runs down the middle, and the column is the leading screen.
+        let fold = CGRect(x: 414, y: 0, width: 40, height: 645)
+        let book = DemoGameLayout(size: CGSize(width: 867, height: 645), hasRail: true, fold: fold)
+        XCTAssertEqual(book.arrangement, .beside(columnWidth: 414, fold: 40))
+        XCTAssertEqual(book.panelColumns, 5)
+        // Turned: the fold runs across, the game above it and the panel below.
+        let across = CGRect(x: 0, y: 380, width: 669, height: 40)
+        let turned = DemoGameLayout(size: CGSize(width: 669, height: 840), hasRail: false, fold: across)
+        XCTAssertEqual(turned.arrangement, .acrossFold(top: 380, fold: 40))
+        // A fold at the window's edge divides nothing.
+        let edge = CGRect(x: 0, y: 0, width: 40, height: 645)
+        XCTAssertEqual(DemoGameLayout(size: CGSize(width: 867, height: 645), hasRail: true, fold: edge).arrangement,
+                       .beside(columnWidth: 312, fold: 0))
+    }
+
+    func testEveryArrangementHasOnePlaceForUnlock() {
+        // A phone: in the bar over the full tray, a link in the short one.
+        XCTAssertEqual(DemoGameLayout(size: CGSize(width: 402, height: 720), hasRail: false).unlockPlace, .bar)
+        XCTAssertEqual(DemoGameLayout(size: CGSize(width: 375, height: 603), hasRail: false).unlockPlace, .tray)
+        // A rail has no room for Unlock, whatever the tray: the Duo's cover
+        // screen, and a tall window beside a rail with room for the full tray.
+        XCTAssertEqual(DemoGameLayout(size: CGSize(width: 382, height: 657), hasRail: true).unlockPlace, .tray)
+        let tallBesideARail = DemoGameLayout(size: CGSize(width: 382, height: 700), hasRail: true)
+        XCTAssertEqual(tallBesideARail.arrangement, .stacked(.full))
+        XCTAssertEqual(tallBesideARail.unlockPlace, .tray)
+        // Beside the board and below the fold, the panel holds it.
+        XCTAssertEqual(DemoGameLayout(size: CGSize(width: 1180, height: 750), hasRail: false).unlockPlace, .panel)
+        XCTAssertEqual(DemoGameLayout(size: CGSize(width: 867, height: 645), hasRail: true).unlockPlace, .panel)
+        let across = CGRect(x: 0, y: 380, width: 669, height: 40)
+        XCTAssertEqual(DemoGameLayout(size: CGSize(width: 669, height: 840), hasRail: false, fold: across).unlockPlace, .panel)
+    }
+
+    // MARK: Which screen presents the demo
+
+    func testAScreenLeftInAnotherTabDoesNotPresentTheDemo() {
+        // The Duo's open screen and the Mac: About and Settings are tabs,
+        // and a tab keeps its stack mounted while the other is selected.
+        let window = DemoGamePresenter(id: UUID(), place: .window, depth: 0)
+        let pageInAbout = DemoGamePresenter(id: UUID(), place: .tab(.about), depth: 2)
+        let settings = DemoGamePresenter(id: UUID(), place: .tab(.settings), depth: 1)
+        let mounted = [window, pageInAbout, settings]
+        XCTAssertEqual(DemoGamePresenter.presenting(among: mounted, selectedTab: .settings), settings.id,
+                       "Settings presents its own demo, whatever is left open in About.")
+        XCTAssertEqual(DemoGamePresenter.presenting(among: mounted, selectedTab: .about), pageInAbout.id)
+        XCTAssertEqual(DemoGamePresenter.presenting(among: mounted, selectedTab: .home), window.id,
+                       "With neither tab selected the window's root keeps the demo open.")
+        XCTAssertNil(DemoGamePresenter.presenting(among: [pageInAbout], selectedTab: .settings))
+    }
+
+    func testAPresentedStackPresentsTheDemoBeforeTheTabUnderIt() {
+        // iPad: Settings is a sheet over the selected tab, here About with a
+        // theme's page open. The page cannot present from under the sheet.
+        let window = DemoGamePresenter(id: UUID(), place: .window, depth: 0)
+        let pageInAbout = DemoGamePresenter(id: UUID(), place: .tab(.about), depth: 2)
+        let settingsSheet = DemoGamePresenter(id: UUID(), place: .presented, depth: 1)
+        XCTAssertEqual(DemoGamePresenter.presenting(among: [window, pageInAbout, settingsSheet], selectedTab: .about),
+                       settingsSheet.id)
+        // A theme's page pushed inside that sheet is above Settings.
+        let pageInSheet = DemoGamePresenter(id: UUID(), place: .presented, depth: 2)
+        XCTAssertEqual(DemoGamePresenter.presenting(among: [window, pageInAbout, settingsSheet, pageInSheet], selectedTab: .about),
+                       pageInSheet.id)
+        // In one stack the deepest presents, and among equals the newest.
+        let settings = DemoGamePresenter(id: UUID(), place: .tab(.settings), depth: 1)
+        let page = DemoGamePresenter(id: UUID(), place: .tab(.settings), depth: 2)
+        let newerPage = DemoGamePresenter(id: UUID(), place: .tab(.settings), depth: 2)
+        XCTAssertEqual(DemoGamePresenter.presenting(among: [window, page, settings], selectedTab: .settings), page.id)
+        XCTAssertEqual(DemoGamePresenter.presenting(among: [window, page, newerPage], selectedTab: .settings), newerPage.id)
+    }
 }

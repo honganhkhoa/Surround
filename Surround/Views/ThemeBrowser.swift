@@ -302,18 +302,8 @@ struct ThemeStrip: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
         .sheet(item: $page) { theme in
-            AppNavigationStack {
-                ThemePageView(theme: theme, store: store)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button {
-                                page = nil
-                            } label: {
-                                Text("Done")
-                            }
-                            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.themeSheetDone)
-                        }
-                    }
+            ThemePageSheet(theme: theme, store: store) {
+                page = nil
             }
         }
         .sheet(isPresented: $showingSupporter) {
@@ -608,7 +598,7 @@ struct ThemePageView: View {
     /// False where the page was opened from the demo game itself.
     var offersDemo = true
     @State private var showingSupporter = false
-    @State private var showingDemo = false
+    @Environment(\.demoGames) private var demoGames
 
     private var state: ThemePurchaseState { store.purchaseState(for: theme) }
     private var product: ThemeProduct? { store.themeProducts[theme.pickerTheme.rawValue] }
@@ -751,7 +741,7 @@ struct ThemePageView: View {
                 }
                 if offersDemo {
                     Button {
-                        showingDemo = true
+                        demoGames?.open(on: theme, store: store)
                     } label: {
                         Text("Try it in a demo game", comment: "Link on a theme's page that opens the demo game wearing the theme")
                             .foregroundStyle(.tint)
@@ -765,8 +755,17 @@ struct ThemePageView: View {
                 if unlocked {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(theme.title) is yours", comment: "Heading on a theme's page once the person can use it; %@ is a theme name")
-                                .font(.headline)
+                            // A theme that only comes with a tier locks again
+                            // when the tier ends, so it is not called theirs.
+                            Group {
+                                if store.themeEntitlements.comesOnlyWithTier(theme) {
+                                    Text("\(theme.title) comes with your Supporter tier", comment: "Heading on a theme's page for a Supporter who has not bought the theme itself; %@ is a theme name")
+                                } else {
+                                    Text("\(theme.title) is yours", comment: "Heading on a theme's page once the person has bought it, or a family member shares it; %@ is a theme name")
+                                }
+                            }
+                            .font(.headline)
+                            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.themeHolding)
                             Text("Change your theme any time in Appearance.", comment: "Under the heading that a theme is the person's")
                                 .font(.subheadline)
                         }
@@ -820,11 +819,61 @@ struct ThemePageView: View {
         .onDisappear {
             store.clearFailedPurchase(of: theme)
         }
-        .fullScreenCover(isPresented: $showingDemo) {
-            DemoGameView(initialTheme: theme, store: store)
+        // The page presents the demo it offers, over whatever sheet holds
+        // it. A page opened from the demo itself offers none and hosts none.
+        .demoGameHost(offersDemo ? demoGames : nil, depth: 2)
+    }
+}
+
+/// A theme's page in a sheet of its own, with Done: how a theme row opens it.
+struct ThemePageSheet: View {
+    let theme: SurroundTheme
+    @ObservedObject var store: SurroundService
+    let done: () -> Void
+
+    var body: some View {
+        AppNavigationStack {
+            ThemePageView(theme: theme, store: store)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(action: done) {
+                            Text("Done")
+                        }
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.themeSheetDone)
+                    }
+                }
         }
     }
 }
+
+#if DEBUG
+/// `--surround-ui-theme-page <theme>`: opens that theme's page once at
+/// launch, in the sheet a theme row opens it in. An offline run buys nothing,
+/// so this is its only way to the page of a theme the person can already use.
+struct ThemePageDebugOpener: ViewModifier {
+    @EnvironmentObject private var store: SurroundService
+    @State private var page: SurroundTheme?
+    private static var hasOpened = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                guard !Self.hasOpened, SurroundUITestContract.isEnabled,
+                      let theme = SurroundTheme.uiTesting(
+                        named: SurroundUITestContract.themePageLaunchArgument,
+                        in: ProcessInfo.processInfo.arguments
+                      ) else { return }
+                Self.hasOpened = true
+                page = theme.pickerTheme
+            }
+            .sheet(item: $page) { theme in
+                ThemePageSheet(theme: theme, store: store) {
+                    page = nil
+                }
+            }
+    }
+}
+#endif
 
 // MARK: - Home, after a theme in use locked again
 

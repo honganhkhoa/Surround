@@ -225,7 +225,7 @@ struct SettingsView: View {
 struct GameplaySettings: View {
     @ObservedObject private var preferences = userDefaults
     var withDemoOption = false
-    @State private var showingDemo = false
+    @Environment(\.demoGames) private var demoGames
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
     private var themeID = SurroundTheme.standard.rawValue
 
@@ -237,7 +237,7 @@ struct GameplaySettings: View {
             Spacer(minLength: 12)
             if withDemoOption {
                 Button {
-                    showingDemo = true
+                    demoGames?.open(on: SurroundTheme.current(storedID: themeID), tab: .gameplay)
                 } label: {
                     HStack(spacing: 6) {
                         Text("Try it out", comment: "Demo board in settings")
@@ -271,9 +271,9 @@ struct GameplaySettings: View {
             }
         }
         .padding(.horizontal)
-        .fullScreenCover(isPresented: $showingDemo) {
-            DemoGameView(initialTheme: SurroundTheme.current(storedID: themeID), tab: .gameplay)
-        }
+        // Settings is rebuilt when the window's layout changes; the demo
+        // it opened stays open (DemoGameCoordinator).
+        .demoGameHost(withDemoOption ? demoGames : nil, depth: 1)
     }
 }
 
