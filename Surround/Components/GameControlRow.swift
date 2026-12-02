@@ -105,7 +105,7 @@ private struct GameControlGlass<Surface: Shape>: ViewModifier {
             } else {
                 // Scene decorations can pass beneath More. Give its ink
                 // a stable surface that follows the current appearance.
-                content.glassEffect((theme == .nightGarden || theme == .christmasKeepsakes || theme == .sakuraStream || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb
+                content.glassEffect((theme == .nightGarden || theme == .christmasKeepsakes || theme == .sakuraStream || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb || theme == .summitMist
                     ? Glass.regular.tint(theme.panel.opacity(0.9)) : .clear)
                     .interactive(interactive), in: shape)
             }
@@ -156,6 +156,9 @@ private struct GameMainActionStyle: ButtonStyle {
             .foregroundStyle(.white)
             .contentShape(Capsule())
             .modifier(GameControlGlass(shape: Capsule(), prominent: true, disabled: !isEnabled))
+            // The large corner radius clamps to a capsule. Anchor the painted
+            // pill before the taller layout reservation below.
+            .modifier(SummitMistAtmosphereExclusion(cornerRadius: 1000))
             .opacity(configuration.isPressed ? 0.7 : 1)
             .onChange(of: configuration.isPressed) { _, isPressed in
                 if isPressed && preparesCommitHaptics {
@@ -260,7 +263,7 @@ struct GameControlRow: View {
 
     private var moreForeground: Color {
         if theme.isFlowingInk || theme == .paperBlossoms || theme == .whittledWoodland { return theme.homeActionForeground }
-        guard theme == .nightGarden || theme == .christmasKeepsakes || theme == .sakuraStream || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb else {
+        guard theme == .nightGarden || theme == .christmasKeepsakes || theme == .sakuraStream || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb || theme == .summitMist else {
             return theme == .feltMeadow ? theme.foreground : .accentColor
         }
         // Glass can choose its own content appearance over the scene. Keep
@@ -447,6 +450,7 @@ struct GameControlRow: View {
                 .frame(width: metrics.moreButtonDiameter, height: metrics.moreButtonDiameter)
                 .contentShape(Circle())
                 .modifier(GameControlGlass(shape: Circle()))
+                .modifier(SummitMistAtmosphereExclusion(cornerRadius: 1000))
                 .accessibilityShowsLargeContentViewer()
         }
         .buttonStyle(.plain)
@@ -522,6 +526,7 @@ struct GameControlRow: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .tint(.white)
                     .modifier(GameControlGlass(shape: Capsule(), interactive: false, prominent: true))
+                    .modifier(SummitMistAtmosphereExclusion(cornerRadius: 1000))
                     .accessibilityLabel("Sending")
             }
         }
@@ -755,6 +760,7 @@ private struct GameScoringRecoveryStatus: View {
         .padding(.leading, 8)
         .frame(height: 44)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .modifier(SummitMistAtmosphereExclusion(cornerRadius: 10))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("game.scoring.recovery")
         .popover(isPresented: $showsExplanation) {

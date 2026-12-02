@@ -637,6 +637,54 @@ final class GameDetailIPadArtboardAuditTests: SurroundJourneyUITestCase {
                                appearance: .dark)
     }
 
+    func testSummitMistThemeOrientations() {
+        auditThemeOrientations(theme: "summitMist", title: "Summit Mist",
+                               suffix: "-summit-mist", appearance: .light)
+    }
+
+    func testSummitMistNightThemeOrientations() {
+        auditThemeOrientations(theme: "summitMist", title: "Summit Mist in Dark Mode",
+                               suffix: "-summit-mist-night", appearance: .dark)
+    }
+
+    func testSummitMistThemePanels() {
+        auditThemePanels(theme: "summitMist", title: "Summit Mist",
+                         suffix: "-summit-mist", appearance: .light)
+    }
+
+    func testSummitMistNightThemePanels() {
+        auditThemePanels(theme: "summitMist", title: "Summit Mist in Dark Mode",
+                         suffix: "-summit-mist-night", appearance: .dark)
+    }
+
+    func testSummitMistThemePanelTransitions() {
+        auditThemePanelTransitions(theme: "summitMist", title: "Summit Mist",
+                                   suffix: "-summit-mist", appearance: .light)
+    }
+
+    func testSummitMistNightThemePanelTransitions() {
+        auditThemePanelTransitions(theme: "summitMist", title: "Summit Mist in Dark Mode",
+                                   suffix: "-summit-mist-night", appearance: .dark)
+    }
+
+    func testSummitMistThemeNarrowWindow() {
+        auditNarrowNativeWindowArtboard(theme: "summitMist", suffix: "-summit-mist", appearance: .light)
+    }
+
+    func testSummitMistNightThemeNarrowWindow() {
+        auditNarrowNativeWindowArtboard(theme: "summitMist", suffix: "-summit-mist-night", appearance: .dark)
+    }
+
+    func testSummitMistThemeTallWindow() {
+        auditNarrowNativeWindowArtboard(theme: "summitMist", suffix: "-summit-mist-tall",
+                                        appearance: .light, requestedSize: CGSize(width: 375, height: 1000))
+    }
+
+    func testSummitMistNightThemeTallWindow() {
+        auditNarrowNativeWindowArtboard(theme: "summitMist", suffix: "-summit-mist-night-tall",
+                                        appearance: .dark, requestedSize: CGSize(width: 375, height: 1000))
+    }
+
     func testGoldenCrumbThemeOrientations() {
         auditThemeOrientations(theme: "goldenCrumb", title: "Golden Crumb", suffix: "-golden-crumb", appearance: .light)
     }
@@ -1680,7 +1728,7 @@ final class GameDetailIPadArtboardAuditTests: SurroundJourneyUITestCase {
                                                  requestedSize: CGSize = CGSize(width: 375, height: 548)) {
         let app = launchGame(artboard: 84, portrait: true, theme: theme, appearance: appearance)
         defer {
-            if theme?.hasPrefix("flowingInk") == true || ["paperBlossoms", "sakuraStream", "reefLight", "koiPond", "goldenCrumb"].contains(theme) {
+            if theme?.hasPrefix("flowingInk") == true || ["paperBlossoms", "sakuraStream", "reefLight", "koiPond", "goldenCrumb", "summitMist"].contains(theme) {
                 restoreFullWindow(in: app)
                 app.terminate()
             }

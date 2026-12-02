@@ -480,7 +480,7 @@ private struct GameDetailClockCard: View {
                             if theme.usesTintedClockShoulder && state.running {
                                 TintedClockShoulder(theme: theme, color: color,
                                                     isWarning: state.suddenDeath, shape: shape)
-                            } else if style != .inline {
+                            } else if style != .inline && theme != .summitMist {
                                 ChristmasKeepsakesSurfaceLighting(profile: showsThemeGlass
                                     ? (color == .white ? .ivoryGlassCard : .glassCard) : .pigmentCard)
                                     .clipShape(shape)
@@ -495,7 +495,7 @@ private struct GameDetailClockCard: View {
                     }
                 }
                 .overlay {
-                    if theme != .koiPond && theme != .whittledWoodland && theme != .frostPine && theme != .nightGarden && theme != .paperBlossoms {
+                    if theme != .koiPond && theme != .whittledWoodland && theme != .frostPine && theme != .nightGarden && theme != .paperBlossoms && theme != .summitMist {
                         clockOutline
                     }
                 }
@@ -662,6 +662,10 @@ private struct GameDetailClockCard: View {
             GoldenCrumbCookieSurface(color: color, cornerRadius: clockCornerRadius,
                                      edgeClearance: compactClockArtwork || dynamicTypeSize.isAccessibilitySize ? 4 : 6,
                                      flour: state.running ? (state.suddenDeath ? .warning : .running) : nil)
+        } else if theme == .summitMist {
+            SummitMistControlSurface(color: color, cornerRadius: clockCornerRadius,
+                                     compact: compactClockArtwork,
+                                     running: state.running, isWarning: state.suddenDeath)
         } else if theme == .reefLight {
             ReefLightShellSurface(color: color, cornerRadius: clockCornerRadius, role: .clock,
                                   compact: style != .full || narrowFullCard || columnCard)
@@ -1415,7 +1419,7 @@ struct GameDetailPlayerIdentity: View {
         .background {
             // This background is part of the glass's foreground content, so
             // native glass cannot cover the light and names remain above it.
-            if !navigationHeader && !avatarOnly {
+            if !navigationHeader && !avatarOnly && theme != .summitMist {
                 ChristmasKeepsakesSurfaceLighting(profile: showsThemeGlass
                     ? (color == .white ? .ivoryGlassCard : .glassCard) : .pigmentCard)
                     .clipShape(RoundedRectangle(cornerRadius: chipCornerRadius))
@@ -1427,6 +1431,9 @@ struct GameDetailPlayerIdentity: View {
             } else if theme == .goldenCrumb {
                 GoldenCrumbCookieSurface(color: color, cornerRadius: chipCornerRadius,
                                          edgeClearance: max(2, chipPadding))
+            } else if theme == .summitMist {
+                SummitMistControlSurface(color: color, cornerRadius: chipCornerRadius,
+                                         compact: true)
             } else if theme == .reefLight {
                 ReefLightShellSurface(color: color, cornerRadius: chipCornerRadius, role: .player,
                                       compact: navigationHeader || compactHeader || compactColumn || avatarOnly,
@@ -1985,6 +1992,7 @@ struct GameDetailInformationCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(GameDetailAppearance.panel, in: RoundedRectangle(cornerRadius: 14))
                     .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(GameDetailAppearance.panelBorder) }
+                    .modifier(SummitMistAtmosphereExclusion(cornerRadius: 14))
             }
         }
         .accessibilityIdentifier("game.information")

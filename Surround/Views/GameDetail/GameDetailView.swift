@@ -1065,7 +1065,7 @@ struct GameDetailView: View {
         .environment(\.christmasKeepsakesLightContext,
                      ChristmasKeepsakesLightContext(size: geometry.size, safeAreaInsets: geometry.safeAreaInsets))
         .environment(\.excludesBoardsFromSceneShadows, theme == .frostPine || theme == .sakuraStream)
-        .environment(\.keepsCompactBoardsUnlit, theme == .reefLight)
+        .environment(\.keepsCompactBoardsUnlit, theme == .reefLight || theme == .summitMist)
         .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
         .coordinateSpace(name: ChristmasKeepsakesLightContext.coordinateSpace)
         .accessibilityElement(children: .contain)

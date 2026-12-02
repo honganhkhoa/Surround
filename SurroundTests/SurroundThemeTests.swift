@@ -110,7 +110,9 @@ final class SurroundThemeTests: XCTestCase {
                                     SurroundTheme.frostPine.board(for: .dark).boardDepth,
                                     SurroundTheme.christmasKeepsakes.board(for: .light).boardDepth,
                                     SurroundTheme.christmasKeepsakes.board(for: .dark).boardDepth,
-                                    SurroundTheme.goldenCrumb.board(for: .light).boardDepth]
+                                    SurroundTheme.goldenCrumb.board(for: .light).boardDepth,
+                                    SurroundTheme.summitMist.board(for: .light).boardDepth,
+                                    SurroundTheme.summitMist.board(for: .dark).boardDepth]
         for depth in depths {
             for boardSize in [9, 13, 19] {
                 for coordinates in [false, true] {
@@ -5180,6 +5182,7 @@ final class SurroundThemeTests: XCTestCase {
         XCTAssertEqual(SurroundTheme.current(storedID: "goldenCrumb"), .goldenCrumb)
         XCTAssertEqual(SurroundTheme.current(storedID: "flowingInk"), .flowingInk)
         XCTAssertEqual(SurroundTheme.current(storedID: "flowingInkJadePlain"), .flowingInkJadePlain)
+        XCTAssertEqual(SurroundTheme.current(storedID: "summitMist"), .summitMist)
         #else
         XCTAssertEqual(SurroundTheme.current(storedID: "nebulaPearl"), .nebulaPearl)
         XCTAssertEqual(SurroundTheme.current(storedID: "rakedGarden"), .rakedGarden)
@@ -5194,6 +5197,7 @@ final class SurroundThemeTests: XCTestCase {
         XCTAssertEqual(SurroundTheme.current(storedID: "reefLight"), .standard)
         XCTAssertEqual(SurroundTheme.current(storedID: "koiPond"), .standard)
         XCTAssertEqual(SurroundTheme.current(storedID: "goldenCrumb"), .standard)
+        XCTAssertEqual(SurroundTheme.current(storedID: "summitMist"), .standard)
         #endif
     }
 
@@ -5205,7 +5209,7 @@ final class SurroundThemeTests: XCTestCase {
                                                 .flowingInk, .frostPine, .feltMeadow, .christmasKeepsakes])
         let otherLooks: [SurroundTheme] = [.flowingInkJade, .flowingInkJadePlain, .flowingInkPlain]
         let unreleased: [SurroundTheme] = [.nightGarden, .paperBlossoms, .sakuraStream, .whittledWoodland,
-                                          .reefLight, .koiPond, .goldenCrumb]
+                                          .reefLight, .koiPond, .goldenCrumb, .summitMist]
         XCTAssertEqual(SurroundTheme.allCases.filter(\.isDebugOnly), unreleased)
         #if DEBUG
         XCTAssertEqual(SurroundTheme.available, SurroundTheme.released + otherLooks + unreleased)
@@ -6755,6 +6759,499 @@ final class SurroundThemeTests: XCTestCase {
         }
     }
 
+    func testSummitMistPlayingSurfaceIsRecessedWithinItsSummit() {
+        XCTAssertTrue(SurroundTheme.summitMist.usesSceneBoardSurface,
+                      "The scene places the opaque playing face beneath the natural rock lip")
+        for scheme: ColorScheme in [.light, .dark] {
+            let board = SurroundTheme.summitMist.board(for: scheme)
+            XCTAssertEqual(board.gridStyle, .straight)
+            XCTAssertNil(board.engravedInk)
+            XCTAssertNil(board.boardDepth, "The summit must not carry a second raised slab")
+            XCTAssertFalse(board.boardBevel, "A continuous bevel would reintroduce a separate frame")
+            XCTAssertNil(board.boardEdge)
+            XCTAssertFalse(board.castsBoardShadow,
+                           "The surrounding rock casts contact onto the face, not a board shadow onto the mountain")
+            for dimensions in [(19, 19), (19, 13), (13, 19)] {
+                let frame = CGRect(x: 31, y: 87, width: CGFloat(dimensions.0) * 20,
+                                   height: CGFloat(dimensions.1) * 20)
+                let placement = BoardDepthPlacement(boardWidth: dimensions.0, boardHeight: dimensions.1,
+                                                    showsCoordinates: false, displayScale: 3,
+                                                    depth: board.boardDepth)
+                XCTAssertEqual(placement.visibleBoard(in: frame), frame,
+                               "Removing the slab preserves the full square or rectangular playing field")
+            }
+        }
+    }
+
+    func testSummitMistRecessKeepsTheLipAndContactShadowOutsideTheGrid() {
+        for cell: CGFloat in [14, 20, 40, 80] {
+            let join = SummitMistSurfaceJoin(cellSize: cell)
+            XCTAssertTrue(join.isDetailed)
+            XCTAssertGreaterThan(join.rockOverlap, 0, "Natural rock overlaps the fully opaque board")
+            XCTAssertGreaterThan(join.bottomRockOverlap, join.rockOverlap,
+                                 "The bottom compensates for its deeper transparent source gutter")
+            XCTAssertGreaterThan(join.shadowInset, join.bottomRockOverlap,
+                                 "Contact shading reaches just inside the rock lip")
+            XCTAssertLessThan(join.shadowInset, cell / 2,
+                              "The clipped shadow stops before the first grid line")
+            XCTAssertGreaterThan(join.contactRadius, 0,
+                                 "Ambient occlusion joins the edges facing away from daylight")
+            XCTAssertLessThan(join.contactRadius, join.shadowInset)
+            XCTAssertGreaterThan(join.shadowRadius, 0)
+            XCTAssertLessThan(join.shadowRadius, join.shadowInset)
+            XCTAssertGreaterThanOrEqual(join.shadowOffset.width, 0)
+            XCTAssertGreaterThan(join.shadowOffset.height, 0,
+                                 "Upper-left daylight casts the lip's contact into the recess")
+            XCTAssertLessThan(join.shadowOffset.width, join.shadowInset)
+            XCTAssertLessThan(join.shadowOffset.height, join.shadowInset)
+        }
+    }
+
+    func testSummitMistRecessIsAbsentOnCompactAndInvalidCells() {
+        for cell: CGFloat in [-1, 0, 7, 13, 13.999, .nan, .infinity, -.infinity] {
+            let join = SummitMistSurfaceJoin(cellSize: cell)
+            XCTAssertFalse(join.isDetailed, "cell=\(cell)")
+            XCTAssertEqual(join.rockOverlap, 0, "cell=\(cell)")
+            XCTAssertEqual(join.bottomRockOverlap, 0, "cell=\(cell)")
+            XCTAssertEqual(join.shadowInset, 0, "cell=\(cell)")
+            XCTAssertEqual(join.contactRadius, 0, "cell=\(cell)")
+            XCTAssertEqual(join.shadowRadius, 0, "cell=\(cell)")
+            XCTAssertEqual(join.shadowOffset, .zero,
+                           "Compact and invalid cells cannot add rock contact or a shadow")
+        }
+    }
+
+    func testSummitMistRecessPreservesTheGridOnRectangularBoards() throws {
+        for cell: CGFloat in [14, 20, 40, 80] {
+            let join = SummitMistSurfaceJoin(cellSize: cell)
+            for dimensions in [(19, 19), (19, 13), (13, 19)] {
+                let board = CGRect(x: 31, y: 87, width: CGFloat(dimensions.0) * cell,
+                                   height: CGFloat(dimensions.1) * cell)
+                let layout = try XCTUnwrap(SummitMistSceneLayout(boards: [
+                    BoardSceneShadowRegion(bounds: board, isDetailed: true, cellSize: cell),
+                ]))
+                let unshadedFace = board.insetBy(dx: join.shadowInset, dy: join.shadowInset)
+                let grid = board.insetBy(dx: cell / 2, dy: cell / 2)
+                XCTAssertEqual(layout.board, board)
+                XCTAssertTrue(board.contains(layout.rockAperture),
+                              "The rock's clear center is fully backed by opaque bluestone")
+                XCTAssertTrue(layout.rockAperture.contains(unshadedFace),
+                              "The contact shadow reaches inward from the lip")
+                XCTAssertTrue(unshadedFace.contains(grid),
+                              "Rock and contact shading leave every grid intersection clear")
+                XCTAssertLessThan(layout.rockAperture.width, board.width)
+                XCTAssertLessThan(layout.rockAperture.height, board.height)
+                XCTAssertEqual(board.maxY - layout.rockAperture.maxY, join.bottomRockOverlap,
+                               accuracy: 0.001, "The additional registration belongs only to the bottom lip")
+                XCTAssertEqual(layout.rockAperture.minY - board.minY, join.rockOverlap, accuracy: 0.001)
+            }
+        }
+    }
+
+    @MainActor
+    func testSummitMistNativeContactShadowJoinsEveryEdgeWithoutReachingTheGrid() throws {
+        // Calibrate the native bitmap's row direction so a failure identifies
+        // the actual lower edge, regardless of the CGContext coordinate system.
+        let orientation = try nativeMaterialPixelsUsingDirectContext(VStack(spacing: 0) {
+            Color.black.frame(height: 6)
+            Color.clear.frame(height: 6)
+        }.frame(width: 12, height: 12), scale: 1)
+        let firstRowIsTop = orientation.pixels[(2 * orientation.width + 6) * 4 + 3] > 127
+
+        for (cell, rows): (CGFloat, Int) in [(20, 19), (40, 13)] {
+            let scale: CGFloat = cell == 20 ? 2 : 1
+            let board = CGRect(x: cell, y: cell, width: 19 * cell, height: CGFloat(rows) * cell)
+            let layout = try XCTUnwrap(SummitMistSceneLayout(boards: [
+                BoardSceneShadowRegion(bounds: board, isDetailed: true, cellSize: cell),
+            ]))
+            let image = try nativeMaterialPixelsUsingDirectContext(SummitMistContactShadow(layout: layout)
+                .frame(width: board.maxX + cell, height: board.maxY + cell), scale: scale)
+            func alpha(at point: CGPoint) -> UInt8 {
+                let x = Int(point.x * scale), logicalY = Int(point.y * scale)
+                let y = firstRowIsTop ? logicalY : image.height - 1 - logicalY
+                return image.pixels[(y * image.width + x) * 4 + 3]
+            }
+            let label = "19×\(rows), \(cell) pt cells"
+            for side in 0..<4 {
+                let horizontal = side == 0 || side == 2
+                let length = horizontal ? board.width : board.height
+                let start = Int(ceil(length * 0.05 * scale))
+                let end = Int(floor(length * 0.95 * scale))
+                var joined = 0
+                for along in start..<end {
+                    var peak: UInt8 = 0
+                    for depth in 0..<Int(ceil(layout.join.shadowInset * scale)) {
+                        let t = (CGFloat(along) + 0.5) / scale
+                        let inset = (CGFloat(depth) + 0.5) / scale
+                        let point: CGPoint
+                        switch side {
+                        case 0: point = CGPoint(x: board.minX + t, y: board.minY + inset)
+                        case 1: point = CGPoint(x: board.maxX - inset, y: board.minY + t)
+                        case 2: point = CGPoint(x: board.minX + t, y: board.maxY - inset)
+                        default: point = CGPoint(x: board.minX + inset, y: board.minY + t)
+                        }
+                        peak = max(peak, alpha(at: point))
+                    }
+                    if peak >= 16 { joined += 1 }
+                }
+                XCTAssertGreaterThan(Double(joined) / Double(end - start), 0.85,
+                    "\(label), \(["top", "right", "bottom", "left"][side]): visible contact must follow the rock along the edge")
+            }
+            let grid = board.insetBy(dx: cell / 2, dy: cell / 2)
+            var interiorPeak: UInt8 = 0
+            for y in Int(ceil(grid.minY * scale))..<Int(floor(grid.maxY * scale)) {
+                for x in Int(ceil(grid.minX * scale))..<Int(floor(grid.maxX * scale)) {
+                    interiorPeak = max(interiorPeak, alpha(at: CGPoint(
+                        x: (CGFloat(x) + 0.5) / scale, y: (CGFloat(y) + 0.5) / scale)))
+                }
+            }
+            XCTAssertEqual(interiorPeak, 0, "\(label): actual rim shadows must leave the grid and stones unshaded")
+        }
+    }
+
+    func testSummitMistRimSlicingPreservesItsNaturalInnerLip() throws {
+        let image = try XCTUnwrap(UIImage(named: "SummitMistSummitRim", in: Bundle(for: Self.self),
+                                         compatibleWith: nil)?.cgImage)
+        let aperture = SummitMistSceneLayout.aperture
+        let x0 = Int((aperture.minX * CGFloat(image.width)).rounded())
+        let y0 = Int((aperture.minY * CGFloat(image.height)).rounded())
+        let x1 = Int((aperture.maxX * CGFloat(image.width)).rounded())
+        let y1 = Int((aperture.maxY * CGFloat(image.height)).rounded())
+        let hole = try XCTUnwrap(image.cropping(to: CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)))
+        // Inspect every native source pixel, without resizing away a thin lip.
+        var pixels = [UInt8](repeating: 0, count: hole.width * hole.height * 4)
+        try pixels.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: hole.width, height: hole.height,
+                bitsPerComponent: 8, bytesPerRow: hole.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.interpolationQuality = .none
+            context.draw(hole, in: CGRect(x: 0, y: 0, width: hole.width, height: hole.height))
+        }
+        let maximumAlpha = stride(from: 3, to: pixels.count, by: 4).map { pixels[$0] }.max() ?? 255
+        // The generated clear center carries scattered alpha=1 haze. The
+        // discarded patch must contain no visible rock or antialiased lip.
+        XCTAssertLessThanOrEqual(maximumAlpha, 1,
+                                 "Nine-slicing must retain the entire natural lip in its perimeter patches")
+    }
+
+    func testSummitMistAssetsKeepTheFaceOpaqueAndMineralStonesCentered() throws {
+        let bundle = Bundle(for: Self.self)
+        func image(_ name: String) throws -> UIImage {
+            try XCTUnwrap(UIImage(named: name, in: bundle, compatibleWith: nil), name)
+        }
+        for name in ["SummitMistBoard", "SummitMistChasm"] {
+            let source = try XCTUnwrap(image(name).cgImage, name)
+            let pixels = try rgbaPixels(for: source, side: 128)
+            XCTAssertTrue(stride(from: 3, to: pixels.count, by: 4).allSatisfy { pixels[$0] == 255 },
+                          "\(name) must cover the playing field or window without transparent holes")
+        }
+        let rim = try XCTUnwrap(image("SummitMistSummitRim").cgImage)
+        let rimPixels = try rgbaPixels(for: rim, side: 128)
+        let rimAlpha = stride(from: 3, to: rimPixels.count, by: 4).map { rimPixels[$0] }
+        XCTAssertTrue(rimAlpha.contains(0), "The summit must leave the chasm visible around its edges")
+        XCTAssertTrue(rimAlpha.contains { $0 > 250 }, "The summit contains visible rock, moss and pine")
+        let day = SurroundTheme.summitMist.board(for: .light)
+        let night = SurroundTheme.summitMist.board(for: .dark)
+        let dayTexture = try XCTUnwrap(day.boardTexture), nightTexture = try XCTUnwrap(night.boardTexture)
+        XCTAssertTrue(dayTexture.image === nightTexture.image, "Appearance changes grade the same cached bluestone")
+        let dayStones = try XCTUnwrap(day.stoneImages), nightStones = try XCTUnwrap(night.stoneImages)
+        // Quartzite's stray generated flecks are clipped once when loaded.
+        // Test the cutouts the board draws, preserving their originals on disk.
+        try assertEqualAlphaStoneFootprints(dayStones)
+        for color: StoneColor in [.black, .white] {
+            XCTAssertEqual(dayStones.variants(color).count, 4)
+            XCTAssertEqual(nightStones.variants(color).count, 4)
+            for (variant, images) in zip(dayStones.variants(color), nightStones.variants(color)).enumerated() {
+                let (dayImage, nightImage) = images
+                let sample = "\(color) variant \(variant)"
+                XCTAssertTrue(dayImage === nightImage, "The same mineral cutout persists through appearance changes")
+                let source = try XCTUnwrap(dayImage.cgImage)
+                let side = 128
+                let pixels = try rgbaPixels(for: source, side: side)
+                var alphaSum = 0.0, weightedX = 0.0, weightedY = 0.0
+                var minX = side, minY = side, maxX = -1, maxY = -1
+                for y in 0..<side {
+                    for x in 0..<side {
+                        let alpha = Double(pixels[(y * side + x) * 4 + 3])
+                        alphaSum += alpha
+                        weightedX += (Double(x) + 0.5) * alpha
+                        weightedY += (Double(y) + 0.5) * alpha
+                        if alpha > 127 {
+                            minX = min(minX, x); maxX = max(maxX, x)
+                            minY = min(minY, y); maxY = max(maxY, y)
+                        }
+                    }
+                }
+                XCTAssertGreaterThan(alphaSum, 0, sample)
+                if alphaSum > 0 {
+                    // Basalt's natural alpha contour can shift its mass within
+                    // half a raster sample even when both outer margins match.
+                    // At a phone's 18 pt stone that is less than 0.08 pt.
+                    let tolerance = color == .black ? 0.5 : 0.25
+                    XCTAssertEqual(weightedX / alphaSum, Double(side) / 2, accuracy: tolerance, sample)
+                    XCTAssertEqual(weightedY / alphaSum, Double(side) / 2, accuracy: tolerance, sample)
+                    XCTAssertLessThanOrEqual(abs(minX - (side - 1 - maxX)), 1, sample)
+                    XCTAssertLessThanOrEqual(abs(minY - (side - 1 - maxY)), 1, sample)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testSummitMistMineralControlsKeepReadableLabelsAtNativeSizes() throws {
+        let theme = SurroundTheme.summitMist
+        let samples: [(size: CGSize, compact: Bool)] = [
+            (CGSize(width: 86, height: 36), true),
+            (CGSize(width: 150, height: 54), true),
+            (CGSize(width: 208, height: 96), false),
+            // Duo Closed landscape: compact clock, stacked player chip,
+            // and full column clock. These retain the narrow artwork.
+            (CGSize(width: 126, height: 68), true),
+            (CGSize(width: 126, height: 83), true),
+            (CGSize(width: 126, height: 91), true),
+        ]
+        let modes: [(name: String, reduceTransparency: Bool, contrast: ColorSchemeContrast)] = [
+            ("standard", false, .standard),
+            ("Reduce Transparency", true, .standard),
+            ("Increased Contrast", false, .increased),
+        ]
+        for scheme: ColorScheme in [.light, .dark] {
+            let style: UIUserInterfaceStyle = scheme == .dark ? .dark : .light
+            for stone: StoneColor in [.black, .white] {
+                let inks = [theme.identityForeground(stone), theme.identitySecondary(stone),
+                            theme.clockForeground(stone, scheme: scheme), theme.clockAccent(stone),
+                            theme.clockSuddenDeathAccent(stone, scheme: scheme),
+                            theme.clockAgreementAccent(stone, scheme: scheme),
+                            theme.clockDisconnectedAccent(stone, scheme: scheme),
+                            theme.clockUndoAccent(stone, scheme: scheme),
+                            theme.roleColor(for: OGSUser(username: "moderator", id: 1, isModerator: true), on: stone),
+                            theme.roleColor(for: OGSUser(username: "supporter", id: 2, supporter: true), on: stone)]
+                for (size, compact) in samples {
+                    for mode in modes {
+                        let surface = SummitMistControlMaterial(color: stone, cornerRadius: 11,
+                                                                compact: compact, scheme: scheme,
+                                                                reduceTransparency: mode.reduceTransparency,
+                                                                contrast: mode.contrast,
+                                                                running: true, isWarning: false)
+                            .frame(width: size.width, height: size.height)
+                            .environment(\.colorScheme, scheme)
+                        let image = try nativeMaterialPixels(surface, scale: 1)
+                        var lowest = Double.infinity, highest = -Double.infinity
+                        var darkest = Color.white, lightest = Color.black
+                        var opaque = true
+                        // Exclude the rounded rim and sample the whole label field:
+                        // a local mineral highlight cannot hide in an average.
+                        for y in 7..<(image.height - 7) {
+                            for x in 7..<(image.width - 7) {
+                                let i = (y * image.width + x) * 4
+                                opaque = opaque && image.pixels[i + 3] == 255
+                                let pigment = Color(red: Double(image.pixels[i]) / 255,
+                                                    green: Double(image.pixels[i + 1]) / 255,
+                                                    blue: Double(image.pixels[i + 2]) / 255)
+                                let brightness = luminance(pigment, style: style)
+                                if brightness < lowest { lowest = brightness; darkest = pigment }
+                                if brightness > highest { highest = brightness; lightest = pigment }
+                            }
+                        }
+                        let sample = "\(scheme) \(stone) \(size) \(mode.name)"
+                        XCTAssertTrue(opaque, "The mineral plate fully backs its labels: \(sample)")
+                        XCTAssertTrue(lowest.isFinite && highest.isFinite)
+                        for ink in inks {
+                            XCTAssertGreaterThanOrEqual(contrast(ink, darkest, style: style), 4.5, sample)
+                            XCTAssertGreaterThanOrEqual(contrast(ink, lightest, style: style), 4.5, sample)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testSummitMistAtmosphereKeepsCompactBoardsAndPlaquesClear() throws {
+        let size = CGSize(width: 320, height: 480)
+        let compact = [
+            BoardSceneShadowRegion(bounds: CGRect(x: 20, y: 55, width: 76, height: 68),
+                                   isDetailed: false, cellSize: 7),
+            // Actual cell size must protect a small board even if its metadata
+            // still says detailed during an adaptive resize.
+            BoardSceneShadowRegion(bounds: CGRect(x: 225, y: 55, width: 70, height: 68),
+                                   isDetailed: true, cellSize: 13)
+        ]
+        let detailed = BoardSceneShadowRegion(bounds: CGRect(x: 75, y: 180, width: 170, height: 150),
+                                             cornerRadius: 8, isDetailed: true, cellSize: 20)
+        let center = detailed.bounds.insetBy(dx: 42, dy: 38)
+        let plaqueBounds = CGRect(x: 45, y: 370, width: 230, height: 62)
+        let plaque = RoundedRectangle(cornerRadius: 12).path(in: plaqueBounds)
+        let plaqueInterior = RoundedRectangle(cornerRadius: 11)
+            .path(in: plaqueBounds.insetBy(dx: 1, dy: 1))
+        let orientation = try nativeMaterialPixelsUsingDirectContext(
+            VStack(spacing: 0) {
+                Color.white.frame(height: 1)
+                Color.clear.frame(height: 1)
+            }.frame(width: 1, height: 2), scale: 1)
+        let firstRowIsTop = orientation.pixels[3] > 127
+        typealias Raster = (pixels: [UInt8], width: Int, height: Int)
+
+        for scheme: ColorScheme in [.light, .dark] {
+            var fields: [Raster] = [], maskedFields: [Raster] = []
+            var fullCenterAlpha = 0, protectedCenterAlpha = 0
+            for phase in [0.0, 0.25, 1.0] {
+                let field = SummitMistAtmosphereField(scheme: scheme, phase: phase)
+                    .frame(width: size.width, height: size.height)
+                    .environment(\.colorScheme, scheme)
+                let unmasked = try nativeMaterialPixelsUsingDirectContext(field, scale: 1)
+                let masked = try nativeMaterialPixelsUsingDirectContext(field.mask {
+                    SummitMistAtmosphereMask(boards: compact + [detailed], shells: [plaque])
+                }, scale: 1)
+                fields.append(unmasked)
+                maskedFields.append(masked)
+                XCTAssertEqual(masked.width, 320)
+                XCTAssertEqual(masked.height, 480)
+                XCTAssertEqual(masked.width, unmasked.width)
+                XCTAssertEqual(masked.height, unmasked.height)
+                let sample = "\(scheme), phase \(phase)"
+                let alphaLimit: UInt8 = scheme == .light ? 72 : 57
+                var ambientAlpha = 0, compactLeaks = 0, plaqueLeaks = 0
+                var peak: UInt8 = 0, unmaskedPeak: UInt8 = 0
+                for y in 0..<masked.height {
+                    for x in 0..<masked.width {
+                        let point = CGPoint(x: CGFloat(x) + 0.5,
+                                            y: CGFloat(firstRowIsTop ? y : masked.height - 1 - y) + 0.5)
+                        let offset = (y * masked.width + x) * 4 + 3
+                        let alpha = masked.pixels[offset], before = unmasked.pixels[offset]
+                        peak = max(peak, alpha)
+                        unmaskedPeak = max(unmaskedPeak, before)
+                        if compact.contains(where: { $0.bounds.insetBy(dx: -1, dy: -1).contains(point) }) {
+                            if alpha != 0 { compactLeaks += 1 }
+                        } else if plaqueInterior.contains(point) {
+                            if alpha != 0 { plaqueLeaks += 1 }
+                        } else if center.contains(point) {
+                            fullCenterAlpha += Int(before)
+                            protectedCenterAlpha += Int(alpha)
+                        } else if !detailed.bounds.contains(point) && !plaque.contains(point) {
+                            ambientAlpha += Int(alpha)
+                        }
+                    }
+                }
+                XCTAssertGreaterThan(ambientAlpha, 0, "Mist must remain visible around protected surfaces: \(sample)")
+                XCTAssertGreaterThanOrEqual(unmaskedPeak, scheme == .light ? 45 : 36,
+                                           "Cloud cores must not fade back to the nearly invisible first pass: \(sample)")
+                XCTAssertLessThanOrEqual(unmaskedPeak, alphaLimit, "Unmasked mist respects its opacity budget: \(sample)")
+                XCTAssertLessThanOrEqual(peak, alphaLimit, sample)
+                XCTAssertEqual(compactLeaks, 0, "Compact boards and their one-point margins stay exactly clear: \(sample)")
+                XCTAssertEqual(plaqueLeaks, 0, "Mist never veils plaque labels: \(sample)")
+            }
+            XCTAssertGreaterThan(fullCenterAlpha, 0, "The field must cross the detailed board to exercise its mask")
+            XCTAssertLessThan(protectedCenterAlpha, fullCenterAlpha,
+                              "The detailed playing field receives less mist than the surrounding atmosphere")
+            XCTAssertEqual(fields[0].pixels, fields[2].pixels, "The drift cycle has no visible seam: \(scheme)")
+            XCTAssertEqual(maskedFields[0].pixels, maskedFields[2].pixels, "Masking preserves the seamless cycle: \(scheme)")
+            XCTAssertNotEqual(fields[0].pixels, fields[1].pixels, "A quarter cycle visibly moves the mist: \(scheme)")
+            XCTAssertNotEqual(maskedFields[0].pixels, maskedFields[1].pixels,
+                              "Protected surfaces must not suppress the surrounding drift: \(scheme)")
+        }
+    }
+
+    func testSummitMistRimMapsItsApertureWithoutStretchingRectangularCorners() throws {
+        let aperture = SummitMistSceneLayout.aperture
+        XCTAssertTrue(CGRect(x: 0, y: 0, width: 1, height: 1).contains(aperture))
+        XCTAssertEqual(aperture.minX * 1254, 236, accuracy: 0.001)
+        XCTAssertEqual(aperture.minY * 1254, 264, accuracy: 0.001)
+        XCTAssertEqual(aperture.width * 1254, 774, accuracy: 0.001)
+        XCTAssertEqual(aperture.height * 1254, 751, accuracy: 0.001)
+        let square = CGRect(x: 30, y: 80, width: 360, height: 360)
+        let faces = [square, CGRect(x: 30, y: 80, width: 720, height: 360),
+                     CGRect(x: 30, y: 80, width: 360, height: 720)]
+        for face in faces {
+            let layout = try XCTUnwrap(SummitMistSceneLayout(boards: [BoardSceneShadowRegion(bounds: face)]))
+            let scale = min(face.width / aperture.width, face.height / aperture.height)
+            let mapped = CGRect(x: layout.rim.minX + aperture.minX * scale,
+                                y: layout.rim.minY + aperture.minY * scale,
+                                width: layout.rim.width - (1 - aperture.width) * scale,
+                                height: layout.rim.height - (1 - aperture.height) * scale)
+            XCTAssertEqual(mapped.minX, face.minX, accuracy: 0.001)
+            XCTAssertEqual(mapped.minY, face.minY, accuracy: 0.001)
+            XCTAssertEqual(mapped.width, face.width, accuracy: 0.001)
+            XCTAssertEqual(mapped.height, face.height, accuracy: 0.001)
+            let margin = UIEdgeInsets(top: face.minY - layout.rim.minY,
+                                      left: face.minX - layout.rim.minX,
+                                      bottom: layout.rim.maxY - face.maxY,
+                                      right: layout.rim.maxX - face.maxX)
+            let leftScale = margin.left / aperture.minX
+            for sourceScale in [margin.top / aperture.minY,
+                                margin.bottom / (1 - aperture.maxY),
+                                margin.right / (1 - aperture.maxX)] {
+                XCTAssertEqual(sourceScale, leftScale, accuracy: 0.001,
+                               "All corner axes retain one scale when either board dimension changes")
+            }
+        }
+    }
+
+    func testSummitMistSummitUsesTheDetailedFaceWithoutItsSidewall() throws {
+        let main = BoardSceneShadowRegion(bounds: CGRect(x: 32, y: 180, width: 380, height: 388),
+                                          isDetailed: true, cellSize: 20, frontDepth: 8)
+        let compact = BoardSceneShadowRegion(bounds: CGRect(x: 0, y: 0, width: 600, height: 600),
+                                             isDetailed: false, cellSize: 13)
+        let smaller = BoardSceneShadowRegion(bounds: CGRect(x: 470, y: 210, width: 176, height: 179),
+                                             isDetailed: true, cellSize: 19, frontDepth: 3)
+        let expected = CGRect(x: 32, y: 180, width: 380, height: 380)
+        for boards in [[compact, smaller, main], [main, smaller, compact], [smaller, main, compact]] {
+            let layout = try XCTUnwrap(SummitMistSceneLayout(boards: boards))
+            XCTAssertEqual(layout.board, expected, "The natural playing field follows the face, excluding any unrelated slab sidewall")
+            XCTAssertTrue(layout.rim.contains(expected), "The summit surrounds every edge of the playing surface")
+        }
+    }
+
+    func testSummitMistSummitDisappearsWithoutADetailedPlayingSurface() {
+        let rejected = [
+            BoardSceneShadowRegion(bounds: .zero),
+            BoardSceneShadowRegion(bounds: CGRect(x: 10, y: 10, width: 400, height: 0)),
+            BoardSceneShadowRegion(bounds: CGRect(x: 10, y: 10, width: 260, height: 260),
+                                   isDetailed: false, cellSize: 13),
+            BoardSceneShadowRegion(bounds: CGRect(x: 10, y: 10, width: 140, height: 140),
+                                   isDetailed: false, cellSize: 7),
+            BoardSceneShadowRegion(bounds: CGRect(x: CGFloat.infinity, y: 0, width: 380, height: 380)),
+            BoardSceneShadowRegion(bounds: CGRect(x: 0, y: CGFloat.nan, width: 380, height: 380)),
+            BoardSceneShadowRegion(bounds: CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 380)),
+            BoardSceneShadowRegion(bounds: CGRect(x: 0, y: 0, width: 380, height: CGFloat.nan)),
+            BoardSceneShadowRegion(bounds: CGRect(x: 10, y: 10, width: 380, height: 8), frontDepth: 8),
+        ]
+        XCTAssertNil(SummitMistSceneLayout(boards: []), "A hidden main board leaves only the chasm")
+        for board in rejected {
+            XCTAssertNil(SummitMistSceneLayout(boards: [board]), "Empty, compact and invalid faces cannot draw a summit")
+        }
+        XCTAssertNil(SummitMistSceneLayout(boards: rejected))
+    }
+
+    func testSummitMistSummitFollowsTheFaceThroughResizeAndTranslation() throws {
+        let base = CGRect(x: 35, y: 180, width: 380, height: 380)
+        let initial = try XCTUnwrap(SummitMistSceneLayout(boards: [BoardSceneShadowRegion(bounds: base)]))
+        for scale: CGFloat in [0.75, 1, 1.5, 2] {
+            for translation in [CGPoint.zero, CGPoint(x: -120, y: 48), CGPoint(x: 500, y: -80)] {
+                func transform(_ rect: CGRect) -> CGRect {
+                    CGRect(x: rect.minX * scale + translation.x, y: rect.minY * scale + translation.y,
+                           width: rect.width * scale, height: rect.height * scale)
+                }
+                let layout = try XCTUnwrap(SummitMistSceneLayout(boards: [
+                    BoardSceneShadowRegion(bounds: transform(base), isDetailed: true, cellSize: 20 * scale),
+                ]))
+                let expected = transform(initial.rim)
+                XCTAssertEqual(layout.rim.minX, expected.minX, accuracy: 0.001)
+                XCTAssertEqual(layout.rim.minY, expected.minY, accuracy: 0.001)
+                XCTAssertEqual(layout.rim.width, expected.width, accuracy: 0.001)
+                XCTAssertEqual(layout.rim.height, expected.height, accuracy: 0.001)
+            }
+        }
+    }
+
+    func testSummitMistControlSurfacesAndAnalysisMarksInBothAppearances() throws {
+        for scheme: ColorScheme in [.light, .dark] {
+            try assertNightControlFallbacksKeepReadableTextAndRoles(.summitMist, scheme: scheme)
+            try assertNightAnalysisMarksRemainReadable(.summitMist, scheme: scheme)
+        }
+        assertAdaptiveColorsFollowRepeatedTraitChanges(.summitMist)
+    }
+
     func testGardenNightControlFallbacksKeepReadableTextAndRoles() throws {
         try assertNightControlFallbacksKeepReadableTextAndRoles(.rakedGarden)
     }
@@ -6788,7 +7285,7 @@ final class SurroundThemeTests: XCTestCase {
                 XCTAssertGreaterThan(contrast(theme.clockAccent(color), surface, style: style), 4.5)
                 XCTAssertGreaterThanOrEqual(
                     contrast(theme.clockSuddenDeathAccent(color, scheme: scheme), surface, style: style), 4.5)
-                if theme == .surroundStudio || theme == .feltMeadow || theme == .nightGarden || theme == .christmasKeepsakes || theme == .paperBlossoms || theme == .sakuraStream || theme == .whittledWoodland || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb {
+                if theme == .surroundStudio || theme == .feltMeadow || theme == .nightGarden || theme == .christmasKeepsakes || theme == .paperBlossoms || theme == .sakuraStream || theme == .whittledWoodland || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb || theme == .summitMist {
                     for (state, accent) in [
                         ("Accepted", theme.clockAgreementAccent(color, scheme: scheme)),
                         ("Disconnected", theme.clockDisconnectedAccent(color, scheme: scheme)),
@@ -6811,7 +7308,7 @@ final class SurroundThemeTests: XCTestCase {
         }
         XCTAssertGreaterThan(contrast(.white, try XCTUnwrap(theme.actionTint), style: style), 4.5)
         XCTAssertGreaterThan(contrast(.white, theme.statusBadge, style: style), 4.5)
-        if theme == .surroundStudio || theme == .feltMeadow || theme == .nightGarden || theme == .christmasKeepsakes || theme == .paperBlossoms || theme == .sakuraStream || theme == .whittledWoodland || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb {
+        if theme == .surroundStudio || theme == .feltMeadow || theme == .nightGarden || theme == .christmasKeepsakes || theme == .paperBlossoms || theme == .sakuraStream || theme == .whittledWoodland || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb || theme == .summitMist {
             XCTAssertGreaterThanOrEqual(contrast(.white, theme.clockUndoBadge(scheme: scheme), style: style), 4.5,
                                        "The Undo badge keeps its white text readable")
             XCTAssertGreaterThanOrEqual(contrast(.white, theme.clockSuddenDeathBadge(scheme: scheme), style: style), 4.5,

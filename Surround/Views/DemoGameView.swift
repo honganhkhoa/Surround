@@ -1143,7 +1143,7 @@ private struct DemoGameContent: View {
         // Submit, Unlock and the settings' cards take the worn theme's mark,
         // as its selection ring does; Classic keeps the app's accent.
         .tint(worn == .standard ? Color.accentColor : worn.selectionMark)
-        .environment(\.excludesBoardsFromSceneShadows, worn == .frostPine || worn == .sakuraStream)
+        .environment(\.excludesBoardsFromSceneShadows, worn == .frostPine || worn == .sakuraStream || worn == .summitMist)
         .environment(\.keepsCompactBoardsUnlit, worn == .reefLight)
         // The theme's scene behind everything, drawn as Game Detail draws it.
         .backgroundPreferenceValue(BoardSceneShadowExclusionKey.self) { anchors in

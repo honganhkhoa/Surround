@@ -22,6 +22,7 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
     case reefLight
     case koiPond
     case goldenCrumb
+    case summitMist
 
     var id: Self { self }
 
@@ -132,6 +133,7 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
         case .surroundStudio: "Surround Studio"
         case .whittledWoodland: String(localized: "Whittled Woodland", comment: "Theme name: a miniature woodland carved by hand, with a maple board and walnut and birch stones.")
         case .goldenCrumb: String(localized: "Golden Crumb", comment: "Theme name for a golden shortbread board with cocoa and vanilla cookie stones on a flour-dusted walnut workbench.")
+        case .summitMist: String(localized: "Summit Mist", comment: "Theme name: a bluestone board on a mossy mountain summit above mist, with dark basalt and cloud-white quartzite stones.")
         case .koiPond: String(localized: "Koi Pond", comment: "Theme name: a Japanese koi pond with a clear glass board and charcoal and cream pebble stones.")
         case .reefLight: String(localized: "Reef Light", comment: "Sunlight filters onto a sandy reef where the players use dark abalone and pale mother-of-pearl stones.")
         case .sakuraStream: String(localized: "Sakura Stream", comment: "Theme name: a clear stream beside cherry blossoms, with ivory ceramic and pale pink porcelain. Use a short, natural title preserving the cherry-blossom and stream imagery.")
@@ -153,7 +155,7 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
         switch self {
         case .flowingInk, .flowingInkJade, .flowingInkJadePlain, .flowingInkPlain:
             nil
-        case .standard, .rakedGarden, .surroundStudio, .frostPine, .feltMeadow, .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb: nil
+        case .standard, .rakedGarden, .surroundStudio, .frostPine, .feltMeadow, .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist: nil
         case .nebulaPearl: .dark
         }
     }
@@ -161,6 +163,7 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
     /// Resolve image grading alongside the board palette. The image references
     /// stay cached, so an appearance change does not decode or regenerate art.
     func board(for scheme: ColorScheme) -> BoardAppearance {
+        if self == .summitMist { return SummitMist.board(for: scheme) }
         if self == .goldenCrumb { return GoldenCrumb.board(for: scheme) }
         if self == .koiPond { return KoiPondBoard.appearance(for: scheme) }
         if self == .reefLight { return ReefLight.board(for: scheme) }
@@ -420,6 +423,7 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
 
     var board: BoardAppearance {
         switch self {
+        case .summitMist: return SummitMist.board(for: .light)
         case .whittledWoodland: return WhittledWoodland.board(for: .light)
         case .koiPond: return KoiPondBoard.appearance(for: .light)
         case .goldenCrumb: return GoldenCrumb.board(for: .light)
@@ -1721,6 +1725,105 @@ final class KoiPond {
     static let turnGlow = adaptive(0xDAA453, 0xD8A65D)
 }
 
+/// The summit's quiet blue-grey face carries an exact native grid. Mineral
+/// cutouts are decoded once; changing appearance grades only their artwork.
+final class SummitMist {
+    private init() {}
+    static let bundle = Bundle(for: SummitMist.self)
+    private static let stoneFootprint: CGFloat = 0.94
+    private static let bluestone = UIImage(named: "SummitMistBoard", in: bundle, compatibleWith: nil)
+        .map { BoardTexture(image: $0, mapping: .board) }
+    private static let stones: StoneImages? = {
+        let black = (0..<4).compactMap { UIImage(named: "SummitMistBlackStone\($0)", in: bundle, compatibleWith: nil) }
+        let white = (0..<4).compactMap { UIImage(named: "SummitMistWhiteStone\($0)", in: bundle, compatibleWith: nil) }
+            .map(cleanQuartzite)
+        guard black.count == 4, white.count == 4 else { return nil }
+        return StoneImages(black: black, white: white, footprint: stoneFootprint)
+    }()
+
+    /// The normalized quartzite cutouts carry a few stray alpha flecks
+    /// outside their round bodies. Clip once at load, keeping every source
+    /// alpha value inside the common footprint; resizing reuses this image.
+    private static func cleanQuartzite(_ image: UIImage) -> UIImage {
+        let bounds = CGRect(origin: .zero, size: image.size)
+        let inset = (1 - stoneFootprint) / 2
+        let silhouette = bounds.insetBy(dx: bounds.width * inset, dy: bounds.height * inset)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: image.size, format: format).image { renderer in
+            renderer.cgContext.addEllipse(in: silhouette)
+            renderer.cgContext.clip()
+            image.draw(in: bounds)
+        }
+    }
+
+    static func board(for scheme: ColorScheme) -> BoardAppearance {
+        let night = scheme == .dark
+        let slate = Color(themeHex: night ? 0x596E7C : 0x607380)
+        let charcoal = Color(themeHex: 0x101B22)
+        let cloud = Color(themeHex: 0xF7FAF3)
+        let lichen = Color(themeHex: 0xCBE4C1)
+        let amber = Color(themeHex: 0xF2DEB3)
+        let rose = Color(themeHex: 0xFFCFBE)
+        var face = bluestone
+        var cutouts = stones
+        if night {
+            face?.tint = Color(themeHex: 0xD4DEE1)
+            cutouts?.tint = Color(themeHex: 0xE8EFEB)
+        }
+        return BoardAppearance(
+            boardColor: slate, compactBoardColor: slate, boardEdge: nil,
+            castsBoardShadow: false, boardTexture: face, boardBevel: false, boardDepth: nil,
+            stoneImages: cutouts, stoneLightDirection: .upperLeft, imageStoneShadow: .raised,
+            gridColor: Color(themeHex: 0xF2F5ED), coordinateColor: cloud,
+            black: StonePalette(
+                highlight: Color(themeHex: 0x52636A), shade: charcoal,
+                flat: charcoal, outline: Color(themeHex: 0xD4E0DD),
+                lastMove: cloud, label: cloud, detailedMarkerCasing: charcoal),
+            white: StonePalette(
+                highlight: cloud, shade: Color(themeHex: 0xCED8D3),
+                flat: Color(themeHex: 0xF0F2ED), outline: charcoal,
+                lastMove: charcoal, label: charcoal, detailedMarkerCasing: cloud),
+            emptyPointMarker: cloud, markOutline: cloud, dameColor: amber,
+            highlightColor: amber, highlightCasing: charcoal,
+            crosshair: .init(valid: lichen, invalid: rose, removal: amber), crosshairWidth: 1.5,
+            removeMark: rose, restoreMark: lichen, removalMarkCasing: charcoal, removedStoneOutline: cloud)
+    }
+
+    private static func adaptive(_ day: UInt32, _ night: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            UIColor(Color(themeHex: traits.userInterfaceStyle == .dark ? night : day))
+        })
+    }
+
+    static let page = adaptive(0xDCE5E4, 0x17282E)
+    static let panel = adaptive(0xF1F5EE, 0x263A40)
+    static let foreground = adaptive(0x1D333A, 0xF0F5EF)
+    static let detailSecondary = adaptive(0x465E63, 0xC6D7D5)
+    static let panelBorder = adaptive(0x5E787B, 0xA8C0BF)
+    static let basalt = adaptive(0x23343B, 0x1D2E35)
+    static let quartzite = adaptive(0xECF1E9, 0xD9E2DA)
+    static let blackSurfaceTop = adaptive(0x34464C, 0x2B3D44)
+    static let blackSurfaceBottom = adaptive(0x182B32, 0x15272E)
+    static let whiteSurfaceTop = adaptive(0xDFE8E1, 0xCCD8D0)
+    static let whiteSurfaceBottom = adaptive(0xF6F9F1, 0xE5EDE4)
+    static let blackForeground = adaptive(0xF7FAF2, 0xF4F8EF)
+    static let whiteForeground = adaptive(0x22363C, 0x192F35)
+    static let blackAccent = adaptive(0xDCE9BF, 0xD9E8C3)
+    static let whiteAccent = adaptive(0x3F542E, 0x354C2C)
+    static let blackSecondary = adaptive(0xD4E0DB, 0xCADBD5)
+    static let whiteSecondary = adaptive(0x425B5C, 0x354E50)
+    static let action = adaptive(0x3D5944, 0x3E5A49)
+    static let selection = adaptive(0x365444, 0xCEDEAF)
+    static let conditional = adaptive(0x78502F, 0xE8CCA1)
+    static let chatBubble = adaptive(0xDFE8E0, 0x344C51)
+    static let keyline = adaptive(0xFAFCF3, 0x14272D)
+    static let idle = adaptive(0xC6D6CF, 0x486067)
+    static let turnOutline = adaptive(0x59733E, 0xD6E3B3)
+    static let turnGlow = adaptive(0xA3B979, 0xA8BF88)
+}
+
 // MARK: - Game Detail surfaces
 
 extension SurroundTheme {
@@ -1743,6 +1846,7 @@ extension SurroundTheme {
         case .reefLight: ReefLight.page
         case .koiPond: KoiPond.page
         case .goldenCrumb: GoldenCrumb.page
+        case .summitMist: SummitMist.page
         }
     }
 
@@ -1764,6 +1868,7 @@ extension SurroundTheme {
         case .reefLight: ReefLight.panel
         case .koiPond: KoiPond.panel
         case .goldenCrumb: GoldenCrumb.panel
+        case .summitMist: SummitMist.panel
         }
     }
 
@@ -1784,6 +1889,7 @@ extension SurroundTheme {
         case .reefLight: ReefLight.foreground
         case .koiPond: KoiPond.foreground
         case .goldenCrumb: GoldenCrumb.foreground
+        case .summitMist: SummitMist.foreground
         }
     }
 
@@ -1802,6 +1908,7 @@ extension SurroundTheme {
         case .reefLight: ReefLight.detailSecondary
         case .koiPond: KoiPond.detailSecondary
         case .goldenCrumb: GoldenCrumb.detailSecondary
+        case .summitMist: SummitMist.detailSecondary
         default: .secondary
         }
     }
@@ -1829,6 +1936,7 @@ extension SurroundTheme {
         case .reefLight: ReefLight.panelBorder.opacity(0.28)
         case .koiPond: KoiPond.panelBorder.opacity(0.28)
         case .goldenCrumb: GoldenCrumb.panelBorder.opacity(0.28)
+        case .summitMist: SummitMist.panelBorder.opacity(0.28)
         }
     }
 
@@ -1837,8 +1945,8 @@ extension SurroundTheme {
     /// alter spacing, or fall back to the system page palette.
     var hasScene: Bool { self != .standard }
 
-    /// The continuous water or sand under the live board comes from the scene.
-    var usesSceneBoardSurface: Bool { self == .reefLight || self == .koiPond }
+    /// The continuous terrain or water under the live board comes from the scene.
+    var usesSceneBoardSurface: Bool { self == .reefLight || self == .koiPond || self == .summitMist }
 
     /// These scenes position artwork relative to the playable board.
     var usesBoardAlignedBackdrop: Bool { self == .sakuraStream || usesSceneBoardSurface }
@@ -1882,7 +1990,7 @@ extension SurroundTheme {
 
     /// The natural scenes use their own foregrounds, translucent pigment
     /// on older systems, and opaque controls under Increase Contrast.
-    var usesLightSceneSurfaces: Bool { isFlowingInk || self == .rakedGarden || self == .surroundStudio || self == .frostPine || self == .feltMeadow || self == .nightGarden || self == .christmasKeepsakes || self == .paperBlossoms || self == .sakuraStream || self == .whittledWoodland || self == .reefLight || self == .koiPond || self == .goldenCrumb }
+    var usesLightSceneSurfaces: Bool { isFlowingInk || self == .rakedGarden || self == .surroundStudio || self == .frostPine || self == .feltMeadow || self == .nightGarden || self == .christmasKeepsakes || self == .paperBlossoms || self == .sakuraStream || self == .whittledWoodland || self == .reefLight || self == .koiPond || self == .goldenCrumb || self == .summitMist }
 
     /// Tinted Liquid Glass for a player's clock, in the stone's color.
     /// Light stones use a strong tint to preserve their material color over
@@ -1910,7 +2018,7 @@ extension SurroundTheme {
             color == .black ? ChristmasKeepsakesColors.blackGlass.opacity(0.82) : ChristmasKeepsakesColors.whiteGlass.opacity(0.84)
         case .paperBlossoms:
             color == .black ? PaperBlossomsColors.blackGlass.opacity(0.82) : PaperBlossomsColors.whiteGlass.opacity(0.84)
-        case .reefLight, .koiPond, .goldenCrumb:
+        case .reefLight, .koiPond, .goldenCrumb, .summitMist:
             clockSolidSurface(color).opacity(color == .black ? 0.92 : 0.95)
         case .whittledWoodland:
             clockSolidSurface(color)
@@ -1942,7 +2050,7 @@ extension SurroundTheme {
             color == .black ? ChristmasKeepsakesColors.blackGlass.opacity(0.86) : ChristmasKeepsakesColors.whiteIdentityGlass.opacity(0.90)
         case .paperBlossoms:
             color == .black ? PaperBlossomsColors.blackGlass.opacity(0.86) : PaperBlossomsColors.whiteIdentityGlass.opacity(0.90)
-        case .reefLight, .koiPond, .goldenCrumb:
+        case .reefLight, .koiPond, .goldenCrumb, .summitMist:
             clockSolidSurface(color).opacity(color == .black ? 0.92 : 0.95)
         case .whittledWoodland:
             clockSolidSurface(color)
@@ -1969,6 +2077,7 @@ extension SurroundTheme {
         case .reefLight: ReefLight.action
         case .koiPond: KoiPond.action
         case .goldenCrumb: GoldenCrumb.action
+        case .summitMist: SummitMist.action
         }
     }
 
@@ -1981,7 +2090,7 @@ extension SurroundTheme {
         case .nightGarden: actionTint?.opacity(0.86)
         case .sakuraStream: actionTint?.opacity(0.86)
         case .christmasKeepsakes: actionTint?.opacity(0.86)
-        case .paperBlossoms, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb: actionTint?.opacity(0.86)
+        case .paperBlossoms, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist: actionTint?.opacity(0.86)
         case .rakedGarden: actionTint?.opacity(0.88)
         default: actionTint
         }
@@ -2002,6 +2111,7 @@ extension SurroundTheme {
         case .reefLight: ReefLight.selection
         case .koiPond: KoiPond.selection
         case .goldenCrumb: GoldenCrumb.selection
+        case .summitMist: SummitMist.selection
         default: Color(uiColor: .systemIndigo)
         }
     }
@@ -2025,6 +2135,7 @@ extension SurroundTheme {
         case .reefLight: ReefLight.chatBubble
         case .koiPond: KoiPond.chatBubble
         case .goldenCrumb: GoldenCrumb.chatBubble
+        case .summitMist: SummitMist.chatBubble
         }
     }
 }
@@ -2052,6 +2163,7 @@ extension SurroundTheme {
         case .reefLight: ReefLight.selection
         case .koiPond: KoiPond.selection
         case .goldenCrumb: GoldenCrumb.selection
+        case .summitMist: SummitMist.selection
         }
     }
 
@@ -2075,6 +2187,7 @@ extension SurroundTheme {
         case .reefLight: ReefLight.conditional
         case .koiPond: KoiPond.conditional
         case .goldenCrumb: GoldenCrumb.conditional
+        case .summitMist: SummitMist.conditional
         }
     }
 
@@ -2098,6 +2211,7 @@ extension SurroundTheme {
         case .reefLight: ReefLight.keyline
         case .koiPond: KoiPond.keyline
         case .goldenCrumb: GoldenCrumb.keyline
+        case .summitMist: SummitMist.keyline
         }
     }
 
@@ -2120,6 +2234,7 @@ extension SurroundTheme {
         case .reefLight: ReefLight.panelBorder.opacity(0.24)
         case .koiPond: KoiPond.panelBorder.opacity(0.24)
         case .goldenCrumb: GoldenCrumb.panelBorder.opacity(0.24)
+        case .summitMist: SummitMist.panelBorder.opacity(0.24)
         }
     }
 
@@ -2142,6 +2257,7 @@ extension SurroundTheme {
         case .reefLight: ReefLight.selection
         case .koiPond: KoiPond.selection
         case .goldenCrumb: GoldenCrumb.selection
+        case .summitMist: SummitMist.selection
         }
     }
 
@@ -2153,7 +2269,7 @@ extension SurroundTheme {
             nil
         case .standard: nil
         case .nebulaPearl: Color(themeHex: 0xB7A4FF).opacity(0.85)
-        case .rakedGarden, .surroundStudio, .frostPine, .feltMeadow, .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb: nil
+        case .rakedGarden, .surroundStudio, .frostPine, .feltMeadow, .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist: nil
         }
     }
 
@@ -2176,6 +2292,7 @@ extension SurroundTheme {
         case .reefLight: ReefLight.conditional
         case .koiPond: KoiPond.conditional
         case .goldenCrumb: GoldenCrumb.conditional
+        case .summitMist: SummitMist.conditional
         }
     }
 
@@ -2198,6 +2315,7 @@ extension SurroundTheme {
         case .reefLight: ReefLight.idle
         case .koiPond: KoiPond.idle
         case .goldenCrumb: GoldenCrumb.idle
+        case .summitMist: SummitMist.idle
         }
     }
 }
@@ -2293,7 +2411,7 @@ extension SurroundTheme {
             }
             return [.init(color: PaperBlossomsColors.whiteSurfaceTop, location: 0),
                     .init(color: PaperBlossomsColors.whiteSurfaceBottom, location: 1)]
-        case .whittledWoodland, .reefLight, .koiPond, .goldenCrumb:
+        case .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist:
             let surfaces = identityChipColors(color)
             return [.init(color: surfaces[0], location: 0), .init(color: surfaces[1], location: 1)]
         }
@@ -2318,6 +2436,7 @@ extension SurroundTheme {
         case .reefLight: color == .black ? ReefLight.deepGlass : ReefLight.paleGlass
         case .koiPond: color == .black ? KoiPond.deepGlass : KoiPond.paleGlass
         case .goldenCrumb: color == .black ? GoldenCrumb.cocoa : GoldenCrumb.vanilla
+        case .summitMist: color == .black ? SummitMist.basalt : SummitMist.quartzite
         }
     }
 
@@ -2339,6 +2458,7 @@ extension SurroundTheme {
         case .reefLight: color == .black ? ReefLight.blackForeground : ReefLight.whiteForeground
         case .koiPond: color == .black ? KoiPond.blackForeground : KoiPond.whiteForeground
         case .goldenCrumb: color == .black ? GoldenCrumb.blackForeground : GoldenCrumb.whiteForeground
+        case .summitMist: color == .black ? SummitMist.blackForeground : SummitMist.whiteForeground
         }
     }
 
@@ -2363,12 +2483,13 @@ extension SurroundTheme {
         case .reefLight: color == .black ? ReefLight.blackAccent : ReefLight.whiteAccent
         case .koiPond: color == .black ? KoiPond.blackAccent : KoiPond.whiteAccent
         case .goldenCrumb: color == .black ? GoldenCrumb.blackAccent : GoldenCrumb.whiteAccent
+        case .summitMist: color == .black ? SummitMist.blackAccent : SummitMist.whiteAccent
         }
     }
 
     private var usesWarmClockStatusColors: Bool {
         switch self {
-        case .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb: true
+        case .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist: true
         default: false
         }
     }
@@ -2492,6 +2613,7 @@ extension SurroundTheme {
         case .reefLight: ReefLight.turnOutline
         case .koiPond: KoiPond.turnOutline
         case .goldenCrumb: GoldenCrumb.turnOutline
+        case .summitMist: SummitMist.turnOutline
         }
     }
 
@@ -2514,6 +2636,7 @@ extension SurroundTheme {
         case .reefLight: ReefLight.turnGlow
         case .koiPond: KoiPond.turnGlow
         case .goldenCrumb: GoldenCrumb.turnGlow
+        case .summitMist: SummitMist.turnGlow
         }
     }
 
@@ -2538,6 +2661,7 @@ extension SurroundTheme {
         case .reefLight: ReefLight.action
         case .koiPond: KoiPond.action
         case .goldenCrumb: GoldenCrumb.action
+        case .summitMist: SummitMist.action
         }
     }
 
@@ -2589,6 +2713,10 @@ extension SurroundTheme {
             color == .black
                 ? [GoldenCrumb.blackSurfaceTop, GoldenCrumb.blackSurfaceBottom]
                 : [GoldenCrumb.whiteSurfaceTop, GoldenCrumb.whiteSurfaceBottom]
+        case .summitMist:
+            color == .black
+                ? [SummitMist.blackSurfaceTop, SummitMist.blackSurfaceBottom]
+                : [SummitMist.whiteSurfaceTop, SummitMist.whiteSurfaceBottom]
         case .koiPond:
             color == .black
                 ? [KoiPond.blackSurfaceTop, KoiPond.blackSurfaceBottom]
@@ -2642,7 +2770,7 @@ extension SurroundTheme {
             color == .black
                 ? PaperBlossomsColors.blackBorder.opacity(0.3)
                 : PaperBlossomsColors.whiteBorder.opacity(0.35)
-        case .reefLight, .koiPond, .goldenCrumb:
+        case .reefLight, .koiPond, .goldenCrumb, .summitMist:
             identityForeground(color).opacity(0.28)
         case .whittledWoodland:
             color == .black
@@ -2669,6 +2797,7 @@ extension SurroundTheme {
         case .reefLight: color == .black ? ReefLight.blackForeground : ReefLight.whiteForeground
         case .koiPond: color == .black ? KoiPond.blackForeground : KoiPond.whiteForeground
         case .goldenCrumb: color == .black ? GoldenCrumb.blackForeground : GoldenCrumb.whiteForeground
+        case .summitMist: color == .black ? SummitMist.blackForeground : SummitMist.whiteForeground
         }
     }
 
@@ -2698,6 +2827,8 @@ extension SurroundTheme {
             color == .black ? PaperBlossomsColors.blackSecondary : PaperBlossomsColors.whiteSecondary
         case .goldenCrumb:
             color == .black ? GoldenCrumb.blackSecondary : GoldenCrumb.whiteSecondary
+        case .summitMist:
+            color == .black ? SummitMist.blackSecondary : SummitMist.whiteSecondary
         case .koiPond:
             color == .black ? KoiPond.blackSecondary : KoiPond.whiteSecondary
         case .reefLight:
@@ -2866,6 +2997,7 @@ extension SurroundTheme {
         case .reefLight: ReefLight.selection
         case .koiPond: KoiPond.selection
         case .goldenCrumb: GoldenCrumb.selection
+        case .summitMist: SummitMist.selection
         default: actionTint ?? .accentColor
         }
     }
@@ -3639,7 +3771,7 @@ extension SurroundTheme {
     /// Themes with their own readable ink for unselected toolbar symbols and detail text.
     var usesCustomDetailTint: Bool {
         switch self {
-        case .feltMeadow, .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb: true
+        case .feltMeadow, .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist: true
         default: false
         }
     }
@@ -4573,6 +4705,8 @@ struct GameDetailBackdrop: View {
             FrostPineScene(scheme: colorScheme)
         case .sakuraStream:
             SakuraStreamScene(scheme: colorScheme, boards: sceneBoards)
+        case .summitMist:
+            SummitMistScene(scheme: colorScheme, boards: sceneBoards)
         }
     }
 }
@@ -6093,6 +6227,9 @@ struct GameDetailSceneForeground: View {
             } else if theme == .reefLight {
                 ReefLightWater(scheme: colorScheme, boards: shadowExclusions, animates: animatesWater,
                                shells: shellFaces)
+            } else if theme == .summitMist {
+                SummitMistAtmosphere(scheme: colorScheme, boards: shadowExclusions,
+                                     shells: shellFaces, animates: animatesWater)
             } else if theme == .sakuraStream {
                 GeometryReader { geometry in
                     SakuraStreamCanopyForeground(size: geometry.size, scheme: colorScheme, boards: shadowExclusions)

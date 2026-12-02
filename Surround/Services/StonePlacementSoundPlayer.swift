@@ -138,8 +138,9 @@ final class StonePlacementSoundPlayer: ObservableObject {
     }
 
     /// Golden Crumb shares the dry paper pat, Koi Pond the glass contact,
-    /// and Flowing Ink the Classic stone sound.
+    /// Summit Mist the garden's mineral contact, and Flowing Ink Classic.
     private static func soundTheme(for theme: SurroundTheme) -> SurroundTheme {
+        if theme == .summitMist { return .rakedGarden }
         if theme == .goldenCrumb { return .paperBlossoms }
         if theme == .koiPond { return .nightGarden }
         return theme.isFlowingInk ? .standard : theme

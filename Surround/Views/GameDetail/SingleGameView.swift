@@ -382,6 +382,9 @@ struct SingleGameView: View {
             }
             #endif
         }
+        // Only the primary board owns Summit Mist's mountain. A detailed
+        // variation thumbnail in chat must not become a summit when it hides.
+        .transformEnvironment(\.excludesBoardsFromSceneShadows) { $0 = $0 || theme == .summitMist }
     }
 
     #if DEBUG && MAIN_APP
@@ -1082,7 +1085,8 @@ struct SingleGameView: View {
                                     blocksGameActions: gameControlState.blocksGameActions,
                                     showsStatus: true, connection: clockConnection)
                     .gameDetailSlot(.clocks, plan: plan)
-                recoveryBanner.gameDetailSlot(.status, plan: plan).zIndex(2)
+                recoveryBanner
+                    .gameDetailSlot(.status, plan: plan).zIndex(2)
                 HStack(spacing: 12) {
                     GameDetailPlayerIdentity(game: game, color: topLeftPlayerColor,
                                              vertical: plan.verticalOpponentIdentity,
@@ -1096,19 +1100,23 @@ struct SingleGameView: View {
                         .layoutPriority(1)
                     if showsChatPreview && plan.previewInOpponentRow {
                         chatPreviewBar.frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .modifier(SummitMistAtmosphereExclusion())
                     }
                 }
                     .frame(maxWidth: .infinity, maxHeight: .infinity,
                            alignment: opponentFacesBoard ? .topTrailing : .leading)
                     .gameDetailSlot(.opponent, plan: plan)
-                actionCorner(plan: plan, columnStyle: columnStyle).gameDetailSlot(.actions, plan: plan)
+                actionCorner(plan: plan, columnStyle: columnStyle)
+                    .gameDetailSlot(.actions, plan: plan)
                 Group { if showsAnalysisPanel { analysisPanel(plan: plan) } }
+                    .modifier(SummitMistAtmosphereExclusion())
                     .gameDetailSlot(.analysis, plan: plan)
                 Group {
                     if showsAnalysisPanel {
                         analyzeControlBar(verticalTree: plan.verticalAnalysisTree)
                     }
                 }
+                    .modifier(SummitMistAtmosphereExclusion())
                     .gameDetailSlot(.analysisControls, plan: plan)
                 GameDetailInformationCard(game: game)
                     .gameDetailSlot(.information, plan: plan)
@@ -1116,13 +1124,16 @@ struct SingleGameView: View {
                     conversationPanel.clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
                         .transition(chatTransition)
                 } }
+                    .modifier(SummitMistAtmosphereExclusion())
                     .gameDetailSlot(.chat, plan: chatPlan)
                 Group { if showsChatPanel && ogs.user != nil {
                     chatComposer.clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 12, bottomTrailingRadius: 12))
                         .transition(chatTransition)
                 } }
+                    .modifier(SummitMistAtmosphereExclusion())
                     .gameDetailSlot(.composer, plan: chatPlan)
                 Group { if showsChatPreview && !plan.previewInOpponentRow { chatPreviewBar } }
+                    .modifier(SummitMistAtmosphereExclusion())
                     .gameDetailSlot(.preview, plan: plan)
             }
             .transformAnchorPreference(key: GameDetailForegroundAnchorsKey.self, value: .bounds) { anchors, bounds in

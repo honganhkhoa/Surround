@@ -1003,6 +1003,88 @@ final class ArtboardPhoneAuditTests: SurroundJourneyUITestCase {
         }
     }
 
+    func testSummitMistThemeStates() throws {
+        try auditThemeStates(theme: "summitMist", title: "Summit Mist", suffix: "-summit-mist",
+                             appearance: .light)
+    }
+
+    func testSummitMistNightThemeStates() throws {
+        try auditThemeStates(theme: "summitMist", title: "Summit Mist in Dark Mode",
+                             suffix: "-summit-mist-night", appearance: .dark)
+    }
+
+    func testSummitMistThemeScoring() throws {
+        try auditThemeScoring(theme: "summitMist", title: "Summit Mist", suffix: "-summit-mist",
+                              appearance: .light)
+    }
+
+    func testSummitMistNightThemeScoring() throws {
+        try auditThemeScoring(theme: "summitMist", title: "Summit Mist in Dark Mode",
+                              suffix: "-summit-mist-night", appearance: .dark)
+    }
+
+    func testSummitMistThemeSmallPhone() throws {
+        try auditThemeSmallPhone(theme: "summitMist", title: "Summit Mist", suffix: "-summit-mist",
+                                 appearance: .light)
+    }
+
+    func testSummitMistNightThemeSmallPhone() throws {
+        try auditThemeSmallPhone(theme: "summitMist", title: "Summit Mist in Dark Mode",
+                                 suffix: "-summit-mist-night", appearance: .dark)
+    }
+
+    func testSummitMistThemeLargeText() {
+        auditSummitMistLargeText(appearance: .light, suffix: "-summit-mist")
+    }
+
+    func testSummitMistNightThemeLargeText() {
+        auditSummitMistLargeText(appearance: .dark, suffix: "-summit-mist-night")
+    }
+
+    private func auditSummitMistLargeText(appearance: SurroundUITestContract.Appearance,
+                                         suffix: String) {
+        for (number, size) in [(56, UIContentSizeCategory.extraExtraExtraLarge),
+                              (57, UIContentSizeCategory.accessibilityExtraLarge)] {
+            let app = launch(artboard: number, textSize: size, theme: "summitMist",
+                             appearance: appearance)
+            capture(number, app: app, note: "Summit Mist Dynamic Type \(size.rawValue).",
+                    suffix: suffix)
+            app.terminate()
+        }
+    }
+
+    func testSummitMistThemeControlStates() {
+        auditThemeControlStates(theme: "summitMist", title: "Summit Mist",
+                                appearance: .light, suffix: "-summit-mist")
+    }
+
+    func testSummitMistNightThemeControlStates() {
+        auditThemeControlStates(theme: "summitMist", title: "Summit Mist in Dark Mode",
+                                appearance: .dark, suffix: "-summit-mist-night")
+    }
+
+    func testSummitMistThemePanelTransitions() throws {
+        try auditThemePanelTransitions(theme: "summitMist", title: "Summit Mist",
+                                       suffix: "-summit-mist", appearance: .light)
+    }
+
+    func testSummitMistNightThemePanelTransitions() throws {
+        try auditThemePanelTransitions(theme: "summitMist", title: "Summit Mist in Dark Mode",
+                                       suffix: "-summit-mist-night", appearance: .dark)
+    }
+
+    func testSummitMistBoardMarkerGallery() throws {
+        try auditThemeBoardMarkerGallery(theme: "summitMist", appearance: .light,
+                                         suffix: "summit-mist", pageBrightnessBand: 0.75...1,
+                                         boardBrightnessBand: 0.27...0.60)
+    }
+
+    func testSummitMistNightBoardMarkerGallery() throws {
+        try auditThemeBoardMarkerGallery(theme: "summitMist", appearance: .dark,
+                                         suffix: "summit-mist-night", pageBrightnessBand: 0...0.25,
+                                         boardBrightnessBand: 0.25...0.60)
+    }
+
     func testGoldenCrumbThemeStates() throws {
         try auditThemeStates(theme: "goldenCrumb", title: "Golden Crumb", suffix: "-golden-crumb", appearance: .light)
     }
