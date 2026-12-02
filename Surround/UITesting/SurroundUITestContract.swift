@@ -79,6 +79,10 @@ enum SurroundUITestContract {
     static let messagesInitialOpeningLaunchArgument = "--surround-messages-initial-opening"
     static let messagesIncomingLaunchArgument = "--surround-messages-incoming"
     static let messagesLoadingLaunchArgument = "--surround-messages-loading"
+    /// Starts the offline run with these players blocked by the fixture
+    /// account, for chat and for games, as if OGS's `me/blocks` listed them:
+    /// `--surround-blocked-players 429553,765826`.
+    static let blockedPlayersLaunchArgument = "--surround-blocked-players"
 
     enum MessagesLoadingUITestAction {
         case beginRead, finishFriends, finishRequests, failRead
@@ -557,6 +561,15 @@ enum SurroundUITestContract {
 
     static var includesMessagesLoading: Bool {
         isEnabled && ProcessInfo.processInfo.arguments.contains(messagesLoadingLaunchArgument)
+    }
+
+    /// The players `--surround-blocked-players` names, or none.
+    static var blockedPlayerIDs: [Int] {
+        guard isEnabled else { return [] }
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: blockedPlayersLaunchArgument),
+              arguments.indices.contains(index + 1) else { return [] }
+        return arguments[index + 1].split(separator: ",").compactMap { Int($0) }.filter { $0 > 0 }
     }
 
     static var includesFriendshipRequests: Bool {

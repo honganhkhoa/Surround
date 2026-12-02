@@ -353,6 +353,12 @@ extension SettingKey {
     static var latestPrivateMessageTimestampByOGSAccountAndPeerID: SettingKey<[Int: [Int: Double]]> {
         return .init(name: "latestPrivateMessageTimestampByOGSAccountAndPeerID", encoded: true, defaultValue: [Int: [Int: Double]]())
     }
+
+    /// Each account's last `me/blocks`, so a launch hides what a blocked
+    /// player wrote before the list has been read again.
+    static var blockedPlayersByOGSAccountID: SettingKey<[Int: [OGSBlockedPlayer]]> {
+        return .init(name: "blockedPlayersByOGSAccountID", encoded: true, defaultValue: [Int: [OGSBlockedPlayer]]())
+    }
     
     static var supporterProductId: SettingKey<String> {
         return .init(name: "supporterProductId")

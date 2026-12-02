@@ -898,6 +898,10 @@ class OGSService: ObservableObject {
         var friends = [OGSUser]()
         var friendshipByPlayerID = [Int: OGSProfileFriendship]()
         var friendInvitations = [OGSFriendInvitation]()
+        /// What the account has blocked, as `me/blocks` would list it. The
+        /// state's games, messages, friend requests and open challenges are
+        /// filtered by it.
+        var blockedPlayers = [OGSBlockedPlayer]()
         var friendshipActionDelay: TimeInterval = 0
         var friendshipActionFailuresByPlayerID = [Int: [String]]()
         var eligibleOpenChallengeById = [Int: OGSSeekgraphChallenge]()
@@ -1398,6 +1402,34 @@ class OGSService: ObservableObject {
         var request: DataRequest?
     }
     private var pendingFriendshipActions = [Int: PendingFriendshipAction]()
+
+    /// What the signed-in account has blocked, by player (OGS's `me/blocks`).
+    /// People block from the web client; the app reads the list when its
+    /// socket authenticates, with each overview, which every return to the
+    /// foreground loads, and when another of the account's connections says
+    /// the list changed (`itc`, `update-blocks`). OGS filters nothing by it:
+    /// like the web client, the app hides what a blocked player wrote.
+    @Published private(set) var blockedPlayersByID = [Int: OGSBlockedPlayer]()
+    /// Players whose game chat the account ignores (`block_chat`). Every game
+    /// of this service follows it (`Game.ogs`), so a change shows at once.
+    @Published private(set) var chatBlockedPlayerIDs = Set<Int>()
+    private var blockedPlayersRequestID: UUID?
+    private var blockedPlayersRequest: DataRequest?
+    /// Players this session knows as moderators from their private messages
+    /// or a superchat. Their private messages are never hidden.
+    /// The moderators whose superchat this window has heard since its
+    /// sign-in. Their conversations are shown whatever the block list says.
+    private var superchatModeratorIDs = Set<Int>()
+
+    /// Friend requests to show and count: `friendInvitations` less those of
+    /// players the account ignores, as the web client's friend list and
+    /// notifications leave them out. A player's profile still says that a
+    /// request waits.
+    var visibleFriendInvitations: [OGSFriendInvitation] {
+        chatBlockedPlayerIDs.isEmpty
+            ? friendInvitations
+            : friendInvitations.filter { !chatBlockedPlayerIDs.contains($0.id) }
+    }
     
     @Published private(set) public var privateMessagesByPeerId = [Int: [OGSPrivateMessage]]()
     @Published private(set) public var privateMessagesUnreadCount: Int = 0
@@ -1575,6 +1607,9 @@ class OGSService: ObservableObject {
         activityActions = state.activityActions
         #endif
 
+        // Before the games and messages below, which are filtered by it.
+        applyBlockedPlayers(state.blockedPlayers, persists: false)
+
         for game in activeGames.values {
             game.ogs = self
             game.ogsRawData = game.ogsRawData ?? [:]
@@ -1718,6 +1753,9 @@ class OGSService: ObservableObject {
             migrateLegacyPrivateMessageReadMarkers(
                 for: preferences[.ogsUIConfig]?.user.id
             )
+            // The stored sign-in's last block list, so nothing a blocked
+            // player wrote shows before `me/blocks` has been read again.
+            loadStoredBlockedPlayers(for: preferences[.ogsUIConfig]?.user.id)
             privateMessageReadMarkersCancellable = NotificationCenter.default.publisher(
                 for: Self.privateMessageReadMarkersChanged,
                 object: preferences
@@ -1893,6 +1931,7 @@ class OGSService: ObservableObject {
             // challenges the seek graph still lists.
             startKeepAliveForOpenLiveChallengesIfNeeded()
             invalidateFriendshipSnapshots()
+            fetchBlockedPlayers()
             if enablesAppSideEffects {
                 self.syncRemoteStorage()
             }
@@ -1960,6 +1999,14 @@ class OGSService: ObservableObject {
                         invalidateFriendshipSnapshots()
                     }
                 }
+            }
+        case "itc":
+            // "Inter tab communication": OGS relays it to the account's other
+            // connections, whatever client sent it (Goban ServerToClient.ts).
+            // After a block changes, the web client sends `update-blocks`
+            // (BlockPlayer.ts, cached.ts); OGS itself pushes nothing.
+            if (data as? [String: Any])?["event"] as? String == "update-blocks" {
+                fetchBlockedPlayers()
             }
         case "automatch/entry":
             if let data = data as? [String: Any] {
@@ -2368,6 +2415,7 @@ class OGSService: ObservableObject {
                 }
                 advanceAuthenticationGeneration()
                 resetFriendships()
+                resetBlockedPlayers()
                 automatchAvailabilitySubscribed = false
                 automatchAvailableEntryByID.removeAll()
                 quickMatchPopularityGeneration = UUID()
@@ -2418,6 +2466,7 @@ class OGSService: ObservableObject {
             self.updateSessionId()
             checkLoginStatus()
             if accountIdentityChanged {
+                loadStoredBlockedPlayers(for: newValue?.user.id)
                 NotificationCenter.default.post(
                     name: Self.privateMessageAccountChanged,
                     object: preferences,
@@ -2919,6 +2968,7 @@ class OGSService: ObservableObject {
         }
         
         self.fetchFriends()
+        self.fetchBlockedPlayers()
         
         isLoadingOverview = true
         let overviewPublisher: AnyPublisher<[String: Any], Error>
@@ -5130,7 +5180,7 @@ class OGSService: ObservableObject {
                                 }
                             }
                             self.openChallengeById[challengeId] = challenge
-                            if challenge.isUserEligible(user: user) {
+                            if challenge.isUserEligible(user: user), !hidesOpenChallenge(challenge) {
                                 self.eligibleOpenChallengeById[challengeId] = challenge
                                 if let challengerId = challenge.challenger?.id {
                                     self.cachedUserIds.insert(challengerId)
@@ -5757,6 +5807,179 @@ class OGSService: ObservableObject {
         friendshipRefreshes.removeAll()
         friendshipRefreshGeneration &+= 1
     }
+
+    // MARK: - Blocked players
+
+    /// The account whose block list this window reads and stores: its own
+    /// sign-in, while that is still the stored one.
+    private var blockedPlayersAccountID: Int? {
+        guard let accountID = ogsUIConfig?.user.id, accountID > 0,
+              user?.id == accountID else { return nil }
+        return accountID
+    }
+
+    /// Reads `me/blocks` (cached.ts in the web client). A read that fails,
+    /// or whose answer is not a list, leaves the list as it was: hiding too
+    /// much for a while is the smaller error. A deterministic client with
+    /// its own profiles keeps the list its state gave it.
+    func fetchBlockedPlayers() {
+        guard isLoggedIn, user?.anonymous != true, playerProfilesById == nil else { return }
+        let authentication = authenticationGeneration
+        let requestID = UUID()
+        blockedPlayersRequestID = requestID
+        blockedPlayersRequest?.cancel()
+        // A socket event starts this read, so a test's or a preview's service
+        // can be released with it in flight. The answer's handler holds the
+        // client until the read ends: Alamofire stops a Debug build when data
+        // arrives for a task whose session has been released.
+        let client = httpClient
+        blockedPlayersRequest = client.session.request("\(ogsRoot)/api/v1/me/blocks")
+            .validate()
+            .responseData { [weak self] response in
+                withExtendedLifetime(client) {}
+                // A later read, or a reset, supersedes this one.
+                guard let self, self.blockedPlayersRequestID == requestID else { return }
+                self.blockedPlayersRequestID = nil
+                self.blockedPlayersRequest = nil
+                do {
+                    let players = try OGSBlockedPlayer.list(from: response.result.get())
+                    // Another account's sign-in supersedes it too.
+                    guard self.authenticationGeneration == authentication else { return }
+                    self.applyBlockedPlayers(players, persists: true)
+                } catch {
+                    print("Could not read the block list: \(error)")
+                }
+            }
+    }
+
+    /// Makes `players` the account's block list, and takes out of the
+    /// service what the list now hides: conversations with ignored players,
+    /// with what was stored of them, and blocked players' open challenges.
+    /// Game chat and friend requests are filtered where they are read, so
+    /// they come back when a player is no longer blocked.
+    private func applyBlockedPlayers(_ players: [OGSBlockedPlayer], persists: Bool) {
+        let ownID = user?.id
+        let blocked = Dictionary(
+            players.filter { $0.playerID > 0 && $0.playerID != ownID }.map { ($0.playerID, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        if persists, persistsRecentPrivateMessagePeers, let accountID = blockedPlayersAccountID {
+            let list = blocked.values.sorted { $0.playerID < $1.playerID }
+            var stored = preferences[.blockedPlayersByOGSAccountID] ?? [:]
+            if (stored[accountID] ?? []) != list {
+                stored[accountID] = list.isEmpty ? nil : list
+                preferences[.blockedPlayersByOGSAccountID] = stored
+            }
+        }
+        if blockedPlayersByID != blocked { blockedPlayersByID = blocked }
+        let chatBlocked = Set(blocked.values.lazy.filter(\.blockChat).map(\.playerID))
+        if chatBlockedPlayerIDs != chatBlocked { chatBlockedPlayerIDs = chatBlocked }
+        removeHiddenPrivateMessageConversations()
+        applyBlockedPlayersToOpenChallenges()
+    }
+
+    /// The list stored at `accountID`'s last read, until the next one. Only
+    /// a service that keeps its account's state in `preferences` has one.
+    private func loadStoredBlockedPlayers(for accountID: Int?) {
+        guard persistsRecentPrivateMessagePeers, let accountID, accountID > 0,
+              let stored = preferences[.blockedPlayersByOGSAccountID]?[accountID] else { return }
+        applyBlockedPlayers(stored, persists: false)
+    }
+
+    /// Forgets the list a sign-out or another account's sign-in leaves
+    /// behind, and any read still under way. What was stored stays, by
+    /// account, for that account's next sign-in.
+    private func resetBlockedPlayers() {
+        blockedPlayersRequestID = nil
+        blockedPlayersRequest?.cancel()
+        blockedPlayersRequest = nil
+        superchatModeratorIDs.removeAll()
+        if !blockedPlayersByID.isEmpty { blockedPlayersByID.removeAll() }
+        if !chatBlockedPlayerIDs.isEmpty { chatBlockedPlayerIDs.removeAll() }
+    }
+
+    /// Whether the conversation with `peerID` is hidden: the account ignores
+    /// the player (`block_chat`). The web client drops such a conversation
+    /// in both directions (PrivateChat.tsx), a moderator's included. A
+    /// superchat's conversation is never hidden: OGS says a superchat must
+    /// not be ignored (Goban ServerToClient.ts, `private-message`), and a
+    /// new connection learns of one only from the replay of the moderator's
+    /// conversation. So the exemption holds for a superchat this window
+    /// heard and for one on the account's cover, a later launch included.
+    private func hidesPrivateMessages(withPeer peerID: Int) -> Bool {
+        guard chatBlockedPlayerIDs.contains(peerID) else { return false }
+        if superchatModeratorIDs.contains(peerID) { return false }
+        #if MAIN_APP || TESTING
+        if let accountID = superchatCoverAccountID,
+           superchatStore?.covers[accountID]?.moderators.contains(where: { $0.id == peerID }) == true {
+            return false
+        }
+        #endif
+        return true
+    }
+
+    /// Drops every hidden conversation the service holds, and its place
+    /// among the stored recent peers, so the next launch does not ask OGS
+    /// for it again. Read markers stay: a player who is no longer blocked
+    /// comes back with nothing old marked unread.
+    private func removeHiddenPrivateMessageConversations() {
+        let hidden = chatBlockedPlayerIDs.filter { hidesPrivateMessages(withPeer: $0) }
+        guard !hidden.isEmpty else { return }
+        for peerID in hidden {
+            _receivedMessagesKeysByPeerId.removeValue(forKey: peerID)
+            _privateMessagesUIDByPeerId.removeValue(forKey: peerID)
+        }
+        if privateMessagesByPeerId.keys.contains(where: hidden.contains) {
+            privateMessagesByPeerId = privateMessagesByPeerId.filter { !hidden.contains($0.key) }
+        }
+        if !privateMessagesActivePeerIds.isDisjoint(with: hidden) {
+            privateMessagesActivePeerIds.subtract(hidden)
+        }
+        _calculatePrivateMessageUnreadCount()
+
+        guard persistsRecentPrivateMessagePeers,
+              let accountID = currentPrivateMessageAccountID, accountID > 0 else { return }
+        var allPeers = preferences[.recentPrivateMessagePeerIDsByOGSAccountID] ?? [:]
+        if let peers = allPeers[accountID], peers.contains(where: hidden.contains) {
+            allPeers[accountID] = peers.filter { !hidden.contains($0) }
+            preferences[.recentPrivateMessagePeerIDsByOGSAccountID] = allPeers
+        }
+        var allTimestamps = preferences[.latestPrivateMessageTimestampByOGSAccountAndPeerID] ?? [:]
+        if let timestamps = allTimestamps[accountID], timestamps.keys.contains(where: hidden.contains) {
+            allTimestamps[accountID] = timestamps.filter { !hidden.contains($0.key) }
+            preferences[.latestPrivateMessageTimestampByOGSAccountAndPeerID] = allTimestamps
+        }
+    }
+
+    /// Whether an open challenge is left out of the list of those the user
+    /// can accept: its challenger's games are blocked (`block_games`;
+    /// `shouldDisplayChallenge` in the web client's challenge_utils.tsx).
+    /// The user's own challenges and the rengo challenges they have joined
+    /// are kept in other lists, which this leaves alone, and challenges sent
+    /// to the user directly are not filtered, on the web client or here.
+    private func hidesOpenChallenge(_ challenge: OGSSeekgraphChallenge) -> Bool {
+        guard let challengerID = challenge.challenger?.id else { return false }
+        return blockedPlayersByID[challengerID]?.blockGames == true
+    }
+
+    /// Takes newly blocked players' open challenges out of the eligible
+    /// list, and puts back those of players no longer blocked that the seek
+    /// graph still lists.
+    private func applyBlockedPlayersToOpenChallenges() {
+        var eligible = eligibleOpenChallengeById.filter { !hidesOpenChallenge($0.value) }
+        if let user {
+            for (id, challenge) in openChallengeById
+            where eligible[id] == nil && challenge.isUserEligible(user: user) && !hidesOpenChallenge(challenge) {
+                eligible[id] = challenge
+                // As when the seek graph lists it: its row needs its player.
+                if let challengerID = challenge.challenger?.id { cachedUserIds.insert(challengerID) }
+            }
+        }
+        if eligible.count != eligibleOpenChallengeById.count
+            || Set(eligible.keys) != Set(eligibleOpenChallengeById.keys) {
+            eligibleOpenChallengeById = eligible
+        }
+    }
     
     func searchByUsername(keyword: String) -> AnyPublisher<[OGSUser], Error> {
         if let profiles = playerProfilesById {
@@ -6356,7 +6579,7 @@ class OGSService: ObservableObject {
             peerIDs.formUnion(moderators.filter(\.isOn).map(\.id))
         }
         #endif
-        for peerID in peerIDs.sorted() {
+        for peerID in peerIDs.sorted() where !hidesPrivateMessages(withPeer: peerID) {
             if _receivedMessagesKeysByPeerId[peerID] == nil {
                 setUpNewPeerIfNecessary(peerId: peerID)
             } else {
@@ -6371,7 +6594,12 @@ class OGSService: ObservableObject {
         guard let accountID = currentPrivateMessageAccountID, accountID > 0,
               message.from.id == accountID || message.to.id == accountID else { return }
         let otherPlayerId = message.from.id == accountID ? message.to.id : message.from.id
-        
+
+        // A conversation with a player the account ignores: nothing of it is
+        // kept, the user's own messages included, before a peer is set up or
+        // remembered. So it has no row, no unread count and no Activity line.
+        guard !hidesPrivateMessages(withPeer: otherPlayerId) else { return }
+
         setUpNewPeerIfNecessary(peerId: otherPlayerId)
                 
         guard _receivedMessagesKeysByPeerId[otherPlayerId]?.contains(message.messageKey) == false else {
@@ -6416,6 +6644,9 @@ class OGSService: ObservableObject {
         guard moderatorID != accountID else { return }
         // A copy for another account, from a socket still speaking for it.
         if config["player_id"] != nil, positiveInteger(config["player_id"]) != accountID { return }
+        // Before the conversation is asked for: its replay is never hidden,
+        // whatever the account's block list says of the moderator.
+        superchatModeratorIDs.insert(moderatorID)
         setUpNewPeerIfNecessary(peerId: moderatorID)
         // Superusers are exempt by is_superuser alone (PrivateChat.tsx:921-934).
         guard user?.isSuperuser != true else { return }

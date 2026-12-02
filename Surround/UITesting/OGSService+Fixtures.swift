@@ -2116,6 +2116,12 @@ extension OGSService {
                 state.friendInvitations = []
                 state.privateMessages = []
             }
+            // What OGS's `me/blocks` would list for the fixture account. The
+            // service filters the state above by it; no fixture leaves out a
+            // blocked player's lines, messages or requests by itself.
+            state.blockedPlayers = SurroundUITestContract.blockedPlayerIDs.map {
+                OGSBlockedPlayer(playerID: $0, blockChat: true, blockGames: true)
+            }
             // Captures keep their own data: no Activity state, superchat or Debug commands.
             let isCapture = SurroundUITestContract.isCapturingAppStoreScreenshots
                 || SurroundUITestContract.isCapturingCompatibilityScreenshots

@@ -86,7 +86,7 @@ struct MainView: View {
         self.allowsRemoteActivity = allowsRemoteActivity
     }
 
-    private var messagesBadgeCount: Int { ogs.friendInvitations.count + ogs.privateMessagesUnreadCount }
+    private var messagesBadgeCount: Int { ogs.visibleFriendInvitations.count + ogs.privateMessagesUnreadCount }
 
     private var handledExternalEventRoots: Set<String> {
         Set(RootView.allCases.map(\.rawValue))

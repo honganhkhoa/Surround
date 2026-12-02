@@ -105,7 +105,7 @@ struct ChatLog: View {
         guard isVisible, followsLatestMessages, session.isAtEndOfChat,
               scrollPhase != .tracking, !Self.isUserScrolling(scrollPhase) else { return }
         if let layout = transcriptLayout, layout.overflows,
-           let latestMessageID = game.chatLog.last?.id {
+           let latestMessageID = game.visibleChatLog.last?.id {
             // Lazy rows can still have estimated heights during a keyboard
             // resize. Target the actual last row rather than an estimated
             // content offset, which can temporarily land beyond all content.
@@ -158,9 +158,11 @@ struct ChatLog: View {
     }
 
     var chatLines: some View {
-        // Lazy rows can outlive this version of game.chatLog. Capture each
+        // Lazy rows can outlive this version of the game's chat. Capture each
         // line and its neighboring-row metadata together before rendering.
-        let rows = ChatLogRow.snapshot(of: game.chatLog)
+        // A blocked player's lines are not among them, so they take no row,
+        // no move divider and no part in merging their neighbors.
+        let rows = ChatLogRow.snapshot(of: game.visibleChatLog)
         return ForEach(rows, id: \.chatLine) { row in
             VStack(spacing: 0) {
                 let chatLine = row.chatLine
@@ -371,8 +373,14 @@ struct ChatLog: View {
                     scrollPosition.scrollTo(edge: .bottom)
                     if isVisible { game.markAllChatAsRead() }
                 }
+                .onReceive(game.$chatHiddenPlayerIDs.dropFirst()) { hiddenPlayerIDs in
+                    // A selected line can be one a new block hides.
+                    let shown = Game.chatLines(game.chatLog, hidingPlayers: hiddenPlayerIDs)
+                    if !selectionStillExists(in: shown) { clearSelection() }
+                }
                 .onReceive(game.$chatLog) { newChatLog in
-                    if !selectionStillExists(in: newChatLog) { clearSelection() }
+                    let shown = Game.chatLines(newChatLog, hidingPlayers: game.chatHiddenPlayerIDs)
+                    if !selectionStillExists(in: shown) { clearSelection() }
                     if followsLatestMessages {
                         // Lazy rows may join layout after this model emission.
                         DispatchQueue.main.async {
