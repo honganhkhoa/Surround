@@ -299,6 +299,11 @@ class NavigationService: ObservableObject {
     let debugGameControlPopoverRequests = PassthroughSubject<Int, Never>()
     #endif
 
+    /// The stacks of this window's tabs where SwiftUI's `TabView` draws the
+    /// tab bar, as on an iPhone before iOS 27. A constant, so its changes
+    /// never publish through this service.
+    let swiftUITabStacks = SwiftUITabStacks()
+
     /// Set by the window's root: navigation waits while this window's account
     /// is covered by a moderator superchat.
     var navigationHold: NavigationHold?
