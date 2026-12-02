@@ -345,9 +345,10 @@ class NavigationService: ObservableObject {
         case messagesInbox
 
         /// What it closes of what the window presents. A game open resets
-        /// no stack, so what a screen presents stays over it, but for the
-        /// screens it pops in its own tab (`gameOpenPopsScreens`); the
-        /// others reset every stack, and so close that too.
+        /// no stack and lists nothing that a screen presents: it closes
+        /// that only where it shows its game in the tab on screen
+        /// (`showsItsGameInTheTabOnScreen`). The others reset every stack,
+        /// and so close that too.
         var closes: Set<Presentation> {
             switch self {
             case .gameOpen(_, let closesNewGame, let closesAccountSheet):
@@ -407,11 +408,6 @@ class NavigationService: ObservableObject {
     /// over it. Set by Home's stack (`AppNavigationStack`); with none, as in
     /// tests, it does while Home has a game.
     var homesGameIsOnTop: (() -> Bool)?
-    /// Whether an open of a tab's own game pops a screen of that tab's
-    /// stack: one pushed over the game, or, on Home with the game not shown
-    /// yet, every screen there (`StackRouter.gameOpenPopsAScreen`). Set by
-    /// each such tab's own stack; with none, as in tests, it pops nothing.
-    var gameOpenPopsScreens: [RootView: () -> Bool] = [:]
     /// Until when the open that waits also waits for the window to present
     /// nothing: it closed an alert or a dialog, or a sheet with one on it.
     private var dialogWaitDeadline: Date?
@@ -476,19 +472,20 @@ class NavigationService: ObservableObject {
         #if !targetEnvironment(macCatalyst)
         // An open first closes what it closes of the window's sheets and
         // popovers, and runs once those have gone. SwiftUI can make the bar
-        // items of a game that is pushed while a sheet or a popover closes
-        // more than once, and an earlier set stays, in no bar. Its copy of
-        // the game's control then asks for the control's popover whenever
-        // the bar's own does: UIKit throws as it starts the one that hangs
-        // from a button with no view, or the two popovers close each other
-        // and the window can present nothing more. Seen on every iPhone,
-        // where the control is a bottom bar item; the Mac, where it never
-        // is, runs every open at once. An open that resets the stacks, as
-        // a link's, a notification's and a found match's do, would close
-        // what a screen presents as it pops the screen and pushes the
-        // game, so it closes that first too.
+        // items of a game that is pushed while a sheet or a popover opens
+        // or closes more than once, and an earlier set stays, in no bar.
+        // Its copy of the game's control then asks for the control's
+        // popover whenever the bar's own does: UIKit throws as it starts
+        // the one that hangs from a button with no view, or the two
+        // popovers close each other and the window can present nothing
+        // more. Seen on every iPhone, where the control is a bottom bar
+        // item; the Mac, where it never is, runs every open at once. An
+        // open that resets the stacks, as a link's, a notification's and a
+        // found match's do, would close what a screen presents as it pops
+        // the screen and pushes the game, so it closes that first too. So
+        // does a game open that shows its game in the tab on screen.
         let closesMore = !changesHomesGameInPlace(navigation)
-            && closeWhatIsOnScreen(of: navigation.closes, andOfTheTabsScreens: popsAScreenOfTheTabOnScreen(navigation))
+            && closeWhatIsOnScreen(of: navigation.closes, andOfTheTabsScreens: showsItsGameInTheTabOnScreen(navigation))
         if !closingPresentations.isEmpty {
             // Its own, or an earlier open's: all of it goes first, also
             // what this open would have left on screen. A link closes
@@ -533,29 +530,40 @@ class NavigationService: ObservableObject {
         }
     }
 
-    /// Whether a game open pops a screen of the tab on screen. It resets no
-    /// stack, yet its own tab's stack returns to that tab's game, and
-    /// Home's makes a game that was not shown yet its only screen. With a
-    /// profile pushed there, as when an accepted challenge's answer comes
-    /// after its list has closed, the profile goes, and what it presents
-    /// with it. A tab that is not on screen shows no presentation of its
-    /// screens, so only the open's own tab matters, while it is on screen.
-    private func popsAScreenOfTheTabOnScreen(_ navigation: HeldNavigation) -> Bool {
-        guard case .gameOpen(let route, _, _) = navigation, route.rootView == main.rootView else { return false }
-        return gameOpenPopsScreens[route.rootView]?() == true
+    /// Whether a game open shows its game in the tab on screen. It resets
+    /// no stack, yet it changes that tab's screens: it pushes the game
+    /// over the tab's root, pops what is pushed over the game, or, on
+    /// Home, makes a game that was not shown yet the only screen. So it
+    /// first closes what a tab's screen presents, whether that screen goes
+    /// or stays under the game. A profile's page in Safari would go with
+    /// the profile, as when an accepted challenge's answer comes after its
+    /// list has closed. Home's Appearance would stay until Home closes it
+    /// under the game, which is harmless while it is fully open. But the
+    /// open cannot tell that it is: pushed 0.2 s after Appearance began to
+    /// open, or 0.3 s after a tap outside it, the game got three sets of
+    /// bar items (iOS 27.0). Told to close and waited for, it has gone
+    /// either way. An open for another tab leaves what the tab on screen
+    /// presents.
+    private func showsItsGameInTheTabOnScreen(_ navigation: HeldNavigation) -> Bool {
+        guard case .gameOpen(let route, _, _) = navigation else { return false }
+        return route.rootView == main.rootView
     }
 
     /// Tells everything on screen of `kinds` to close that is not closing
     /// yet, and says whether there was any. With `tabsScreens`, also what a
-    /// screen of the tab presents: not what a screen inside a sheet does,
-    /// which the open that pops the tab's screens leaves in place. What is
-    /// inside a presentation that goes is left to go with it: Settings'
-    /// Supporter sheet with Settings, an alert on New game with New game.
-    /// Closing both would ask UIKit to dismiss a sheet that is already
-    /// going. The demo game over a tab's own screen closes for every open,
-    /// a game open too: the open leaves that tab or pops that screen, and
-    /// the window's root would present the demo again
-    /// (`Presentation.demoGame`).
+    /// tab's screen presents: not what a screen inside a sheet does, which
+    /// a game open leaves in place with its sheet. What a screen presents
+    /// inside a presentation that goes is left to go with it, and has
+    /// gone once that one has: Settings' Supporter sheet with Settings,
+    /// an alert on New game with New game. Closing both would ask UIKit
+    /// to dismiss a sheet that is already going. The window's own flags
+    /// are not spared like that: every kind on screen has its flag
+    /// cleared, so the Activity list inside the iPad's account sheet is
+    /// told to close with the sheet. Its flag left set would name a list
+    /// that is no longer there. The demo game over a tab's own screen
+    /// closes for every open, a game open too: the open leaves that tab
+    /// or pops that screen, and the window's root would present the demo
+    /// again (`Presentation.demoGame`).
     private func closeWhatIsOnScreen(of kinds: Set<Presentation>, andOfTheTabsScreens tabsScreens: Bool) -> Bool {
         func isClosed(_ reported: ReportedPresentation) -> Bool {
             if kinds.contains(reported.presentation) { return true }
