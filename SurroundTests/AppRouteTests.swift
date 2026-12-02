@@ -1200,11 +1200,12 @@ final class AppRouteTests: XCTestCase {
         }
     }
 
-    /// A game open resets no stack, so what a screen presents stays over
-    /// the game it opens and the open neither closes it nor waits. Nor does
-    /// an open that only changes the game Home's route already shows.
+    /// A game open resets no stack, and one for another tab changes no
+    /// screen of the tab on screen: what a screen there presents stays over
+    /// the game it opens, and the open neither closes it nor waits. Nor
+    /// does an open that only changes the game Home's route already shows.
     @MainActor
-    func testAnOpenThatPopsNoScreenLeavesWhatTheScreenPresents() throws {
+    func testAnOpenThatChangesNoScreenOnScreenLeavesWhatTheScreenPresents() throws {
         try skipOnTheMac()
         let navigation = waitingWindow()
         navigation.main.rootView = .publicGames
@@ -1668,20 +1669,22 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(asked, 0)
     }
 
-    /// A game open resets no stack, yet in its own tab it pops what is
-    /// pushed over that tab's game, and on Home every screen where the game
-    /// was not shown yet. An accepted challenge's answer can come after its
+    /// A game open resets no stack, yet in the tab on screen it changes the
+    /// screens: it pops what is pushed over that tab's game, on Home every
+    /// screen where the game was not shown yet, and over the tab's root it
+    /// pushes the game. An accepted challenge's answer can come after its
     /// list closed, with a profile over Home's game showing its biography's
-    /// page in Safari: the open closes that first, as the screen itself
-    /// would, and waits. What a screen it leaves presents stays.
+    /// page in Safari, or with Home's Appearance over Home's root: the open
+    /// closes that first, as the screen itself would, and waits, whether
+    /// the screen goes or stays under the game. What a screen inside a
+    /// sheet presents stays, and so does what the tab on screen presents
+    /// when the game opens in another tab.
     @MainActor
-    func testAGameOpenFirstClosesWhatAScreenItPopsPresents() throws {
+    func testAGameOpenInTheTabOnScreenFirstClosesWhatItsScreensPresent() throws {
         try skipOnTheMac()
         let navigation = waitingWindow()
         navigation.home.activeGame = makeGame(41)
         navigation.homesGameIsOnTop = { false }
-        var popsAScreen = true
-        navigation.gameOpenPopsScreens[.home] = { popsAScreen }
         let safari = UUID()
         var closed = 0
         navigation.presentationAppeared(.ofAScreen, id: safari) { closed += 1 }
@@ -1703,14 +1706,19 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(closed, 1)
         navigation.presentationDisappeared(account)
 
-        // With Home's root on top the open pops nothing, and Home's
-        // Appearance stays over the game it pushes.
-        popsAScreen = false
+        // With Home's root on top the open pops nothing, and pushes its
+        // game. Home's Appearance would stay until Home closes it under
+        // the game; the open cannot tell whether it is fully open, still
+        // opening, or already closing after a tap outside it, so it closes
+        // it first and waits for it too.
+        let root = waitingWindow()
         let appearance = UUID()
-        navigation.presentationAppeared(.ofAScreen, id: appearance) { closed += 1 }
-        navigation.requestGameOpen(try route(.home, game: 46))
-        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 46)
-        XCTAssertEqual(closed, 1)
+        root.presentationAppeared(.ofAScreen, id: appearance) { closed += 1 }
+        root.requestGameOpen(try route(.home, game: 46))
+        XCTAssertEqual(closed, 2, "The accepted game closes Home's Appearance")
+        XCTAssertNil(root.pendingGameOpen, "and pushes nothing while it is on screen")
+        root.presentationDisappeared(appearance)
+        XCTAssertEqual(root.pendingGameOpen?.ogsGameID, 46)
 
         // From another tab, Home's stack pops its profile unseen, and what
         // the tab on screen presents stays: a game you watch keeps its
@@ -1718,10 +1726,82 @@ final class AppRouteTests: XCTestCase {
         let watching = waitingWindow()
         watching.main.rootView = .publicGames
         watching.publicGames.activeGame = makeGame(41)
-        watching.gameOpenPopsScreens[.home] = { true }
         watching.presentationAppeared(.ofAScreen, id: UUID()) { closed += 1 }
         watching.requestGameOpen(try route(.home, game: 47))
         XCTAssertEqual(watching.pendingGameOpen?.ogsGameID, 47)
+        XCTAssertEqual(closed, 2)
+    }
+
+    /// Home's Appearance can show All themes, a theme's page on that, and
+    /// the demo game on the page. An accepted challenge's game over Home's
+    /// root tells only Appearance to close, as a link does: what is inside
+    /// it goes with it, the demo too, and the game is pushed once
+    /// Appearance has gone. Home's own game, changed in place under the
+    /// same, closes nothing.
+    @MainActor
+    func testAGameOpenOverHomesRootClosesOnlyTheOutermostOfWhatItPresents() throws {
+        try skipOnTheMac()
+        func window() -> (NavigationService, appearance: UUID, inside: [UUID], closed: () -> [String]) {
+            let navigation = waitingWindow()
+            var closed = [String]()
+            let appearance = UUID(), allThemes = UUID(), page = UUID(), demo = UUID()
+            navigation.presentationAppeared(.ofAScreen, id: appearance) { closed.append("appearance") }
+            navigation.presentationAppeared(.ofAScreen, id: allThemes, inside: appearance) { closed.append("allThemes") }
+            navigation.presentationAppeared(.ofAScreen, id: page, inside: allThemes) { closed.append("page") }
+            navigation.presentationAppeared(.demoGame, id: demo, inside: page) { closed.append("demo") }
+            return (navigation, appearance, [demo, page, allThemes], { closed })
+        }
+        let opens: [(String, (NavigationService) throws -> Void)] = [
+            ("An accepted challenge's game", { $0.requestGameOpen(try self.route(.home, game: 46)) }),
+            ("A row of the list", { $0.openGame(46, closesNewGame: true) }),
+            ("A link", { XCTAssertTrue($0.handle(appURL: try self.link(.home, game: 46))) }),
+        ]
+        for (name, open) in opens {
+            let (navigation, appearance, inside, closed) = window()
+            try open(navigation)
+            XCTAssertEqual(closed(), ["appearance"], "\(name) closes the outermost only")
+            XCTAssertNil(navigation.pendingGameOpen, "\(name) waits")
+            // The inner ones report first that they have gone.
+            for id in inside { navigation.presentationDisappeared(id) }
+            XCTAssertNil(navigation.pendingGameOpen, "\(name): Appearance is still closing")
+            navigation.presentationDisappeared(appearance)
+            XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 46, name)
+            XCTAssertEqual(closed(), ["appearance"], name)
+        }
+
+        let (inPlace, _, _, closed) = window()
+        inPlace.home.activeGame = makeGame(41)
+        inPlace.requestGameOpen(try route(.home, game: 47))
+        XCTAssertEqual(inPlace.pendingGameOpen?.ogsGameID, 47, "Home's game changes in place at once")
+        XCTAssertEqual(closed(), [])
+    }
+
+    /// Home's "Unable to open game" alert is its root's own too. An
+    /// accepted challenge's game over Home's root closes it, as a link
+    /// does, and is pushed once the window presents nothing.
+    @MainActor
+    func testAGameOpenOverHomesRootWaitsForHomesAlertToGo() throws {
+        try skipOnTheMac()
+        let usual = NavigationService.dialogPoll
+        NavigationService.dialogPoll = 0.01
+        defer { NavigationService.dialogPoll = usual }
+        let navigation = waitingWindow()
+        var windowPresents = true
+        navigation.windowPresentsSomething = { windowPresents }
+        let alert = UUID()
+        var closed = 0
+        navigation.presentationAppeared(.ofAScreen, id: alert, close: { closed += 1 }, isDialog: true)
+
+        navigation.requestGameOpen(try route(.home, game: 46))
+        XCTAssertEqual(closed, 1, "The accepted game closes the alert")
+        // Its flag cleared, as its reporter sees at SwiftUI's next update.
+        navigation.presentationDisappeared(alert)
+        pause(0.1)
+        XCTAssertNil(navigation.pendingGameOpen, "The alert is still on its way out")
+
+        windowPresents = false
+        pause(0.1)
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 46, "The window presents nothing: the game is pushed")
         XCTAssertEqual(closed, 1)
     }
 
