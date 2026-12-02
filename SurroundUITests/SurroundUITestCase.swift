@@ -658,13 +658,32 @@ class SurroundUITestCase: XCTestCase {
         for expectations: [XCTNSPredicateExpectation],
         timeout: TimeInterval
     ) -> XCTWaiter.Result {
+        let result = waitWithWaiter(for: expectations, timeout: timeout)
+        guard result == .timedOut,
+              expectations.allSatisfy({ passesDirectCheck($0) })
+        else { return result }
+        XCTContext.runActivity(named: "A \(Int(timeout)) s wait timed out, but its condition held on a final check") { _ in }
+        return .completed
+    }
+
+    /// XCTest's waiter on `expectations`, with no look before it and no
+    /// check after it. Each evaluation of a predicate is one `look`: the
+    /// waiter gets each expectation again with its predicate inside one,
+    /// under the same description and for the same object, so an element is
+    /// still read in the waiter's safe mode.
+    func waitWithWaiter(
+        for expectations: [XCTNSPredicateExpectation],
+        timeout: TimeInterval
+    ) -> XCTWaiter.Result {
         Self.whileWaiting {
-            let result = XCTWaiter.wait(for: expectations, timeout: timeout)
-            guard result == .timedOut,
-                  expectations.allSatisfy({ passesDirectCheck($0) })
-            else { return result }
-            XCTContext.runActivity(named: "A \(Int(timeout)) s wait timed out, but its condition held on a final check") { _ in }
-            return .completed
+            XCTWaiter.wait(for: expectations.map { expectation in
+                let predicate = expectation.predicate
+                let looking = XCTNSPredicateExpectation(predicate: NSPredicate { object, bindings in
+                    Self.look { predicate.evaluate(with: object, substitutionVariables: bindings) }
+                }, object: expectation.object)
+                looking.expectationDescription = expectation.expectationDescription
+                return looking
+            }, timeout: timeout)
         }
     }
 
@@ -674,7 +693,7 @@ class SurroundUITestCase: XCTestCase {
     /// record a test failure. Anything this check cannot read the waiter's
     /// way does not pass, so the waiter decides.
     func passesDirectCheck(_ expectation: XCTNSPredicateExpectation) -> Bool {
-        Self.whileWaiting {
+        Self.look {
             let predicate = expectation.predicate
             guard let element = expectation.object as? XCUIElement else {
                 return predicate.evaluate(with: expectation.object)
@@ -742,12 +761,12 @@ class SurroundUITestCase: XCTestCase {
         whileWaiting {
             let deadline = Date(timeIntervalSinceNow: timeout)
             repeat {
-                if condition() {
+                if look(condition) {
                     return true
                 }
                 RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
             } while Date() < deadline
-            return condition()
+            return look(condition)
         }
     }
 
@@ -767,16 +786,16 @@ class SurroundUITestCase: XCTestCase {
     /// opened the game, and stood at its place a second later (December
     /// 2026); XCTest's own waiter had recorded the same failure for a
     /// toolbar button on iPadOS 18.6 twice the month before. While a wait
-    /// runs, `record(_:)` leaves that one failure out, so only the answer
-    /// counts and the wait looks again. The log names each such read when
-    /// the wait ends. A hittability read outside a wait keeps XCTest's
-    /// failure.
+    /// runs, `record(_:)` leaves that one failure out, and the look it came
+    /// in decides nothing (`look`), so the wait looks again. The log names
+    /// each such read when the wait ends. A hittability read outside a wait
+    /// keeps XCTest's failure.
     ///
     /// XCTest's own `XCTExpectFailure` does not fit: with
     /// `continueAfterFailure` off, a failure it matches still ends the test
     /// where it is, and the test counts as an expected failure, so the rest
     /// of the journey goes unrun without a failed test.
-    static func whileWaiting<Result>(_ wait: () -> Result) -> Result {
+    private static func whileWaiting<Result>(_ wait: () -> Result) -> Result {
         waitsRunning += 1
         defer {
             waitsRunning -= 1
@@ -791,14 +810,30 @@ class SurroundUITestCase: XCTestCase {
                 }
                 unknownHittability = []
                 for read in reads {
-                    let times = read.count == 1 ? "once" : "\(read.count) times"
+                    let looks = read.count == 1 ? "once; that look" : "\(read.count) times; those looks"
                     XCTContext.runActivity(
-                        named: "A wait left out XCTest's failure \(times) and read the element as not hittable: \(read.failure)"
+                        named: "A wait left out XCTest's failure \(looks) decided nothing: \(read.failure)"
                     ) { _ in }
                 }
             }
         }
         return wait()
+    }
+
+    /// One look of a wait: whether `condition` holds, as far as XCTest could
+    /// tell. XCTest's "no" for an element whose hittability it could not
+    /// work out (see `whileWaiting`) is no answer, whichever way the
+    /// condition reads it: taken as one, it would at once satisfy a wait
+    /// for an element to stop being hittable, such as the wait for a sheet
+    /// to cover the Activity bar, although the next read finds the element
+    /// hittable. So a look with such a read does not hold, and the wait
+    /// looks again, or ends unmet if that was its last look.
+    private static func look(_ condition: () -> Bool) -> Bool {
+        whileWaiting {
+            let unknown = unknownHittability.count
+            let holds = condition()
+            return holds && unknownHittability.count == unknown
+        }
     }
 
     /// See `whileWaiting`. Every other issue is recorded as it came.
