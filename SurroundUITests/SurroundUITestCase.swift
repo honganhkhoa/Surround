@@ -658,12 +658,14 @@ class SurroundUITestCase: XCTestCase {
         for expectations: [XCTNSPredicateExpectation],
         timeout: TimeInterval
     ) -> XCTWaiter.Result {
-        let result = XCTWaiter.wait(for: expectations, timeout: timeout)
-        guard result == .timedOut,
-              expectations.allSatisfy({ passesDirectCheck($0) })
-        else { return result }
-        XCTContext.runActivity(named: "A \(Int(timeout)) s wait timed out, but its condition held on a final check") { _ in }
-        return .completed
+        Self.whileWaiting {
+            let result = XCTWaiter.wait(for: expectations, timeout: timeout)
+            guard result == .timedOut,
+                  expectations.allSatisfy({ passesDirectCheck($0) })
+            else { return result }
+            XCTContext.runActivity(named: "A \(Int(timeout)) s wait timed out, but its condition held on a final check") { _ in }
+            return .completed
+        }
     }
 
     /// Evaluates an expectation's predicate once, outside its waiter. The
@@ -672,16 +674,18 @@ class SurroundUITestCase: XCTestCase {
     /// record a test failure. Anything this check cannot read the waiter's
     /// way does not pass, so the waiter decides.
     func passesDirectCheck(_ expectation: XCTNSPredicateExpectation) -> Bool {
-        let predicate = expectation.predicate
-        guard let element = expectation.object as? XCUIElement else {
-            return predicate.evaluate(with: expectation.object)
+        Self.whileWaiting {
+            let predicate = expectation.predicate
+            guard let element = expectation.object as? XCUIElement else {
+                return predicate.evaluate(with: expectation.object)
+            }
+            // Here a block predicate reads its elements outside safe mode.
+            if predicate.predicateFormat.hasPrefix("BLOCKPREDICATE") {
+                return element.exists && predicate.evaluate(with: element)
+            }
+            let attributes = DirectCheckAttributes(element)
+            return predicate.evaluate(with: attributes) && !attributes.isUnreadable
         }
-        // Here a block predicate reads its elements outside safe mode.
-        if predicate.predicateFormat.hasPrefix("BLOCKPREDICATE") {
-            return element.exists && predicate.evaluate(with: element)
-        }
-        let attributes = DirectCheckAttributes(element)
-        return predicate.evaluate(with: attributes) && !attributes.isUnreadable
     }
 
     func pollUntil(
@@ -735,14 +739,88 @@ class SurroundUITestCase: XCTestCase {
         timeout: TimeInterval,
         until condition: () -> Bool
     ) -> Bool {
-        let deadline = Date(timeIntervalSinceNow: timeout)
-        repeat {
-            if condition() {
-                return true
+        whileWaiting {
+            let deadline = Date(timeIntervalSinceNow: timeout)
+            repeat {
+                if condition() {
+                    return true
+                }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+            } while Date() < deadline
+            return condition()
+        }
+    }
+
+    /// How many of the suite's waits are running, one inside another.
+    private static var waitsRunning = 0
+    /// XCTest's failures that `record(_:)` left out of the running waits.
+    private static var unknownHittability: [String] = []
+
+    /// Runs one of the suite's waits. When XCTest cannot work out a point to
+    /// hit on an element, its `isHittable` does two things: it answers no,
+    /// and it records a failure of its own, "Failed to determine hittability
+    /// of …: Activation point invalid and no suggested hit points based on
+    /// element frame", which ends a journey. That happens to an element in
+    /// the accessibility tree that is not placed yet. On a hosted iPadOS
+    /// 26.5 runner a game's Back button was read while the navigation bar
+    /// was still drawing its buttons in, three seconds after the tap that
+    /// opened the game, and stood at its place a second later (December
+    /// 2026); XCTest's own waiter had recorded the same failure for a
+    /// toolbar button on iPadOS 18.6 twice the month before. While a wait
+    /// runs, `record(_:)` leaves that one failure out, so only the answer
+    /// counts and the wait looks again. The log names each such read when
+    /// the wait ends. A hittability read outside a wait keeps XCTest's
+    /// failure.
+    ///
+    /// XCTest's own `XCTExpectFailure` does not fit: with
+    /// `continueAfterFailure` off, a failure it matches still ends the test
+    /// where it is, and the test counts as an expected failure, so the rest
+    /// of the journey goes unrun without a failed test.
+    static func whileWaiting<Result>(_ wait: () -> Result) -> Result {
+        waitsRunning += 1
+        defer {
+            waitsRunning -= 1
+            if waitsRunning == 0, !unknownHittability.isEmpty {
+                var reads: [(failure: String, count: Int)] = []
+                for failure in unknownHittability {
+                    if let index = reads.firstIndex(where: { $0.failure == failure }) {
+                        reads[index].count += 1
+                    } else {
+                        reads.append((failure, 1))
+                    }
+                }
+                unknownHittability = []
+                for read in reads {
+                    let times = read.count == 1 ? "once" : "\(read.count) times"
+                    XCTContext.runActivity(
+                        named: "A wait left out XCTest's failure \(times) and read the element as not hittable: \(read.failure)"
+                    ) { _ in }
+                }
             }
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
-        } while Date() < deadline
-        return condition()
+        }
+        return wait()
+    }
+
+    /// See `whileWaiting`. Every other issue is recorded as it came.
+    override func record(_ issue: XCTIssue) {
+        let failure = issue.compactDescription
+        if Thread.isMainThread, Self.waitsRunning > 0,
+           failure.hasPrefix("Failed to determine hittability of "),
+           failure.contains("Activation point invalid and no suggested hit points") {
+            Self.unknownHittability.append(failure)
+            return
+        }
+        super.record(issue)
+    }
+
+    /// Each test starts with no wait running. A failure that ends a test
+    /// inside a wait leaves `whileWaiting` open: XCTest stops the test with
+    /// an exception, which passes Swift's `defer`, and the next test runs
+    /// in the same process.
+    override func invokeTest() {
+        Self.waitsRunning = 0
+        Self.unknownHittability = []
+        super.invokeTest()
     }
 }
 
