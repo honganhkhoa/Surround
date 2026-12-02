@@ -1,7 +1,16 @@
 // Opt-in observations for deterministic UI-test animation investigations.
 // Observation IDs identify SwiftUI state storage, not UIKit presenter objects.
+//
+// Compiled only into a build that sets the SURROUND_ANIMATION_DIAGNOSTICS
+// compilation condition (TESTING.md), never into an ordinary Debug build.
+// Each modifier below wraps its view in conditional content even while it is
+// switched off. In Game Detail that reversed the order of two onAppear
+// callbacks, so only Release builds had version 2.4's own-game freeze.
 
-#if DEBUG && MAIN_APP
+#if SURROUND_ANIMATION_DIAGNOSTICS
+#if !DEBUG
+#error("SURROUND_ANIMATION_DIAGNOSTICS is for Debug builds only.")
+#endif
 import SwiftUI
 import OSLog
 

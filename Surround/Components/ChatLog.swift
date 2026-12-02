@@ -22,7 +22,7 @@ struct VariationShareDraft {
         self.gameID = gameID
         self.variation = variation
         self.name = name
-        #if DEBUG && MAIN_APP
+        #if SURROUND_ANIMATION_DIAGNOSTICS
         SurroundAnimationDiagnostics.record(
             "draft.created", focusRequestID: focusRequestID
         )
@@ -504,13 +504,13 @@ struct NewChatInput: View {
     /// An open from elsewhere put the failure's alert away. The failure
     /// stays, and the alert comes back the next time this input shows.
     @State private var failureAlertIsPutAway = false
-    #if DEBUG && MAIN_APP
+    #if SURROUND_ANIMATION_DIAGNOSTICS
     @State private var animationObservationID = UUID()
     #endif
 
     private func focusInput() {
         let requestedRevision = session.focusRevision
-        #if DEBUG && MAIN_APP
+        #if SURROUND_ANIMATION_DIAGNOSTICS
         let requestedFocusID = variationShareDraft.wrappedValue?.focusRequestID
         SurroundAnimationDiagnostics.record(
             "composer.focusQueued", ownerID: animationObservationID,
@@ -522,7 +522,7 @@ struct NewChatInput: View {
             guard session.shouldRestoreInputFocus(
                 composerID: composerID, revision: requestedRevision
             ), !isInputFocused else { return }
-            #if DEBUG && MAIN_APP
+            #if SURROUND_ANIMATION_DIAGNOSTICS
             SurroundAnimationDiagnostics.record(
                 "composer.focusExecuting", ownerID: animationObservationID,
                 focusRequestID: requestedFocusID,
@@ -844,7 +844,7 @@ struct NewChatInput: View {
         }
         .onChange(of: variationShareDraft.wrappedValue?.focusRequestID) {
             _, focusRequestID in
-            #if DEBUG && MAIN_APP
+            #if SURROUND_ANIMATION_DIAGNOSTICS
             SurroundAnimationDiagnostics.record(
                 "composer.draftChangeCallback", ownerID: animationObservationID,
                 focusRequestID: focusRequestID
@@ -891,7 +891,7 @@ struct NewChatInput: View {
                 }
             }
         }
-        #if DEBUG && MAIN_APP
+        #if SURROUND_ANIMATION_DIAGNOSTICS
         .surroundAnimationObservation(
             "composer", ownerID: animationObservationID,
             focusRequestID: variationShareDraft.wrappedValue?.focusRequestID

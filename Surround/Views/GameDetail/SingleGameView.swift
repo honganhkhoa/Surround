@@ -42,8 +42,10 @@ struct SingleGameView: View {
     @State private var isVisibleForAppReview = false
     @State private var reviewObservationOwnerID = UUID()
     @State private var observedReviewGameID: Int?
-    #if DEBUG && MAIN_APP
+    #if SURROUND_ANIMATION_DIAGNOSTICS
     @State private var animationObservationID = UUID()
+    #endif
+    #if DEBUG && MAIN_APP
     @State private var hasAppliedUITestScene = false
     #endif
     @State var pendingMove: Move? = nil
@@ -497,7 +499,7 @@ struct SingleGameView: View {
             return
         }
 
-        #if DEBUG && MAIN_APP
+        #if SURROUND_ANIMATION_DIAGNOSTICS
         SurroundAnimationDiagnostics.record(
             "share.begin", ownerID: animationObservationID,
             focusRequestID: variationShareDraft.wrappedValue?.focusRequestID,
@@ -512,7 +514,7 @@ struct SingleGameView: View {
             gameID: game.ID,
             variation: variation
         )
-        #if DEBUG && MAIN_APP
+        #if SURROUND_ANIMATION_DIAGNOSTICS
         SurroundAnimationDiagnostics.record(
             "share.draftAssigned", ownerID: animationObservationID,
             focusRequestID: variationShareDraft.wrappedValue?.focusRequestID
@@ -525,7 +527,7 @@ struct SingleGameView: View {
     }
 
     private func cancelVariationSharing() {
-        #if DEBUG && MAIN_APP
+        #if SURROUND_ANIMATION_DIAGNOSTICS
         SurroundAnimationDiagnostics.record(
             "share.cancel", ownerID: animationObservationID,
             focusRequestID: variationShareDraft.wrappedValue?.focusRequestID
@@ -535,7 +537,7 @@ struct SingleGameView: View {
     }
 
     private func finishVariationSharing() {
-        #if DEBUG && MAIN_APP
+        #if SURROUND_ANIMATION_DIAGNOSTICS
         SurroundAnimationDiagnostics.record(
             "share.finished", ownerID: animationObservationID,
             focusRequestID: variationShareDraft.wrappedValue?.focusRequestID
@@ -1222,7 +1224,7 @@ struct SingleGameView: View {
         .onChange(of: isChatRouteActive) { _, active in
             chatSession.setGamePresentationActive(active && !zenMode)
         }
-        #if DEBUG && MAIN_APP
+        #if SURROUND_ANIMATION_DIAGNOSTICS
         .surroundAnimationObservation(
             "game.content", ownerID: animationObservationID,
             focusRequestID: variationShareDraft.wrappedValue?.focusRequestID

@@ -95,8 +95,10 @@ struct GameDetailView: View {
     @State private var selectedConditionalVariation: ConditionalMoveBranch?
     @Setting(.hidesRank) private var hidesRank: Bool
     @EnvironmentObject private var stackRouter: StackRouter
-    #if DEBUG && MAIN_APP
+    #if SURROUND_ANIMATION_DIAGNOSTICS
     @State private var animationObservationID = UUID()
+    #endif
+    #if DEBUG && MAIN_APP
     /// This screen, for the in-game control's state cycle, which counts
     /// screens that open and leave, not their content drawn again.
     @State private var gameControlCycleScreen = UUID()
@@ -283,7 +285,7 @@ struct GameDetailView: View {
                 windowGeometry?.hasAttachedKeyboard($0) == true
             } ?? false
         }
-        #if DEBUG && MAIN_APP
+        #if SURROUND_ANIMATION_DIAGNOSTICS
         SurroundAnimationDiagnostics.record(
             "keyboard.attachedClassification", ownerID: animationObservationID,
             focusRequestID: variationShareDraft?.focusRequestID,
@@ -942,7 +944,7 @@ struct GameDetailView: View {
                         beginSizeTransition: {
                             let session = chatSession
                             guard let token = session.beginWindowSizeTransition() else { return nil }
-                            #if DEBUG && MAIN_APP
+                            #if SURROUND_ANIMATION_DIAGNOSTICS
                             SurroundAnimationDiagnostics.record(
                                 "composer.windowTransitionBegan", ownerID: animationObservationID,
                                 fields: ["focusRevision": String(session.focusRevision)]
@@ -950,7 +952,7 @@ struct GameDetailView: View {
                             #endif
                             return { allowsRestoration in
                                 session.completeWindowSizeTransition(token, allowsRestoration: allowsRestoration)
-                                #if DEBUG && MAIN_APP
+                                #if SURROUND_ANIMATION_DIAGNOSTICS
                                 SurroundAnimationDiagnostics.record(
                                     "composer.windowTransitionCompleted", ownerID: animationObservationID,
                                     fields: ["wantsFocus": String(session.wantsInputFocus),
@@ -1215,7 +1217,7 @@ struct GameDetailView: View {
             }
         }
         .onReceive(keyboardVisibilityNotifications, perform: updateKeyboardVisibility)
-        #if DEBUG && MAIN_APP
+        #if SURROUND_ANIMATION_DIAGNOSTICS
         .surroundAnimationObservation(
             "game.detail", ownerID: animationObservationID,
             focusRequestID: variationShareDraft?.focusRequestID
