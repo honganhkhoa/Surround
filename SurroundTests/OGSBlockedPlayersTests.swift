@@ -211,6 +211,21 @@ final class OGSBlockedPlayersTests: XCTestCase {
         XCTAssertEqual(try OGSBlockedPlayer.list(from: Data("[]".utf8)), [])
     }
 
+    /// The answer's shape on OGS Beta on 2 Dec 2026: booleans, and the
+    /// announcements flag under a name the web client does not use.
+    func testAListReadsTheLiveServersShape() throws {
+        let players = try OGSBlockedPlayer.list(from: Data(#"""
+            [
+              {"block_chat": true, "block_games": false, "announcements_blocked": false, "blocked": 11},
+              {"block_chat": false, "block_games": true, "announcements_blocked": true, "blocked": 12}
+            ]
+            """#.utf8))
+        XCTAssertEqual(players, [
+            OGSBlockedPlayer(playerID: 11, blockChat: true),
+            OGSBlockedPlayer(playerID: 12, blockGames: true, blockAnnouncements: true),
+        ])
+    }
+
     func testAnAnswerThatIsNotAListIsAnError() {
         XCTAssertThrowsError(try OGSBlockedPlayer.list(from: Data("{}".utf8)))
         XCTAssertThrowsError(try OGSBlockedPlayer.list(from: Data(#"{"detail":"Authentication required"}"#.utf8)))
