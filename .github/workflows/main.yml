@@ -38,6 +38,23 @@ concurrency:
 # test passes -enableCodeCoverage NO, here and in run-ipad-ui-tests.sh, so the
 # app under UI test carries no coverage instrumentation.
 jobs:
+  # A Debug build has to make the view tree that Release ships, or every job
+  # below tests something else (TESTING.md, Debug and Release view trees).
+  # The check reads the sources only, so it needs no Mac.
+  debug-view-tree:
+    name: Debug and Release view trees
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that Debug-only code leaves view trees alone
+        shell: bash
+        run: |
+          python3 .github/ci-tools/tests/test_validate_debug_view_tree.py
+          python3 .github/ci-tools/validate-debug-view-tree.py
+
   test:
     runs-on: macos-26
     timeout-minutes: 30
