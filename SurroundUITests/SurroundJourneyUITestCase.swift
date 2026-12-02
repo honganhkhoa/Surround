@@ -97,6 +97,9 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         }
         #endif
         if animationDiagnosticsEnabled {
+            #if !SURROUND_ANIMATION_DIAGNOSTICS
+            XCTFail("SURROUND_UI_ANIMATION_DIAGNOSTICS=1 needs test products built with the SURROUND_ANIMATION_DIAGNOSTICS compilation condition (TESTING.md).")
+            #endif
             app.launchArguments.append(
                 SurroundUITestContract.animationDiagnosticsLaunchArgument
             )

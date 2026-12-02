@@ -32,7 +32,7 @@ struct AnalyzeControlBar: View {
     var currentPosition: BoardPosition? = nil
 
     @State private var showingDeleteConfirmation = false
-    #if DEBUG && MAIN_APP
+    #if SURROUND_ANIMATION_DIAGNOSTICS
     @State private var animationObservationID = UUID()
     #endif
 
@@ -175,7 +175,7 @@ struct AnalyzeControlBar: View {
         .accessibilityIdentifier(
             SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar
         )
-        #if DEBUG && MAIN_APP
+        #if SURROUND_ANIMATION_DIAGNOSTICS
         .surroundAnimationObservation(
             "analyze.controlBar", ownerID: animationObservationID
         )
@@ -217,7 +217,7 @@ struct AnalyzeControlBar: View {
         HStack(spacing: 2) {
             if analysisAvailable {
                 actionsMenu
-                    #if DEBUG && MAIN_APP
+                    #if SURROUND_ANIMATION_DIAGNOSTICS
                     .surroundAnimationObservation(
                         "analyze.actionsMenu", ownerID: animationObservationID,
                         context: "\(showsAdjacentBranches ? "adjacent" : "basic").\(conditionalMoveQuickActionPresentation)"
@@ -282,7 +282,7 @@ struct AnalyzeControlBar: View {
                               destination: livePosition)
             }
         }
-        #if DEBUG && MAIN_APP
+        #if SURROUND_ANIMATION_DIAGNOSTICS
         .surroundAnimationObservation(
             "analyze.variant", ownerID: animationObservationID,
             context: "\(showsAdjacentBranches ? "adjacent" : "basic").\(conditionalMoveQuickActionPresentation)"

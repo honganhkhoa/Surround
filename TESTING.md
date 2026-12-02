@@ -311,12 +311,24 @@ On iOS 27 a SwiftUI `Menu` item wrapped in a `Section` loses its accessibility i
 
 ### Opt-in animation-stall diagnostics
 
-For a focused reproduction, the Debug app can log draft creation, focus requests, keyboard notifications, and composer/Analyze-menu appearance and frame changes. Tracing requires both the offline UI-test launch argument and `--surround-animation-diagnostics`; the test runner forwards the latter only when its `SURROUND_UI_ANIMATION_DIAGNOSTICS` environment variable equals `1`. The logs contain event metadata rather than chat contents. Appearance callbacks and observation identifiers describe SwiftUI observations; they do not prove that a UIKit menu presenter was destroyed.
+For a focused reproduction, a Debug app built for it can log draft creation, focus requests, keyboard notifications, and composer/Analyze-menu appearance and frame changes. Only a build that sets the `SURROUND_ANIMATION_DIAGNOSTICS` compilation condition compiles these diagnostics. Their view modifiers change a view tree even while switched off (see [Debug and Release view trees](#debug-and-release-view-trees)), so an ordinary Debug build has none of them. In such a build, tracing requires both the offline UI-test launch argument and `--surround-animation-diagnostics`; the test runner forwards the latter only when its `SURROUND_UI_ANIMATION_DIAGNOSTICS` environment variable equals `1`. Products built without the condition never trace silently: the test fails before it launches the app, and a Debug app launched with the argument stops. A Release build that sets the condition does not compile. The logs contain event metadata rather than chat contents. Appearance callbacks and observation identifiers describe SwiftUI observations; they do not prove that a UIKit menu presenter was destroyed.
 
-After the shared build above, prepare a separate test configuration alongside the generated `.xctestrun`, preserving its relative product paths:
+Build the diagnostic products into derived data of their own, so that the shared build above stays an ordinary one. Then prepare a separate test configuration alongside the generated `.xctestrun`, preserving its relative product paths. Boot the simulator first: the collector reads its log from the start, and without a booted simulator it records only that failure in `status.json` while the test still runs.
 
 ```sh
-diagnostic_products="$(.github/ci-tools/run-ipad-ui-tests.sh derived-data-path "$simulator_id")/Build/Products"
+xcrun simctl bootstatus "$simulator_id" -b
+diagnostic_derived_data="$(.github/ci-tools/run-ipad-ui-tests.sh derived-data-path "$simulator_id")-AnimationDiagnostics"
+xcodebuild build-for-testing \
+  -scheme Surround \
+  -project Surround.xcodeproj \
+  -configuration Debug \
+  -destination "platform=iOS Simulator,id=${simulator_id}" \
+  -derivedDataPath "$diagnostic_derived_data" \
+  -parallel-testing-enabled NO \
+  -enableCodeCoverage NO \
+  -only-testing:SurroundUITests \
+  'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) SURROUND_ANIMATION_DIAGNOSTICS'
+diagnostic_products="${diagnostic_derived_data}/Build/Products"
 python3 - "$diagnostic_products" <<'PY'
 import plistlib
 import sys
@@ -346,7 +358,7 @@ python3 .github/ci-tools/diagnose-ipad-animation-stalls.py \
 
 The wrapper preserves Xcode's exit status and writes raw console output, a bounded simulator log stream, and collector status into a fresh output directory. The first animation-completion warning in any test, or the first app-idle wait exceeding 15 seconds after a Share action, triggers one early screenshot and stack samples of the selected simulator's app and UI-test runner. Collection errors are retained in the status files. When the command finishes, `status.json` also pairs XCTest's in-app animation-idle requests with their replies from the simulator log, per app process, and lists each unanswered request with the UIKit input transitions just before it and the delay until XCTest's next in-app activity; compare that list with the console's animation-completion warning count. Collection does not query the accessibility hierarchy, dismiss the keyboard, or stop the app or runner. The diagnostic example limits each test to four minutes; normal CI allowances remain unchanged.
 
-Use a dedicated simulator when comparing traces, and record its runtime, Xcode version, and keyboard setup. Run at most three isolated attempts initially; if they all pass, run the existing eight-test composer selection once to check suite-state dependence. The runner's composer phase reruns a crash or query-timeout victim, so look for its `[SurroundCI]` lines or a `-Diagnostics` folder before trusting a pass. Inspect the first captured stall before expanding the run. Passing traces help establish the normal event order but do not demonstrate that an intermittent stall is fixed. Tracing itself can affect timing, so any resulting behavioral fix also needs verification with diagnostics disabled.
+Use a dedicated simulator when comparing traces, and record its runtime, Xcode version, and keyboard setup. Run at most three isolated attempts initially; if they all pass, run the existing eight-test composer selection once to check suite-state dependence. The runner's composer phase reruns a crash or query-timeout victim, so look for its `[SurroundCI]` lines or a `-Diagnostics` folder before trusting a pass. Inspect the first captured stall before expanding the run. Passing traces help establish the normal event order but do not demonstrate that an intermittent stall is fixed. Tracing itself can affect timing, and the diagnostic build's view tree is not the one that ships, so any resulting behavioral fix also needs verification with an ordinary build.
 
 ## Deployment target validation
 
