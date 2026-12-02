@@ -231,6 +231,44 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    /// A link can also arrive while the demo game covers the window. Opened
+    /// from Settings in a sheet, as on an iPhone and an iPad, the demo went
+    /// with that sheet while the link's game was pushed; the link now closes
+    /// the sheet first, and its game is pushed once both have gone. Where
+    /// Settings is a tab's own screen, as on the Duo's open screen, the
+    /// window's root presented the demo again over the link's game; there
+    /// the link closes the demo first.
+    func testTheControlOpensAfterALinkClosedTheDemoGame() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip(Self.iOSOnly)
+        #else
+        let linked = SurroundUITestContract.liveBannerCorrespondenceGameIDs[0]
+        let app = launchLiveBanner()
+        let context = "A link over the demo game"
+        if isPhone {
+            tap(ID.accountMenu, in: app, matching: .button)
+            tap(requiredMenuButton(ID.accountMenuSettings, title: "Settings", in: app),
+                description: "Open Settings", in: app)
+        } else {
+            selectMainNavigation(ID.navigationSettings, in: app)
+        }
+        element(ID.screenSettings, in: app)
+        let tryIt = element(ID.settingsTryDemo, in: app, matching: .button)
+        for _ in 0..<10 where !tryIt.isHittable {
+            app.swipeUp()
+        }
+        tap(tryIt, description: "Try it out", in: app)
+        let demo = element(ID.screenDemoGame, in: app)
+        keepScreenshot("\(context) – before the link", in: app)
+
+        // The link reaches the running app, as a notification's does.
+        XCUIDevice.shared.system.open(URL(string: "surround://home/\(linked)")!)
+
+        XCTAssertTrue(pollUntil(timeout: 10) { !demo.exists }, "\(context): the link closes the demo")
+        assertTheControlOpens(in: [linked], opened: "by a link", context: context, in: app)
+        #endif
+    }
+
     /// In the public game: the control's popover, Activity's correspondence
     /// row, then the control of the game the row opened, twice.
     private func assertTheControlOpensAfterActivitysRow(

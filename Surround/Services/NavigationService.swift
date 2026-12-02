@@ -321,6 +321,14 @@ class NavigationService: ObservableObject {
         /// that, so it reports how (`reportsScreenPresentation(close:)`,
         /// `reportsScreenDialog(isPresented:close:)`).
         case ofAScreen
+        /// The window's demo game, a cover over everything else. Inside a
+        /// sheet it goes with the sheet, as what a screen presents does.
+        /// Where a tab's own screen presents it, it is still the window's
+        /// (`DemoGameCoordinator`): when that screen is popped or its tab is
+        /// left, the window's root presents it again, over what the open
+        /// has just shown. So there every open closes it first, a game
+        /// open too.
+        case demoGame
     }
 
     /// What the app itself asked for while covered, or while the window
@@ -539,11 +547,15 @@ class NavigationService: ObservableObject {
     /// inside a presentation that goes is left to go with it: Settings'
     /// Supporter sheet with Settings, an alert on New game with New game.
     /// Closing both would ask UIKit to dismiss a sheet that is already
-    /// going.
+    /// going. The demo game over a tab's own screen closes for every open,
+    /// a game open too: the open leaves that tab or pops that screen, and
+    /// the window's root would present the demo again
+    /// (`Presentation.demoGame`).
     private func closeWhatIsOnScreen(of kinds: Set<Presentation>, andOfTheTabsScreens tabsScreens: Bool) -> Bool {
         func isClosed(_ reported: ReportedPresentation) -> Bool {
             if kinds.contains(reported.presentation) { return true }
-            guard tabsScreens, reported.presentation == .ofAScreen else { return false }
+            guard reported.presentation == .demoGame || (tabsScreens && reported.presentation == .ofAScreen)
+            else { return false }
             return reported.enclosing.map { presentationsOnScreen[$0] == nil } ?? true
         }
         func goes(_ id: UUID) -> Bool {
@@ -1231,12 +1243,14 @@ extension NavigationService: ActivityNavigating {
 }
 
 extension View {
-    /// Tells this window's navigation while the content of a sheet or a
-    /// popover is on screen, so an open that closes it runs once it has gone
-    /// (`NavigationService.Presentation`). For the content's root.
+    /// Tells this window's navigation while the content of a sheet, a
+    /// popover or a cover is on screen, so an open that closes it runs once
+    /// it has gone (`NavigationService.Presentation`). For the content's
+    /// root. `close` closes one whose state the navigation does not hold,
+    /// as the demo game's.
     func reportsPresentation(_ presentation: NavigationService.Presentation,
-                             to navigation: NavigationService) -> some View {
-        modifier(PresentationReport(presentation: presentation, navigation: navigation, close: nil))
+                             to navigation: NavigationService, close: (() -> Void)? = nil) -> some View {
+        modifier(PresentationReport(presentation: presentation, navigation: navigation, close: close))
     }
 
     /// The same for a sheet or a popover that one screen presents

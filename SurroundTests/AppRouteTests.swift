@@ -1725,6 +1725,75 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(closed, 1)
     }
 
+    /// The demo game is a cover that its window keeps. Where a tab's own
+    /// screen presents it, as Settings does on the Duo's open screen, an
+    /// open that left that tab or popped that screen used to take the cover
+    /// away while it pushed its game, and the window's root presented the
+    /// demo again over that game. So an open closes it first there, as its
+    /// own Close does, and runs once it has gone: a link, and an accepted
+    /// challenge's game too. Inside a sheet the demo goes with the sheet:
+    /// an open that closes the sheet waits for the sheet, and one that
+    /// leaves the sheet leaves the demo. An open that only changes Home's
+    /// game in place pushes nothing, and closes nothing.
+    @MainActor
+    func testAnOpenClosesTheDemoGameOverATabsScreen() throws {
+        try skipOnTheMac()
+        let navigation = waitingWindow()
+        navigation.main.rootView = .settings
+        let demo = UUID()
+        var closed = 0
+        navigation.presentationAppeared(.demoGame, id: demo) { closed += 1 }
+
+        XCTAssertTrue(navigation.handle(appURL: try link(.home, game: 43)))
+        XCTAssertEqual(closed, 1, "The link closes the demo")
+        XCTAssertEqual(navigation.main.rootView, .settings, "and waits for it")
+        XCTAssertNil(navigation.pendingGameOpen)
+        navigation.presentationDisappeared(demo)
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 43)
+        XCTAssertEqual(navigation.main.rootView, .home)
+
+        // A game open resets no stack, yet it leaves the demo's tab.
+        let accepted = waitingWindow()
+        accepted.main.rootView = .settings
+        accepted.presentationAppeared(.demoGame, id: demo) { closed += 1 }
+        accepted.requestGameOpen(try route(.home, game: 44))
+        XCTAssertEqual(closed, 2, "An accepted challenge's game closes the demo")
+        XCTAssertNil(accepted.pendingGameOpen)
+        accepted.presentationDisappeared(demo)
+        XCTAssertEqual(accepted.pendingGameOpen?.ogsGameID, 44)
+
+        // Inside Home's Settings, as on an iPhone: a link closes Settings,
+        // and the demo goes with it.
+        let inSettings = waitingWindow()
+        inSettings.home.showingSettings = true
+        let settings = UUID()
+        inSettings.presentationAppeared(.settings, id: settings)
+        inSettings.presentationAppeared(.demoGame, id: demo, inside: settings) { closed += 1 }
+        XCTAssertTrue(inSettings.handle(appURL: try link(.home, game: 45)))
+        XCTAssertFalse(inSettings.home.showingSettings, "The link closes Settings")
+        XCTAssertEqual(closed, 2, "and leaves the demo to go with it")
+        XCTAssertNil(inSettings.pendingGameOpen)
+        inSettings.presentationDisappeared(settings)
+        XCTAssertEqual(inSettings.pendingGameOpen?.ogsGameID, 45)
+
+        // A game open keeps Settings, and the demo inside it.
+        inSettings.home.showingSettings = true
+        inSettings.presentationAppeared(.settings, id: settings)
+        inSettings.presentationAppeared(.demoGame, id: demo, inside: settings) { closed += 1 }
+        inSettings.requestGameOpen(try route(.home, game: 46))
+        XCTAssertEqual(inSettings.pendingGameOpen?.ogsGameID, 46, "The game opens under Settings and the demo")
+        XCTAssertTrue(inSettings.home.showingSettings)
+        XCTAssertEqual(closed, 2)
+
+        // Home's game, changed in place under the demo.
+        let inPlace = waitingWindow()
+        inPlace.home.activeGame = makeGame(41)
+        inPlace.presentationAppeared(.demoGame, id: demo) { closed += 1 }
+        inPlace.requestGameOpen(try route(.home, game: 47))
+        XCTAssertEqual(inPlace.pendingGameOpen?.ogsGameID, 47, "It runs at once")
+        XCTAssertEqual(closed, 2)
+    }
+
     /// The longest wait forgets only what the open closed and never heard
     /// from. A presentation that the open left on screen still counts, so a
     /// later open that closes it waits for it.

@@ -1004,6 +1004,7 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showingSupporterTiers) {
             SupporterSheet(isPresented: $showingSupporterTiers, store: .active)
+                .reportsScreenPresentation { showingSupporterTiers = false }
         }
         .onChange(of: ogs.user?.id) { _, _ in
             resetRecentFinishedGames()
