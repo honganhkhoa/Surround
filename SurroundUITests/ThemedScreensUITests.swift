@@ -131,11 +131,11 @@ final class ThemedScreensUITests: SurroundJourneyUITestCase {
         // Home's history link is below its games, so reaching it scrolls
         // Home, and its bar collapses.
         let newGame = element(ID.homeNewGame, in: app, matching: .button)
-        let showsAccountButton = app.buttons[ID.accountMenu].firstMatch.exists(within: 5)
+        let control = ownProfileControl(in: app)
         let viewAll = elementAfterScrolling(ID.homeHistoryViewAll, in: app, matching: .button)
         scrollIntoTappableArea(viewAll, in: app)
         collapseBarOfScrolledScreen(in: app)
-        if showsAccountButton {
+        if control != .sidebarToggle {
             // The open Duo's Home fits the link without scrolling this far.
             XCTAssertFalse(newGame.isHittable, "Home must be scrolled past its top for its bar to collapse.")
         }
@@ -152,18 +152,25 @@ final class ThemedScreensUITests: SurroundJourneyUITestCase {
     func testGameHistoryOpensFromAScrolledProfileAndGoesBack() throws {
         let app = try launchSceneTitleJourney()
         // Phones push the own Profile from the avatar menu. The open Duo
-        // reaches it from the sidebar (`DuoProfileSidebarUITests`).
-        let account = app.buttons[ID.accountMenu].firstMatch
-        guard account.exists(within: 5), account.isHittable else {
-            throw XCTSkip("This journey pushes the own Profile from the compact avatar menu.")
+        // reaches it from the sidebar (`DuoProfileSidebarUITests`), and only
+        // there does this journey skip: on any other phone a missing avatar
+        // menu is a fault, which a skip would hide.
+        switch ownProfileControl(in: app) {
+        case .sidebarToggle?:
+            throw XCTSkip("This journey pushes the own Profile from the avatar menu; the open Duo lists Profile in its sidebar.")
+        case .avatarMenu?:
+            break
+        case nil:
+            return XCTFail("Home must show the avatar menu, or the sidebar's toggle on the open Duo.")
         }
-        tap(account, description: "Open the account menu", in: app)
+        tap(app.buttons[ID.accountMenu].firstMatch, description: "Open the account menu", in: app)
         tap(requiredMenuButton(ID.accountMenuProfile, title: "Profile", in: app),
             description: "Open the own Profile", in: app)
-        element(ID.profileLoaded, in: app)
+        let header = element(ID.profileLoaded, in: app)
         let profile = element(ID.screenPlayerProfile, in: app, matching: .scrollView)
         let seeAll = elementAfterScrolling(ID.profileAllHistory, in: app, within: profile, matching: .button)
         collapseBarOfScrolledScreen(in: app)
+        XCTAssertFalse(header.isHittable, "Profile must be scrolled past its top for its bar to collapse.")
         tap(seeAll, description: "See all games from a scrolled Profile", in: app)
         let history = element(ID.screenProfileGameHistory, in: app)
         keepScreenshot("Scene title – game history pushed from a scrolled Profile", in: app)
@@ -197,6 +204,31 @@ final class ThemedScreensUITests: SurroundJourneyUITestCase {
         element(ID.screenHome, in: app)
         return app
         #endif
+    }
+
+    /// The control in Home's bar that leads to the own Profile.
+    private enum OwnProfileControl {
+        /// The avatar menu: every phone but the open Duo.
+        case avatarMenu
+        /// The sidebar's toggle: the open Duo, whose sidebar lists Profile.
+        case sidebarToggle
+    }
+
+    /// Looks for the avatar menu and the sidebar's toggle together and
+    /// answers as soon as either can be tapped, so neither layout sits out
+    /// a timeout for the control it lacks. `nil` when neither shows.
+    private func ownProfileControl(in app: XCUIApplication) -> OwnProfileControl? {
+        let account = app.buttons[ID.accountMenu].firstMatch
+        var control: OwnProfileControl?
+        _ = pollUntil(timeout: 10) {
+            if nativeSidebarToggle(in: app) != nil {
+                control = .sidebarToggle
+            } else if account.exists, account.isHittable {
+                control = .avatarMenu
+            }
+            return control != nil
+        }
+        return control
     }
 
     /// Leaves a scrolled screen where it is with its bar collapsed: pulls
