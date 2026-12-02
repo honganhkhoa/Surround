@@ -245,7 +245,10 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         let linked = SurroundUITestContract.liveBannerCorrespondenceGameIDs[0]
         let app = launchLiveBanner()
         let context = "A link over the demo game"
-        if isPhone {
+        // Settings is in the account menu where the window is compact, and
+        // among the window's own entries elsewhere: on an iPad, and on the
+        // Duo's open screen, which is a phone with no such menu.
+        if isPhone, query(ID.accountMenu, in: app).exists(within: 3) {
             tap(ID.accountMenu, in: app, matching: .button)
             tap(requiredMenuButton(ID.accountMenuSettings, title: "Settings", in: app),
                 description: "Open Settings", in: app)
@@ -254,8 +257,13 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         }
         element(ID.screenSettings, in: app)
         let tryIt = element(ID.settingsTryDemo, in: app, matching: .button)
+        // Dragged by coordinate: on the Duo's open screen a swipe on the
+        // app scrolls nothing.
+        let window = app.windows.firstMatch
         for _ in 0..<10 where !tryIt.isHittable {
-            app.swipeUp()
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                .press(forDuration: 0.05,
+                       thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
         }
         tap(tryIt, description: "Try it out", in: app)
         let demo = element(ID.screenDemoGame, in: app)
