@@ -106,23 +106,13 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         throw XCTSkip(Self.iOSOnly)
         #else
         // With a live game on your move, a game you watch shows the control
-        // in every layout.
-        var app = launchLiveBanner()
+        // in every layout. With correspondence games alone and nothing
+        // waiting it shows none, not on the Duo's rail either, so there is
+        // no popover to take the row from.
+        let app = launchLiveBanner()
         openThePublicGame(in: app)
         assertTheControlOpensAfterActivitysRow(
             opening: SurroundUITestContract.liveBannerCorrespondenceGameIDs, context: "A live game waits", in: app
-        )
-        app.terminate()
-
-        // With correspondence games alone only the Duo's wide poses keep the
-        // control's place in a game you watch.
-        app = launch(.correspondenceYourMove)
-        openThePublicGame(in: app)
-        guard app.buttons.matching(identifier: ID.gameActiveGamesButton).firstMatch.exists(within: 3) else {
-            return
-        }
-        assertTheControlOpensAfterActivitysRow(
-            opening: FixtureID.correspondenceGameIDs, context: "Correspondence games alone", in: app
         )
         #endif
     }
