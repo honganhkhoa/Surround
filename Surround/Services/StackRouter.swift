@@ -100,6 +100,7 @@ final class StackRouter: ObservableObject {
         didSet {
             discardInactiveState()
             reportTopRouteShowsGame()
+            notePoppedScreens(after: oldValue)
             updateScreensHideTabBar()
         }
     }
@@ -161,14 +162,23 @@ final class StackRouter: ObservableObject {
     /// by the screen that asks. Only a tab's stack in SwiftUI's `TabView`
     /// is told; see `hidesTabBar(tabIsSelected:selectedTabHidesTabBar:)`.
     private var tabBarRequests: [UUID: TabBarRequest] = [:]
+    /// The screens that were on top when their route left the path: popped,
+    /// and not gone yet.
+    private var poppedTabBarOwners = Set<UUID>()
     /// Whether those screens ask for the tab bar to hide: the screen on top
-    /// does, or one that was popped and has not gone yet. A popped screen's
-    /// request lasts as long as the screen does, so the tab bar comes back
-    /// when a pop is over, not as it starts, and stays away while one game
-    /// takes another's place. Published, so the stack draws again.
+    /// does, or one that was popped from the top and has not gone yet. Such
+    /// a screen's request lasts as long as the screen does, so the tab bar
+    /// comes back when a pop is over, not as it starts, and stays away
+    /// while one game takes another's place. A screen that was covered
+    /// asked for nothing, and asks for nothing as it goes: a pop to the
+    /// root from a profile over a game would otherwise hide the tab bar
+    /// until the game had gone. Published, so the stack draws again.
     @Published private(set) var screensHideTabBar = false
     /// What this stack last asked of the tab bar while its tab was selected.
     private var hidTabBarWhileSelected = false
+    /// Its screens have asked for something else since its tab was left, so
+    /// it asks for what the selected tab asks until it is selected again.
+    private var followsSelectedTab = false
     /// The window's tab stacks in SwiftUI's `TabView`, which draw again as
     /// this one's screens start or stop asking for the tab bar to hide.
     fileprivate weak var tabStacks: SwiftUITabStacks?
@@ -184,15 +194,29 @@ final class StackRouter: ObservableObject {
 
     /// That screen has gone, and asks for nothing more.
     func removeTabBarRequest(owner: UUID) {
+        poppedTabBarOwners.remove(owner)
         guard tabBarRequests.removeValue(forKey: owner) != nil else { return }
         updateScreensHideTabBar()
     }
 
+    /// Notes which screens the path's change popped from the top. One whose
+    /// route is in the path again is no longer on its way out.
+    private func notePoppedScreens(after oldPath: [StackRoute]) {
+        for (owner, request) in tabBarRequests {
+            guard let route = request.route else { continue }
+            if path.contains(route) {
+                poppedTabBarOwners.remove(owner)
+            } else if route == oldPath.last {
+                poppedTabBarOwners.insert(owner)
+            }
+        }
+    }
+
     private func updateScreensHideTabBar() {
-        let hide = tabBarRequests.values.contains { request in
+        let hide = tabBarRequests.contains { owner, request in
             guard request.hidden else { return false }
             guard let route = request.route else { return path.isEmpty }
-            return route == path.last || !path.contains(route)
+            return route == path.last || (!path.contains(route) && poppedTabBarOwners.contains(owner))
         }
         guard hide != screensHideTabBar else { return }
         tabStacks?.objectWillChange.send()
@@ -214,14 +238,25 @@ final class StackRouter: ObservableObject {
     /// So only the selected tab asks for what its screens ask. A tab that
     /// isn't selected keeps the request it last made while it was, for as
     /// long as its screens still ask for that. Once they ask for something
-    /// else, as after such a pop, it asks for what the selected tab asks:
-    /// nothing it says then can differ from the selected tab, and when it
-    /// is selected again its request is already the one its screens make.
-    /// Kept instead, the old request would be applied first on its return,
-    /// and the tab bar would hide and show again.
+    /// else, as after such a pop, it asks for what the selected tab asks,
+    /// and goes on doing so until it is selected again, whatever its
+    /// screens ask in between. Were it to take its old request back when
+    /// they ask for that again, the change would be the latest, and could
+    /// show the tab bar over the selected tab's game.
+    ///
+    /// Nothing such a tab says can differ from the selected tab, so when
+    /// it is selected again the request it holds is the one the tab bar
+    /// already shows, and its screens' own follows as it draws. Kept
+    /// instead, an old request would be applied first on its return, and
+    /// the tab bar would hide and show again.
     func hidesTabBar(tabIsSelected: Bool, selectedTabHidesTabBar: Bool) -> Bool {
-        if tabIsSelected { hidTabBarWhileSelected = screensHideTabBar }
-        return screensHideTabBar == hidTabBarWhileSelected ? hidTabBarWhileSelected : selectedTabHidesTabBar
+        if tabIsSelected {
+            hidTabBarWhileSelected = screensHideTabBar
+            followsSelectedTab = false
+            return screensHideTabBar
+        }
+        if screensHideTabBar != hidTabBarWhileSelected { followsSelectedTab = true }
+        return followsSelectedTab ? selectedTabHidesTabBar : hidTabBarWhileSelected
     }
 
     func present(_ route: StackRoute) {
