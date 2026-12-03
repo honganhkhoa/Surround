@@ -1571,6 +1571,9 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
             if line.id == lastSeenChatId {
                 lastSeenChatIndex = i + 1
                 hiddenUnreadChatLineCount = hiddenChatLineCount(after: i + 1)
+            } else if let readIndex = lastSeenChatIndex, i + 1 <= readIndex {
+                // Placed before the line last read, which moves down by one.
+                lastSeenChatIndex = readIndex + 1
             } else if chatHiddenPlayerIDs.contains(line.user.id) {
                 hiddenUnreadChatLineCount += 1
             }
