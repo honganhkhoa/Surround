@@ -621,6 +621,35 @@ class ViewTreeBlockTests(unittest.TestCase):
         """), [("declarations", "View"), ("declarations", "View"), ("declarations", ""), ("declarations", ""),
                ("declarations", "")])
 
+    def test_a_definition_has_its_other_names_compared_too(self):
+        # The first block is a definition by its own branches, and keeps that message. Its Debug-only
+        # outlined() still meets the Release one of another block.
+        defined = """
+            #if DEBUG
+            extension View {
+                func traced() -> some View { onAppear { log() } }
+                func outlined() -> some View { border(.red) }
+            }
+            #else
+            extension View {
+                func traced() -> some View { self }
+            }
+            #endif
+
+            #if %s
+            extension View {
+                func outlined(%s) -> some View { self }
+            }
+            #endif
+        """
+        own = ("definition", "declares View.traced differently by configuration")
+        self.assertEqual([(block["class"], block["detail"]) for block in blocks(defined % ("!DEBUG", ""))], [
+            own, ("definition", "declares View.outlined, which another #if block declares differently by configuration"),
+        ])
+        # An overload under the first block's own condition is no other half.
+        self.assertEqual([(block["class"], block["detail"]) for block in blocks(defined % ("DEBUG", "_ color: Color"))],
+                         [own, ("declarations", "")])
+
     def test_a_member_written_with_two_types_is_reported(self):
         self.assertEqual(classes("""
             struct Host: View {
@@ -777,6 +806,105 @@ class ViewTreeBlockTests(unittest.TestCase):
                 var body: some View { Text("host") }
             }
         """), [("declarations", "Host"), ("code", "Host")])
+
+    def test_a_function_type_gives_what_it_returns_wherever_it_is_written(self):
+        # A Debug-only statement where a value of each type is made. A view beside a function type is
+        # still a view, in angle brackets or round ones. What a function returns counts behind an
+        # optional, in an array and as a generic argument's sibling. A function's own arrow is the one
+        # outside its generic clause and before its where clause, and an operator's name is no bracket.
+        swift = """
+            struct Host: View {
+                %s {
+                    #if DEBUG
+                    Probe.shared.touch()
+                    #endif
+                    return made
+                }
+                var body: some View { Text("host") }
+            }
+        """
+        for written in (
+            "var row: WithAction<some View, () -> Void>",
+            "func row() -> WithAction<some View, () -> Void>",
+            "var row: Acting<() -> Set<Int>, some View>",
+            "var row: Pair<AnyView, Box<() -> Void>>",
+            "var row: Outer<() -> Void>.Inner<AnyView>",
+            "var row: (content: some View, action: () -> Void)",
+            "var maker: (() -> AnyView)?",
+            "var makers: [() -> AnyView]",
+            "var maker: () -> WithAction<AnyView, () -> Void>",
+            "func row<Actions: Collection>(_ actions: Actions) -> some View where Actions.Element == () -> Void",
+            "func row<Actions: Collection<() -> Void>>(_ actions: Actions) -> some View",
+            "static func << (lhs: Host, rhs: Host) -> some View",
+        ):
+            self.assertEqual([block["class"] for block in blocks(swift % written)], ["view"], written)
+        # A function that takes a view and returns none builds none, wherever it is written.
+        for written in (
+            "var onShow: ((AnyView) -> Void)?",
+            "var onShow: Optional<(AnyView) -> Void>",
+            "var onShow: Binding<((AnyView) -> Void)?>",
+            "var onShow: (AnyView, Dictionary<String, Set<Int>>) -> Void",
+            "var onShow: (Int) -> (AnyView) -> Void",
+            "var handlers: [String: (AnyView) -> Void]",
+            "func observers() -> (shown: (AnyView) -> Void, count: Int)",
+            "func observe<Actions: Collection<() -> Void>>(_ actions: Actions, shown: AnyView) -> Int",
+            "func show<Actions: Collection<() -> Void>>(_ actions: Actions, content: AnyView)",
+            "func show<Makers: Collection>(_ makers: Makers) where Makers.Element == () -> AnyView",
+            "var sizes: Pair<Int, Set<String>>",
+        ):
+            self.assertEqual([block["class"] for block in blocks(swift % written)], ["code"], written)
+        # The same reading for a stored closure's type and for a closure's own result.
+        self.assertEqual(classes("""
+            final class Model {
+                let make: () -> WithAction<AnyView, () -> Void> = {
+                    #if DEBUG
+                    return WithAction(AnyView(Text("debug").onAppear { log() }), {})
+                    #else
+                    return WithAction(AnyView(Text("release")), {})
+                    #endif
+                }
+                let onShow: ((AnyView) -> Void)? = { view in
+                    #if DEBUG
+                    log(view)
+                    #endif
+                }
+                func load() {
+                    rows.whenReady { row -> WithAction<AnyView, () -> Void> in
+                        #if DEBUG
+                        return WithAction(AnyView(Probe()), {})
+                        #else
+                        return WithAction(AnyView(Text("row")), {})
+                        #endif
+                    }
+                    rows.whenShown { row -> ((AnyView) -> Void)? in
+                        #if DEBUG
+                        Probe.shared.touch()
+                        #endif
+                        return nil
+                    }
+                }
+            }
+        """), [("view", "Model"), ("code", "Model"), ("view", "Model.load"), ("code", "Model.load")])
+        # Declared for each configuration, the first two are views declared twice and the others are not.
+        declared = """
+            struct Host: View {
+                #if DEBUG
+                %s { made }
+                #else
+                %s { made }
+                #endif
+                var body: some View { Text("host") }
+            }
+        """
+        for written in ("func row() -> WithAction<some View, () -> Void>",
+                        "static func << (lhs: Host, rhs: Host) -> some View"):
+            self.assertEqual(classes(declared % (written, written)), [("definition", "Host")], written)
+        for written in ("var onShow: ((AnyView) -> Void)?",
+                        "func show<Actions: Collection<() -> Void>>(_ actions: Actions, content: AnyView)"):
+            self.assertEqual(classes(declared % (written, written)), [("declarations", "Host")], written)
+        # A function's written type is its result alone: its parameters may differ.
+        rows = "func rows<Actions: Collection<() -> Void>>(_ actions: Actions%s) -> [Text]"
+        self.assertEqual(classes(declared % (rows % ", extra: Int", rows % "")), [("declarations", "Host")])
 
     def test_a_member_is_named_with_every_type_around_it(self):
         # One nested type reached two ways: in its braces, and by an extension written as Outer.Inner.
@@ -1017,6 +1145,43 @@ class TwoFileTests(unittest.TestCase):
         ])
         self.assertIn("which Surround/C.swift:6 declares with a different type by configuration", found[1]["detail"])
 
+    def test_a_definition_has_its_other_names_compared_with_other_files(self):
+        # A's block is a definition by its own branches, and keeps that message. Its Debug-only
+        # outlined() still meets the Release one that B declares.
+        defined = """
+            #if DEBUG
+            extension View {
+                func traced() -> some View { onAppear { log() } }
+                func outlined() -> some View { border(.red) }
+            }
+            #else
+            extension View {
+                func traced() -> some View { self }
+            }
+            #endif
+        """
+        other = """
+            #if %s
+            extension View {
+                func %s -> some View { self }
+            }
+            #endif
+        """
+        own = (self.A, "definition", "declares View.traced differently by configuration")
+
+        def read(condition, declared):
+            found = scanned({self.A: defined, self.B: other % (condition, declared)})
+            return [(block["file"], block["class"], block["detail"]) for block in found]
+
+        self.assertEqual(read("!DEBUG", "outlined()"), [
+            own, (self.B, "definition", "declares View.outlined, which Surround/A.swift:2 declares differently by configuration"),
+        ])
+        # An overload under A's own condition is no other half; one more traced() under a third condition is.
+        self.assertEqual(read("DEBUG", "outlined(_ color: Color)"), [own, (self.B, "declarations", "")])
+        self.assertEqual(read("DEBUG && MAIN_APP", "traced(_ name: String)"), [
+            own, (self.B, "definition", "declares View.traced, which Surround/A.swift:2 declares differently by configuration"),
+        ])
+
     def test_declarations_that_one_configuration_holds_pass(self):
         # Two overloads under one condition, Debug-only views that nothing else declares, and an
         # extension of one of them under another Debug-only condition: it declares no second Gallery.
@@ -1098,6 +1263,63 @@ class TwoFileTests(unittest.TestCase):
         """
         self.assertEqual(file_classes({self.A: rows % ("DEBUG", "Text"), self.B: rows % ("!DEBUG", "Image")}),
                          [(self.A, "definition"), (self.B, "definition")])
+
+    def test_an_extension_of_a_type_that_private_keeps_to_a_file_is_file_local(self):
+        # An extension of a private type carries no private of its own. Each file has a Row, with one
+        # half around an extension of it and one inside another.
+        row = textwrap.dedent("""
+            %s struct Row: View {
+                var body: some View { Text("row") }
+            }
+        """)
+
+        def halves(condition, extended="Row"):
+            return textwrap.dedent("""
+                #if %s
+                extension %s {
+                    var preview: some View { Text("preview") }
+                }
+                #endif
+                extension %s {
+                    #if %s
+                    var caption: some View { Text("caption") }
+                    #endif
+                }
+            """) % (condition, extended, extended, condition)
+
+        def read(first, second, other=self.B):
+            return [kind for _, kind in file_classes({self.A: first, other: second})]
+
+        for access in ("private", "fileprivate"):
+            own = row % access
+            self.assertEqual(read(own + halves("DEBUG"), own + halves("!DEBUG")), ["declarations"] * 4, access)
+            # Wherever the file writes the type: after its extensions too.
+            self.assertEqual(read(halves("DEBUG") + own, halves("!DEBUG") + own), ["declarations"] * 4, access)
+            # In its own file the two halves are of one type.
+            self.assertEqual(read(own + halves("DEBUG") + halves("!DEBUG"), "struct Other {}\n"), ["definition"] * 4, access)
+        # A type that the file keeps holds another, and a type holds one that the file keeps: each is
+        # extended by its whole name.
+        inner = "struct Row: View { var body: some View { Text(\"row\") } }"
+        for own, extended in (
+            ("private enum Parts {\n    %s\n}\n" % inner, "Parts.Row"),
+            ("extension Outer {\n    fileprivate %s\n}\n" % inner, "Outer.Row"),
+        ):
+            self.assertEqual(read(own + halves("DEBUG", extended), own + halves("!DEBUG", extended)),
+                             ["declarations"] * 4, extended)
+        # These are still one name in two files. A type without private is every file's, in whichever
+        # folder. A private extension keeps its own members to the file, not its type. A Row that
+        # another type holds is not the Row an extension names. And Row is not RowHeader.
+        shared = row % ""
+        self.assertEqual(read(shared + halves("DEBUG"), halves("!DEBUG")), ["definition"] * 4)
+        self.assertEqual(read(shared + halves("DEBUG"), shared + halves("!DEBUG"), "SurroundWidgets/B.swift"),
+                         ["definition"] * 4)
+        for own, extended in (
+            ("private extension Row {\n    func marked() -> some View { border(.red) }\n}\n", "Row"),
+            ("extension Outer {\n    fileprivate %s\n}\n" % inner, "Row"),
+            (row % "private", "RowHeader"),
+        ):
+            self.assertEqual(read(own + halves("DEBUG", extended), own + halves("!DEBUG", extended)),
+                             ["definition"] * 4, own)
 
     def test_a_member_of_a_nested_type_is_compared_by_its_whole_name(self):
         found = scanned({
@@ -1415,6 +1637,57 @@ class KnownDifferenceTests(unittest.TestCase):
         status, output = self.run_check()
         self.assertEqual(status, 1)
         self.assertEqual(output.count("a listed difference is gone (0 of 1 found)"), 2)
+
+    def test_a_listed_definition_does_not_hide_another_of_its_names(self):
+        # The listed block declares traced() for each configuration, and outlined() for Debug alone.
+        defined = textwrap.dedent("""
+            #if DEBUG
+            extension View {
+                func traced() -> some View { onAppear { log() } }
+                func outlined() -> some View { border(.red) }
+            }
+            #else
+            extension View {
+                func traced() -> some View { self }
+            }
+            #endif
+        """)
+        release_half = "#if !DEBUG\nextension View {\n    func outlined() -> some View { self }\n}\n#endif\n"
+        self.source.write_text(defined)
+        self.run_check("--update")
+        listed = self.listed()
+        self.assertEqual([(entry["class"], entry["starts"]) for entry in listed],
+                         [("definition", "extension View { func traced() ->")])
+        listed[0]["purpose"] = "Diagnostics: a trace."
+        self.differences.write_text(json.dumps({"differences": listed}))
+        self.assertEqual(self.run_check()[0], 0)
+
+        # The Release half of outlined() in another file, then in this one. The listed block is as it
+        # was, so the new block is the one to report.
+        stub = self.root / "Surround/Views/Stub.swift"
+        stub.write_text(release_half)
+        status, output = self.run_check()
+        self.assertEqual(status, 1)
+        self.assertIn("Surround/Views/Stub.swift:1: #if !DEBUG declares View.outlined, which Surround/Views/Row.swift:2 "
+                      "declares differently by configuration: extension View { func outlined()", output)
+        self.assertNotIn("a listed difference", output)
+        stub.unlink()
+        self.source.write_text(defined + release_half)
+        status, output = self.run_check()
+        self.assertEqual(status, 1)
+        self.assertIn("Surround/Views/Row.swift:12: #if !DEBUG declares View.outlined, which another #if block "
+                      "declares differently by configuration: extension View { func outlined()", output)
+        self.assertNotIn("a listed difference", output)
+
+        # Listed with a purpose of its own, it passes, and the first entry is as it was.
+        self.assertEqual(self.run_check("--update")[0], 0)
+        added, kept = self.listed()                       # in the order of their first tokens
+        self.assertEqual(kept, listed[0])
+        self.assertEqual((added["class"], added["starts"], added["purpose"]),
+                         ("definition", "extension View { func outlined() ->", ""))
+        added["purpose"] = "Diagnostics: an outline."
+        self.differences.write_text(json.dumps({"differences": [added, kept]}))
+        self.assertEqual(self.run_check()[0], 0)
 
     def test_a_source_it_cannot_read_stops_the_check(self):
         self.source.write_text("#if DEBUG\nstruct Row {}\n")
