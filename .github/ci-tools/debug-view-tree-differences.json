@@ -1,5 +1,5 @@
 {
-  "about": "Known places where a Debug build's SwiftUI view tree differs from the Release build's. validate-debug-view-tree.py fails when this list and the sources disagree. Remove an entry when its block goes, and add one only with its purpose (TESTING.md, Debug and Release view trees).",
+  "about": "Known places where a Debug build's SwiftUI view tree differs from the Release build's. validate-debug-view-tree.py fails when this list and the sources disagree. Remove an entry when its block goes, and add one only with its purpose (TESTING.md, Debug and Release view trees). The digest is of the block's tokens: after an edit inside a listed block, --update records the new one.",
   "differences": [
     {
       "file": "Surround/Components/BoardView.swift",
@@ -7,6 +7,7 @@
       "class": "view",
       "starts": "content.environment(\\.boardMarkerAuditState,",
       "parts": 2,
+      "digest": "d04c77565938",
       "purpose": "Debug marker gallery: hands its fixed highlights to the board's layers."
     },
     {
@@ -16,6 +17,7 @@
       "starts": "if SurroundUITestContract.isCapturingAppStoreScreenshots { AppStoreScreenshotAvatar(player",
       "parts": 2,
       "count": 2,
+      "digest": "073f4db40161",
       "purpose": "App Store capture: bundled avatar art in place of the remote image."
     },
     {
@@ -23,6 +25,7 @@
       "where": "PrivateMessageTranscript.body",
       "class": "modifier",
       "starts": ".messagesHistoryReplayUITestHarness()",
+      "digest": "0ff394246b42",
       "purpose": "UI tests: delivers an opt-in offline Messages history in steps."
     },
     {
@@ -31,6 +34,7 @@
       "class": "view",
       "starts": "if let previewDependencies { previewRootView(using:",
       "parts": 2,
+      "digest": "e64fc5986502",
       "purpose": "The offline UI-test root, or a preview's root, in place of the production root."
     },
     {
@@ -38,6 +42,7 @@
       "where": "MainViewWrapper.productionRootView",
       "class": "modifier",
       "starts": ".onAppear { BetaSimulatorLoginBridge.startIfRequested(service",
+      "digest": "e77c4d01ae29",
       "purpose": "Beta Debug simulator builds: starts the login bridge when its launch arguments ask."
     },
     {
@@ -45,6 +50,7 @@
       "where": "MainViewWrapper.productionRootView",
       "class": "modifier",
       "starts": ".overlay(alignment: .top)",
+      "digest": "8b6f9e1b49db",
       "purpose": "The connection status probe, behind --surround-connection-status-probe."
     },
     {
@@ -52,6 +58,7 @@
       "where": "ActivityAccessoryHostedBar.body",
       "class": "modifier",
       "starts": ".background { ActivityBarStateElement(text: applied",
+      "digest": "4480230fa210",
       "purpose": "UI tests: hidden element with the Activity bar state UIKit's accessory applied."
     },
     {
@@ -60,6 +67,7 @@
       "class": "view",
       "starts": "if SurroundUITestContract.isEnabled { VStack(spacing",
       "parts": 2,
+      "digest": "427ccee3f67c",
       "purpose": "Offline UI tests: a placeholder in place of the web view."
     },
     {
@@ -67,6 +75,7 @@
       "where": "SurroundApp.body",
       "class": "modifier",
       "starts": ".commands { SuperchatDebugMenu() }",
+      "digest": "104abe60d926",
       "purpose": "The Superchat (Debug) menu of offline UI-test runs."
     },
     {
@@ -75,6 +84,7 @@
       "class": "view",
       "starts": "if SurroundUITestContract.isClearingAppStoreScreenshotWidgetFixture { EmptyView()",
       "parts": 2,
+      "digest": "c188dfc3e4c8",
       "purpose": "Debug launch modes in place of the app: widget fixture clean-up, theme preview export, marker gallery."
     },
     {
@@ -82,6 +92,7 @@
       "where": "ActivityAccessoryBar.body",
       "class": "modifier",
       "starts": ".background { ActivityBarStateElement(text: ActivityBarAppliedState",
+      "digest": "a8d0fd15dc2b",
       "purpose": "UI tests: hidden element with the state of SwiftUI's accessory bar."
     },
     {
@@ -89,6 +100,7 @@
       "where": "ActivityBottomAccessoryHost.body",
       "class": "modifier",
       "starts": ".onAppear { DispatchQueue.main.async",
+      "digest": "4c53ab701a19",
       "purpose": "Notices host flags: notes that the window has appeared, for the minimize flag's after-launch value."
     },
     {
@@ -96,6 +108,7 @@
       "where": "ActivityCustomBarInset.body",
       "class": "modifier",
       "starts": ".background { ActivityBarStateElement(text: ActivityBarAppliedState",
+      "digest": "9c9dc8d3783f",
       "purpose": "UI tests: hidden element with the state of the custom Activity bar."
     },
     {
@@ -103,6 +116,7 @@
       "where": "ActivityCustomBarInset.body",
       "class": "modifier",
       "starts": ".onChange(of: shown != nil",
+      "digest": "fede1a7cad48",
       "purpose": "Notices host probe log: when the custom bar comes and goes."
     },
     {
@@ -110,6 +124,7 @@
       "where": "AppReviewHostedPresentation.body",
       "class": "modifier",
       "starts": ".overlay(alignment: .bottomTrailing)",
+      "digest": "af5d24ff7926",
       "purpose": "UI tests: the hosted App review probe, behind --surround-app-review-presentation."
     },
     {
@@ -117,6 +132,7 @@
       "where": "AppReviewScene.body",
       "class": "modifier",
       "starts": ".overlay(alignment: .bottomLeading)",
+      "digest": "a150fae88dfd",
       "purpose": "UI tests: element with the App review context, behind --surround-app-review-presentation."
     },
     {
@@ -124,6 +140,7 @@
       "where": "DemoGameContent.board",
       "class": "modifier",
       "starts": ".overlay { if SurroundUITestContract.isEnabled {",
+      "digest": "3e23cee13ae0",
       "purpose": "UI tests: an accessibility element for the demo game's board canvas, with the position as its value."
     },
     {
@@ -132,6 +149,7 @@
       "class": "view",
       "starts": "if (SurroundUITestContract.isCapturingAppStoreScreenshots || SurroundUITestContract.",
       "parts": 2,
+      "digest": "0af0b909d703",
       "purpose": "App Store capture: bundled avatar art in place of the wrapped avatar."
     },
     {
@@ -140,6 +158,7 @@
       "class": "view",
       "starts": "if SurroundUITestContract.gameDetailDesignArtboard != nil, let",
       "parts": 2,
+      "digest": "25ed1c273ec9",
       "purpose": "Design artboards and App Store capture: their avatars in place of the remote avatar."
     },
     {
@@ -147,6 +166,7 @@
       "where": "GameDetailPlayerIdentity.body",
       "class": "modifier",
       "starts": ".onGeometryChange(for: CGSize.self",
+      "digest": "1ba6ea6a143b",
       "purpose": "UI tests: measures the identity chip for the name-fit element."
     },
     {
@@ -154,6 +174,7 @@
       "where": "GameDetailPlayerIdentity.body",
       "class": "modifier",
       "starts": ".overlay(alignment: .topLeading)",
+      "digest": "3639c9176e3e",
       "purpose": "UI tests: hidden name-fit element, which says whether a player's name shows in full."
     },
     {
@@ -162,6 +183,7 @@
       "class": "modifier",
       "starts": ".onGeometryChange(for: CGFloat.self",
       "count": 2,
+      "digest": "ce54f1dccad4",
       "purpose": "UI tests: measures the name, its second line and its column for the name-fit element."
     },
     {
@@ -170,6 +192,7 @@
       "class": "modifier",
       "starts": ".onGeometryChange(for: CGFloat.self",
       "parts": 2,
+      "digest": "ac81e9a16b6b",
       "purpose": "UI tests: measures the name, its second line and its column for the name-fit element."
     },
     {
@@ -178,6 +201,7 @@
       "class": "modifier",
       "starts": ".onReceive(nav.debugGameControlPopoverRequests) {",
       "parts": 2,
+      "digest": "43e47c4a655a",
       "purpose": "UI tests and captures: opens the control's popover on request, and a hidden element with the Activity request's source."
     },
     {
@@ -185,6 +209,7 @@
       "where": "GameDetailView.measuredContent",
       "class": "modifier",
       "starts": ".modifier(GameControlCycleScreen(id: gameControlCycleScreen",
+      "digest": "493d2c1bf315",
       "purpose": "UI tests: steps the in-game control's state cycle as the screen opens and leaves."
     },
     {
@@ -192,6 +217,7 @@
       "where": "GameDetailView.measuredContent",
       "class": "modifier",
       "starts": ".modifier(OwnGameFreezeControlItem(control: SurroundUITestContract",
+      "digest": "d4376db92842",
       "purpose": "The own-game freeze regression: version 2.4's bottom bar item, brought only by its flag."
     },
     {
@@ -200,6 +226,7 @@
       "class": "modifier",
       "starts": ".modifier(GameControlFirstStateRecorder(gameID: game",
       "parts": 2,
+      "digest": "035ca0b53dbf",
       "purpose": "UI tests: records the in-game control's first state and steps its state cycle."
     },
     {
@@ -208,6 +235,7 @@
       "class": "view",
       "starts": "if SurroundUITestContract.isEnabled { keyboardShortcut(\"z\"",
       "parts": 2,
+      "digest": "611b705d7153",
       "purpose": "UI tests on the Mac: a keyboard shortcut for the Zen control, which ignores synthesized clicks there."
     },
     {
@@ -215,6 +243,7 @@
       "where": "SingleGameView.boardView",
       "class": "view",
       "starts": "if SurroundUITestContract.isEnabled { Color.clear",
+      "digest": "83769eb6edde",
       "purpose": "UI tests: an accessibility element for the board's canvas, with the position as its value."
     },
     {
@@ -223,6 +252,7 @@
       "class": "modifier",
       "starts": ".onGeometryChange(for: CGSize.self",
       "parts": 2,
+      "digest": "8748182b6b8c",
       "purpose": "UI tests: records every size the conversation laid out at."
     },
     {
@@ -230,6 +260,7 @@
       "where": "SingleGameView.gameContent",
       "class": "modifier",
       "starts": ".overlay(alignment: .topLeading)",
+      "digest": "f807266dd605",
       "purpose": "UI tests: hidden elements with the layout geometry, the chat panel's sizes and the clock model."
     },
     {
@@ -237,6 +268,7 @@
       "where": "HomeView.body",
       "class": "modifier",
       "starts": ".modifier(CompatibilityScreenshotReadinessModifier(scene: SurroundUITestContract",
+      "digest": "564421733fbb",
       "purpose": "Capture runs: marks a New game scene ready for its screenshot."
     },
     {
@@ -245,6 +277,7 @@
       "class": "modifier",
       "starts": ".modifier(ActivityDebugOpener()).",
       "parts": 2,
+      "digest": "9f6c89af7bd0",
       "purpose": "UI tests and captures: opens Activity, or a theme's page, once at launch, behind --surround-activity-open and --surround-ui-theme-page."
     },
     {
@@ -252,6 +285,7 @@
       "where": "NewGameView.body",
       "class": "view",
       "starts": "if SurroundUITestContract.isEnabled { Text(verbatim",
+      "digest": "db5482ca0db6",
       "purpose": "UI tests: hidden element that names the New game screen."
     },
     {
@@ -259,6 +293,7 @@
       "where": "PlayerProfileView.identityHeader",
       "class": "modifier",
       "starts": ".accessibilityValue(Text(verbatim: SurroundUITestContract",
+      "digest": "0b813cf4bb1c",
       "purpose": "UI tests: the profile's color scheme as the value of its identity element."
     },
     {
@@ -266,6 +301,7 @@
       "where": "PrivateMessagesView.body",
       "class": "modifier",
       "starts": ".onChange(of: [CGRect(",
+      "digest": "98573835e73c",
       "purpose": "Duo sidebar diagnostics: logs the Messages layout when SURROUND_DUO_SIDEBAR_DIAGNOSTICS is 1."
     },
     {
@@ -273,6 +309,7 @@
       "where": "ThemeTileButton.body",
       "class": "view",
       "starts": "if theme.isDebugOnly { Text(verbatim",
+      "digest": "d14682c1184b",
       "purpose": "Marks a Debug-only theme in the theme pickers."
     },
     {
@@ -280,6 +317,7 @@
       "where": "HomeAppearanceOptions.body",
       "class": "modifier",
       "starts": ".frame(maxHeight: SurroundUITestContract.appearancePopoverHeight",
+      "digest": "d5a1014cdd98",
       "purpose": "UI tests: caps the Appearance popover's height, behind --surround-ui-appearance-popover-height."
     },
     {
@@ -288,6 +326,7 @@
       "class": "view",
       "starts": "content.accessibilityElement(children: .contain",
       "parts": 2,
+      "digest": "b1e70455ee8c",
       "purpose": "Capture runs: the identifier that says the widget's screenshot fixture is drawn."
     }
   ]

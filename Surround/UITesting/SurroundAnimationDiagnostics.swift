@@ -11,6 +11,9 @@
 #if !DEBUG
 #error("SURROUND_ANIMATION_DIAGNOSTICS is for Debug builds only.")
 #endif
+#if !MAIN_APP
+#error("The animation diagnostics are compiled into the app target only.")
+#endif
 import SwiftUI
 import OSLog
 
