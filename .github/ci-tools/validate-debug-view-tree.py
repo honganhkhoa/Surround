@@ -23,11 +23,18 @@ read: only a build that asks for the diagnostics compiles it.
 A declared name is compared as Outer.Inner.member across every file the check
 reads. It does not know which target compiles a file, so the source folders
 are compared together. An extension declares its members, not its type. Two
-declarations that private or fileprivate keep to two files are two names. One
+declarations that private or fileprivate keep to two files are two names, and
+so are the members of two such types, wherever each file extends its own. One
 of them is still compared with a declaration that other files see: in its own
-file it takes that declaration's place. A written type is read with
-everything its brackets hold, so [Text] and [Image] are two types, and a
-result written as [some View] builds views.
+file it takes that declaration's place. A block that its own branches make a
+definition is compared by every name it declares, so a listed one does not
+pass the other half of another of its names.
+
+A written type is read with everything its brackets hold, so [Text] and
+[Image] are two types, and a result written as [some View] builds views. A
+function type gives what it returns, at whatever depth it is written:
+Box<some View, () -> Void> builds views, and ((AnyView) -> Void)? builds
+none.
 
 debug-view-tree-differences.json lists the known differences, each with its
 purpose and a digest of its block's tokens. The check fails when the sources
@@ -146,16 +153,68 @@ def declares_views(declared_type):
     return "AnyView" in words or any(name not in OPAQUE_VALUES for name in opaque)
 
 
+def opens(token):
+    """How many brackets of a written type a token opens, or closes when the answer is negative. The
+    tokenizer reads < and > as operators, so >> closes two. The > of an arrow is no bracket."""
+    if token.kind == "punctuation":
+        return (token.text in OPEN) - (token.text in CLOSE)
+    if token.kind != "operator" or token.text == "->":
+        return 0
+    return token.text.count("<") - token.text.count(">")
+
+
+def depths(source, indices):
+    """Each of a written type's tokens with the number of brackets that hold it: round, square or
+    angle. A bracket itself stands outside what it holds, and one that nothing opened closes nothing."""
+    depth = 0
+    for index in indices:
+        turn = opens(source.tokens[index])
+        depth = max(depth + min(turn, 0), 0)
+        yield index, depth
+        depth += max(turn, 0)
+
+
+def split_type(source, indices, separators):
+    """A written type's tokens, cut at the separators that none of its brackets hold."""
+    parts = [[]]
+    for index, depth in depths(source, indices):
+        if depth == 0 and source.tokens[index].text in separators:
+            parts.append([])
+        else:
+            parts[-1].append(index)
+    return parts
+
+
+def own_arrow(source, visible):
+    """The index of a function's own arrow, given the tokens of its signature that no round or square
+    bracket holds: the first arrow outside its generic clause and before its where clause. None for
+    a function that returns nothing."""
+    before = len(split_type(source, visible, ("->", "where"))[0])
+    return visible[before] if before < len(visible) and source.tokens[visible[before]].text == "->" else None
+
+
 def gives_views(source, indices):
     """Whether the type these tokens write is a view, a scene or their content, or holds one, as
-    [AnyView] and (some View)? do. Of a function type, what the function returns is what counts."""
-    tokens = source.tokens
-    indices = list(indices)
-    arrows = [index for index in top_level(source, indices)
-              if tokens[index].kind == "operator" and tokens[index].text == "->"]
-    if arrows:
-        indices = indices[indices.index(arrows[-1]) + 1:]
-    return declares_views(" ".join(tokens[index].text for index in indices))
+    [AnyView], (some View)? and Box<some View, () -> Void> do. A function type gives what it returns,
+    at whatever depth it is written: ((AnyView) -> Void)? takes a view and gives none. A where clause
+    after a result is no part of the type."""
+    indices = split_type(source, list(indices), ("where",))[0]
+    result = split_type(source, indices, ("->",))
+    if len(result) > 1:
+        return gives_views(source, result[-1])
+    # No arrow outside every bracket: the names written there, then each element of each bracket.
+    names = []
+    groups = []
+    for index, depth in depths(source, indices):
+        if depth:
+            groups[-1].append(index)
+        else:
+            names.append(source.tokens[index].text)
+            if opens(source.tokens[index]) > 0:
+                groups.append([])
+    if declares_views(" ".join(names)):
+        return True
+    return any(gives_views(source, element) for group in groups for element in split_type(source, group, (",",)))
 
 
 def dotted(tokens, indices):
@@ -550,13 +609,15 @@ def classify_brace(source, brace, enclosing):
         # private and fileprivate keep a type, and every member written in it, to this file.
         local = any(word.kind == "id" and word.text in ("private", "fileprivate") for word in words(items[:position]))
         return {"kind": "type", "name": declared, "path": dotted(tokens, named) or declared, "is_view": is_view,
-                "local": local}
+                "local": local, "extension": name == "extension"}
     if name in ("init", "deinit"):
         return {"kind": "function", "name": name, "builds_views": False}
     builder = any(attribute.endswith("Builder") for attribute in attributes)
     if name in ("func", "subscript"):
-        arrow = next((offset for offset in range(len(rest)) if single_operator(tokens, rest, offset, "->")), None)
-        result = source.indices(rest[arrow + 1:]) if arrow is not None else []
+        # The signature after the function's name: an operator's name is no bracket.
+        visible = [index for first, last in rest[name == "func":] for index in sorted({first, last})]
+        arrow = own_arrow(source, visible)
+        result = [index for index in source.indices(rest) if index > arrow] if arrow is not None else []
         return {"kind": "function", "name": declared, "builds_views": builder or gives_views(source, result)}
     # var or let: a computed property's body, or a closure in its initial value.
     colon = next((offset for offset in range(len(rest)) if single_in(tokens, rest, offset, ":")), None)
@@ -772,12 +833,12 @@ def declaration(source, statement):
             is_view = any(word in VIEW_PROTOCOLS for word in re.findall(r"\w+", inherits))
             return token.text, dotted(tokens, places) or name, is_view, "", body, local
         builder = any(tokens[index].kind == "attribute" and tokens[index].text.endswith("Builder") for index in visible[:offset])
-        mark = "->" if token.text in ("func", "subscript") else ":"
-        written = []
-        if mark in signature:
-            # Every token of the type, inside its brackets too: [Text] and [Image] are two types.
-            start = places[signature.index(mark)]
-            written = [inner for inner in statement if inner > start and (end is None or inner < end)]
+        if token.text in ("func", "subscript"):
+            start = own_arrow(source, places[token.text == "func":])    # after the name, as classify_brace reads it
+        else:
+            start = places[signature.index(":")] if ":" in signature else None
+        # Every token of the type, inside its brackets too: [Text] and [Image] are two types.
+        written = [inner for inner in statement if start is not None and inner > start and (end is None or inner < end)]
         return (token.text, name, builder or gives_views(source, written),
                 " ".join(tokens[inner].text for inner in written), None, local)
     return None
@@ -895,6 +956,7 @@ def blocks_of(text):
     scopes = []
     open_blocks = []
     found = []
+    kept = set()            # the types that private or fileprivate keeps to this file, by their whole names
     for index, token in enumerate(tokens):
         if token.kind == "directive":
             if token.text == "#if":
@@ -923,6 +985,8 @@ def blocks_of(text):
             if token.text == "{":
                 enclosing = scopes[-1]["open"] if scopes else None
                 scope.update(classify_brace(source, index, enclosing))
+                if scope["kind"] == "type" and scope["local"] and not scope["extension"]:
+                    kept.add(".".join([outer["path"] for outer in scopes if outer["kind"] == "type"] + [scope["path"]]))
             scopes.append(scope)
         elif is_punctuation(token, CLOSE):
             scopes.pop()
@@ -937,16 +1001,20 @@ def blocks_of(text):
         conditions = block["conditions"]
         watched = next(number for number, condition in enumerate(conditions) if WATCHED.search(condition))
         names = []
-        if kind in ("declarations", "state"):
-            # The same name may be declared again in another block, of this file or of another:
-            # #if DEBUG … #endif, #if !DEBUG … #endif. Its key is Outer.Inner.member, however the source
-            # reaches the member: in the types' braces, or in an extension written as Outer.Inner.
-            owner = ".".join(scope.get("path") or scope["name"] for scope in block["scopes"]
-                             if scope["kind"] in ("type", "function", "property"))
-            for name, found_in in block.get("declared", {}).items():
-                for number, views, written, local in found_in:
-                    alternative = " | ".join("".join(condition.split()) for condition in conditions[:number + 1])
-                    names.append((".".join(part for part in (owner, name) if part), name, alternative, views, written, local))
+        # The same name may be declared again in another block, of this file or of another:
+        # #if DEBUG … #endif, #if !DEBUG … #endif. Its key is Outer.Inner.member, however the source
+        # reaches the member: in the types' braces, or in an extension written as Outer.Inner. A block
+        # that its own branches make a definition is compared too: another of its names may differ.
+        owner = ".".join(scope.get("path") or scope["name"] for scope in block["scopes"]
+                         if scope["kind"] in ("type", "function", "property"))
+        for name, found_in in block.get("declared", {}).items():
+            key = ".".join(part for part in (owner, name) if part)
+            # A member of a type that this file keeps to itself is file-local wherever it is written:
+            # an extension of a private type carries no private of its own.
+            held = any(key.startswith(path + ".") for path in kept)
+            for number, views, written, local in found_in:
+                alternative = " | ".join("".join(condition.split()) for condition in conditions[:number + 1])
+                names.append((key, name, alternative, views, written, local or held))
         result.append({
             "line": block["line"], "end": block["end"], "class": kind, "detail": detail, "parts": parts,
             "where": place(block["scopes"]), "conditions": " | ".join(conditions),
@@ -955,6 +1023,8 @@ def blocks_of(text):
             # Every token from #if to #endif. Comments and spacing are not tokens.
             "digest": digest_of(token.written for token in tokens[block["first"]:block["last"] + 1]),
             "names": names,
+            # Its own branches make it a definition: it keeps that message whatever else its names meet.
+            "settled": kind == "definition",
         })
     redeclared(result)
     return result
@@ -965,7 +1035,8 @@ def redeclared(blocks, across_files=False):
     by configuration. Within one file every declaration counts. Across files, two declarations that
     private or fileprivate keep to two files are two names, so they are not compared with each other.
     Each is still compared with the declarations that other files see: in its own file it stands in
-    their place."""
+    their place. A block that is a definition by its own branches takes part with all its names, so a
+    listed one does not hide the other half of another name."""
     declared = {}
     for block in blocks:
         for key, name, alternative, views, written, local in block["names"]:
@@ -979,12 +1050,12 @@ def redeclared(blocks, across_files=False):
         for group in groups:
             if across_files and len({one[0]["file"] for one in group}) < 2:
                 continue                                  # one file's declarations: blocks_of compared them
-            detail = differs([one[2:5] for one in group])     # "" for one block's names: classify_block read them
+            detail = differs([one[2:5] for one in group])
             if not detail:
                 continue
             for block, name, alternative, _, written, _ in group:
-                if id(block) in told:
-                    continue
+                if id(block) in told or block["settled"]:
+                    continue                              # its own branches differ: classify_block said how
                 told.add(id(block))
                 # Name the declaration that differs from this one, in another file when there is one.
                 others = [other for other in group if other[2] != alternative]
