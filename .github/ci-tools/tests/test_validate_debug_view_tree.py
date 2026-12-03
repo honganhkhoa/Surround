@@ -210,6 +210,74 @@ class ViewTreeBlockTests(unittest.TestCase):
             }
         """)}, {"code"})
 
+    def test_a_semicolon_ends_a_statement(self):
+        swift = """
+            struct Row: View {
+                var body: some View {
+                    VStack {
+                        Text("row")
+                        #if DEBUG
+                        %s
+                        #endif
+                    }
+                }
+            }
+        """
+        self.assertEqual(classes(swift % "let _ = 1; DebugBadge()"), [("view", "Row.body")])
+        self.assertEqual(classes(swift % "let first = 1; let second = 2;"), [("code", "Row.body")])
+        # So the statement that leads to a brace starts after one.
+        self.assertEqual(classes("""
+            struct Row: View {
+                var body: some View {
+                    var count: Int; VStack {
+                        #if DEBUG
+                        DebugBadge()
+                        #endif
+                    }
+                }
+            }
+        """), [("view", "Row.body")])
+
+    def test_an_if_or_a_switch_becomes_a_view_whatever_it_holds(self):
+        swift = """
+            struct Row: View {
+                var body: some View {
+                    VStack {
+                        Text("row")
+                        #if DEBUG
+                        %s
+                        #endif
+                    }
+                }
+            }
+        """
+        for statement in ("if verbose {}", 'if verbose { let _ = print("body") }',
+                          'switch state { default: let _ = print("state") }'):
+            self.assertEqual(classes(swift % statement), [("view", "Row.body")], statement)
+        self.assertEqual(classes(swift % 'let _ = print("body")'), [("code", "Row.body")])
+
+    def test_a_leading_dot_is_reported_wherever_it_stands(self):
+        # Also where no views are built: a view made for UIKit takes its modifiers in such places, and
+        # the check cannot tell them from another value's members.
+        self.assertEqual(classes("""
+            func ordered(_ values: [Int]) -> [Int] {
+                values
+                    #if DEBUG
+                    .sorted()
+                    #endif
+            }
+
+            final class Coordinator {
+                func makeController() -> UIViewController {
+                    let content = Content()
+                        #if DEBUG
+                        .overlay(Probe())
+                        #endif
+                    return UIHostingController(rootView: content)
+                }
+            }
+        """), [("modifier", "ordered"), ("modifier", "Coordinator.makeController")])
+
     def test_a_closure_is_read_by_its_name_then_by_its_contents(self):
         swift = """
             struct Row: View {
@@ -232,7 +300,8 @@ class ViewTreeBlockTests(unittest.TestCase):
         # So does a name that takes an action, and an action label.
         self.assertEqual(classes(swift % ("task", "")), [("code", "Row.body")])
         self.assertEqual(classes(swift % ("gesture(tap) { } perform:", "")), [("code", "Row.body")])
-        # A view builder's name wins even inside code.
+        # A view builder's name wins even inside code, and so does another capitalized name whose
+        # closure shows no sign of code.
         self.assertEqual(classes("""
             final class Coordinator {
                 func makeController() -> UIViewController {
@@ -246,6 +315,11 @@ class ViewTreeBlockTests(unittest.TestCase):
                         DebugBadge()
                         #endif
                     })
+                    host.banner = AnyView(Card {
+                        #if DEBUG
+                        DebugBadge()
+                        #endif
+                    })
                     return UIHostingController(rootView: Content().overlay {
                         #if DEBUG
                         DebugBadge()
@@ -254,7 +328,100 @@ class ViewTreeBlockTests(unittest.TestCase):
                 }
             }
         """), [("code", "Coordinator.makeController"), ("view", "Coordinator.makeController"),
-               ("view", "Coordinator.makeController")])
+               ("view", "Coordinator.makeController"), ("view", "Coordinator.makeController")])
+
+    def test_a_content_closure_builds_views_even_when_it_returns(self):
+        # With an explicit return a builder's closure is an ordinary one, and it still returns a view.
+        swift = """
+            struct Row: View {
+                var body: some View {
+                    %s
+                        #if DEBUG
+                        return AnyView(Text("row").onAppear { log() })
+                        #else
+                        return AnyView(Text("row"))
+                        #endif
+                    %s
+                }
+            }
+        """
+        for opening, closing in (
+            ("VStack {", "}"),
+            ("ForEach(labels, id: \\.self) { label -> AnyView in", "}"),
+            ("GeometryReader { geometry in\n guard geometry.size.width > 0 else { return AnyView(EmptyView()) }", "}"),
+            ('Text("row").overlay {', "}"),
+            ('Section { Text("row") } footer: {', "}"),
+            ("rows.whenReady { row -> AnyView in", "}"),
+            ("rows.whenReady { (row: Row) -> some View in", "}"),
+        ):
+            self.assertEqual(classes(swift % (opening, closing)), [("view", "Row.body")], opening)
+        # Any other closure that returns runs code: a callback, a drawing, a color for each trait.
+        for opening, closing in (
+            ("rows.whenReady { row in", "}"),
+            ("rows.whenReady { row -> Row in", "}"),
+            ("Canvas { context, size in", "}"),
+            ("Color(UIColor { traits in", "})"),
+        ):
+            self.assertEqual(classes(swift % (opening, closing)), [("code", "Row.body")], opening)
+        # A label that takes an action wins over the container it is written after, and a label the
+        # check does not know is read by its closure's contents.
+        self.assertEqual(classes("""
+            struct Row: View {
+                var body: some View {
+                    Menu {
+                        Button("Rename") { rename() }
+                    } label: {
+                        Text("More")
+                    } primaryAction: {
+                        #if DEBUG
+                        Probe.shared.touch()
+                        #endif
+                        open()
+                    }
+                    Toggle(isOn: $isOn) {
+                        Text("Sound")
+                    } onFlip: {
+                        #if DEBUG
+                        Probe.shared.touch()
+                        #endif
+                        flips += 1
+                    }
+                }
+            }
+        """), [("code", "Row.body"), ("code", "Row.body")])
+
+    def test_a_stored_closure_is_read_by_the_type_written_for_it(self):
+        self.assertEqual(classes("""
+            struct Host: View {
+                let badge: some View = {
+                    #if DEBUG
+                    return Text("debug").onAppear { log() }
+                    #else
+                    return Text("release")
+                    #endif
+                }()
+                private var wrap: (AnyView) -> AnyView = { view in
+                    #if DEBUG
+                    return AnyView(view.border(.red))
+                    #else
+                    return view
+                    #endif
+                }
+                let title: String = {
+                    #if DEBUG
+                    return "debug"
+                    #else
+                    return "release"
+                    #endif
+                }()
+                let open: some View = Button {
+                    #if DEBUG
+                    Probe.shared.touch()
+                    #endif
+                } label: { Text("Open") }
+                var body: some View { badge }
+            }
+        """), [("view", "Host"), ("view", "Host"), ("code", "Host"), ("code", "Host")])
 
     def test_a_button_label_builds_views_but_its_action_does_not(self):
         self.assertEqual(classes("""
@@ -335,6 +502,118 @@ class ViewTreeBlockTests(unittest.TestCase):
             }
         """), [("definition", "View"), ("definition", ""), ("definition", ""), ("declarations", "Contract")])
 
+    def test_a_view_defined_around_an_extension_or_in_two_blocks_is_reported(self):
+        self.assertEqual(classes("""
+            #if DEBUG
+            extension View {
+                func probed() -> some View { onAppear { log() } }
+            }
+            #else
+            extension View {
+                func probed() -> some View { self }
+            }
+            #endif
+        """), [("definition", "")])
+        # One block for each configuration: in one extension, and around one and inside another.
+        self.assertEqual(classes("""
+            extension View {
+                #if DEBUG
+                func traced() -> some View { onAppear { log() } }
+                #endif
+                #if !DEBUG
+                func traced() -> some View { self }
+                #endif
+            }
+
+            #if DEBUG
+            extension Row {
+                var badge: some View { DebugBadge() }
+            }
+            #endif
+            extension Row {
+                #if !DEBUG
+                var badge: some View { EmptyView() }
+                #endif
+            }
+        """), [("definition", "View"), ("definition", "View"), ("definition", ""), ("definition", "Row")])
+        # Debug-only views have no other definition: two overloads under one condition, a view's body
+        # in two Debug-only types, and a helper in an extension of its own.
+        self.assertEqual(classes("""
+            extension View {
+                #if DEBUG
+                func probe(_ name: String) -> some View { overlay(Probe(name)) }
+                #endif
+                #if DEBUG
+                func probe(_ id: Int) -> some View { overlay(Probe(id)) }
+                #endif
+            }
+
+            #if DEBUG
+            struct Gallery: View { var body: some View { Text("gallery") } }
+            #endif
+            #if DEBUG && MAIN_APP
+            struct Audit: View { var body: some View { Text("audit") } }
+            #endif
+            #if DEBUG
+            extension Row {
+                func debugPanel() -> some View { Text("panel") }
+            }
+            #endif
+        """), [("declarations", "View"), ("declarations", "View"), ("declarations", ""), ("declarations", ""),
+               ("declarations", "")])
+
+    def test_a_member_written_with_two_types_is_reported(self):
+        self.assertEqual(classes("""
+            struct Host: View {
+                #if DEBUG
+                var probe: ProbeOverlay
+                #else
+                var probe: EmptyView
+                #endif
+
+                #if DEBUG
+                func footer() -> ProbeOverlay { ProbeOverlay() }
+                #else
+                func footer() -> EmptyView { EmptyView() }
+                #endif
+
+                #if DEBUG
+                var header: ProbeOverlay { ProbeOverlay() }
+                #endif
+                #if !DEBUG
+                var header: EmptyView { EmptyView() }
+                #endif
+
+                var body: some View { Text("host").overlay(probe).background(footer()) }
+            }
+        """), [("definition", "Host")] * 4)
+        # One written type says nothing, nor does a type the source leaves out. The check does not know
+        # that Text is a view, so a Debug-only modifier in a function that returns one is code.
+        self.assertEqual(classes("""
+            struct Host: View {
+                #if DEBUG
+                var limit: Int { 3 }
+                #else
+                var limit: Int { 30 }
+                #endif
+
+                #if DEBUG
+                let stored = ProbeOverlay()
+                #else
+                let stored = EmptyView()
+                #endif
+
+                func badge() -> Text {
+                    #if DEBUG
+                    Text("debug").bold()
+                    #else
+                    Text("release")
+                    #endif
+                }
+                var body: some View { badge() }
+            }
+        """), [("declarations", "Host"), ("state", "Host"), ("code", "Host.badge")])
+
     def test_nested_blocks_are_read_once(self):
         self.assertEqual(classes("""
             struct Row: View {
@@ -358,6 +637,19 @@ class ViewTreeBlockTests(unittest.TestCase):
                 }
             }
         """), [("modifier", "Row.body"), ("modifier", "Row.body")])
+        # A limit: the inner block passes with its outer block, also where Release compiles the outer one.
+        self.assertEqual(classes("""
+            #if os(iOS) || DEBUG
+            struct Panel: View {
+                var body: some View {
+                    Text("panel")
+                        #if DEBUG
+                        .onAppear { log() }
+                        #endif
+                }
+            }
+            #endif
+        """), [("declarations", "")])
 
     def test_strings_and_comments_hold_no_blocks(self):
         self.assertEqual(classes('''
@@ -369,6 +661,10 @@ class ViewTreeBlockTests(unittest.TestCase):
             let raw = #"one "quoted" word and \\(no interpolation) }"#
             let quotes = [#""not-a-date""#, #""""#, "{", "}"]
             let nested = "\\(items.map { "\\($0) }" }.joined(separator: "\\")"))"
+            let counted = """
+                \\(items.count // a comment with a ( in it
+                ) items
+                """
             /* A comment /* inside a comment
             #if DEBUG
             */ still a comment */
@@ -378,7 +674,7 @@ class ViewTreeBlockTests(unittest.TestCase):
             struct Row: View {
                 var body: some View {
                     Text(help)
-                        #if DEBUG
+                        #if DEBUG /* closed on its line */ // and a line comment
                         .overlay(Probe()) // #endif
                         #endif
                 }
@@ -387,7 +683,8 @@ class ViewTreeBlockTests(unittest.TestCase):
 
     def test_sources_it_cannot_read_are_errors(self):
         for swift in ('let text = "never closed', "#if DEBUG\nlet x = 1\n", "#endif\n", "func f() { ( }\n",
-                      "/* never closed", "#if DEBUG &&\n MAIN_APP\n#endif\n"):
+                      "/* never closed", "#if DEBUG &&\n MAIN_APP\n#endif\n",
+                      "#if DEBUG /* a comment that\n goes on */\nlet x = 1\n#endif\n"):
             with self.assertRaises(check.SourceError, msg=swift):
                 check.blocks_of(swift)
 
@@ -437,8 +734,10 @@ class KnownDifferenceTests(unittest.TestCase):
 
         status, output = self.run_check("--update")
         self.assertEqual(status, 0, output)
-        self.assertEqual(self.listed(), [{"file": "Surround/Views/Row.swift", "where": "Row.body",
-                                         "class": "modifier", "starts": ".overlay(alignment: .top)", "purpose": ""}])
+        listed = self.listed()
+        self.assertRegex(listed[0].pop("digest"), "^[0-9a-f]{12}$")
+        self.assertEqual(listed, [{"file": "Surround/Views/Row.swift", "where": "Row.body",
+                                   "class": "modifier", "starts": ".overlay(alignment: .top)", "purpose": ""}])
         status, output = self.run_check()
         self.assertEqual(status, 1)
         self.assertIn("has no purpose", output)
@@ -450,11 +749,79 @@ class KnownDifferenceTests(unittest.TestCase):
         self.assertEqual(status, 0, output)
         self.assertIn("1 change a view tree", output)
 
-        # An update keeps the purpose, and moving the block keeps its entry.
+        # Moving the block keeps its entry, and an update keeps the purpose.
         self.source.write_text("// A new first line.\n" + self.ROW)
-        self.assertEqual(self.run_check("--update")[0], 0)
-        self.assertEqual(self.listed()[0]["purpose"], "UI tests: a probe.")
         self.assertEqual(self.run_check()[0], 0)
+        self.assertEqual(self.run_check("--update")[0], 0)
+        self.assertEqual(self.listed(), listed)
+        self.assertEqual(self.run_check()[0], 0)
+
+    def test_a_listed_block_that_changes_fails_until_it_is_recorded(self):
+        badge = textwrap.dedent("""
+            struct Row: View {
+                var body: some View {
+                    VStack {
+                        #if DEBUG
+                        if Flags.showsBadge { DebugBadge(title: "a debug build, with a title too long to list") }
+                        #endif
+                    }
+                }
+            }
+        """)
+        self.source.write_text(badge)
+        self.run_check("--update")
+        listed = self.listed()
+        listed[0]["purpose"] = "UI tests: a badge."
+        self.differences.write_text(json.dumps({"differences": listed}))
+        self.assertEqual(self.run_check()[0], 0)
+
+        # Comments and spacing are not tokens.
+        self.source.write_text(badge.replace("if Flags.showsBadge {", "// Shown in audits.\n if  Flags . showsBadge  {")
+                               .replace("#if DEBUG", "#if  DEBUG // audits"))
+        self.assertEqual(self.run_check()[0], 0)
+
+        # Each of these leaves the entry's first tokens and its count of statements as they were: a
+        # modifier one level down, a word of a long string, and the block's condition.
+        for old, new in (('to list")', 'to list").onAppear { log() }'), ("too long", "far too long"),
+                         ("#if DEBUG", "#if DEBUG && MAIN_APP")):
+            self.source.write_text(badge.replace(old, new))
+            status, output = self.run_check()
+            self.assertEqual(status, 1, new)
+            self.assertIn("Row.swift:5: a listed difference changed: if Flags.showsBadge { DebugBadge(title in Row.body",
+                          output)
+            self.assertNotIn("is gone", output)
+        self.assertEqual(self.run_check("--update")[0], 0)
+        recorded = self.listed()
+        self.assertEqual(recorded[0]["purpose"], "UI tests: a badge.")
+        self.assertNotEqual(recorded[0]["digest"], listed[0]["digest"])
+        self.assertEqual(self.run_check()[0], 0)
+
+        # An entry written by hand needs one too.
+        del recorded[0]["digest"]
+        self.differences.write_text(json.dumps({"differences": recorded}))
+        status, output = self.run_check()
+        self.assertEqual(status, 1)
+        self.assertIn("has no digest", output)
+
+    def test_a_block_watched_by_its_elseif_is_named_by_it(self):
+        self.source.write_text(self.ROW.replace("#if DEBUG", "#if os(tvOS)\n.padding()\n#elseif DEBUG"))
+        status, output = self.run_check()
+        self.assertEqual(status, 1)
+        self.assertIn("Row.swift:5: #elseif DEBUG adds modifiers to an expression in Row.body: .padding()", output)
+
+    def test_debug_only_state_is_printed_and_does_not_fail(self):
+        self.source.write_text(textwrap.dedent("""
+            struct Row: View {
+                #if DEBUG
+                @State private var probeID = UUID()
+                #endif
+                var body: some View { Text("row") }
+            }
+        """))
+        status, output = self.run_check()
+        self.assertEqual(status, 0, output)
+        self.assertIn("1 Debug-only blocks read; 0 change a view tree", output)
+        self.assertEqual(self.run_check("--list")[1].split("\t")[1], "state")
 
     def test_a_listed_block_that_grows_or_repeats_fails(self):
         self.source.write_text(self.ROW)
@@ -517,6 +884,21 @@ class KnownDifferenceTests(unittest.TestCase):
         status, output = self.run_check()
         self.assertEqual(status, 1)
         self.assertEqual(output.count("adds modifiers to an expression in Row.body"), 1)
+
+        # The two may change places; a change inside either one fails, naming both.
+        first, second = "{ Probe() }", "{ Probe().onAppear { log() } }"
+        ordered = twice.replace(first, second, 1)
+        self.source.write_text(ordered)
+        self.run_check("--update")
+        listed = self.listed()
+        listed[0]["purpose"] = "UI tests: two probes."
+        self.differences.write_text(json.dumps({"differences": listed}))
+        self.source.write_text(twice[::-1].replace(first[::-1], second[::-1], 1)[::-1])
+        self.assertEqual(self.run_check()[0], 0)
+        self.source.write_text(ordered.replace("log()", "trace()"))
+        status, output = self.run_check()
+        self.assertEqual(status, 1)
+        self.assertIn("Row.swift:5, 9: a listed difference changed", output)
 
     def test_a_source_it_cannot_read_stops_the_check(self):
         self.source.write_text("#if DEBUG\nstruct Row {}\n")

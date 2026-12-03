@@ -12,15 +12,18 @@ targetEnvironment(simulator), and reports the ones that change a view tree:
 
   modifier    the block continues an expression with ".member" lines
   view        the block adds statements to a body that builds views
-  definition  two branches declare the same view-returning member or view type
+  definition  two branches, or two blocks, declare the same view-returning
+              member or view type, or one member with two written types
 
 Blocks that hold only declarations, or statements where no views are built,
 are left alone. A block under SURROUND_ANIMATION_DIAGNOSTICS alone is not
 read: only a build that asks for the diagnostics compiles it.
 
 debug-view-tree-differences.json lists the known differences, each with its
-purpose. The check fails when the sources and that list disagree either way,
-so a new difference needs a reviewed entry and a removed one leaves the list.
+purpose and a digest of its block's tokens. The check fails when the sources
+and that list disagree either way: a new difference needs a reviewed entry, a
+removed one leaves the list, and an edit inside a listed block needs --update
+in the same change. Comments and spacing are not tokens.
 
     validate-debug-view-tree.py            check; exit 1 on a disagreement
     validate-debug-view-tree.py --list     print every block with its class
@@ -28,10 +31,17 @@ so a new difference needs a reviewed entry and a removed one leaves the list.
 
 It reads tokens, not types. It does not see a view held in a local or a
 type-erased value that differs by configuration, a view built for UIKit
-outside a view-returning declaration, or a flag read at run time. Standard
-library only; no Xcode or simulator.
+outside a view-returning declaration, or a flag read at run time. Nor does it
+know a view's type from another: a result written as Text, or a stored
+property whose type the source leaves out, is not read as a view. It reports
+a ".member" line wherever it stands, and a member written with two types
+whatever they are. --list prints the class "state" for a view's Debug-only
+stored and dynamic properties; the check does not fail on those. A watched
+block inside another is read as part of the outer one, so it passes with a
+block of declarations. Standard library only; no Xcode or simulator.
 """
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -43,7 +53,8 @@ DIFFERENCES = Path(__file__).resolve().with_name("debug-view-tree-differences.js
 ABOUT = (
     "Known places where a Debug build's SwiftUI view tree differs from the Release build's. "
     "validate-debug-view-tree.py fails when this list and the sources disagree. Remove an entry "
-    "when its block goes, and add one only with its purpose (TESTING.md, Debug and Release view trees)."
+    "when its block goes, and add one only with its purpose (TESTING.md, Debug and Release view trees). "
+    "The digest is of the block's tokens: after an edit inside a listed block, --update records the new one."
 )
 
 WATCHED = re.compile(r"\bDEBUG\b|\btargetEnvironment\s*\(\s*simulator\s*\)")
@@ -71,11 +82,22 @@ IMPERATIVE_CLOSURES = {
     "onHover", "onOpenURL", "onPreferenceChange", "onKeyPress", "refreshable", "onEnded", "onChanged",
     "withAnimation", "withTransaction", "async", "asyncAfter", "sink", "Task", "Future", "Deferred", "UIAction",
 }
-IMPERATIVE_LABELS = {"action", "perform", "onDismiss", "onCommit", "onEditingChanged", "completion", "get", "set"}
-# Closures that build views wherever they are written; a capitalized name counts as a view's too.
+IMPERATIVE_LABELS = {"action", "perform", "onDismiss", "onCommit", "onEditingChanged", "completion", "get", "set",
+                     "primaryAction"}
+# Closures that build views wherever they are written and whatever they hold: with an explicit return a
+# builder's closure is an ordinary one, and it still returns a view.
 BUILDER_CLOSURES = {"overlay", "background", "toolbar", "sheet", "popover", "fullScreenCover", "safeAreaInset",
                     "contextMenu", "mask", "swipeActions", "navigationDestination", "commands", "inspector"}
 BUILDER_LABELS = {"content", "label", "header", "footer", "destination", "placeholder", "actions", "message"}
+# SwiftUI's own containers, for the closure that follows the name without a label. Another capitalized
+# name counts as a view's only when the closure's contents do not say that it runs code.
+VIEW_CONTAINERS = {
+    "VStack", "HStack", "ZStack", "LazyVStack", "LazyHStack", "LazyVGrid", "LazyHGrid", "Grid", "GridRow", "Group",
+    "GroupBox", "ForEach", "List", "Section", "Form", "ScrollView", "ScrollViewReader", "GeometryReader",
+    "NavigationStack", "NavigationView", "NavigationSplitView", "NavigationLink", "TabView", "Tab", "ViewThatFits",
+    "DisclosureGroup", "ControlGroup", "LabeledContent", "TimelineView", "Menu", "Picker", "Toggle", "Label", "Link",
+    "ToolbarItem", "ToolbarItemGroup", "WindowGroup",
+}
 # Statements a view builder rejects or cannot take as a view.
 PLAIN_STARTS = {"let", "var", "func", "struct", "class", "enum", "actor", "extension", "typealias", "import",
                 "guard", "defer", "for", "while", "repeat", "do", "throw", "try", "await", "break", "continue",
@@ -107,14 +129,15 @@ def declares_views(declared_type):
 
 
 class Token:
-    __slots__ = ("kind", "text", "line", "first", "condition")
+    __slots__ = ("kind", "text", "line", "first", "condition", "written")
 
-    def __init__(self, kind, text, line, first, condition=None):
+    def __init__(self, kind, text, line, first, condition=None, written=None):
         self.kind = kind            # id, literal, attribute, punctuation, operator, directive
-        self.text = text
+        self.text = text            # a long literal is shortened here
         self.line = line
         self.first = first          # the first token on its line
         self.condition = condition  # of #if and #elseif
+        self.written = text if written is None else written   # as the source has it, for digests
 
 
 def run_length(text, index, character):
@@ -192,6 +215,9 @@ def skip_interpolation(text, index, line):
                 index += hashes
         elif text.startswith("/*", index):
             index, line = skip_block_comment(text, index, line)
+        elif text.startswith("//", index):
+            end = text.find("\n", index)                  # a multi-line string's interpolation may hold one
+            index = len(text) if end < 0 else end
         else:
             line += character == "\n"
             depth += (character == "(") - (character == ")")
@@ -208,9 +234,9 @@ def tokenize(text):
     first = True
     length = len(text)
 
-    def add(kind, value, at, condition=None):
+    def add(kind, value, at, condition=None, written=None):
         nonlocal first
-        tokens.append(Token(kind, value, at, first, condition))
+        tokens.append(Token(kind, value, at, first, condition, written))
         first = False
 
     def word_end(start):
@@ -235,19 +261,20 @@ def tokenize(text):
         elif character == '"':
             start, start_line = index, line
             index, line = skip_string(text, index, line, 0)
-            add("literal", text[start:index] if index - start <= 40 and line == start_line else '"…"', start_line)
+            add("literal", text[start:index] if index - start <= 40 and line == start_line else '"…"', start_line,
+                written=text[start:index])
         elif character == "#":
             hashes = run_length(text, index, "#")
             after = index + hashes
             if text.startswith('"', after):
-                start_line = line
+                start, start_line = index, line
                 index, line = skip_string(text, after, line, hashes)
-                add("literal", '"…"', start_line)
+                add("literal", '"…"', start_line, written=text[start:index])
             elif text.startswith("/", after):
                 end = text.find("/" + "#" * hashes, after + 1)
                 if end < 0:
                     raise SourceError(f"line {line}: the regular expression literal never ends")
-                add("literal", "#/…/#", line)
+                add("literal", "#/…/#", line, written=text[index:end + 1 + hashes])
                 line += text.count("\n", index, end)
                 index = end + 1 + hashes
             else:
@@ -257,9 +284,11 @@ def tokenize(text):
                     end_of_line = text.find("\n", end)
                     end_of_line = length if end_of_line < 0 else end_of_line
                     condition = re.sub(r"/\*.*?\*/", " ", text[end:end_of_line]).split("//", 1)[0].strip()
+                    if "/*" in condition:
+                        raise SourceError(f"line {line}: a comment that continues past the {name} line")
                     if name in ("#if", "#elseif") and re.search(r"(&&|\|\||\(|!)$", condition):
                         raise SourceError(f"line {line}: a {name} condition that continues on the next line")
-                    add("directive", name, line, condition)
+                    add("directive", name, line, condition, written=name + " " + "".join(condition.split()))
                     index = end_of_line
                 elif end == after:
                     index = after
@@ -274,7 +303,7 @@ def tokenize(text):
             end = text.find("`", index + 1)
             if end < 0:
                 raise SourceError(f"line {line}: the quoted identifier never ends")
-            add("id", text[index + 1:end], line)
+            add("id", text[index + 1:end], line, written=text[index:end + 1])
             index = end + 1
         elif character.isalpha() or character in "_$":
             end = word_end(index)
@@ -358,7 +387,7 @@ class Source:
         index = brace - 1
         while index >= 0:
             token = self.tokens[index]
-            if token.kind == "directive" or is_punctuation(token, OPEN):
+            if token.kind == "directive" or is_punctuation(token, OPEN) or is_punctuation(token, ";"):
                 break
             start = self.match[index] if is_punctuation(token, CLOSE) else index
             items.append((start, index))
@@ -369,13 +398,19 @@ class Source:
         return items
 
     def statements(self, indices):
-        """Splits token indices, which may leave out directives, into top-level statements."""
+        """Splits token indices, which may leave out directives, into top-level statements. A line
+        break or a semicolon ends one."""
         result = []
         current = []
         depth = 0
         for index in indices:
             token = self.tokens[index]
             if token.kind == "directive":
+                continue
+            if depth == 0 and is_punctuation(token, ";"):
+                if current:
+                    result.append(current)
+                current = []
                 continue
             if depth == 0 and current and token.first and not self.continues(index):
                 result.append(current)
@@ -464,16 +499,16 @@ def classify_brace(source, brace, enclosing):
                 result = source.text(rest[offset + 1:])
         return {"kind": "function", "name": declared, "builds_views": builder or declares_views(result)}
     # var or let: a computed property's body, or a closure in its initial value.
-    if any(first == last and tokens[first].kind == "operator" and tokens[first].text == "=" for first, last in rest):
-        for offset in range(len(rest)):
-            first, last = rest[offset]
-            if first == last and tokens[first].kind == "operator" and tokens[first].text == "=":
-                return closure_scope(source, rest[offset + 1:], enclosing, [])
-    declared_type = ""
+    colon = next((offset for offset in range(len(rest)) if single_in(tokens, rest, offset, ":")), None)
     for offset in range(len(rest)):
-        if single_in(tokens, rest, offset, ":"):
-            declared_type = source.text(rest[offset + 1:])
-            break
+        first, last = rest[offset]
+        if first == last and tokens[first].kind == "operator" and tokens[first].text == "=":
+            scope = closure_scope(source, rest[offset + 1:], enclosing, [])
+            if offset == len(rest) - 1 and colon is not None and colon < offset:
+                # let badge: some View = { … }() - the closure is the value, so the written type is its result.
+                scope["makes_views"] = declares_views(source.text(rest[colon + 1:offset]))
+            return scope
+    declared_type = source.text(rest[colon + 1:]) if colon is not None else ""
     return {"kind": "property", "name": declared, "builds_views": builder or declares_views(declared_type)}
 
 
@@ -514,28 +549,34 @@ def closure_scope(source, items, enclosing, attributes):
             if depth == 0 and token.kind == "id" and token.text == "action" and is_punctuation(tokens[index + 1], ":"):
                 takes_action = True
             depth += is_punctuation(token, OPEN) - is_punctuation(token, CLOSE)
-    return {"kind": "closure", "callee": callee, "label": label, "takes_action": takes_action,
+    return {"kind": "closure", "callee": callee, "label": label, "takes_action": takes_action, "makes_views": False,
             "builder": any(attribute.endswith("Builder") for attribute in attributes)}
 
 
 def closure_builds_views(source, scope):
     """True, False, or None when the closure's name and contents do not say."""
     callee, label = scope["callee"], scope["label"]
-    if scope["builder"]:
+    if scope["builder"] or scope["makes_views"]:
         return True
     if label in IMPERATIVE_LABELS or (label is None and callee in IMPERATIVE_CLOSURES):
         return False
     if callee == "Button" and label is None and not scope["takes_action"]:
         return False                                      # Button { action } label: { … }
+    if label in BUILDER_LABELS or callee in BUILDER_CLOSURES or (label is None and callee in VIEW_CONTAINERS):
+        return True                                       # whatever it holds, a return too
     body = list(range(scope["open"] + 1, source.match[scope["open"]]))
+    signature = []
     for position, index in enumerate(top_level(source, body)):
-        # Leave out the closure's own "[captures] parameters in", which its first line holds.
+        # Leave out the closure's own "[captures] parameters -> Result in", which its first line holds.
         token = source.tokens[index]
         if token.first and position:
             break
         if token.kind == "id" and token.text == "in" and source.tokens[body[0]].text != "for":
+            if "->" in signature and declares_views(" ".join(signature[signature.index("->") + 1:])):
+                return True                               # { label -> AnyView in … }
             body = body[body.index(index) + 1:]
             break
+        signature.append(token.text)
     for statement in source.statements(body):
         start, rest = statement_start(source, statement)
         if start is None:
@@ -544,7 +585,7 @@ def closure_builds_views(source, scope):
             return False                                  # a view builder takes none of these
         if is_assignment(source, start, rest):
             return False
-    if label in BUILDER_LABELS or callee in BUILDER_CLOSURES or (callee is not None and callee[:1].isupper()):
+    if callee is not None and callee[:1].isupper():
         return True
     return None
 
@@ -593,8 +634,8 @@ def builds_views(source, scopes):
 
 
 def is_plain(source, statement):
-    """Whether a statement cannot become a view: a declaration, an assignment, or control flow and
-    calls that a view builder does not accept."""
+    """Whether a statement cannot become a view: a declaration, an assignment, or the control flow
+    and calls that a view builder does not accept."""
     tokens = source.tokens
     start, rest = statement_start(source, statement)
     if start is None:
@@ -609,12 +650,7 @@ def is_plain(source, statement):
     if start.kind == "id" and start.text == "return":
         return len(rest) == 1
     if start.kind == "id" and start.text in ("if", "switch"):
-        bodies = [index for index in top_level(source, rest) if is_punctuation(tokens[index], "{")]
-        return all(
-            is_plain(source, inner)
-            for brace in bodies
-            for inner in source.statements(range(brace + 1, source.match[brace]))
-        )
+        return False                                      # a view builder makes a view of it, even an empty one
     if is_assignment(source, start, rest):
         return True
     return start.kind == "id" and start.text in VOID_CALLS and len(rest) > 1 and is_punctuation(tokens[rest[1]], "(")
@@ -632,8 +668,10 @@ def top_level(source, statement):
             depth += 1
 
 
-def declared_names(source, statement):
-    """(name, declares views) for a declaration statement, or None."""
+def declaration(source, statement):
+    """(name, declares views, written type, body) for a declaration statement, or None. The written
+    type is a property's type or a function's result, "" when the source leaves it out; the body is
+    the brace that opens a type's or an extension's members."""
     tokens = source.tokens
     visible = list(top_level(source, statement))
     for offset, index in enumerate(visible):
@@ -644,18 +682,37 @@ def declared_names(source, statement):
             continue
         name = tokens[visible[offset + 1]].text if offset + 1 < len(visible) else token.text
         signature = []
+        body = None
         for following in visible[offset + 1:]:
-            if is_punctuation(tokens[following], "{") or (tokens[following].kind == "operator" and tokens[following].text == "="):
+            if is_punctuation(tokens[following], "{"):
+                body = following
+                break
+            if tokens[following].kind == "operator" and tokens[following].text == "=":
                 break
             signature.append(tokens[following].text)
-        signature = " ".join(signature)
         if token.text == "typealias":
-            return name, True
+            return name, True, "", None
         if token.text in TYPES:
-            return name, any(word in VIEW_PROTOCOLS for word in re.findall(r"\w+", signature.partition(":")[2]))
+            inherits = " ".join(signature).partition(":")[2]
+            return name, any(word in VIEW_PROTOCOLS for word in re.findall(r"\w+", inherits)), "", body
         builder = any(tokens[index].kind == "attribute" and tokens[index].text.endswith("Builder") for index in visible[:offset])
-        return name, builder or declares_views(signature)
+        mark = "->" if token.text in ("func", "subscript") else ":"
+        written = " ".join(signature[signature.index(mark) + 1:]) if mark in signature else ""
+        return name, builder or declares_views(" ".join(signature)), written, None
     return None
+
+
+def declarations(source, indices, owner=""):
+    """(name, declares views, written type) for every declaration among the statements, and for the
+    members of the types and extensions among them as Type.member."""
+    for statement in source.statements(indices):
+        declared = declaration(source, statement)
+        if declared is None:
+            continue
+        name, views, written, body = declared
+        yield owner + name, views, written
+        if body is not None:
+            yield from declarations(source, range(body + 1, source.match[body]), owner + name + ".")
 
 
 def compact(source, indices, limit=8):
@@ -689,6 +746,19 @@ def place(scopes):
     return ".".join(part for part in (owner, member) if part)
 
 
+def differs(found):
+    """How one name's declarations differ by configuration, given (alternative, declares views, written
+    type) for each: "" when one alternative declares them all, or when they build no views and are
+    written with one type."""
+    if len({alternative for alternative, _, _ in found}) < 2:
+        return ""
+    if any(views for _, views, _ in found):
+        return "differently by configuration"
+    if len({written for _, _, written in found if written}) > 1:
+        return "with a different type by configuration"
+    return ""
+
+
 def classify_block(source, block):
     """The block's class and, for one that changes a view tree, what it does and how many modifiers
     or statements it holds."""
@@ -702,16 +772,14 @@ def classify_block(source, block):
     if innermost is not None and innermost["kind"] == "bracket":
         return "position", "sits inside brackets, where this check cannot read it", 1
     if innermost is None or innermost["kind"] == "type":
-        seen = {}
+        declared = block["declared"] = {}                 # kept: blocks_of compares names across blocks
         for number, branch in enumerate(branches):
-            for statement in source.statements(branch):
-                declared = declared_names(source, statement)
-                if declared is not None:
-                    name, views = declared
-                    seen.setdefault(name, []).append((number, views))
-        for name, found in sorted(seen.items()):
-            if len({number for number, _ in found}) > 1 and any(views for _, views in found):
-                return "definition", f"declares {name} differently by configuration", 1
+            for name, views, written in declarations(source, branch):
+                declared.setdefault(name, []).append((number, views, written))
+        for name, found in sorted(declared.items()):
+            detail = differs(found)
+            if detail:
+                return "definition", f"declares {name} {detail}", 1
         if innermost is not None:
             for branch in branches:
                 for statement in source.statements(branch):
@@ -730,6 +798,10 @@ def classify_block(source, block):
     return "view", "adds statements to a body that builds views", len(statements)
 
 
+def digest_of(parts):
+    return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()[:12]
+
+
 def blocks_of(text):
     """Every outermost watched #if block of a file, classified."""
     source = Source(text)
@@ -741,7 +813,7 @@ def blocks_of(text):
         if token.kind == "directive":
             if token.text == "#if":
                 open_blocks.append({
-                    "line": token.line, "conditions": [token.condition], "branches": [[]],
+                    "line": token.line, "conditions": [token.condition], "branches": [[]], "first": index,
                     "scopes": list(scopes), "watched": bool(WATCHED.search(token.condition)),
                     "nested": any(block["watched"] for block in open_blocks),
                 })
@@ -750,6 +822,7 @@ def blocks_of(text):
             elif token.text == "#endif":
                 block = open_blocks.pop()
                 block["end"] = token.line
+                block["last"] = index
                 found.append(block)
             else:
                 block = open_blocks[-1]
@@ -770,16 +843,38 @@ def blocks_of(text):
     if open_blocks:
         raise SourceError(f"line {open_blocks[-1]['line']}: #if without #endif")
     result = []
+    declared = {}
     for block in sorted(found, key=lambda block: block["line"]):
         if not block["watched"] or block["nested"]:
             continue
         kind, detail, parts = classify_block(source, block)
         content = next((branch for branch in block["branches"] if any(tokens[index].kind != "directive" for index in branch)), [])
+        conditions = block["conditions"]
+        watched = next(number for number, condition in enumerate(conditions) if WATCHED.search(condition))
+        where = place(block["scopes"])
+        if kind in ("declarations", "state"):
+            # The same name may be declared again in another block: #if DEBUG … #endif, #if !DEBUG … #endif.
+            for name, found_in in block.get("declared", {}).items():
+                for number, views, written in found_in:
+                    alternative = " | ".join("".join(condition.split()) for condition in conditions[:number + 1])
+                    declared.setdefault(".".join(part for part in (where, name) if part), []).append(
+                        (len(result), name, alternative, views, written)
+                    )
         result.append({
             "line": block["line"], "end": block["end"], "class": kind, "detail": detail, "parts": parts,
-            "where": place(block["scopes"]), "conditions": " | ".join(block["conditions"]),
+            "where": where, "conditions": " | ".join(conditions),
+            "directive": ("#elseif " if watched else "#if ") + conditions[watched],
             "starts": compact(source, [index for index in content if tokens[index].kind != "directive"]),
+            # Every token from #if to #endif. Comments and spacing are not tokens.
+            "digest": digest_of(token.written for token in tokens[block["first"]:block["last"] + 1]),
         })
+    for _, found_in in sorted(declared.items()):
+        detail = differs([found[2:] for found in found_in])    # "" for one block's names: it was read above
+        if detail:
+            for position, name, _, _, _ in found_in:
+                result[position].update({
+                    "class": "definition", "detail": f"declares {name}, which another #if block declares {detail}",
+                })
     return result
 
 
@@ -802,12 +897,23 @@ def key_of(entry):
     return entry["file"], entry["where"], entry["class"], entry["starts"], entry.get("parts", 1)
 
 
-def compare(blocks, known):
-    """Messages for each disagreement between the sources' structural blocks and the known list."""
-    found = {}
+def structural(blocks):
+    """The blocks that change a view tree, grouped by the key of the entry that lists them."""
+    groups = {}
     for block in blocks:
         if block["class"] in STRUCTURAL:
-            found.setdefault(key_of(block), []).append(block)
+            groups.setdefault(key_of(block), []).append(block)
+    return groups
+
+
+def entry_digest(group):
+    """One digest for the blocks an entry stands for, in whichever order the file holds them."""
+    return digest_of(sorted(block["digest"] for block in group))
+
+
+def compare(blocks, known):
+    """Messages for each disagreement between the sources' structural blocks and the known list."""
+    found = structural(blocks)
     messages = []
     listed = {}
     for entry in known:
@@ -816,13 +922,21 @@ def compare(blocks, known):
         listed[key_of(entry)] = entry
         if not str(entry.get("purpose", "")).strip():
             messages.append(f"{entry['file']}: the listed difference has no purpose: {entry['starts']}")
+        if not str(entry.get("digest", "")).strip():
+            messages.append(f"{entry['file']}: the listed difference has no digest: {entry['starts']}. --update records it.")
     for key, group in sorted(found.items()):
         expected = listed.get(key, {}).get("count", 1) if key in listed else 0
         for block in group[expected:]:
             where = f" in {block['where']}" if block["where"] else ""
             messages.append(
-                f"{block['file']}:{block['line']}: #if {block['conditions'].split(' | ')[0]} {block['detail']}{where}: "
-                f"{block['starts']}"
+                f"{block['file']}:{block['line']}: {block['directive']} {block['detail']}{where}: {block['starts']}"
+            )
+        recorded = str(listed.get(key, {}).get("digest", "")).strip()
+        if recorded and len(group) == expected and recorded != entry_digest(group):
+            lines = ", ".join(str(block["line"]) for block in group)
+            messages.append(
+                f"{group[0]['file']}:{lines}: a listed difference changed: {group[0]['starts']} in "
+                f"{group[0]['where'] or 'the file'}. Check that its purpose still holds; --update records the block as it is."
             )
     for key, entry in sorted(listed.items()):
         count = len(found.get(key, []))
@@ -836,17 +950,14 @@ def compare(blocks, known):
 
 def updated(blocks, known):
     purposes = {key_of(entry): entry.get("purpose", "") for entry in known}
-    counts = {}
-    for block in blocks:
-        if block["class"] in STRUCTURAL:
-            counts[key_of(block)] = counts.get(key_of(block), 0) + 1
     entries = []
-    for key, count in sorted(counts.items()):
+    for key, group in sorted(structural(blocks).items()):
         entry = dict(zip(("file", "where", "class", "starts"), key))
         if key[4] > 1:
             entry["parts"] = key[4]
-        if count > 1:
-            entry["count"] = count
+        if len(group) > 1:
+            entry["count"] = len(group)
+        entry["digest"] = entry_digest(group)
         entry["purpose"] = purposes.get(key, "")
         entries.append(entry)
     return entries
@@ -887,7 +998,8 @@ def main(arguments=None):
             + "\n  ".join(messages)
             + "\nA Debug build has to make the view tree that Release ships (TESTING.md, Debug and Release view "
             "trees).\nKeep Debug-only work in closures and functions that build no views. A difference that has to "
-            f"stay goes into\n{options.differences.name} with its purpose (--update keeps the list's format).",
+            f"stay goes into\n{options.differences.name} with its purpose (--update writes the entries and their "
+            "digests, and keeps the purposes).",
             file=sys.stderr,
         )
         return 1

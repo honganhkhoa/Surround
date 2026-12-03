@@ -97,13 +97,17 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         }
         #endif
         if animationDiagnosticsEnabled {
-            #if !SURROUND_ANIMATION_DIAGNOSTICS
-            XCTFail("SURROUND_UI_ANIMATION_DIAGNOSTICS=1 needs test products built with the SURROUND_ANIMATION_DIAGNOSTICS compilation condition (TESTING.md).")
-            #endif
+            #if SURROUND_ANIMATION_DIAGNOSTICS
             app.launchArguments.append(
                 SurroundUITestContract.animationDiagnosticsLaunchArgument
             )
             traceAnimationTest("launch tracing=enabled")
+            #else
+            // An ordinary Debug app stops at launch when it is asked for a
+            // trace, so a test that continues after this failure launches
+            // without the argument.
+            XCTFail("SURROUND_UI_ANIMATION_DIAGNOSTICS=1 needs test products built with the SURROUND_ANIMATION_DIAGNOSTICS compilation condition (TESTING.md).")
+            #endif
         }
         registerAppTermination(app)
         app.launch()
