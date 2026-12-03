@@ -395,6 +395,60 @@ final class OGSBlockedPlayersTests: XCTestCase {
         XCTAssertEqual(service.chatBlockedPlayerIDs, [strangerID])
     }
 
+    /// Two windows share the stored sign-in, and each has its own service.
+    /// One window's read for the first account is still out when the other
+    /// signs in as another account. The first window then takes the stored
+    /// sign-in as `fetchUIConfig` gives it, which it does not see as an
+    /// account change of its own.
+    func testAnotherWindowsAccountChangeDropsThisWindowsEarlierRead() throws {
+        let preferences = makePreferences()
+        let other = makeService(preferences: preferences, socket: FakeWebsocket())
+        try signIn(other, as: viewerID)
+        let socket = FakeWebsocket()
+        let window = makeService(preferences: preferences, socket: socket)
+        try restoreSignIn(window, as: viewerID)
+
+        BlocksURLProtocol.answer(.hold)
+        socket.deliverBlocksChanged()
+        waitUntil("the window's read was sent") { BlocksURLProtocol.heldCount == 1 }
+
+        try signIn(other, as: otherAccountID)
+        XCTAssertEqual(window.user?.id, viewerID, "The window keeps its account until it reads the sign-in again.")
+        try restoreSignIn(window, as: otherAccountID)
+
+        BlocksURLProtocol.releaseHeld(with: blocks(chat: [ignoredID]))
+        settle()
+        XCTAssertNil(preferences[.blockedPlayersByOGSAccountID]?[otherAccountID],
+                     "The first account's list must not be stored as the second's.")
+        XCTAssertTrue(window.chatBlockedPlayerIDs.isEmpty, "The first account's list must not block for the second.")
+        withExtendedLifetime(other) {}
+    }
+
+    /// The order the app runs when a window comes back after another one
+    /// changed the account: it starts a read while it still has the old
+    /// account, with the new account's cookies, then takes the stored
+    /// sign-in. That answer is the new account's, and is kept.
+    func testAReadSentAfterAnotherWindowChangedTheAccountIsKept() throws {
+        let preferences = makePreferences()
+        let other = makeService(preferences: preferences, socket: FakeWebsocket())
+        try signIn(other, as: viewerID)
+        let socket = FakeWebsocket()
+        let window = makeService(preferences: preferences, socket: socket)
+        try restoreSignIn(window, as: viewerID)
+        try signIn(other, as: otherAccountID)
+        XCTAssertEqual(window.user?.id, viewerID)
+
+        BlocksURLProtocol.answer(.hold)
+        socket.deliverBlocksChanged()
+        waitUntil("the window's read was sent") { BlocksURLProtocol.heldCount == 1 }
+        try restoreSignIn(window, as: otherAccountID)
+        BlocksURLProtocol.releaseHeld(with: blocks(chat: [strangerID]))
+        waitUntil("the second account's list") { window.chatBlockedPlayerIDs == [self.strangerID] }
+        XCTAssertEqual(preferences[.blockedPlayersByOGSAccountID]?[otherAccountID],
+                       [OGSBlockedPlayer(playerID: strangerID, blockChat: true)])
+        withExtendedLifetime(other) {}
+    }
+
     func testTheAccountItselfIsNeverBlocked() throws {
         let socket = FakeWebsocket()
         let service = makeService(socket: socket)
@@ -482,6 +536,53 @@ final class OGSBlockedPlayersTests: XCTestCase {
         game.addChatLine(try chatLine(id: "b", from: strangerID, at: 2))
         XCTAssertEqual(game.chatLog.map(\.id), ["a", "b", "c", "d", "e"])
         XCTAssertEqual(game.chatUnreadCount, 1, "Only d is shown after the line last read.")
+    }
+
+    func testALateOlderLineLeavesAReadChatReadWhenTheBlockListChanges() throws {
+        let socket = FakeWebsocket()
+        let service = makeFixtureService(socket: socket, blocked: [OGSBlockedPlayer(playerID: ignoredID, blockChat: true)])
+        let game = makeGame(id: 47, service: service)
+        game.addChatLine(try chatLine(id: "a", from: strangerID, at: 2))
+        game.markAllChatAsRead()
+        XCTAssertEqual(game.chatUnreadCount, 0)
+        // An older line from an ignored player arrives late, and is placed
+        // before the line last read.
+        game.addChatLine(try chatLine(id: "z", from: ignoredID, at: 1))
+        XCTAssertEqual(game.chatLog.map(\.id), ["z", "a"])
+        XCTAssertEqual(game.visibleChatLog.map(\.id), ["a"])
+        XCTAssertEqual(game.chatUnreadCount, 0)
+
+        // Another player is ignored: the unread lines are counted again.
+        BlocksURLProtocol.answer(.body(blocks(chat: [ignoredID, moderatorID])))
+        socket.deliverBlocksChanged()
+        waitUntil("the other block") { service.chatBlockedPlayerIDs.count == 2 }
+        XCTAssertEqual(game.visibleChatLog.map(\.id), ["a"], "Nothing shown changed.")
+        XCTAssertEqual(game.chatUnreadCount, 0, "The line that was read is still read.")
+
+        // And the first one no longer: its line is shown, before the read one.
+        BlocksURLProtocol.answer(.body(blocks(chat: [moderatorID])))
+        socket.deliverBlocksChanged()
+        waitUntil("the unblock") { service.chatBlockedPlayerIDs == [self.moderatorID] }
+        XCTAssertEqual(game.visibleChatLog.map(\.id), ["z", "a"])
+        XCTAssertEqual(game.chatUnreadCount, 0)
+        game.addChatLine(try chatLine(id: "b", from: strangerID, at: 3))
+        XCTAssertEqual(game.chatUnreadCount, 1)
+    }
+
+    func testALineThatArrivesLateBeforeTheOneLastReadIsNotUnread() throws {
+        let service = makeFixtureService()
+        let game = makeGame(id: 48, service: service)
+        game.addChatLine(try chatLine(id: "a", from: strangerID, at: 2))
+        game.addChatLine(try chatLine(id: "b", from: strangerID, at: 4))
+        game.markAllChatAsRead()
+        game.addChatLine(try chatLine(id: "z", from: strangerID, at: 1))
+        XCTAssertEqual(game.chatLog.map(\.id), ["z", "a", "b"])
+        XCTAssertEqual(game.chatUnreadCount, 0, "A line placed before the one last read is not after it.")
+        // One placed after it is.
+        game.addChatLine(try chatLine(id: "d", from: strangerID, at: 6))
+        game.addChatLine(try chatLine(id: "c", from: strangerID, at: 5))
+        XCTAssertEqual(game.chatLog.map(\.id), ["z", "a", "b", "c", "d"])
+        XCTAssertEqual(game.chatUnreadCount, 2)
     }
 
     // MARK: Private messages
@@ -581,7 +682,7 @@ final class OGSBlockedPlayersTests: XCTestCase {
         }
     }
 
-    func testASuperchatsConversationIsShownWhateverTheBlockListSays() throws {
+    func testASuperchatsConversationIsShownWhileItIsOnWhateverTheBlockListSays() throws {
         let preferences = makePreferences()
         let secondModeratorID = 302
         let socket = FakeWebsocket()
@@ -608,15 +709,23 @@ final class OGSBlockedPlayersTests: XCTestCase {
         XCTAssertEqual(Set(service.privateMessagesByPeerId[moderatorID]?.map(\.content.id) ?? []),
                        ["before", "during", "answer"])
 
-        // The list read again, and the superchat's end, leave it in place
-        // for the rest of the session.
+        // The list read again leaves it in place while the superchat is on.
         socket.deliverBlocksChanged()
         waitUntil("the list was read again") { BlocksURLProtocol.blocksRequestCount == 2 }
         settle()
-        socket.deliver("private-superchat", superchat(moderatorID, enable: false))
-        socket.deliver("private-message", message(from: moderatorID, to: viewerID, id: "after"))
-        XCTAssertEqual(service.privateMessagesByPeerId[moderatorID]?.count, 4)
+        XCTAssertEqual(service.privateMessagesByPeerId[moderatorID]?.count, 3)
         XCTAssertTrue(preferences[.recentPrivateMessagePeerIDsByOGSAccountID]?[viewerID]?.contains(moderatorID) == true)
+
+        // From its end on the moderator is ignored again. This service has
+        // no cover to show the conversation, so it goes at once, with its
+        // stored place, and a later message sets nothing up.
+        let loads = socket.loadedConversations.count
+        socket.deliver("private-superchat", superchat(moderatorID, enable: false))
+        XCTAssertNil(service.privateMessagesByPeerId[moderatorID])
+        socket.deliver("private-message", message(from: moderatorID, to: viewerID, id: "after"))
+        XCTAssertNil(service.privateMessagesByPeerId[moderatorID])
+        XCTAssertEqual(socket.loadedConversations.count, loads)
+        XCTAssertFalse(preferences[.recentPrivateMessagePeerIDsByOGSAccountID]?[viewerID]?.contains(moderatorID) ?? false)
 
         // A superchat still on from an earlier launch, on the account's
         // cover: its conversation is asked for at the next connection.
@@ -640,6 +749,105 @@ final class OGSBlockedPlayersTests: XCTestCase {
         // Everyone else on the list stays hidden.
         socket.deliver("private-message", message(from: ignoredID, to: viewerID, id: "ignored"))
         XCTAssertNil(service.privateMessagesByPeerId[ignoredID])
+    }
+
+    func testAnIgnoredModeratorIsIgnoredAgainFromTheSuperchatsEndAndTheConversationGoesAtDone() throws {
+        let preferences = makePreferences()
+        let socket = FakeWebsocket()
+        let service = makeService(preferences: preferences, socket: socket)
+        let store = SuperchatStore(preferences: nil, scheduler: IdleScheduler(), now: { 1_000 })
+        service.superchatStore = store
+        try signIn(service, as: viewerID)
+        socket.authenticatedUserID = viewerID
+        BlocksURLProtocol.answer(.body(blocks(chat: [moderatorID])))
+        socket.authenticate()
+        waitUntil("the list") { service.chatBlockedPlayerIDs == [self.moderatorID] }
+
+        socket.deliver("private-superchat", superchat(moderatorID, enable: true))
+        socket.deliver("private-message", message(from: moderatorID, to: viewerID, id: "during"))
+        XCTAssertEqual(service.privateMessagesByPeerId[moderatorID]?.map(\.content.id), ["during"])
+
+        // The end. The end card still shows the conversation, and its reply
+        // field takes the user's last answer; the moderator is ignored again.
+        socket.deliver("private-superchat", superchat(moderatorID, enable: false))
+        XCTAssertEqual(store.covers[viewerID]?.awaitsDone, true)
+        socket.deliver("private-message", message(from: moderatorID, to: viewerID, id: "after the end"))
+        socket.deliver("private-message", message(from: viewerID, to: moderatorID, id: "last answer"))
+        XCTAssertEqual(Set(service.privateMessagesByPeerId[moderatorID]?.map(\.content.id) ?? []),
+                       ["during", "last answer"])
+        // The list read again while the end card is up keeps what it shows.
+        socket.deliverBlocksChanged()
+        waitUntil("the list was read again") { BlocksURLProtocol.blocksRequestCount == 2 }
+        settle()
+        XCTAssertEqual(service.privateMessagesByPeerId[moderatorID]?.count, 2)
+
+        // Done: the conversation goes with the cover, and its stored place.
+        store.done(accountID: viewerID)
+        XCTAssertNil(store.covers[viewerID])
+        XCTAssertNil(service.privateMessagesByPeerId[moderatorID])
+        XCTAssertFalse(service.privateMessagesActivePeerIds.contains(moderatorID))
+        XCTAssertFalse(preferences[.recentPrivateMessagePeerIDsByOGSAccountID]?[viewerID]?.contains(moderatorID) ?? false)
+        let loads = socket.loadedConversations.count
+        socket.deliver("private-message", message(from: moderatorID, to: viewerID, id: "after done"))
+        socket.deliver("private-message", message(from: viewerID, to: moderatorID, id: "own, after done"))
+        XCTAssertNil(service.privateMessagesByPeerId[moderatorID], "Outside a superchat an ignored moderator is ignored like anyone else.")
+        XCTAssertEqual(socket.loadedConversations.count, loads)
+    }
+
+    func testAClosedConnectionForgetsTheSuperchatsItHeard() throws {
+        // A service with no cover, as a superuser's is: only the connection
+        // knows that the superchat is on.
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        try signIn(service, as: viewerID)
+        socket.authenticatedUserID = viewerID
+        BlocksURLProtocol.answer(.body(blocks(chat: [moderatorID])))
+        socket.authenticate()
+        waitUntil("the list") { service.chatBlockedPlayerIDs == [self.moderatorID] }
+        socket.deliver("private-superchat", superchat(moderatorID, enable: true))
+        socket.deliver("private-message", message(from: moderatorID, to: viewerID, id: "during"))
+        XCTAssertEqual(service.privateMessagesByPeerId[moderatorID]?.count, 1)
+
+        // The connection drops and the superchat ends unheard: OGS does not
+        // send it to the next connection, and the list read there hides the
+        // moderator again.
+        socket.deliver("surround/socketClosed")
+        socket.authenticate()
+        waitUntil("the conversation went") { service.privateMessagesByPeerId[self.moderatorID] == nil }
+        socket.deliver("private-message", message(from: moderatorID, to: viewerID, id: "after"))
+        XCTAssertNil(service.privateMessagesByPeerId[moderatorID])
+
+        // One still on is sent again, and shows again.
+        socket.deliver("private-superchat", superchat(moderatorID, enable: true))
+        socket.deliver("private-message", message(from: moderatorID, to: viewerID, id: "during"))
+        XCTAssertEqual(service.privateMessagesByPeerId[moderatorID]?.map(\.content.id), ["during"])
+    }
+
+    /// The thread of an ignored moderator is opened from their profile
+    /// (PrivateMessageLog sets the peer up), so its replay is dropped. The
+    /// replay ends with a superchat that is on.
+    func testASuperchatFoundByAReplayThatWasFilteredAsksForItsConversationAgain() throws {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        try signIn(service, as: viewerID)
+        socket.authenticatedUserID = viewerID
+        BlocksURLProtocol.answer(.body(blocks(chat: [moderatorID])))
+        socket.authenticate()
+        waitUntil("the list") { service.chatBlockedPlayerIDs == [self.moderatorID] }
+
+        service.setUpNewPeerIfNecessary(peerId: moderatorID)
+        XCTAssertEqual(socket.loadedConversations.filter { $0 == moderatorID }.count, 1)
+        // The replay: the history first, then the superchat as its last frame.
+        socket.deliver("private-message", message(from: moderatorID, to: viewerID, id: "history"))
+        XCTAssertEqual(service.privateMessagesByPeerId[moderatorID]?.count, 0, "Not yet known to be a superchat's.")
+        socket.deliver("private-superchat", superchat(moderatorID, enable: true))
+        XCTAssertEqual(socket.loadedConversations.filter { $0 == moderatorID }.count, 2,
+                       "The history the filter dropped must be asked for again.")
+        // The second replay, and its own closing frame, which asks no more.
+        socket.deliver("private-message", message(from: moderatorID, to: viewerID, id: "history"))
+        socket.deliver("private-superchat", superchat(moderatorID, enable: true))
+        XCTAssertEqual(service.privateMessagesByPeerId[moderatorID]?.map(\.content.id), ["history"])
+        XCTAssertEqual(socket.loadedConversations.filter { $0 == moderatorID }.count, 2)
     }
 
     func testAFixtureServicesMessagesAreFilteredByItsOwnList() {

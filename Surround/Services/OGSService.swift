@@ -1415,10 +1415,10 @@ class OGSService: ObservableObject {
     @Published private(set) var chatBlockedPlayerIDs = Set<Int>()
     private var blockedPlayersRequestID: UUID?
     private var blockedPlayersRequest: DataRequest?
-    /// Players this session knows as moderators from their private messages
-    /// or a superchat. Their private messages are never hidden.
-    /// The moderators whose superchat this window has heard since its
-    /// sign-in. Their conversations are shown whatever the block list says.
+    /// The moderators whose superchat this window's connection has heard
+    /// start and not end. While one is on, its conversation is shown
+    /// whatever the block list says. A connection that closes forgets them:
+    /// OGS sends a superchat that is still on to the next one.
     private var superchatModeratorIDs = Set<Int>()
 
     /// Friend requests to show and count: `friendInvitations` less those of
@@ -1469,7 +1469,12 @@ class OGSService: ObservableObject {
     ) {
         let account = superchatCoverAccountID
         let cover = account.flatMap { (covers ?? superchatStore?.covers)?[$0] }
-        if superchatCover != cover { superchatCover = cover }
+        if superchatCover != cover {
+            superchatCover = cover
+            // Done, or a cover lifted without it: an ignored moderator's
+            // conversation, kept while the cover showed it, goes with it.
+            removeHiddenPrivateMessageConversations()
+        }
         let ends = account.flatMap { (endings ?? superchatStore?.endings)?[$0] } ?? [:]
         if superchatEndings != ends { superchatEndings = ends }
     }
@@ -1903,6 +1908,9 @@ class OGSService: ObservableObject {
             // A closed connection can no longer show that a superchat ended.
             superchatStore?.connectionEnded(superchatConnection)
             #endif
+            // Nor which superchats are on: the cover remembers those, and
+            // OGS sends them again to the next connection.
+            superchatModeratorIDs.removeAll()
         case "surround/socketOpened":
             hasFreshServerClockSample = false
             socketAuthenticationGeneration = UUID()
@@ -5825,6 +5833,10 @@ class OGSService: ObservableObject {
     func fetchBlockedPlayers() {
         guard isLoggedIn, user?.anonymous != true, playerProfilesById == nil else { return }
         let authentication = authenticationGeneration
+        // The sign-in every window shares, whose cookies this read goes out
+        // with. Another window can change it without this window's own
+        // generation moving.
+        let signedInAccountID = ogsUIConfig?.user.id
         let requestID = UUID()
         blockedPlayersRequestID = requestID
         blockedPlayersRequest?.cancel()
@@ -5844,7 +5856,8 @@ class OGSService: ObservableObject {
                 do {
                     let players = try OGSBlockedPlayer.list(from: response.result.get())
                     // Another account's sign-in supersedes it too.
-                    guard self.authenticationGeneration == authentication else { return }
+                    guard self.authenticationGeneration == authentication,
+                          self.ogsUIConfig?.user.id == signedInAccountID else { return }
                     self.applyBlockedPlayers(players, persists: true)
                 } catch {
                     print("Could not read the block list: \(error)")
@@ -5901,21 +5914,36 @@ class OGSService: ObservableObject {
     /// Whether the conversation with `peerID` is hidden: the account ignores
     /// the player (`block_chat`). The web client drops such a conversation
     /// in both directions (PrivateChat.tsx), a moderator's included. A
-    /// superchat's conversation is never hidden: OGS says a superchat must
-    /// not be ignored (Goban ServerToClient.ts, `private-message`), and a
-    /// new connection learns of one only from the replay of the moderator's
-    /// conversation. So the exemption holds for a superchat this window
-    /// heard and for one on the account's cover, a later launch included.
+    /// moderator is exempt only while their superchat is on: OGS says a
+    /// superchat must not be ignored (Goban ServerToClient.ts,
+    /// `private-message`), and a new connection learns of one only from the
+    /// replay of the moderator's conversation. On means one this window's
+    /// connection heard start and not end, or one the account's cover holds
+    /// as on, a later launch included. After its end the moderator is
+    /// ignored again like anyone else.
     private func hidesPrivateMessages(withPeer peerID: Int) -> Bool {
         guard chatBlockedPlayerIDs.contains(peerID) else { return false }
         if superchatModeratorIDs.contains(peerID) { return false }
         #if MAIN_APP || TESTING
-        if let accountID = superchatCoverAccountID,
-           superchatStore?.covers[accountID]?.moderators.contains(where: { $0.id == peerID }) == true {
+        // The window's mirror of the cover, which is current while the
+        // store is still publishing a change.
+        if superchatCover?.moderators.contains(where: { $0.id == peerID && $0.isOn }) == true {
             return false
         }
         #endif
         return true
+    }
+
+    /// Whether the account's cover still shows the conversation with
+    /// `peerID`: a superchat that is on, or one that ended and waits for
+    /// Done. The conversation of an ignored moderator stays that long, so
+    /// the end card has it to show, and goes when the cover does.
+    private func superchatCoverShowsConversation(withPeer peerID: Int) -> Bool {
+        #if MAIN_APP || TESTING
+        return superchatCover?.moderators.contains(where: { $0.id == peerID }) == true
+        #else
+        return false
+        #endif
     }
 
     /// Drops every hidden conversation the service holds, and its place
@@ -5923,7 +5951,9 @@ class OGSService: ObservableObject {
     /// for it again. Read markers stay: a player who is no longer blocked
     /// comes back with nothing old marked unread.
     private func removeHiddenPrivateMessageConversations() {
-        let hidden = chatBlockedPlayerIDs.filter { hidesPrivateMessages(withPeer: $0) }
+        let hidden = chatBlockedPlayerIDs.filter {
+            hidesPrivateMessages(withPeer: $0) && !superchatCoverShowsConversation(withPeer: $0)
+        }
         guard !hidden.isEmpty else { return }
         for peerID in hidden {
             _receivedMessagesKeysByPeerId.removeValue(forKey: peerID)
@@ -6598,7 +6628,13 @@ class OGSService: ObservableObject {
         // A conversation with a player the account ignores: nothing of it is
         // kept, the user's own messages included, before a peer is set up or
         // remembered. So it has no row, no unread count and no Activity line.
-        guard !hidesPrivateMessages(withPeer: otherPlayerId) else { return }
+        if hidesPrivateMessages(withPeer: otherPlayerId) {
+            // The one message kept: the user's own reply on the end card of
+            // an ignored moderator's superchat, whose reply field is still
+            // there. It leaves with the conversation at Done.
+            guard message.from.id == accountID,
+                  superchatCoverShowsConversation(withPeer: otherPlayerId) else { return }
+        }
 
         setUpNewPeerIfNecessary(peerId: otherPlayerId)
                 
@@ -6644,10 +6680,31 @@ class OGSService: ObservableObject {
         guard moderatorID != accountID else { return }
         // A copy for another account, from a socket still speaking for it.
         if config["player_id"] != nil, positiveInteger(config["player_id"]) != accountID { return }
-        // Before the conversation is asked for: its replay is never hidden,
-        // whatever the account's block list says of the moderator.
-        superchatModeratorIDs.insert(moderatorID)
-        setUpNewPeerIfNecessary(peerId: moderatorID)
+        // Before the conversation is asked for: while the superchat is on,
+        // its replay is never hidden, whatever the account's block list says
+        // of the moderator.
+        let wasHidden = hidesPrivateMessages(withPeer: moderatorID)
+        let wasSetUp = _receivedMessagesKeysByPeerId[moderatorID] != nil
+        if enable {
+            superchatModeratorIDs.insert(moderatorID)
+        } else {
+            superchatModeratorIDs.remove(moderatorID)
+        }
+        if !hidesPrivateMessages(withPeer: moderatorID) {
+            setUpNewPeerIfNecessary(peerId: moderatorID)
+            if wasHidden, wasSetUp {
+                // The conversation was set up while the moderator was still
+                // ignored, so what its replay sent was dropped. Ask again:
+                // the superchat is the replay's last frame.
+                ogsWebsocket.emit(command: "chat/pm/load", data: ["player_id": moderatorID])
+            }
+        }
+        if !enable {
+            // An ignored moderator is ignored again from the end on. Where a
+            // cover shows the conversation it stays until Done (the store
+            // hears of this end below); with no cover it goes now.
+            removeHiddenPrivateMessageConversations()
+        }
         // Superusers are exempt by is_superuser alone (PrivateChat.tsx:921-934).
         guard user?.isSuperuser != true else { return }
         #if MAIN_APP || TESTING
