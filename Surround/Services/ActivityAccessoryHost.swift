@@ -33,12 +33,14 @@ final class ActivityAccessoryHost {
     private weak var controller: UITabBarController?
     private var drawn: Drawn
     private var placementReadScheduled = false
-    /// When the accessory was last set with animation. A clear that follows
-    /// within `setSettles` runs without animation, so it never starts a
-    /// second animation on an accessory whose set still animates: a game
-    /// that shows inside the set's own layout asks for the clear as soon as
-    /// the set returns (`DuoTabContainer`'s `accessoryChangeInProgress`).
-    private var lastAnimatedSet: Date?
+    /// When the accessory was last set with animation, in the system's
+    /// uptime, which a change of the clock doesn't move. A clear that
+    /// follows within `setSettles` runs without animation, so it never
+    /// starts a second animation on an accessory whose set still animates:
+    /// a game that shows inside the set's own layout asks for the clear as
+    /// soon as the set returns (`DuoTabContainer`'s
+    /// `accessoryChangeInProgress`).
+    private var lastAnimatedSet: TimeInterval?
     /// How long a set's animation may still run.
     nonisolated static let setSettles: TimeInterval = 0.5
 
@@ -112,7 +114,7 @@ final class ActivityAccessoryHost {
         let shows = state.shownBar == .uiKitAccessory
         let had = controller.hasActivityAccessory
         var animated = animated
-        if !shows, let lastAnimatedSet, Date().timeIntervalSince(lastAnimatedSet) < Self.setSettles {
+        if !shows, let lastAnimatedSet, ProcessInfo.processInfo.systemUptime - lastAnimatedSet < Self.setSettles {
             animated = false
         }
         var next = drawn
@@ -125,7 +127,7 @@ final class ActivityAccessoryHost {
         draw(next)
         controller.setActivityAccessory(shows ? contentView : nil, animated: animated)
         if !had, controller.hasActivityAccessory {
-            lastAnimatedSet = animated ? Date() : nil
+            lastAnimatedSet = animated ? ProcessInfo.processInfo.systemUptime : nil
         }
         // What UIKit holds now, so a stuck accessory reports itself.
         let holds = appliedText(drawn, shows: controller.hasActivityAccessory)
