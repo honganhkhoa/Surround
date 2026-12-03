@@ -150,6 +150,26 @@ final class GameScoringTests: XCTestCase {
         let territoryScore = try XCTUnwrap(territory.computeScore())
         XCTAssertEqual(territoryScore.white.handicap, 3)
         XCTAssertEqual(territoryScore.white.total, 11.5)
+
+        // An estimate's lead counts the same compensation as the final
+        // score, so the two name the same leader for the same ownership:
+        // here Black holds the three columns on the left and White the two
+        // on the right.
+        let ownership = Array(repeating: [PointState.hasStone(.black), .hasStone(.black), .hasStone(.black),
+                                          .hasStone(.white), .hasStone(.white)], count: 5)
+        for game in [area, aga, agaEven, territory] {
+            game.currentPosition.estimatedScores = ownership
+        }
+        XCTAssertEqual(area.gameData?.handicapCompensation, 3)
+        XCTAssertEqual(area.estimatedScoreDifference, areaScore.white.total - areaScore.black.total)
+        XCTAssertEqual(area.estimatedScoreDifference, -1.5)
+        XCTAssertEqual(aga.gameData?.handicapCompensation, 2)
+        XCTAssertEqual(aga.estimatedScoreDifference, agaScore.white.total - agaScore.black.total)
+        XCTAssertEqual(aga.estimatedScoreDifference, -2.5)
+        XCTAssertEqual(agaEven.gameData?.handicapCompensation, 0)
+        XCTAssertEqual(agaEven.estimatedScoreDifference, 2.5)
+        XCTAssertEqual(territory.gameData?.handicapCompensation, 0)
+        XCTAssertEqual(territory.estimatedScoreDifference, 1.5, "Territory rules give nothing for a handicap")
     }
 
     func testMutualLibertiesBetweenLiveGroupsScoreNothing() throws {

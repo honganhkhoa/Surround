@@ -184,6 +184,16 @@ class TerritoryGroup: Equatable, Hashable {
     }
 }
 
+/// Whether anyone still waits for a piece of queued work. The wait ends on
+/// the main thread; the worker queue reads it when the work's turn comes.
+private final class QueuedWorkInterest: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting = true
+
+    var isWaiting: Bool { lock.withLock { waiting } }
+    func end() { lock.withLock { waiting = false } }
+}
+
 class BoardPosition: ObservableObject {
     var width: Int {
         didSet { scoringRevision &+= 1 }
@@ -466,17 +476,36 @@ class BoardPosition: ObservableObject {
         return result
     }
     
+    /// Marks each point of a row-major board (1 Black, -1 White, 0 empty)
+    /// with the side expected to own it.
+    typealias TerritoryEstimator = (_ width: Int, _ height: Int, _ data: inout [CInt], _ whiteToMove: Bool) -> Void
+
+    static let scoreEstimator: TerritoryEstimator = { width, height, data, whiteToMove in
+        se_estimate(CInt(width), CInt(height), &data, whiteToMove ? -1 : 1, 1000, Float(0.3))
+    }
+
     /// Call on the main thread to capture live state before dispatching work.
-    func estimateTerritory(on queue: DispatchQueue?) -> AnyPublisher<[[PointState]], Never> {
+    ///
+    /// The work waits its turn on `queue`, and the estimator cannot be stopped
+    /// once it runs: a 19×19 estimate takes a few tenths of a second. So work
+    /// whose subscriber has gone by the time its turn comes is skipped. A
+    /// queue of estimates nobody waits for would otherwise hold up the one
+    /// that is wanted, and the scoring that shares the queue. The publisher
+    /// is for one subscriber: when it cancels, nobody waits.
+    func estimateTerritory(
+        on queue: DispatchQueue?, estimator: @escaping TerritoryEstimator = BoardPosition.scoreEstimator
+    ) -> AnyPublisher<[[PointState]], Never> {
         precondition(Thread.isMainThread)
         let snapshot = scoringSnapshot()
         let width = snapshot.width
         let height = snapshot.height
         let board = snapshot.board
         let nextToMove = self.nextToMove
+        let interest = QueuedWorkInterest()
         return Future<[[PointState]], Never> { promise in
             let queue = queue ?? DispatchQueue.global()
             queue.async {
+                guard interest.isWaiting else { return }
                 var data = board.joined().map({ state -> CInt in
                     switch state {
                     case .empty:
@@ -485,7 +514,7 @@ class BoardPosition: ObservableObject {
                         return color == .white ? -1 : 1
                     }
                 })
-                se_estimate(CInt(width), CInt(height), &data, nextToMove == .white ? -1 : 1, 1000, Float(0.3))
+                estimator(width, height, &data, nextToMove == .white)
                 
                 var estimatedTerritory = Array(repeating: Array(repeating: PointState.empty, count: width), count: height)
                 for i in 0..<height * width {
@@ -501,7 +530,9 @@ class BoardPosition: ObservableObject {
                 }
                 promise(.success(estimatedTerritory))
             }
-        }.eraseToAnyPublisher()
+        }
+        .handleEvents(receiveCancel: { interest.end() })
+        .eraseToAnyPublisher()
     }
     
     func estimateScore() {
@@ -669,10 +700,14 @@ extension BoardPosition {
         return copy
     }
 
-    /// A territory estimate's lead, komi included. Positive values favor
-    /// White; zero is even.
-    static func estimatedScoreDifference(_ estimate: [[PointState]], komi: Double) -> Double {
-        var difference = komi
+    /// A territory estimate's lead. It includes komi and the points White
+    /// gets for a handicap where the rules score one
+    /// (`OGSGame.handicapCompensation`), as the final score does. Positive
+    /// values favor White; zero is even.
+    static func estimatedScoreDifference(
+        _ estimate: [[PointState]], komi: Double, handicapCompensation: Int
+    ) -> Double {
+        var difference = komi + Double(handicapCompensation)
         for row in estimate {
             for point in row {
                 if case .hasStone(let color) = point {

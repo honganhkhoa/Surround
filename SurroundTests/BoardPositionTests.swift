@@ -5,6 +5,7 @@
 //  Created by Anh Khoa Hong on 25/05/2021.
 //
 
+import Combine
 import XCTest
 
 class BoardPositionTests: XCTestCase {
@@ -366,12 +367,57 @@ class BoardPositionTests: XCTestCase {
         XCTAssertTrue(copy.previousPosition === first, "The copy keeps the move before it")
 
         // Positive favors White, komi included.
-        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: 6.5), 7.5)
-        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: 0), 1)
+        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: 6.5, handicapCompensation: 0), 7.5)
+        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: 0, handicapCompensation: 0), 1)
         estimate[4][4] = .hasStone(.black)
-        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: 0), -1)
+        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: 0, handicapCompensation: 0), -1)
+        // White's points for a handicap count like komi: nine stones turn
+        // Black by 4.5 into White by 4.5.
+        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: -3.5, handicapCompensation: 0), -4.5)
+        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: -3.5, handicapCompensation: 9), 4.5)
         estimate[4][4] = .empty
-        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: 0), 0, "Even")
+        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: 0, handicapCompensation: 0), 0, "Even")
+    }
+
+    /// The estimator cannot be stopped once it runs, so work nobody waits
+    /// for any more is skipped when its turn comes on the queue.
+    func testAnEstimateNobodyWaitsForIsSkipped() throws {
+        final class Runs: @unchecked Sendable {
+            private let lock = NSLock()
+            private var count = 0
+            var value: Int { lock.withLock { count } }
+            func add() { lock.withLock { count += 1 } }
+        }
+        let runs = Runs()
+        let counting: BoardPosition.TerritoryEstimator = { _, _, _, _ in runs.add() }
+        let position = try BoardPosition(width: 5, height: 5).makeMove(move: .placeStone(1, 1))
+        let queue = DispatchQueue(label: "BoardPositionTests.estimates")
+        queue.suspend()
+        var suspended = true
+        defer { if suspended { queue.resume() } }
+
+        // Three estimates wait their turn; the first two are given up.
+        let first = position.estimateTerritory(on: queue, estimator: counting).sink { _ in }
+        let second = position.estimateTerritory(on: queue, estimator: counting).sink { _ in }
+        let arrived = expectation(description: "The estimate still wanted arrives")
+        var answer: [[PointState]]?
+        let third = position.estimateTerritory(on: queue, estimator: counting)
+            .receive(on: DispatchQueue.main)
+            .sink { estimate in
+                answer = estimate
+                arrived.fulfill()
+            }
+        defer { third.cancel() }
+        first.cancel()
+        second.cancel()
+
+        queue.resume()
+        suspended = false
+        wait(for: [arrived], timeout: 10)
+        queue.sync {}
+        XCTAssertEqual(runs.value, 1, "Only the estimate somebody still waits for runs")
+        XCTAssertEqual(answer?.count, 5)
+        XCTAssertEqual(answer?[1][1], .hasStone(.black), "The estimator marked nothing, so the stone stays as it was")
     }
 
     func testIndicatorPlanKeepsOnlyUndoRequestsOnStones() throws {

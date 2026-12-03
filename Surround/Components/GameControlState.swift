@@ -78,6 +78,9 @@ final class GameControlState: ObservableObject {
 
     private var context: Context?
     private var request: Request?
+    /// The request of an estimate that was asked for, to tell it from the
+    /// other requests when the board is given to something else.
+    private var estimateRequestID: UUID?
     private var scoringRecovery: ScoringRecovery?
     private var scoringRecoveryObservation: AnyCancellable?
     private let scoringDeadline: () -> AnyPublisher<Void, Never>
@@ -539,7 +542,7 @@ final class GameControlState: ObservableObject {
         let revision = position.scoringRevision
         let gameRevision = game.scoringRevision
         let phase = game.gamePhase
-        performRequest(
+        let started = performRequest(
             gameID: game.ID,
             accountID: ogs.user?.id,
             publisher: { position.estimateTerritory(on: game.computeQueue) },
@@ -551,6 +554,20 @@ final class GameControlState: ObservableObject {
                 position.estimatedScores = estimatedTerritory
             }
         )
+        // A refused request leaves the one that is pending as it was.
+        if started { estimateRequestID = request?.id }
+    }
+
+    /// Drops an estimate that was asked for and has not come yet. The screen
+    /// calls it when it gives the board to something else: Analyze, or a
+    /// variation or a move picked in chat. An estimate that has come is on
+    /// the position and is cleared there; one still on its way would land on
+    /// the board after the choice that was meant to replace it. In Analyze
+    /// nothing could clear it, and the board would take no stones.
+    func cancelPendingEstimate() {
+        guard let estimateRequestID, request?.id == estimateRequestID else { return }
+        self.estimateRequestID = nil
+        finishRequest(estimateRequestID)
     }
 }
 
@@ -566,7 +583,8 @@ final class AnalysisEstimate: ObservableObject {
         let position: BoardPosition
         /// A copy of it that carries the estimate, for the board to draw.
         let board: BoardPosition
-        /// Positive values favor White; zero is even. Komi included.
+        /// Positive values favor White; zero is even. Komi and White's
+        /// compensation for a handicap included.
         let difference: Double
     }
 
@@ -578,21 +596,29 @@ final class AnalysisEstimate: ObservableObject {
     private var request: AnyCancellable?
     private var requestID = 0
 
-    /// Estimates `position`. A result for another position leaves at once;
-    /// an answer still on its way for one is dropped.
-    func estimate(_ position: BoardPosition, komi: Double, on queue: DispatchQueue?) {
+    /// Estimates `position`. A result for another position leaves at once.
+    /// An answer still on its way for one is dropped, and its work is
+    /// skipped if it has not begun: stepping through moves leaves one
+    /// estimate to wait for, not one for every position passed.
+    func estimate(
+        _ position: BoardPosition, komi: Double, handicapCompensation: Int, on queue: DispatchQueue?,
+        estimator: @escaping BoardPosition.TerritoryEstimator = BoardPosition.scoreEstimator
+    ) {
         requestID += 1
         let requestID = requestID
         if !isActive { isActive = true }
         if let result, result.position !== position { self.result = nil }
-        request = position.estimateTerritory(on: queue)
+        // Replacing the request cancels the one before it.
+        request = position.estimateTerritory(on: queue, estimator: estimator)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] estimate in
                 guard let self, self.requestID == requestID, self.isActive else { return }
                 self.result = Result(
                     position: position,
                     board: position.copy(showingEstimate: estimate),
-                    difference: BoardPosition.estimatedScoreDifference(estimate, komi: komi)
+                    difference: BoardPosition.estimatedScoreDifference(
+                        estimate, komi: komi, handicapCompensation: handicapCompensation
+                    )
                 )
             }
     }

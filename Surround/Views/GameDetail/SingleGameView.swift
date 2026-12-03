@@ -139,7 +139,9 @@ struct SingleGameView: View {
                     if newSelection?.preview.position != nil {
                         showsCompactChatBoard.wrappedValue = true
                         // One thing at a time: a variation or a move on the
-                        // board ends an estimate of the game's position.
+                        // board ends an estimate of the game's position, one
+                        // that is still on its way too.
+                        gameControlState.cancelPendingEstimate()
                         if game.currentPosition.estimatedScores != nil {
                             game.currentPosition.estimatedScores = nil
                         }
@@ -555,7 +557,10 @@ struct SingleGameView: View {
         }
         analyticsPendingMove = nil
         analyticsPendingPosition = nil
-        analysisEstimate.estimate(analyticsPosition, komi: game.gameData?.komi ?? 0, on: game.computeQueue)
+        analysisEstimate.estimate(
+            analyticsPosition, komi: game.gameData?.komi ?? 0,
+            handicapCompensation: game.gameData?.handicapCompensation ?? 0, on: game.computeQueue
+        )
     }
 
     func analyzeControlBar(verticalTree: Bool) -> some View {
@@ -1353,8 +1358,10 @@ struct SingleGameView: View {
             }
             // One thing at a time: Analyze takes the board from a chat
             // variation and from an estimate of the game's position, which
-            // has no chip here to clear it.
+            // has no chip here to clear it. That goes for an estimate still
+            // on its way: it would land on the board Analyze shows.
             selectedChatItem = nil
+            gameControlState.cancelPendingEstimate()
             if game.currentPosition.estimatedScores != nil {
                 game.currentPosition.estimatedScores = nil
             }

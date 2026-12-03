@@ -1280,11 +1280,15 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         return self.clock?.currentPlayerId == user.id
     }
     
-    /// The local territory estimate's lead, including komi. Positive values
-    /// favor White; zero is even. It is separate from authoritative scoring.
+    /// The local territory estimate's lead, including komi and White's
+    /// compensation for a handicap. Positive values favor White; zero is
+    /// even. It is separate from authoritative scoring.
     var estimatedScoreDifference: Double? {
         guard let estimatedScores = currentPosition.estimatedScores else { return nil }
-        return BoardPosition.estimatedScoreDifference(estimatedScores, komi: gameData?.komi ?? 0)
+        return BoardPosition.estimatedScoreDifference(
+            estimatedScores, komi: gameData?.komi ?? 0,
+            handicapCompensation: gameData?.handicapCompensation ?? 0
+        )
     }
 
     var status: String {
