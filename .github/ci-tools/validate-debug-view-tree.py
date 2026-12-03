@@ -12,12 +12,22 @@ targetEnvironment(simulator), and reports the ones that change a view tree:
 
   modifier    the block continues an expression with ".member" lines
   view        the block adds statements to a body that builds views
-  definition  two branches, or two blocks, declare the same view-returning
-              member or view type, or one member with two written types
+  definition  two branches, or two blocks of one file or of two, declare the
+              same view-returning member or view type, or one member with
+              two written types
 
 Blocks that hold only declarations, or statements where no views are built,
 are left alone. A block under SURROUND_ANIMATION_DIAGNOSTICS alone is not
 read: only a build that asks for the diagnostics compiles it.
+
+A declared name is compared as Outer.Inner.member across every file the check
+reads. It does not know which target compiles a file, so the source folders
+are compared together. An extension declares its members, not its type. Two
+declarations that private or fileprivate keep to two files are two names. One
+of them is still compared with a declaration that other files see: in its own
+file it takes that declaration's place. A written type is read with
+everything its brackets hold, so [Text] and [Image] are two types, and a
+result written as [some View] builds views.
 
 debug-view-tree-differences.json lists the known differences, each with its
 purpose and a digest of its block's tokens. The check fails when the sources
@@ -31,11 +41,18 @@ in the same change. Comments and spacing are not tokens.
 
 It reads tokens, not types. It does not see a view held in a local or a
 type-erased value that differs by configuration, a view built for UIKit
-outside a view-returning declaration, or a flag read at run time. Nor does it
+outside a view-returning declaration, or a flag read at run time. It does not
 know a view's type from another: a result written as Text, or a stored
-property whose type the source leaves out, is not read as a view. It reports
-a ".member" line wherever it stands, and a member written with two types
-whatever they are. --list prints the class "state" for a view's Debug-only
+property whose type the source leaves out, is not read as a view. And it does
+not know which declaration a use reaches, so it passes a declaration whose
+other half stands under a condition it does not watch, a Debug-only
+declaration that the compiler picks over one every build has (an overload, or
+a member of a more specific extension), and a file that a build setting keeps
+out of a configuration.
+
+It reports a ".member" line wherever it stands, a member written with two
+types whatever they are, and two overloads of one name that stand under two
+different conditions. --list prints the class "state" for a view's Debug-only
 stored and dynamic properties; the check does not fail on those. A watched
 block inside another is read as part of the outer one, so it passes with a
 block of declarations. Standard library only; no Xcode or simulator.
@@ -59,6 +76,7 @@ ABOUT = (
 
 WATCHED = re.compile(r"\bDEBUG\b|\btargetEnvironment\s*\(\s*simulator\s*\)")
 STRUCTURAL = ("modifier", "view", "definition", "position")
+TWO_TYPES = "with a different type by configuration"
 
 OPEN = {"{": "}", "(": ")", "[": "]"}
 CLOSE = {"}": "{", ")": "(", "]": "["}
@@ -128,16 +146,43 @@ def declares_views(declared_type):
     return "AnyView" in words or any(name not in OPAQUE_VALUES for name in opaque)
 
 
-class Token:
-    __slots__ = ("kind", "text", "line", "first", "condition", "written")
+def gives_views(source, indices):
+    """Whether the type these tokens write is a view, a scene or their content, or holds one, as
+    [AnyView] and (some View)? do. Of a function type, what the function returns is what counts."""
+    tokens = source.tokens
+    indices = list(indices)
+    arrows = [index for index in top_level(source, indices)
+              if tokens[index].kind == "operator" and tokens[index].text == "->"]
+    if arrows:
+        indices = indices[indices.index(arrows[-1]) + 1:]
+    return declares_views(" ".join(tokens[index].text for index in indices))
 
-    def __init__(self, kind, text, line, first, condition=None, written=None):
+
+def dotted(tokens, indices):
+    """A type's name as the source writes it after the keyword: Outer.Inner for an extension of one."""
+    parts = []
+    for index in indices:
+        token = tokens[index]
+        if len(parts) % 2 == 0 and token.kind == "id":
+            parts.append(token.text)
+        elif len(parts) % 2 == 1 and is_punctuation(token, "."):
+            parts.append(".")
+        else:
+            break
+    return "".join(parts).rstrip(".")
+
+
+class Token:
+    __slots__ = ("kind", "text", "line", "first", "condition", "written", "glued")
+
+    def __init__(self, kind, text, line, first, condition=None, written=None, glued=False):
         self.kind = kind            # id, literal, attribute, punctuation, operator, directive
         self.text = text            # a long literal is shortened here
         self.line = line
         self.first = first          # the first token on its line
         self.condition = condition  # of #if and #elseif
         self.written = text if written is None else written   # as the source has it, for digests
+        self.glued = glued          # an operator with no space before it
 
 
 def run_length(text, index, character):
@@ -234,9 +279,9 @@ def tokenize(text):
     first = True
     length = len(text)
 
-    def add(kind, value, at, condition=None, written=None):
+    def add(kind, value, at, condition=None, written=None, glued=False):
         nonlocal first
-        tokens.append(Token(kind, value, at, first, condition, written))
+        tokens.append(Token(kind, value, at, first, condition, written, glued))
         first = False
 
     def word_end(start):
@@ -330,7 +375,7 @@ def tokenize(text):
                     break
                 end += 1
             end = max(end, index + 1)
-            add("operator", text[index:end], line)
+            add("operator", text[index:end], line, glued=index > 0 and not text[index - 1].isspace())
             index = end
         else:
             index += 1
@@ -372,8 +417,14 @@ class Source:
             return True
         if current.kind == "id" and current.text in CONTINUES_FROM_START:
             return True
-        if previous.kind in ("operator", "attribute") or is_punctuation(previous, ",([:."):
+        if previous.kind == "attribute" or is_punctuation(previous, ",([:."):
             return True
+        if previous.kind == "operator":
+            # Int?, label! and Set<Int> end a line with an operator that takes nothing after it: the
+            # next line is another statement. try? and as! take what follows.
+            closes = previous.glued and previous.text[-1] in "?!>" and not previous.text.endswith("->")
+            before = self.tokens[index - 2] if index >= 2 else None
+            return not closes or (before is not None and before.kind == "id" and before.text in ("try", "as"))
         if is_punctuation(previous, ")"):
             opening = self.match[index - 1]
             if opening > 0 and self.tokens[opening - 1].kind == "attribute":
@@ -426,6 +477,10 @@ class Source:
             self.tokens[first].text if first == last else self.tokens[first].text + "…" + self.tokens[last].text
             for first, last in items
         )
+
+    def indices(self, items):
+        """Every token of the items, with what their brackets hold."""
+        return [index for first, last in items for index in range(first, last + 1)]
 
 
 def classify_brace(source, brace, enclosing):
@@ -487,34 +542,43 @@ def classify_brace(source, brace, enclosing):
                 inherits = source.text(rest[offset + 1:])
                 break
         is_view = any(word in VIEW_PROTOCOLS for word in re.findall(r"\w+", inherits))
-        return {"kind": "type", "name": declared, "is_view": is_view}
+        named = []
+        for first, last in rest:
+            if first != last:
+                break
+            named.append(first)
+        # private and fileprivate keep a type, and every member written in it, to this file.
+        local = any(word.kind == "id" and word.text in ("private", "fileprivate") for word in words(items[:position]))
+        return {"kind": "type", "name": declared, "path": dotted(tokens, named) or declared, "is_view": is_view,
+                "local": local}
     if name in ("init", "deinit"):
         return {"kind": "function", "name": name, "builds_views": False}
     builder = any(attribute.endswith("Builder") for attribute in attributes)
     if name in ("func", "subscript"):
-        result = ""
-        for offset in range(len(rest)):
-            first, last = rest[offset]
-            if first == last and tokens[first].kind == "operator" and tokens[first].text == "->":
-                result = source.text(rest[offset + 1:])
-        return {"kind": "function", "name": declared, "builds_views": builder or declares_views(result)}
+        arrow = next((offset for offset in range(len(rest)) if single_operator(tokens, rest, offset, "->")), None)
+        result = source.indices(rest[arrow + 1:]) if arrow is not None else []
+        return {"kind": "function", "name": declared, "builds_views": builder or gives_views(source, result)}
     # var or let: a computed property's body, or a closure in its initial value.
     colon = next((offset for offset in range(len(rest)) if single_in(tokens, rest, offset, ":")), None)
     for offset in range(len(rest)):
-        first, last = rest[offset]
-        if first == last and tokens[first].kind == "operator" and tokens[first].text == "=":
+        if single_operator(tokens, rest, offset, "="):
             scope = closure_scope(source, rest[offset + 1:], enclosing, [])
             if offset == len(rest) - 1 and colon is not None and colon < offset:
                 # let badge: some View = { … }() - the closure is the value, so the written type is its result.
-                scope["makes_views"] = declares_views(source.text(rest[colon + 1:offset]))
+                scope["makes_views"] = gives_views(source, source.indices(rest[colon + 1:offset]))
             return scope
-    declared_type = source.text(rest[colon + 1:]) if colon is not None else ""
-    return {"kind": "property", "name": declared, "builds_views": builder or declares_views(declared_type)}
+    declared_type = source.indices(rest[colon + 1:]) if colon is not None else []
+    return {"kind": "property", "name": declared, "builds_views": builder or gives_views(source, declared_type)}
 
 
 def single_in(tokens, items, position, character):
     first, last = items[position]
     return first == last and is_punctuation(tokens[first], character)
+
+
+def single_operator(tokens, items, position, operator):
+    first, last = items[position]
+    return first == last and tokens[first].kind == "operator" and tokens[first].text == operator
 
 
 def closure_scope(source, items, enclosing, attributes):
@@ -572,11 +636,12 @@ def closure_builds_views(source, scope):
         if token.first and position:
             break
         if token.kind == "id" and token.text == "in" and source.tokens[body[0]].text != "for":
-            if "->" in signature and declares_views(" ".join(signature[signature.index("->") + 1:])):
+            arrow = next((one for one in signature if source.tokens[one].text == "->"), None)
+            if arrow is not None and gives_views(source, range(arrow + 1, index)):
                 return True                               # { label -> AnyView in … }
             body = body[body.index(index) + 1:]
             break
-        signature.append(token.text)
+        signature.append(index)
     for statement in source.statements(body):
         start, rest = statement_start(source, statement)
         if start is None:
@@ -669,9 +734,10 @@ def top_level(source, statement):
 
 
 def declaration(source, statement):
-    """(name, declares views, written type, body) for a declaration statement, or None. The written
-    type is a property's type or a function's result, "" when the source leaves it out; the body is
-    the brace that opens a type's or an extension's members."""
+    """(keyword, name, declares views, written type, body, file-local) for a declaration statement, or
+    None. The written type is a property's type or a function's result with everything its brackets
+    hold, "" when the source leaves it out. The body is the brace that opens a type's or an
+    extension's members. File-local is a declaration that private or fileprivate keeps to its file."""
     tokens = source.tokens
     visible = list(top_level(source, statement))
     for offset, index in enumerate(visible):
@@ -681,38 +747,56 @@ def declaration(source, statement):
         if token.text == "class" and offset + 1 < len(visible) and tokens[visible[offset + 1]].text in ("func", "var", "let"):
             continue
         name = tokens[visible[offset + 1]].text if offset + 1 < len(visible) else token.text
+        local = any(
+            tokens[before].kind == "id" and tokens[before].text in ("private", "fileprivate")
+            and not is_punctuation(tokens[visible[position + 1]], "(")    # private(set) hides the setter alone
+            for position, before in enumerate(visible[:offset])
+        )
         signature = []
+        places = []
         body = None
+        end = None
         for following in visible[offset + 1:]:
             if is_punctuation(tokens[following], "{"):
-                body = following
+                body = end = following
                 break
             if tokens[following].kind == "operator" and tokens[following].text == "=":
+                end = following
                 break
             signature.append(tokens[following].text)
+            places.append(following)
         if token.text == "typealias":
-            return name, True, "", None
+            return token.text, name, True, "", None, local
         if token.text in TYPES:
             inherits = " ".join(signature).partition(":")[2]
-            return name, any(word in VIEW_PROTOCOLS for word in re.findall(r"\w+", inherits)), "", body
+            is_view = any(word in VIEW_PROTOCOLS for word in re.findall(r"\w+", inherits))
+            return token.text, dotted(tokens, places) or name, is_view, "", body, local
         builder = any(tokens[index].kind == "attribute" and tokens[index].text.endswith("Builder") for index in visible[:offset])
         mark = "->" if token.text in ("func", "subscript") else ":"
-        written = " ".join(signature[signature.index(mark) + 1:]) if mark in signature else ""
-        return name, builder or declares_views(" ".join(signature)), written, None
+        written = []
+        if mark in signature:
+            # Every token of the type, inside its brackets too: [Text] and [Image] are two types.
+            start = places[signature.index(mark)]
+            written = [inner for inner in statement if inner > start and (end is None or inner < end)]
+        return (token.text, name, builder or gives_views(source, written),
+                " ".join(tokens[inner].text for inner in written), None, local)
     return None
 
 
-def declarations(source, indices, owner=""):
-    """(name, declares views, written type) for every declaration among the statements, and for the
-    members of the types and extensions among them as Type.member."""
+def declarations(source, indices, owner="", inside_local=False):
+    """(name, declares views, written type, file-local) for every declaration among the statements, and
+    for the members of the types and extensions among them as Type.member. An extension declares its
+    members and not its type: another condition may hold the type, and that is one type still."""
     for statement in source.statements(indices):
         declared = declaration(source, statement)
         if declared is None:
             continue
-        name, views, written, body = declared
-        yield owner + name, views, written
+        keyword, name, views, written, body, local = declared
+        local = local or inside_local
+        if keyword != "extension":
+            yield owner + name, views, written, local
         if body is not None:
-            yield from declarations(source, range(body + 1, source.match[body]), owner + name + ".")
+            yield from declarations(source, range(body + 1, source.match[body]), owner + name + ".", local)
 
 
 def compact(source, indices, limit=8):
@@ -755,7 +839,7 @@ def differs(found):
     if any(views for _, views, _ in found):
         return "differently by configuration"
     if len({written for _, _, written in found if written}) > 1:
-        return "with a different type by configuration"
+        return TWO_TYPES
     return ""
 
 
@@ -772,12 +856,14 @@ def classify_block(source, block):
     if innermost is not None and innermost["kind"] == "bracket":
         return "position", "sits inside brackets, where this check cannot read it", 1
     if innermost is None or innermost["kind"] == "type":
-        declared = block["declared"] = {}                 # kept: blocks_of compares names across blocks
+        declared = block["declared"] = {}                 # kept: names are compared across blocks and files
+        # No other file sees what a function's body declares, or what a file-local type holds.
+        enclosed = any(scope["kind"] != "type" or scope.get("local") for scope in scopes)
         for number, branch in enumerate(branches):
-            for name, views, written in declarations(source, branch):
-                declared.setdefault(name, []).append((number, views, written))
+            for name, views, written, local in declarations(source, branch):
+                declared.setdefault(name, []).append((number, views, written, local or enclosed))
         for name, found in sorted(declared.items()):
-            detail = differs(found)
+            detail = differs([one[:3] for one in found])
             if detail:
                 return "definition", f"declares {name} {detail}", 1
         if innermost is not None:
@@ -843,7 +929,6 @@ def blocks_of(text):
     if open_blocks:
         raise SourceError(f"line {open_blocks[-1]['line']}: #if without #endif")
     result = []
-    declared = {}
     for block in sorted(found, key=lambda block: block["line"]):
         if not block["watched"] or block["nested"]:
             continue
@@ -851,31 +936,63 @@ def blocks_of(text):
         content = next((branch for branch in block["branches"] if any(tokens[index].kind != "directive" for index in branch)), [])
         conditions = block["conditions"]
         watched = next(number for number, condition in enumerate(conditions) if WATCHED.search(condition))
-        where = place(block["scopes"])
+        names = []
         if kind in ("declarations", "state"):
-            # The same name may be declared again in another block: #if DEBUG … #endif, #if !DEBUG … #endif.
+            # The same name may be declared again in another block, of this file or of another:
+            # #if DEBUG … #endif, #if !DEBUG … #endif. Its key is Outer.Inner.member, however the source
+            # reaches the member: in the types' braces, or in an extension written as Outer.Inner.
+            owner = ".".join(scope.get("path") or scope["name"] for scope in block["scopes"]
+                             if scope["kind"] in ("type", "function", "property"))
             for name, found_in in block.get("declared", {}).items():
-                for number, views, written in found_in:
+                for number, views, written, local in found_in:
                     alternative = " | ".join("".join(condition.split()) for condition in conditions[:number + 1])
-                    declared.setdefault(".".join(part for part in (where, name) if part), []).append(
-                        (len(result), name, alternative, views, written)
-                    )
+                    names.append((".".join(part for part in (owner, name) if part), name, alternative, views, written, local))
         result.append({
             "line": block["line"], "end": block["end"], "class": kind, "detail": detail, "parts": parts,
-            "where": where, "conditions": " | ".join(conditions),
+            "where": place(block["scopes"]), "conditions": " | ".join(conditions),
             "directive": ("#elseif " if watched else "#if ") + conditions[watched],
             "starts": compact(source, [index for index in content if tokens[index].kind != "directive"]),
             # Every token from #if to #endif. Comments and spacing are not tokens.
             "digest": digest_of(token.written for token in tokens[block["first"]:block["last"] + 1]),
+            "names": names,
         })
-    for _, found_in in sorted(declared.items()):
-        detail = differs([found[2:] for found in found_in])    # "" for one block's names: it was read above
-        if detail:
-            for position, name, _, _, _ in found_in:
-                result[position].update({
-                    "class": "definition", "detail": f"declares {name}, which another #if block declares {detail}",
-                })
+    redeclared(result)
     return result
+
+
+def redeclared(blocks, across_files=False):
+    """Makes a definition of every block that declares a name which another block declares differently
+    by configuration. Within one file every declaration counts. Across files, two declarations that
+    private or fileprivate keep to two files are two names, so they are not compared with each other.
+    Each is still compared with the declarations that other files see: in its own file it stands in
+    their place."""
+    declared = {}
+    for block in blocks:
+        for key, name, alternative, views, written, local in block["names"]:
+            declared.setdefault(key, []).append((block, name, alternative, views, written, across_files and local))
+    told = set()
+    for _, found in sorted(declared.items()):                 # a type before its members
+        shared = [one for one in found if not one[5]]
+        groups = [shared]
+        for file in sorted({one[0]["file"] for one in found if one[5]}):
+            groups.append(shared + [one for one in found if one[5] and one[0]["file"] == file])
+        for group in groups:
+            if across_files and len({one[0]["file"] for one in group}) < 2:
+                continue                                  # one file's declarations: blocks_of compared them
+            detail = differs([one[2:5] for one in group])     # "" for one block's names: classify_block read them
+            if not detail:
+                continue
+            for block, name, alternative, _, written, _ in group:
+                if id(block) in told:
+                    continue
+                told.add(id(block))
+                # Name the declaration that differs from this one, in another file when there is one.
+                others = [other for other in group if other[2] != alternative]
+                if detail == TWO_TYPES:
+                    others = [other for other in others if other[4] and other[4] != written] or others
+                other = next((other[0] for other in others if other[0].get("file") != block.get("file")), others[0][0])
+                there = f"{other['file']}:{other['line']}" if other.get("file") != block.get("file") else "another #if block"
+                block.update({"class": "definition", "detail": f"declares {name}, which {there} declares {detail}"})
 
 
 def scan(root, sources):
@@ -890,6 +1007,9 @@ def scan(root, sources):
                     blocks.append(block)
             except SourceError as error:
                 problems.append(f"{name}: {error}")
+    # A name's declarations may stand in two files. The check does not know which target compiles a
+    # file, so it compares every file it reads.
+    redeclared(blocks, across_files=True)
     return blocks, problems
 
 

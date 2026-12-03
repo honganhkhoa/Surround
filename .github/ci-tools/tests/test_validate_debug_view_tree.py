@@ -238,6 +238,65 @@ class ViewTreeBlockTests(unittest.TestCase):
             }
         """), [("view", "Row.body")])
 
+    def test_a_line_that_ends_a_type_ends_its_statement(self):
+        # Int?, UILabel! and Set<Int> end a line with an operator that takes nothing after it, so the
+        # next line is another declaration: the block is in badge, not in selected.
+        swift = """
+            struct Host: View {
+                var selected: %s
+                var badge: some View {
+                    Text("badge")
+                        #if DEBUG
+                        .overlay(Probe())
+                        #endif
+                }
+                var body: some View { badge }
+            }
+        """
+        for written in ("Int?", "UILabel!", "Set<Int>", "Binding<Int?>", "(() -> Void)?", "Int"):
+            self.assertEqual(classes(swift % written), [("modifier", "Host.badge")], written)
+        # A declaration after such a line is read: the view that this block declares twice, and the
+        # member that it writes with two types.
+        self.assertEqual(classes("""
+            #if DEBUG
+            var lastBadge: String?
+            struct Badge: View { var body: some View { Text("debug").onAppear { lastBadge = "debug" } } }
+            #else
+            var lastBadge: String?
+            struct Badge: View { var body: some View { Text("release") } }
+            #endif
+        """), [("definition", "")])
+        found = blocks("""
+            struct Host: View {
+                #if DEBUG
+                var seen: Set<Int>
+                var badge: Text
+                #else
+                var seen: Set<Int>
+                var badge: Image
+                #endif
+                var body: some View { badge }
+            }
+        """)
+        self.assertEqual([block["detail"] for block in found], ["declares badge with a different type by configuration"])
+        # A line that an operator leaves open goes on: a spaced operator, try? and as!, a value, and
+        # an arrow however it is spaced.
+        swift = """
+            struct Host: View {
+                var body: some View {
+                    VStack {
+                        #if DEBUG
+                        %s
+                        #endif
+                    }
+                }
+            }
+        """
+        for statement in ("let total = first +\n second", "let data = try?\n encode(value)", "let row = value as!\n Row",
+                          "let wide = width >\n limit", "let size: CGSize =\n measured", "let label = isOn ?\n on : off",
+                          "let make: (Int)->\n Row"):
+            self.assertEqual(classes(swift % statement), [("code", "Host.body")], statement)
+
     def test_an_if_or_a_switch_becomes_a_view_whatever_it_holds(self):
         swift = """
             struct Row: View {
@@ -614,6 +673,194 @@ class ViewTreeBlockTests(unittest.TestCase):
             }
         """), [("declarations", "Host"), ("state", "Host"), ("code", "Host.badge")])
 
+    def test_a_written_type_is_read_with_what_its_brackets_hold(self):
+        # An array's element, a tuple's parts, a dictionary's value, a closure's parameters and a
+        # function's result: [Text] and [Image] are two types.
+        swift = """
+            struct Host: View {
+                #if DEBUG
+                %s
+                #else
+                %s
+                #endif
+                var body: some View { Text("host") }
+            }
+        """
+        for debug, release in (
+            ("let rows: [Text]", "let rows: [Image]"),
+            ("let pair: (Text, Int)", "let pair: (Image, Int)"),
+            ("let byName: [String: Text]", "let byName: [String: Image]"),
+            ("let show: (Text) -> Void", "let show: (Image) -> Void"),
+            ("func cells() -> [Text] { [] }", "func cells() -> [Image] { [] }"),
+        ):
+            found = blocks(swift % (debug, release))
+            self.assertEqual([block["class"] for block in found], ["definition"], debug)
+            self.assertIn("with a different type by configuration", found[0]["detail"], debug)
+        # One type on both sides says nothing, however it is spaced.
+        self.assertEqual(classes(swift % ('let rows: [Text] = [Text("debug")]', "let rows: [ Text ] = [] // none")),
+                         [("state", "Host")])
+        self.assertEqual(classes("""
+            struct Host: View {
+                #if DEBUG
+                let rows: [Text]
+                #endif
+                #if !DEBUG
+                let rows: [Image]
+                #endif
+                var body: some View { Text("host") }
+            }
+        """), [("definition", "Host")] * 2)
+        # A type that holds views in its brackets builds views. Declared for each configuration it is
+        # a definition, and a Debug-only statement where its value is made is a view.
+        self.assertEqual(classes("""
+            struct Host: View {
+                #if DEBUG
+                func cells() -> [some View] { [Text("one").onAppear { log() }] }
+                #else
+                func cells() -> [some View] { [Text("one")] }
+                #endif
+
+                func rows() -> [some View] {
+                    #if DEBUG
+                    return [Text("one").onAppear { log() }]
+                    #else
+                    return [Text("one")]
+                    #endif
+                }
+                var badge: (some View)? {
+                    #if DEBUG
+                    Text("debug").onAppear { log() }
+                    #else
+                    Text("release")
+                    #endif
+                }
+                func items() -> [AnyView] {
+                    var items = [AnyView(Text("one"))]
+                    #if DEBUG
+                    items.append(AnyView(Probe()))
+                    #endif
+                    return items
+                }
+                let footer: [AnyView] = {
+                    #if DEBUG
+                    return [AnyView(Probe())]
+                    #else
+                    return []
+                    #endif
+                }()
+                var body: some View {
+                    rows.whenReady { row -> [AnyView] in
+                        #if DEBUG
+                        return [AnyView(Text("row")), AnyView(Probe())]
+                        #else
+                        return [AnyView(Text("row"))]
+                        #endif
+                    }
+                }
+            }
+        """), [("definition", "Host"), ("view", "Host.rows"), ("view", "Host.badge"), ("view", "Host.items"),
+               ("view", "Host"), ("view", "Host.body")])
+        # Of a function type, the result is what counts: a closure that takes a view and returns none
+        # builds no views.
+        self.assertEqual(classes("""
+            struct Host: View {
+                #if DEBUG
+                let onShow: (AnyView) -> Void = { view in log(view) }
+                #else
+                let onShow: (AnyView) -> Void = { _ in }
+                #endif
+                let onHide: (AnyView) -> Void = { view in
+                    #if DEBUG
+                    log(view)
+                    #endif
+                }
+                var body: some View { Text("host") }
+            }
+        """), [("declarations", "Host"), ("code", "Host")])
+
+    def test_a_member_is_named_with_every_type_around_it(self):
+        # One nested type reached two ways: in its braces, and by an extension written as Outer.Inner.
+        self.assertEqual(classes("""
+            struct Outer {
+                struct Inner {
+                    #if DEBUG
+                    var badge: some View { DebugBadge() }
+                    #endif
+                }
+            }
+            #if !DEBUG
+            extension Outer.Inner {
+                var badge: some View { EmptyView() }
+            }
+            #endif
+        """), [("definition", "Inner"), ("definition", "")])
+        # The same for blocks inside such extensions: of one nested type, then of two.
+        swift = """
+            extension Outer.Inner {
+                #if DEBUG
+                var badge: some View { DebugBadge() }
+                #endif
+            }
+            extension Outer.%s {
+                #if !DEBUG
+                var badge: some View { EmptyView() }
+                #endif
+            }
+        """
+        self.assertEqual(classes(swift % "Inner"), [("definition", "Outer")] * 2)
+        self.assertEqual(classes(swift % "Other"), [("declarations", "Outer")] * 2)
+        # Two nested types of one outer type, and two types that share their last name, are two types.
+        self.assertEqual(classes("""
+            #if DEBUG
+            extension Theme.Board {
+                var preview: some View { Text("board") }
+            }
+            #endif
+            #if targetEnvironment(simulator)
+            extension Theme.Stone {
+                var preview: some View { Text("stone") }
+            }
+            #endif
+
+            struct ListA {
+                struct Row: View {
+                    #if DEBUG
+                    var marker: some View { Text("A") }
+                    #endif
+                    var body: some View { Text("row") }
+                }
+            }
+            struct ListB {
+                struct Row: View {
+                    #if !DEBUG
+                    var marker: some View { Color.clear }
+                    #endif
+                    var body: some View { Text("row") }
+                }
+            }
+        """), [("declarations", ""), ("declarations", ""), ("declarations", "Row"), ("declarations", "Row")])
+        # An extension declares its members and not its type: a Debug-only view, and an extension of it
+        # under another Debug-only condition, are one type.
+        self.assertEqual(classes("""
+            #if DEBUG && MAIN_APP
+            struct Gallery: View { var body: some View { Text("gallery") } }
+            #endif
+            #if DEBUG
+            extension Gallery {
+                func caption() -> String { "gallery" }
+            }
+            #endif
+        """), [("declarations", ""), ("declarations", "")])
+        # Within one file private declarations are compared like any other.
+        self.assertEqual(classes("""
+            #if DEBUG
+            private func marker() -> some View { Text("debug") }
+            #endif
+            #if !DEBUG
+            private func marker() -> some View { EmptyView() }
+            #endif
+        """), [("definition", "")] * 2)
+
     def test_nested_blocks_are_read_once(self):
         self.assertEqual(classes("""
             struct Row: View {
@@ -687,6 +934,249 @@ class ViewTreeBlockTests(unittest.TestCase):
                       "#if DEBUG /* a comment that\n goes on */\nlet x = 1\n#endif\n"):
             with self.assertRaises(check.SourceError, msg=swift):
                 check.blocks_of(swift)
+
+
+def scanned(files):
+    """The blocks of sources given as {path: Swift}, read as the check reads a repository."""
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        for name, swift in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(textwrap.dedent(swift), encoding="utf-8")
+        found, problems = check.scan(root, [name for name in check.SOURCES if (root / name).is_dir()])
+    if problems:
+        raise AssertionError(problems)
+    return found
+
+
+def file_classes(files):
+    return [(block["file"], block["class"]) for block in scanned(files)]
+
+
+class TwoFileTests(unittest.TestCase):
+    A, B, C = "Surround/A.swift", "Surround/B.swift", "Surround/C.swift"
+    DEBUG_HALF = """
+        #if DEBUG
+        extension View {
+            func traced() -> some View { onAppear { log() } }
+        }
+        #endif
+    """
+    RELEASE_HALF = """
+        #if !DEBUG
+        extension View {
+            func traced() -> some View { self }
+        }
+        #endif
+    """
+
+    def test_a_view_defined_in_two_files_is_reported(self):
+        found = scanned({self.A: self.DEBUG_HALF, self.B: self.RELEASE_HALF})
+        self.assertEqual([(block["file"], block["class"], block["detail"]) for block in found], [
+            (self.A, "definition", "declares View.traced, which Surround/B.swift:2 declares differently by configuration"),
+            (self.B, "definition", "declares View.traced, which Surround/A.swift:2 declares differently by configuration"),
+        ])
+        # One half around an extension and one inside another, a view type, and a member with two types.
+        # A block is told of the first name it shares: a type before the type's members.
+        found = scanned({
+            self.A: """
+                #if DEBUG
+                extension Row {
+                    var badge: some View { DebugBadge() }
+                }
+                struct Badge: View { var body: some View { Text("debug") } }
+                #endif
+                extension Model {
+                    #if DEBUG
+                    var rows: [Text] { [] }
+                    #endif
+                }
+            """,
+            self.B: """
+                extension Row {
+                    #if !DEBUG
+                    var badge: some View { EmptyView() }
+                    #endif
+                }
+            """,
+            self.C: """
+                #if !DEBUG
+                struct Badge: View { var body: some View { EmptyView() } }
+                #endif
+                extension Model {
+                    #if !DEBUG
+                    var rows: [Image] { [] }
+                    #endif
+                }
+            """,
+        })
+        self.assertEqual([(block["file"], block["class"], block["detail"].split(",")[0]) for block in found], [
+            (self.A, "definition", "declares Badge"), (self.A, "definition", "declares rows"),
+            (self.B, "definition", "declares badge"), (self.C, "definition", "declares Badge"),
+            (self.C, "definition", "declares rows"),
+        ])
+        self.assertIn("which Surround/C.swift:6 declares with a different type by configuration", found[1]["detail"])
+
+    def test_declarations_that_one_configuration_holds_pass(self):
+        # Two overloads under one condition, Debug-only views that nothing else declares, and an
+        # extension of one of them under another Debug-only condition: it declares no second Gallery.
+        self.assertEqual(file_classes({
+            self.A: """
+                #if DEBUG
+                extension View {
+                    func probe(_ name: String) -> some View { overlay(Probe(name)) }
+                }
+                struct Gallery: View { var body: some View { Text("gallery") } }
+                #endif
+            """,
+            self.B: """
+                #if DEBUG
+                extension View {
+                    func probe(_ id: Int) -> some View { overlay(Probe(id)) }
+                }
+                #endif
+                #if DEBUG && MAIN_APP
+                struct Audit: View { var body: some View { Text("audit") } }
+                extension Gallery {
+                    func caption() -> String { "gallery" }
+                }
+                #endif
+            """,
+        }), [(self.A, "declarations"), (self.B, "declarations"), (self.B, "declarations")])
+
+    def test_names_that_private_keeps_to_two_files_are_two_names(self):
+        helper = """
+            #if %s
+            %s func helper() -> some View { Text("row") }
+            #endif
+        """
+
+        def halves(first, second):
+            return [kind for _, kind in file_classes({self.A: helper % ("DEBUG", first), self.B: helper % ("!DEBUG", second)})]
+
+        for access in ("private", "fileprivate"):
+            self.assertEqual(halves(access, access), ["declarations", "declarations"], access)
+            # One that other files see is another matter: in its own file the private one takes its place.
+            self.assertEqual(halves(access, ""), ["definition", "definition"], access)
+            self.assertEqual(halves("", access), ["definition", "definition"], access)
+        # A member is as local as the extension or the type it is written in, and as the type around
+        # its block.
+        local = """
+            #if %s
+            private extension View {
+                func marked() -> some View { border(.red) }
+            }
+            private struct Probe: View { var body: some View { Text("probe").marked() } }
+            #endif
+            private struct Panel: View {
+                #if %s
+                var footer: some View { Text("panel") }
+                #endif
+                var body: some View { Text("panel") }
+            }
+        """
+        self.assertEqual(file_classes({self.A: local % ("DEBUG", "DEBUG"), self.B: local % ("!DEBUG", "!DEBUG")}),
+                         [(self.A, "declarations")] * 2 + [(self.B, "declarations")] * 2)
+        # No other file sees a type that a function's body declares.
+        inner = """
+            func make(_ value: %s) -> %s {
+                struct Local {
+                    #if %s
+                    var mark: some View { Text("mark") }
+                    #endif
+                }
+                return value
+            }
+        """
+        self.assertEqual(file_classes({self.A: inner % ("Int", "Int", "DEBUG"), self.B: inner % ("String", "String", "!DEBUG")}),
+                         [(self.A, "declarations"), (self.B, "declarations")])
+        # private(set) hides the setter alone: every file reads the value.
+        rows = """
+            #if %s
+            private(set) var sharedRows: [%s] = []
+            #endif
+        """
+        self.assertEqual(file_classes({self.A: rows % ("DEBUG", "Text"), self.B: rows % ("!DEBUG", "Image")}),
+                         [(self.A, "definition"), (self.B, "definition")])
+
+    def test_a_member_of_a_nested_type_is_compared_by_its_whole_name(self):
+        found = scanned({
+            self.A: """
+                struct Outer {
+                    struct Inner {
+                        #if DEBUG
+                        var badge: some View { DebugBadge() }
+                        #endif
+                    }
+                }
+            """,
+            self.B: """
+                #if !DEBUG
+                extension Outer.Inner {
+                    var badge: some View { EmptyView() }
+                }
+                #endif
+            """,
+        })
+        self.assertEqual([(block["class"], block["detail"]) for block in found], [
+            ("definition", "declares badge, which Surround/B.swift:2 declares differently by configuration"),
+            ("definition", "declares Outer.Inner.badge, which Surround/A.swift:4 declares differently by configuration"),
+        ])
+        # Two nested types of one outer type, and two types that share their last name, are two types.
+        preview = """
+            #if %s
+            extension Theme.%s {
+                var preview: some View { Text("preview") }
+            }
+            #endif
+            struct %s {
+                struct Row: View {
+                    #if %s
+                    var marker: some View { Text("marker") }
+                    #endif
+                    var body: some View { Text("row") }
+                }
+            }
+        """
+        self.assertEqual(file_classes({self.A: preview % ("DEBUG", "Board", "ListA", "DEBUG"),
+                                       self.B: preview % ("!DEBUG", "Stone", "ListB", "!DEBUG")}),
+                         [(self.A, "declarations")] * 2 + [(self.B, "declarations")] * 2)
+
+    def test_every_folder_the_check_reads_is_compared(self):
+        # It does not know which target compiles a file, so the app's folder and an extension's are
+        # compared like two files of one target.
+        self.assertEqual(file_classes({"Surround/Mark.swift": self.DEBUG_HALF, "SurroundWidgets/Mark.swift": self.RELEASE_HALF}),
+                         [("Surround/Mark.swift", "definition"), ("SurroundWidgets/Mark.swift", "definition")])
+
+    def test_the_message_names_the_declaration_that_differs(self):
+        def named(files):
+            return [block["detail"].split(", which ")[1].split(" declares ")[0] for block in scanned(files)]
+
+        # Under another condition, and not the overload that shares this one's condition.
+        probe = """
+            #if %s
+            extension View {
+                func probe(%s) -> some View { self }
+            }
+            #endif
+        """
+        self.assertEqual(named({self.A: probe % ("DEBUG", "_ name: String"), self.B: probe % ("DEBUG", "_ id: Int"),
+                                self.C: probe % ("!DEBUG", "_ name: String")}),
+                         ["Surround/C.swift:2", "Surround/C.swift:2", "Surround/A.swift:2"])
+        # Of another type, where the types are what differ.
+        rows = """
+            extension Model {
+                #if %s
+                var rows: [%s] { [] }
+                #endif
+            }
+        """
+        self.assertEqual(named({self.A: rows % ("DEBUG && os(iOS)", "Text"), self.B: rows % ("DEBUG && !os(iOS)", "Text"),
+                                self.C: rows % ("!DEBUG", "Image")}),
+                         ["Surround/C.swift:3", "Surround/C.swift:3", "Surround/A.swift:3"])
+        # In this file, when no other file has one.
+        both = textwrap.dedent(self.DEBUG_HALF) + textwrap.dedent(self.RELEASE_HALF)
+        self.assertEqual(named({self.A: both, self.B: "struct Row {}\n"}), ["another #if block", "another #if block"])
 
 
 class KnownDifferenceTests(unittest.TestCase):
@@ -899,6 +1389,32 @@ class KnownDifferenceTests(unittest.TestCase):
         status, output = self.run_check()
         self.assertEqual(status, 1)
         self.assertIn("Row.swift:5, 9: a listed difference changed", output)
+
+    def test_a_difference_between_two_files_is_listed_for_each(self):
+        stub = self.root / "Surround/Views/Stub.swift"
+        self.source.write_text("#if DEBUG\nextension View {\n    func traced() -> some View { onAppear { log() } }\n}\n#endif\n")
+        stub.write_text("#if !DEBUG\nextension View {\n    func traced() -> some View { self }\n}\n#endif\n")
+        status, output = self.run_check()
+        self.assertEqual(status, 1)
+        self.assertIn("Surround/Views/Row.swift:1: #if DEBUG declares View.traced, which Surround/Views/Stub.swift:1 "
+                      "declares differently by configuration: extension View { func traced()", output)
+        self.assertIn("Surround/Views/Stub.swift:1: #if !DEBUG declares View.traced, which Surround/Views/Row.swift:1 "
+                      "declares differently by configuration: extension View { func traced()", output)
+
+        self.assertEqual(self.run_check("--update")[0], 0)
+        listed = self.listed()
+        self.assertEqual([(entry["file"], entry["class"]) for entry in listed],
+                         [("Surround/Views/Row.swift", "definition"), ("Surround/Views/Stub.swift", "definition")])
+        for entry in listed:
+            entry["purpose"] = "UI tests: a trace."
+        self.differences.write_text(json.dumps({"differences": listed}))
+        self.assertEqual(self.run_check()[0], 0)
+
+        # Without its other half a block holds declarations again, so both entries have to go.
+        stub.unlink()
+        status, output = self.run_check()
+        self.assertEqual(status, 1)
+        self.assertEqual(output.count("a listed difference is gone (0 of 1 found)"), 2)
 
     def test_a_source_it_cannot_read_stops_the_check(self):
         self.source.write_text("#if DEBUG\nstruct Row {}\n")
