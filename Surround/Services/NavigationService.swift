@@ -410,7 +410,8 @@ class NavigationService: ObservableObject {
     var homesGameIsOnTop: (() -> Bool)?
     /// Until when the open that waits also waits for the window to present
     /// nothing: it closed an alert or a dialog, or a sheet with one on it.
-    private var dialogWaitDeadline: Date?
+    /// In the system's uptime, which a change of the clock doesn't move.
+    private var dialogWaitDeadline: TimeInterval?
     /// How often an open that waits for an alert or a dialog to go asks.
     static var dialogPoll: TimeInterval = 0.05
     /// Runs an open that waited: a main-queue turn after what it waited for
@@ -431,7 +432,7 @@ class NavigationService: ObservableObject {
         // already told to close goes with it, like one that was there
         // before: the open that waits also waits for the window.
         if isDialog, isInsideWhatIsClosing(id) {
-            dialogWaitDeadline = Date() + Self.longestPresentationWait
+            dialogWaitDeadline = ProcessInfo.processInfo.systemUptime + Self.longestPresentationWait
         }
     }
 
@@ -586,7 +587,7 @@ class NavigationService: ObservableObject {
         // waits until the window presents nothing, which is how what goes
         // here leaves it.
         if presentationsOnScreen.contains(where: { $0.value.isDialog && goes($0.key) }) {
-            dialogWaitDeadline = Date() + Self.longestPresentationWait
+            dialogWaitDeadline = ProcessInfo.processInfo.systemUptime + Self.longestPresentationWait
         }
         closingPresentations.formUnion(closes.keys)
         let onScreen = kinds.intersection(presentationsOnScreen.values.map(\.presentation))
@@ -635,7 +636,7 @@ class NavigationService: ObservableObject {
     private func aDialogIsStillGoing() -> Bool {
         guard let deadline = dialogWaitDeadline else { return false }
         if windowPresentsSomething?() == true {
-            if Date() < deadline { return true }
+            if ProcessInfo.processInfo.systemUptime < deadline { return true }
             Self.presentationLog.error("An open ran while the window still presented an alert or a dialog")
         }
         dialogWaitDeadline = nil
