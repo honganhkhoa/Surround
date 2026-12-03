@@ -40,7 +40,7 @@ enum GameDetailClockStyle {
 /// Geometry only: neither names nor the currently visible action can move the board.
 /// All children keep the same structural slots while their frames rearrange.
 struct GameDetailLayoutPlan {
-    enum Slot: Int, CaseIterable { case board, clocks, status, opponent, actions, analysis, analysisControls, chat, composer, preview, information }
+    enum Slot: Int, CaseIterable { case board, clocks, status, opponent, actions, analysis, analysisControls, chat, composer, information }
     var frames: [Slot: CGRect] = [:]
     var clockStyle = GameDetailClockStyle.full
     var stackedClocks = false
@@ -75,9 +75,6 @@ struct GameDetailLayoutPlan {
     /// Short columns (iPhone landscape): both chips may show a name on two
     /// lines, and the layout reserves both lines.
     var wrapsColumnNames = false
-    /// Regular landscape: the chat preview bar shares the opponent's row above
-    /// the board, beside the chip, so previewing never moves the board.
-    var previewInOpponentRow = false
     /// Regular layouts at accessibility sizes cap a full card's growth. Its
     /// metadata lines keep scaling; the countdown grows less.
     private(set) var fullClockScale: CGFloat = 1
@@ -104,7 +101,7 @@ struct GameDetailLayoutPlan {
          actionMetrics: GameControlRowMetrics? = nil,
          composerHeight: CGFloat = 0, keyboardOverlap: CGFloat = 0,
          division: CGRect? = nil, panelDivision: CGRect? = nil,
-         usesVerticalToolbar: Bool = false, preview: Bool = false,
+         usesVerticalToolbar: Bool = false,
          zenBoardCenterY: CGFloat? = nil, identityRowHeight: CGFloat? = nil,
          identityTwoLineRowHeight: CGFloat? = nil,
          identityColumnHeight: CGFloat? = nil,
@@ -189,11 +186,12 @@ struct GameDetailLayoutPlan {
         let analysisControlHeight: CGFloat = 52
         let preferredTreeHeight: CGFloat = 190
         let preferredAnalysisHeight = preferredTreeHeight + gap + analysisControlHeight
-        let previewHeight: CGFloat = preview ? (accessibility ? 68 : 44) : 0
         hidesIdentity = zen || (division == nil && ((compact && accessibility)
             || ((chat || analyze) && (!landscape || compact))))
-        let showsActions = !analyze && !preview
-        let showsCornerIdentity = !hidesIdentity && !preview
+        // A chat variation or an estimate on the board changes none of this:
+        // its chip stands in the main action's place (GameControlRow).
+        let showsActions = !analyze
+        let showsCornerIdentity = !hidesIdentity
         let showsCorner = showsActions || showsCornerIdentity
         let intrinsicIdentityHeight = max(52, identityRowHeight ?? ceil(52 * clockScale))
         let identityHeight: CGFloat = hidesIdentity ? 0 : intrinsicIdentityHeight
@@ -495,16 +493,9 @@ struct GameDetailLayoutPlan {
                            side, controlsHeight)
                     : rect(outer + boardSide + gap, drawn.minY, side, drawn.height)
                 frames[.chat] = rect(outer, panelY, width - outer * 2, boardY - gap - panelY)
-                if preview && !compact {
-                    // The preview bar takes the conversation's last row,
-                    // directly above the board, which never moves.
-                    let barY = boardY - gap - previewHeight
-                    frames[.preview] = alongBoard(rect(outer, barY, boardSide, previewHeight), b)
-                    frames[.chat] = rect(outer, panelY, width - outer * 2, max(0, barY - gap - panelY))
-                }
                 if !compact {
-                    // The conversation starts on the board's drawn side, as its
-                    // preview row does. A compact one keeps the screen's edge.
+                    // The conversation starts on the board's drawn side. A
+                    // compact one keeps the screen's edge.
                     frames[.chat] = alongBoard(self[.chat], b)
                 }
             } else {
@@ -572,9 +563,9 @@ struct GameDetailLayoutPlan {
             let columnGap: CGFloat = 12
             let vertical: CGFloat = zen ? 8 : 15
             let trailing: CGFloat = 8
-            let boardSide = max(0, min(height - vertical * 2 - previewHeight,
+            let boardSide = max(0, min(height - vertical * 2,
                                        width - columnX - column - columnGap - trailing))
-            let boardY = previewHeight + max(vertical, (height - previewHeight - boardSide) / 2)
+            let boardY = max(vertical, (height - boardSide) / 2)
             frames[.board] = rect(columnX + column + columnGap, boardY, boardSide, boardSide)
             // The column spans the board as drawn, from its face to its sidewall.
             let b = visible(self[.board])
@@ -662,9 +653,6 @@ struct GameDetailLayoutPlan {
             frames[.board] = rect(boardX, boardY, boardSide, boardSide)
             let drawn = visible(self[.board])
             frames[.opponent] = rect(drawn.minX, top, drawn.width, identityHeight)
-            // The row is at least 52 pt (64 at accessibility sizes): room for
-            // the bar's single line beside the chip.
-            previewInOpponentRow = preview && identityHeight > 0
             frames[.actions] = rect(drawn.minX, self[.board].maxY + identityBoardGap, drawn.width, footer)
             let panelTop = usesVerticalToolbar ? max(drawn.minY, bandLeadingTop ?? 0) : top
             let column = rect(leading, panelTop, columnWidth, height - bottom - panelTop)
@@ -705,16 +693,16 @@ struct GameDetailLayoutPlan {
             let sideRowActions = unfoldedHorizontalZen || spaciousWideZen
             var left: CGFloat = compact ? (usesVerticalToolbar ? sideActionWidth : (compactHorizontalZen ? 132 : 136)) : (accessibility ? 208 : 176)
             if !compact && usesVerticalToolbar && !accessibility && !rowActions {
-                let boardHeight = max(0, height - outer * 2 - previewHeight)
+                let boardHeight = max(0, height - outer * 2)
                 left = max(sideActionWidth, min(left, width - outer * 2 - right - gap * 2 - boardHeight))
             }
             if unfoldedHorizontalZen && !rowActions {
-                let boardHeight = max(0, height - outerTop - outerBottom - previewHeight)
+                let boardHeight = max(0, height - outerTop - outerBottom)
                 left = max(104, min(left, (width - outer * 2 - gap * 2 - boardHeight) / 2))
             }
             if compact && !zen && !rowActions {
                 let boardWidth = width - outer * 2 - left - right - boardGap * 2
-                let boardHeight = height - outer * 2 - previewHeight
+                let boardHeight = height - outer * 2
                 left += min(max(0, 196 - left), max(0, boardWidth - boardHeight))
             }
             let landscapeFullClock = fullClockHeight(at: left, stacked: true)
@@ -745,7 +733,7 @@ struct GameDetailLayoutPlan {
             let boardX = outer + left + boardGap
             let reservedRight = zen && !usesVerticalToolbar ? left : right
             let boardWidth = max(0, width - boardX - outer - (rowActions ? 0 : reservedRight + boardGap))
-            let boardAreaHeight = height - outerTop - outerBottom - previewHeight
+            let boardAreaHeight = height - outerTop - outerBottom
             // A wrapped footer owns this entire region, independently of the
             // square board above it. Measuring it again at the smaller square
             // creates a feedback loop: extra wrapping grows the footer until
@@ -753,7 +741,7 @@ struct GameDetailLayoutPlan {
             let landscapeActionWidth = rowActions ? boardWidth : visibleWidth(ofBoard: boardWidth)
             let landscapeActionHeight = actionRowHeight(at: landscapeActionWidth)
             let footer = rowActions ? landscapeActionHeight + gap : 0
-            frames[.board] = square(in: rect(boardX, outerTop + previewHeight,
+            frames[.board] = square(in: rect(boardX, outerTop,
                                              boardWidth, boardAreaHeight - footer))
             if compact && !usesVerticalToolbar && !zen {
                 frames[.board] = self[.board].offsetBy(dx: boardX - self[.board].minX, dy: 0)
@@ -814,7 +802,7 @@ struct GameDetailLayoutPlan {
             let keepsFoldedOpponentRow = opponentSharesStatusWhenFolded && compact
                 && clockStyle == .compact && !zen && !chat && !analyze && !hidesIdentity
             let rowGapCount: CGFloat = (ch > 0 ? 1 : 0) + (showsCorner ? 1 : 0)
-            let fixedWithoutClockOrIdentity = rowActionHeight + previewHeight
+            let fixedWithoutClockOrIdentity = rowActionHeight
                 + gap * rowGapCount + topInset + margin
             var fixedWithoutIdentity = ch + fixedWithoutClockOrIdentity
             var rowIdentityHeight = identityHeight
@@ -838,11 +826,10 @@ struct GameDetailLayoutPlan {
             frames[.clocks] = rect(margin + (compact ? 8 : 0), y, contentWidth - (compact ? 16 : 0), ch)
             y += ch + (ch > 0 ? gap : 0)
             if !compact && !zen {
-                y = max(y, height - margin - boardSize - rowActionHeight - rowIdentityHeight - opponentBoardGap - gap - previewHeight)
+                y = max(y, height - margin - boardSize - rowActionHeight - rowIdentityHeight - opponentBoardGap - gap)
             }
             frames[.opponent] = rect(margin + 8, y, contentWidth - 16, rowIdentityHeight)
             y += rowIdentityHeight + opponentBoardGap
-            if preview { frames[.preview] = rect(margin + 8, y, contentWidth - 16, previewHeight); y += previewHeight }
             frames[.board] = rect((width - boardSize) / 2, y, boardSize, boardSize)
             frames[.actions] = rect(margin + 8, y + boardSize
                                     + (showsCorner ? (showsCornerIdentity ? identityBoardGap : gap) : 0),
@@ -852,7 +839,7 @@ struct GameDetailLayoutPlan {
                 // follows the same edges instead of leaving three unrelated
                 // margins for clocks, identities and the board.
                 let board = visible(self[.board])
-                for slot in [Slot.clocks, .opponent, .actions, .preview] {
+                for slot in [Slot.clocks, .opponent, .actions] {
                     let frame = self[slot]
                     if !frame.isEmpty {
                         frames[slot] = rect(board.minX, frame.minY, board.width, frame.height)
@@ -942,10 +929,6 @@ struct GameDetailLayoutPlan {
             hidesActionIdentity = !showsCornerIdentity
         }
         if hidesIdentity { hidesActionIdentity = true }
-        if preview && !previewInOpponentRow && self[.preview].isEmpty {
-            let b = visible(self[.board])
-            frames[.preview] = rect(b.minX, b.minY, b.width, min(previewHeight, b.height))
-        }
         if zen {
             frames[.opponent] = .zero
             frames[.analysis] = .zero
@@ -1006,7 +989,7 @@ struct GameDetailLayoutPlan {
         let actions = self[.actions]
         if !opponent.isEmpty {
             if sharesColumn(opponent, board) {
-                // The shared preview, when present, keeps its other edge.
+                // The row keeps its other edge.
                 let x = min(grid.minX, opponent.maxX - min(64, opponent.width))
                 opponent = CGRect(x: x, y: opponent.minY, width: opponent.maxX - x, height: opponent.height)
             } else {
@@ -1103,7 +1086,7 @@ extension View {
             ? AnyView(self.frame(maxWidth: .infinity, maxHeight: .infinity))
             : AnyView(self.frame(width: frame.width, height: frame.height))
         return Group {
-            if slot == .board || slot == .analysis || slot == .analysisControls || slot == .information || slot == .chat || slot == .composer || slot == .preview {
+            if slot == .board || slot == .analysis || slot == .analysisControls || slot == .information || slot == .chat || slot == .composer {
                 content.clipped()
             } else {
                 content

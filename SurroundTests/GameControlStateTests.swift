@@ -144,6 +144,65 @@ final class GameControlStateTests: XCTestCase {
         XCTAssertNil(position.estimatedScores, "Undo must not revive an estimate requested before the move")
     }
 
+    /// The estimate of a position selected in Analyze belongs to the screen
+    /// that asked: it follows the selection, shows only for the position it
+    /// was made of, and never marks the position the game shares.
+    @MainActor
+    func testAnalysisEstimateFollowsTheSelectionWithoutMarkingThePosition() throws {
+        let game = Game(width: 9, height: 9, blackName: "black", whiteName: "white", gameId: firstGame)
+        let first = game.currentPosition
+        let second = try first.makeMove(move: .placeStone(2, 2))
+        let estimate = AnalysisEstimate()
+        XCTAssertFalse(estimate.isActive)
+        XCTAssertNil(estimate.board(for: first))
+
+        // Use the game's worker queue to hold the real estimator back.
+        let queue = game.computeQueue
+        queue.suspend()
+        var suspended = true
+        defer { if suspended { queue.resume() } }
+        estimate.estimate(first, komi: 6.5, on: queue)
+        XCTAssertTrue(estimate.isActive, "The chip shows while the estimate is on its way")
+        XCTAssertNil(estimate.board(for: first))
+        XCTAssertNil(estimate.difference(for: first))
+        // The selection moves on before the first answer comes.
+        estimate.estimate(second, komi: 6.5, on: queue)
+
+        let arrived = expectation(description: "The estimate of the selected position arrives")
+        let observation = estimate.$result.compactMap { $0 }.prefix(1).sink { _ in arrived.fulfill() }
+        defer { observation.cancel() }
+        queue.resume()
+        suspended = false
+        // The real estimator runs here; the test is about the result, not its speed.
+        wait(for: [arrived], timeout: 60)
+        XCTAssertTrue(estimate.result?.position === second, "The answer for the earlier selection is dropped")
+        XCTAssertNil(estimate.board(for: first))
+        let drawn = try XCTUnwrap(estimate.board(for: second))
+        XCTAssertFalse(drawn === second)
+        XCTAssertNotNil(drawn.estimatedScores)
+        XCTAssertEqual(drawn.board, second.board)
+        XCTAssertEqual(estimate.difference(for: second),
+                       BoardPosition.estimatedScoreDifference(try XCTUnwrap(drawn.estimatedScores), komi: 6.5))
+        XCTAssertNil(first.estimatedScores, "Analyze never marks the game's own positions")
+        XCTAssertNil(second.estimatedScores)
+
+        // Selecting another position takes the old estimate off the board at once.
+        estimate.estimate(first, komi: 6.5, on: queue)
+        XCTAssertTrue(estimate.isActive)
+        XCTAssertNil(estimate.result)
+        XCTAssertNil(estimate.board(for: second))
+
+        // Closing the chip drops an answer that is still on its way.
+        estimate.clear()
+        XCTAssertFalse(estimate.isActive)
+        let settled = expectation(description: "The worker queue drains")
+        queue.async { DispatchQueue.main.async { settled.fulfill() } }
+        wait(for: [settled], timeout: 60)
+        XCTAssertNil(estimate.result)
+        XCTAssertNil(estimate.board(for: first))
+        XCTAssertNil(first.estimatedScores)
+    }
+
     @MainActor
     func testDelayedRequestKeepsBusyStateAndPreventsAnotherCommand() {
         let state = GameControlState()

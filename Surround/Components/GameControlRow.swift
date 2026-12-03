@@ -174,6 +174,150 @@ private struct GameMainActionStyle: ButtonStyle {
     }
 }
 
+/// What the board shows instead of the game. The chip that takes the main
+/// action's place names it, and a tap on the chip ends it.
+enum GameBoardShowing: Equatable {
+    /// A variation picked in chat.
+    case chatVariation
+    /// A "Move N" divider picked in chat.
+    case chatMove(Int)
+    /// A score estimate of the game's position.
+    case estimate
+
+    var caption: Text {
+        switch self {
+        case .chatVariation:
+            Text("Variation", comment: "Caption of the chip that takes the main action's place while the board shows a variation picked in game chat; a tap on the chip returns to the game. Keep it to one short word.")
+        case .chatMove(let number):
+            Text("Move \(number)")
+        case .estimate:
+            Text("Estimate", comment: "Noun. Caption of the chip that takes the main action's place while the board shows a score estimate; a tap on the chip clears the estimate. Keep it to one short word.")
+        }
+    }
+
+    /// Stands for the caption where no caption fits. A variation wears the
+    /// numbered stone the board draws for it, not Analyze's branch, which
+    /// the toolbar beside it already uses for another thing.
+    var systemImage: String {
+        switch self {
+        case .chatVariation: "1.circle.fill"
+        case .chatMove: "number"
+        case .estimate: GameShowingChipMark.estimateSystemImage
+        }
+    }
+
+    /// What it shows, then what a tap does.
+    var accessibilityLabel: Text {
+        switch self {
+        case .chatVariation:
+            Text("\(Text("Chat variation", comment: "VoiceOver name of the chip shown while the board shows a variation picked in game chat.")), \(Self.returnToGame)")
+        case .chatMove(let number):
+            Text("\(Text("Move \(number)")), \(Self.returnToGame)")
+        case .estimate:
+            Self.estimateAccessibilityLabel
+        }
+    }
+
+    private static var returnToGame: Text {
+        Text("Return to game", comment: "VoiceOver action of the chip that closes a chat variation or an earlier move shown on the board and brings back the game's own position.")
+    }
+
+    static var estimateAccessibilityLabel: Text {
+        Text("\(Text("Estimate", comment: "Noun. Caption of the chip that takes the main action's place while the board shows a score estimate; a tap on the chip clears the estimate. Keep it to one short word.")), \(Text("Clear estimates", comment: "VoiceOver action of the chip shown while the board shows a score estimate: a tap removes the estimate from the board."))")
+    }
+}
+
+/// The chip's close mark, in the action color: the chip's only strong color.
+struct GameShowingChipMark: View {
+    static let estimateSystemImage = "dot.squareshape.split.2x2"
+
+    var diameter: CGFloat
+    @Environment(\.surroundTheme) private var theme
+
+    var body: some View {
+        Image(systemName: "xmark")
+            .font(.system(size: diameter * 0.46, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: diameter, height: diameter)
+            .background(theme.actionTint ?? Color.accentColor, in: Circle())
+            .accessibilityHidden(true)
+    }
+}
+
+/// The chip's caption and close mark. A row's chip hugs them; a column's
+/// fills the pill's width. The caption never wraps: where the width is short
+/// it gives up padding first, then size down to 70%, then gives way to a glyph.
+private struct GameShowingChipLabel: View {
+    var showing: GameBoardShowing
+    var metrics: GameControlRowMetrics
+    var font: UIFont
+    var fillsWidth: Bool
+    /// Duo Closed landscape's 74 pt pill holds no caption.
+    var glyphOnly: Bool
+    var foreground: Color
+
+    var body: some View {
+        if glyphOnly {
+            glyph
+        } else {
+            ViewThatFits(in: .horizontal) {
+                captioned(scale: 1, leading: fillsWidth ? 14 : GameControlRowMetrics.chipLeadingPadding,
+                          spacing: fillsWidth ? 6 : GameControlRowMetrics.chipSpacing,
+                          trailing: GameControlRowMetrics.chipTrailingPadding)
+                captioned(scale: 1, leading: 10, spacing: 4, trailing: 6)
+                captioned(scale: 0.85, leading: 10, spacing: 4, trailing: 6)
+                captioned(scale: 0.7, leading: 10, spacing: 4, trailing: 6)
+                glyph
+            }
+        }
+    }
+
+    private func captioned(scale: CGFloat, leading: CGFloat, spacing: CGFloat, trailing: CGFloat) -> some View {
+        HStack(spacing: spacing) {
+            showing.caption
+                .font(.system(size: font.pointSize * scale, weight: .semibold))
+                .lineLimit(1)
+                .fixedSize()
+            if fillsWidth { Spacer(minLength: 0) }
+            GameShowingChipMark(diameter: metrics.chipMarkDiameter)
+        }
+        .foregroundStyle(foreground)
+        .padding(.leading, leading)
+        .padding(.trailing, trailing)
+        .frame(maxWidth: fillsWidth ? .infinity : nil)
+    }
+
+    private var glyph: some View {
+        HStack(spacing: 4) {
+            Image(systemName: showing.systemImage)
+                .font(.system(size: font.pointSize, weight: .semibold))
+                .foregroundStyle(foreground)
+            if fillsWidth { Spacer(minLength: 0) }
+            GameShowingChipMark(diameter: metrics.chipMarkDiameter)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .frame(maxWidth: fillsWidth ? .infinity : nil)
+    }
+}
+
+/// The chip keeps its own surface, not the main action's, and sits where the
+/// painted pill would: beside More in a row, across the pill's slot in a column.
+private struct GameShowingChipStyle: ButtonStyle {
+    var height: CGFloat
+    var alignment: Alignment
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(height: height)
+            .contentShape(Capsule())
+            .modifier(GameControlGlass(shape: Capsule()))
+            .modifier(SummitMistAtmosphereExclusion(cornerRadius: 1000))
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+    }
+}
+
 private struct RematchChallengeSheet: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -225,6 +369,9 @@ struct GameControlRow: View {
     /// before the window's first connection, else Reconnecting…; nil while
     /// nothing shows (`ConnectionStatusModel.Status.gameActionWords`).
     var connectionWords: RootConnectionLine.Words?
+    /// The chat variation or move this screen shows on the board, if any.
+    var chatPreview: GameBoardShowing?
+    var endChatPreview: () -> Void = {}
 
     @Setting(.autoSubmitForLiveGames) var autoSubmitForLiveGames: Bool
     @Setting(.autoSubmitForCorrespondenceGames) var autoSubmitForCorrespondenceGames: Bool
@@ -272,6 +419,44 @@ struct GameControlRow: View {
         return Color(uiColor: UIColor(theme.foreground).resolvedColor(with: traits))
     }
 
+    /// The chip's caption wears the theme's ink on More's surface: More's own
+    /// where a theme gives it one, the page's where More uses the accent.
+    private var chipForeground: Color {
+        if theme.isFlowingInk || theme == .paperBlossoms || theme == .whittledWoodland { return theme.foreground }
+        let more = moreForeground
+        return more == .accentColor ? theme.foreground : more
+    }
+
+    /// What the board shows instead of the game. A chat variation or move is
+    /// this screen's own; an estimate belongs to the game's position, so every
+    /// window on the game shows it, a spectator's and Zen included.
+    private var showing: GameBoardShowing? {
+        chatPreview ?? (game.currentPosition.estimatedScores != nil ? .estimate : nil)
+    }
+
+    private func showingChip(_ showing: GameBoardShowing) -> some View {
+        let row = horizontal && !columnRow
+        return Button {
+            if showing == .estimate {
+                clearEstimatedTerritory()
+            } else {
+                endChatPreview()
+            }
+        } label: {
+            GameShowingChipLabel(showing: showing, metrics: metrics,
+                                 font: row ? metrics.font : metrics.columnFont,
+                                 fillsWidth: !row, glyphOnly: columnRow,
+                                 foreground: chipForeground)
+        }
+        .buttonStyle(GameShowingChipStyle(
+            height: metrics.moreButtonDiameter,
+            alignment: row ? (alignsControlsToBottom ? .bottomTrailing : .trailing)
+                : (columnRow && alignsControlsToBottom ? .bottom : .center)
+        ))
+        .accessibilityLabel(showing.accessibilityLabel)
+        .accessibilityIdentifier(showing == .estimate ? "game.estimate.clear" : "game.chat.preview.return")
+    }
+
     private func performGameAction(_ action: () -> Void) {
         guard !blocksGameActions else { return }
         action()
@@ -301,6 +486,8 @@ struct GameControlRow: View {
 
     func estimateTerritory() {
         guard !state.blocksGameActions else { return }
+        // One thing at a time: an estimate ends a chat variation on the board.
+        endChatPreview()
         pendingMove.wrappedValue = nil
         pendingPosition.wrappedValue = nil
         state.estimateTerritory(game: game, using: ogs)
@@ -462,7 +649,12 @@ struct GameControlRow: View {
     
     var mainActionButton: some View {
         Group {
-            if state.requiresScoringRefresh {
+            if let showing {
+                // The board shows something other than the game: its chip
+                // stands here whatever the game would offer, for a spectator
+                // too, so there is always a way back.
+                showingChip(showing)
+            } else if state.requiresScoringRefresh {
                 // The persistent recovery banner owns Refresh; normal scoring
                 // actions stay unavailable until a fresh snapshot arrives.
                 EmptyView()
@@ -475,12 +667,7 @@ struct GameControlRow: View {
                         && game.removedStonesAccepted[userColor] != game.currentPosition.removedStones
                     let isHandicapPlacement = (game.gameData?.freeHandicapPlacement ?? false) && (game.currentPosition.lastMoveNumber < (game.gameData?.handicap ?? 0))
                     Group {
-                        if game.currentPosition.estimatedScores != nil {
-                            Button(action: { clearEstimatedTerritory() }) {
-                                Text("Clear estimates")
-                                    .minimumScaleFactor(0.7)
-                            }
-                        } else if let rematch = rematchChallenge {
+                        if let rematch = rematchChallenge {
                             connectionGatedButton(Text("Rematch")) {
                                 state.presentRematch(
                                     rematch, gameID: game.ID,

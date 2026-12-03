@@ -8,6 +8,11 @@ struct GameControlRowMetrics {
     private static let horizontalPadding: CGFloat = 28
     private static let columnPadding: CGFloat = 24
     private static let verticalPadding: CGFloat = 12
+    /// The showing chip in a row: its caption, then its close mark.
+    static let chipLeadingPadding: CGFloat = 16
+    static let chipSpacing: CGFloat = 8
+    static let chipTrailingPadding: CGFloat = 9
+    private static let chipMarkDiameter: CGFloat = 26
 
     let font: UIFont
     let columnFont: UIFont
@@ -17,15 +22,28 @@ struct GameControlRowMetrics {
     /// More matches the main action's height, so large text never leaves a
     /// small circle beside a large pill.
     let moreButtonDiameter: CGFloat
+    /// The chip's close mark, which grows with More.
+    var chipMarkDiameter: CGFloat {
+        (Self.chipMarkDiameter * moreButtonDiameter / Self.moreDiameter).rounded()
+    }
+    /// What a row chip adds to its caption's width.
+    var chipChromeWidth: CGFloat {
+        Self.chipLeadingPadding + Self.chipSpacing + chipMarkDiameter + Self.chipTrailingPadding
+    }
 
     /// - Parameter relabelsOffline: The main action reads "Reconnecting…",
     ///   or "Connecting…" before the window's first connection, while the
     ///   window's connection status shows, as it does where the layout has
     ///   no title slot and no clock is in play. Only there are those labels
     ///   reserved, so no other layout's pill changes.
+    /// - Parameter localizedChipCaptions: The showing chip's fixed captions,
+    ///   which share the pill's slot in every phase. "Move 38" is not among
+    ///   them: its number varies, so it takes the width it needs while it
+    ///   shows, as any current action does.
     init(dynamicTypeSize: DynamicTypeSize, locale: Locale = .current,
          phase: OGSGamePhase? = .play,
          localizedLabels: [String]? = nil,
+         localizedChipCaptions: [String]? = nil,
          relabelsOffline: Bool = false) {
         let category: UIContentSizeCategory
         switch dynamicTypeSize {
@@ -50,13 +68,19 @@ struct GameControlRowMetrics {
         // Unit geometry tests run without the app's localization bundle, so
         // they can supply the same visible labels directly.
         var labels: [String]
+        // Labels supplied without captions measure the labels alone.
+        let chipCaptions = localizedChipCaptions ?? (localizedLabels != nil ? [] : [
+            String(localized: "Variation", locale: locale,
+                   comment: "Caption of the chip that takes the main action's place while the board shows a variation picked in game chat; a tap on the chip returns to the game. Keep it to one short word."),
+            String(localized: "Estimate", locale: locale,
+                   comment: "Noun. Caption of the chip that takes the main action's place while the board shows a score estimate; a tap on the chip clears the estimate. Keep it to one short word.")
+        ])
         if let localizedLabels {
             labels = localizedLabels
         } else if phase == .stoneRemoval {
             labels = [
                 String(localized: "Accept removed stones", locale: locale,
-                       comment: "Displayed next to Stone Removal Phase - keep short. eg: 'Accept'"),
-                String(localized: "Clear estimates", locale: locale)
+                       comment: "Displayed next to Stone Removal Phase - keep short. eg: 'Accept'")
             ]
         } else {
             labels = [
@@ -88,8 +112,15 @@ struct GameControlRowMetrics {
         }.max() ?? 0
         let moreButtonDiameter = max(Self.moreDiameter, ceil(font.lineHeight) + Self.verticalPadding)
         self.moreButtonDiameter = moreButtonDiameter
+        let captionWidth = chipCaptions.map {
+            ($0 as NSString).size(withAttributes: [.font: font]).width
+        }.max()
+        let chipMark = (Self.chipMarkDiameter * moreButtonDiameter / Self.moreDiameter).rounded()
+        let chipWidth = captionWidth.map {
+            ceil($0) + Self.chipLeadingPadding + Self.chipSpacing + chipMark + Self.chipTrailingPadding
+        } ?? 0
         horizontalSize = CGSize(
-            width: ceil(labelWidth) + Self.horizontalPadding
+            width: max(ceil(labelWidth) + Self.horizontalPadding, chipWidth)
                 + Self.spacing + moreButtonDiameter,
             height: moreButtonDiameter
         )

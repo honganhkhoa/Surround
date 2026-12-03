@@ -652,6 +652,37 @@ class BoardPosition: ObservableObject {
 }
 
 extension BoardPosition {
+    /// A detached copy of the stones that shows `estimate`. This position,
+    /// which the game, its move tree and its clocks share, is left as it is.
+    /// Scoring marks and removed stones stay behind: an estimate is of the
+    /// stones as they stand.
+    func copy(showingEstimate estimate: [[PointState]]) -> BoardPosition {
+        let copy = BoardPosition(width: width, height: height)
+        copy.board = board
+        copy.nextToMove = nextToMove
+        copy.previousPosition = previousPosition
+        copy.lastMove = lastMove
+        copy.lastMoveColor = lastMoveColor
+        copy.captures = captures
+        copy.lastMoveNumber = lastMoveNumber
+        copy.estimatedScores = estimate
+        return copy
+    }
+
+    /// A territory estimate's lead, komi included. Positive values favor
+    /// White; zero is even.
+    static func estimatedScoreDifference(_ estimate: [[PointState]], komi: Double) -> Double {
+        var difference = komi
+        for row in estimate {
+            for point in row {
+                if case .hasStone(let color) = point {
+                    difference += color == .white ? 1 : -1
+                }
+            }
+        }
+        return difference
+    }
+
     /// Whether scoring draws an ownership square at a point: a scored or
     /// estimated owner. Dame marks only empty removed points, never a square.
     func hasOwnershipMark(atRow row: Int, column: Int) -> Bool {

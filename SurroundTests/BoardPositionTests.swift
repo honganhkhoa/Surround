@@ -341,6 +341,39 @@ class BoardPositionTests: XCTestCase {
         XCTAssertNil(plan.lastMove)
     }
 
+    /// Analyze draws its estimate on a copy, so the position that the game,
+    /// its move tree, its clocks and other windows share never carries it.
+    func testCopyShowingEstimateLeavesThePositionItself() throws {
+        let first = try BoardPosition(width: 5, height: 5).makeMove(move: .placeStone(1, 1))
+        let position = try first.makeMove(move: .placeStone(3, 3))
+        var estimate = Array(repeating: Array(repeating: PointState.empty, count: 5), count: 5)
+        estimate[0][0] = .hasStone(.black)
+        estimate[4][4] = .hasStone(.white)
+        estimate[4][3] = .hasStone(.white)
+
+        let copy = position.copy(showingEstimate: estimate)
+        XCTAssertFalse(copy === position)
+        XCTAssertNil(position.estimatedScores, "The shared position stays unmarked")
+        XCTAssertFalse(position.hasOwnershipMark(atRow: 4, column: 4))
+        XCTAssertEqual(copy.estimatedScores, estimate)
+        XCTAssertTrue(copy.hasOwnershipMark(atRow: 4, column: 4))
+        XCTAssertEqual(copy.board, position.board)
+        XCTAssertEqual(copy.nextToMove, position.nextToMove)
+        XCTAssertEqual(copy.lastMove, position.lastMove)
+        XCTAssertEqual(copy.lastMoveColor, position.lastMoveColor)
+        XCTAssertEqual(copy.lastMoveNumber, position.lastMoveNumber)
+        XCTAssertEqual(copy.captures, position.captures)
+        XCTAssertTrue(copy.previousPosition === first, "The copy keeps the move before it")
+
+        // Positive favors White, komi included.
+        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: 6.5), 7.5)
+        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: 0), 1)
+        estimate[4][4] = .hasStone(.black)
+        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: 0), -1)
+        estimate[4][4] = .empty
+        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: 0), 0, "Even")
+    }
+
     func testIndicatorPlanKeepsOnlyUndoRequestsOnStones() throws {
         let position = try BoardPosition(width: 5, height: 5).makeMove(move: .placeStone(1, 1))
         let plan = BoardIndicatorPlan(position: position, variation: nil, markups: [:],

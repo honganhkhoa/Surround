@@ -3,11 +3,14 @@ import XCTest
 
 final class GameControlRowMetricsTests: XCTestCase {
     private let locale = Locale(identifier: "en_US")
+    /// The showing chip's fixed captions, which every phase reserves.
+    private let chipCaptions = ["Variation", "Estimate"]
 
     func testPlayingAndFinishedReserveOnlyPlayingLabels() {
         let expected = GameControlRowMetrics(
             dynamicTypeSize: .large, locale: locale,
-            localizedLabels: ["Pass", "Submit move", "Rematch", "Next (999+)"]
+            localizedLabels: ["Pass", "Submit move", "Rematch", "Next (999+)"],
+            localizedChipCaptions: chipCaptions
         )
         for phase: OGSGamePhase? in [.play, .finished, nil] {
             let metrics = GameControlRowMetrics(dynamicTypeSize: .large,
@@ -23,7 +26,8 @@ final class GameControlRowMetricsTests: XCTestCase {
         // its source key here rather than the catalog's short English translation.
         let expected = GameControlRowMetrics(
             dynamicTypeSize: .accessibility3, locale: locale,
-            localizedLabels: ["Accept removed stones", "Clear estimates"]
+            localizedLabels: ["Accept removed stones"],
+            localizedChipCaptions: chipCaptions
         )
         let scoring = GameControlRowMetrics(dynamicTypeSize: .accessibility3,
                                             locale: locale, phase: .stoneRemoval)
@@ -38,20 +42,22 @@ final class GameControlRowMetricsTests: XCTestCase {
     /// its phase's reservation, so its pill doesn't change.
     func testReconnectingIsReservedOnlyWhereTheActionRelabels() {
         let cases: [(OGSGamePhase, [String])] = [
-            (.stoneRemoval, ["Accept removed stones", "Clear estimates"]),
+            (.stoneRemoval, ["Accept removed stones"]),
             (.finished, ["Pass", "Submit move", "Rematch", "Next (999+)"]),
         ]
         for (phase, labels) in cases {
             for size: DynamicTypeSize in [.large, .accessibility3] {
                 let plain = GameControlRowMetrics(dynamicTypeSize: size, locale: locale, phase: phase)
-                let expectedPlain = GameControlRowMetrics(dynamicTypeSize: size, locale: locale, localizedLabels: labels)
+                let expectedPlain = GameControlRowMetrics(dynamicTypeSize: size, locale: locale, localizedLabels: labels,
+                                                          localizedChipCaptions: chipCaptions)
                 XCTAssertEqual(plain.horizontalSize, expectedPlain.horizontalSize, "\(phase) \(size)")
                 XCTAssertEqual(plain.rowHeight(at: 160), expectedPlain.rowHeight(at: 160), "\(phase) \(size)")
 
                 let relabelling = GameControlRowMetrics(dynamicTypeSize: size, locale: locale, phase: phase,
                                                         relabelsOffline: true)
                 let expected = GameControlRowMetrics(dynamicTypeSize: size, locale: locale,
-                                                     localizedLabels: labels + ["Reconnecting…", "Connecting…"])
+                                                     localizedLabels: labels + ["Reconnecting…", "Connecting…"],
+                                                     localizedChipCaptions: chipCaptions)
                 XCTAssertEqual(relabelling.horizontalSize, expected.horizontalSize, "\(phase) \(size)")
                 XCTAssertEqual(relabelling.rowHeight(at: 160), expected.rowHeight(at: 160), "\(phase) \(size)")
                 XCTAssertEqual(relabelling.columnRowHeight(width: 126), expected.columnRowHeight(width: 126),
@@ -63,6 +69,42 @@ final class GameControlRowMetricsTests: XCTestCase {
         let shortRelabelling = GameControlRowMetrics(dynamicTypeSize: .large, locale: locale,
                                                      localizedLabels: ["Pass"], relabelsOffline: true)
         XCTAssertGreaterThan(shortRelabelling.horizontalSize.width, short.horizontalSize.width)
+    }
+
+    /// The chip that stands in the main action's place while the board shows
+    /// a chat variation or an estimate shares the pill's slot: its two fixed
+    /// captions are reserved with the phase's labels, so the row keeps its
+    /// width when the chip comes and goes.
+    func testChipCaptionsShareThePillsSlot() {
+        for size: DynamicTypeSize in [.large, .accessibility3] {
+            let short = GameControlRowMetrics(dynamicTypeSize: size, locale: locale, localizedLabels: ["Pass"])
+            let withChip = GameControlRowMetrics(dynamicTypeSize: size, locale: locale,
+                                                 localizedLabels: ["Pass"], localizedChipCaptions: chipCaptions)
+            let captionWidth = chipCaptions.map {
+                ($0 as NSString).size(withAttributes: [.font: withChip.font]).width
+            }.max() ?? 0
+            XCTAssertEqual(withChip.horizontalSize.width,
+                           ceil(captionWidth) + withChip.chipChromeWidth
+                               + GameControlRowMetrics.spacing + withChip.moreButtonDiameter,
+                           "\(size): a short label leaves the slot to the chip")
+            XCTAssertGreaterThan(withChip.horizontalSize.width, short.horizontalSize.width, "\(size)")
+            XCTAssertEqual(withChip.horizontalSize.height, short.horizontalSize.height,
+                           "\(size): the chip is as tall as the pill")
+            XCTAssertLessThan(withChip.chipMarkDiameter, withChip.moreButtonDiameter, "\(size)")
+
+            // A label wider than the chip keeps its own reservation.
+            let long = ["Confirm all stones selected for removal"]
+            XCTAssertEqual(
+                GameControlRowMetrics(dynamicTypeSize: size, locale: locale, localizedLabels: long,
+                                      localizedChipCaptions: chipCaptions).horizontalSize,
+                GameControlRowMetrics(dynamicTypeSize: size, locale: locale, localizedLabels: long).horizontalSize,
+                "\(size)")
+        }
+        // The scoring phase has one short label, so its slot is the chip's.
+        let scoring = GameControlRowMetrics(dynamicTypeSize: .large, locale: locale,
+                                            localizedLabels: ["Accept"], localizedChipCaptions: chipCaptions)
+        let accept = GameControlRowMetrics(dynamicTypeSize: .large, locale: locale, localizedLabels: ["Accept"])
+        XCTAssertGreaterThan(scoring.horizontalSize.width, accept.horizontalSize.width)
     }
 
     func testNameBorrowsOnlyUnusedReservationBeforeActionShrinks() {
@@ -95,8 +137,8 @@ final class GameControlRowMetricsTests: XCTestCase {
         let metrics = GameControlRowMetrics(dynamicTypeSize: .accessibility3,
                                             locale: locale, phase: .play)
         let reserved = metrics.horizontalSize
-        // Includes no action, Pass, Next, and a long translated Clear estimates
-        // still reachable from Estimate score during the playing server phase.
+        // Includes no action, Pass, Next, and a "Move 388" chip, which is wider
+        // than the captions the phase reserves.
         for currentWidth: CGFloat in [0, 64, 120, reserved.width + 60] {
             let row = metrics.rowSize(proposedWidth: 300, mainActionWidth: currentWidth,
                                       wrapsMainAction: false)

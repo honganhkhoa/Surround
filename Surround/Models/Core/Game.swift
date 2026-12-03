@@ -1284,15 +1284,7 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     /// favor White; zero is even. It is separate from authoritative scoring.
     var estimatedScoreDifference: Double? {
         guard let estimatedScores = currentPosition.estimatedScores else { return nil }
-        var difference = gameData?.komi ?? 0
-        for row in 0..<currentPosition.height {
-            for column in 0..<currentPosition.width {
-                if case .hasStone(let color) = estimatedScores[row][column] {
-                    difference += color == .white ? 1 : -1
-                }
-            }
-        }
-        return difference
+        return BoardPosition.estimatedScoreDifference(estimatedScores, komi: gameData?.komi ?? 0)
     }
 
     var status: String {

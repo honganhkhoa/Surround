@@ -553,3 +553,66 @@ final class GameControlState: ObservableObject {
         )
     }
 }
+
+/// A score estimate of the position selected in Analyze. It belongs to the
+/// screen that asked for it: the position itself is shared with the game,
+/// its clocks and every other window, so the estimate is drawn on a copy and
+/// nothing is stored on the position. While it shows, it follows the
+/// selection: the screen asks again for each position selected.
+@MainActor
+final class AnalysisEstimate: ObservableObject {
+    struct Result {
+        /// The position that was estimated.
+        let position: BoardPosition
+        /// A copy of it that carries the estimate, for the board to draw.
+        let board: BoardPosition
+        /// Positive values favor White; zero is even. Komi included.
+        let difference: Double
+    }
+
+    /// An estimate was asked for and not cleared; its result may still be
+    /// on its way.
+    @Published private(set) var isActive = false
+    @Published private(set) var result: Result?
+
+    private var request: AnyCancellable?
+    private var requestID = 0
+
+    /// Estimates `position`. A result for another position leaves at once;
+    /// an answer still on its way for one is dropped.
+    func estimate(_ position: BoardPosition, komi: Double, on queue: DispatchQueue?) {
+        requestID += 1
+        let requestID = requestID
+        if !isActive { isActive = true }
+        if let result, result.position !== position { self.result = nil }
+        request = position.estimateTerritory(on: queue)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] estimate in
+                guard let self, self.requestID == requestID, self.isActive else { return }
+                self.result = Result(
+                    position: position,
+                    board: position.copy(showingEstimate: estimate),
+                    difference: BoardPosition.estimatedScoreDifference(estimate, komi: komi)
+                )
+            }
+    }
+
+    func clear() {
+        requestID += 1
+        request = nil
+        if isActive { isActive = false }
+        if result != nil { result = nil }
+    }
+
+    /// The board to draw in place of `position` while its estimate shows.
+    func board(for position: BoardPosition) -> BoardPosition? {
+        guard isActive, let result, result.position === position else { return nil }
+        return result.board
+    }
+
+    /// The lead to show for `position`; nil until its estimate has come.
+    func difference(for position: BoardPosition) -> Double? {
+        guard isActive, let result, result.position === position else { return nil }
+        return result.difference
+    }
+}
