@@ -478,21 +478,54 @@ class BoardPositionTests: XCTestCase {
         XCTAssertEqual(answer?[1][1], .hasStone(.black), "The estimator marked nothing, so the stone stays as it was")
     }
 
+    /// Two games estimate on their own queues at once. The estimator sizes
+    /// its scratch grids by dimensions it keeps for the whole process, which
+    /// each estimate sets as it starts, and clears only the cells inside the
+    /// size a grid takes. A grid sized for the small board while the large
+    /// one is estimated leaves the rest of the large board's counts as the
+    /// stack had them. The stack is filled with a large White count before
+    /// each large estimate, so such a grid turns the large board's Black
+    /// group White. Without the filling those cells held zeros from the
+    /// thread's previous estimate, and the test passed without the lock.
     func testConcurrentNativeEstimatesKeepEachBoardsDimensions() {
-        // Each group lives with two eyes, so every rollout has the same
-        // owner at every point, including the far edge of the larger board.
-        let boards: [(width: Int, height: Int, color: CInt)] = [(19, 13, 1), (9, 9, -1)]
-        DispatchQueue.concurrentPerform(iterations: boards.count) { index in
-            let (width, height, color) = boards[index]
-            let expected = Array(repeating: color, count: width * height)
-            for _ in 0..<4 {
-                var stones = expected
-                stones[width + 1] = 0
-                stones[(height - 2) * width + width - 2] = 0
-                se_estimate(CInt(width), CInt(height), &stones, 1, 64, 0.3)
-                XCTAssertEqual(stones, expected)
+        let large = TwoEyedBoard(width: 19, height: 19, color: 1)
+        let small = TwoEyedBoard(width: 9, height: 9, color: -1)
+        let race = ConcurrentEstimates()
+        let finished = DispatchGroup()
+        func run(_ body: @escaping @Sendable () -> Void) {
+            finished.enter()
+            let thread = Thread {
+                body()
+                finished.leave()
+            }
+            // Room for the filled blocks below the estimator's own frames.
+            thread.stackSize = 8 << 20
+            thread.start()
+        }
+        run {
+            for _ in 0..<12 {
+                fillStackBelowCaller(with: -2_000_000_000, blocks: 64)
+                let isRight = large.estimatesItsOwnColor(trials: 256)
+                race.update { if !isRight { $0.wrongLarge += 1 } }
+            }
+            race.update { $0.largeFinished = true }
+        }
+        run {
+            while !race.counts.largeFinished {
+                let isRight = small.estimatesItsOwnColor(trials: 64)
+                race.update {
+                    $0.smallEstimates += 1
+                    if !isRight { $0.wrongSmall += 1 }
+                }
+                // Leaves the lock free for the large board's next estimate.
+                usleep(200)
             }
         }
+        XCTAssertEqual(finished.wait(timeout: .now() + 120), .success)
+        let counts = race.counts
+        XCTAssertGreaterThan(counts.smallEstimates, 0)
+        XCTAssertEqual(counts.wrongLarge, 0, "Large-board estimates that took the small board's size")
+        XCTAssertEqual(counts.wrongSmall, 0)
     }
 
     func testIndicatorPlanKeepsOnlyUndoRequestsOnStones() throws {
@@ -696,3 +729,55 @@ class BoardPositionTests: XCTestCase {
         }
     }
 }
+
+/// A board filled by one group of `color` with two eyes: every rollout gives
+/// every point to that group, the far corner of the board included.
+private struct TwoEyedBoard: Sendable {
+    let width: Int
+    let height: Int
+    let color: CInt
+
+    func estimatesItsOwnColor(trials: CInt) -> Bool {
+        let expected = Array(repeating: color, count: width * height)
+        var stones = expected
+        stones[width + 1] = 0
+        stones[(height - 2) * width + width - 2] = 0
+        se_estimate(CInt(width), CInt(height), &stones, 1, trials, 0.3)
+        return stones == expected
+    }
+}
+
+/// What two threads estimating at once have counted.
+private final class ConcurrentEstimates: @unchecked Sendable {
+    struct Counts {
+        var largeFinished = false
+        var smallEstimates = 0
+        var wrongLarge = 0
+        var wrongSmall = 0
+    }
+
+    private let lock = NSLock()
+    private var current = Counts()
+
+    var counts: Counts { lock.withLock { current } }
+
+    func update(_ change: (inout Counts) -> Void) {
+        lock.withLock { change(&current) }
+    }
+}
+
+/// Writes `value` over `blocks` blocks of 4 KB of the stack below the
+/// caller, where the next call's frames will be.
+@inline(never)
+private func fillStackBelowCaller(with value: CInt, blocks: Int) {
+    let lane = SIMD64<CInt>(repeating: value)
+    var block = (lane, lane, lane, lane, lane, lane, lane, lane,
+                 lane, lane, lane, lane, lane, lane, lane, lane)
+    withUnsafeMutableBytes(of: &block) { keepFilledBlock($0) }
+    if blocks > 1 {
+        fillStackBelowCaller(with: value, blocks: blocks - 1)
+    }
+}
+
+@inline(never)
+private func keepFilledBlock(_ bytes: UnsafeMutableRawBufferPointer) {}
