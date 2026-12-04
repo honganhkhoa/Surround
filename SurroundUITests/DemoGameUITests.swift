@@ -33,6 +33,16 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    /// The Duo's cover screen on its side (678 × 466 pt) puts the demo's
+    /// panel beside the board: its themes are a grid that scrolls down,
+    /// where the tray under the board has a row that scrolls sideways.
+    /// Call after `skipOnTheDuosOpenScreen`, which waits for Home.
+    private func skipOnTheDuosCoverScreenOnItsSide(_ app: XCUIApplication) throws {
+        let window = windowFrame(in: app)
+        try XCTSkipIf(isDuo && window.width > window.height,
+                      "The Duo's cover screen on its side shows the demo's themes in a panel beside the board, not in the tray's row.")
+    }
+
     private func skipUnlessIPad() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("The iPad journey measures the panel beside the board on iPad.")
@@ -116,11 +126,14 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         let gameplay = app.segmentedControls[ID.demoTabs].buttons["Gameplay"]
         XCTAssertTrue(gameplay.exists(within: 5), "The tray has its tabs.")
         XCTAssertTrue(gameplay.isSelected, "From Settings the tray opens on Gameplay.")
-        // A tall phone's tray has room for a note under the cards. The
-        // Duo's cover screen is short, and so is the tray under its board:
-        // the cards go without their note. DemoGameTests holds which
-        // windows get the short tray.
-        if !isDuo {
+        // The note fits only in the full tray, which needs, inside the
+        // bars, the board's width (the window's less 16 pt) and 300 pt
+        // more (DemoGameLayout). A phone's bars take at most an iPhone
+        // 17's 154 pt (DemoGameTests), so a window this tall has the full
+        // tray. A shorter one, as an iPhone SE's or the Duo's cover
+        // screen, may have the short tray, whose cards go without it.
+        let window = windowFrame(in: app)
+        if window.height - 154 >= min(window.width, 700) - 16 + 300 {
             XCTAssertTrue(app.staticTexts["These are your real settings. The demo plays as a live game."].exists(within: 5),
                           "The full tray has its note under the cards.")
         }
@@ -179,6 +192,7 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         let app = launchApp(additionalLaunchArguments: [SurroundUITestContract.themeAccessLaunchArgument, "free"],
                             orientation: .portrait)
         try skipOnTheDuosOpenScreen(app)
+        try skipOnTheDuosCoverScreenOnItsSide(app)
         openSettings(in: app)
         let frost = element(ID.themeOption("frostPine"), in: app, matching: .button)
         for _ in 0..<8 where !frost.isHittable {

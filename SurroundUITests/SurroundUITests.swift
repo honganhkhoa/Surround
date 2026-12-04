@@ -3022,27 +3022,28 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
         /// The in-game control's chip, or Zen's control beside Exit, shows
         /// the live game on your move. Pressed at its centre, as the other
-        /// journeys press the control. The Duo's rail, down the window's
-        /// edge when closed and in the wide poses, holds the native item,
-        /// which can't show the chip: its tap opens the popover, which
-        /// leads with the chip's game, and that row makes the chip's switch.
+        /// journeys press the control. On the Duo the in-game control is a
+        /// native item in every pose, which can't show the chip: on the
+        /// rail when closed and in the wide poses, and in the tall poses in
+        /// a top bar whose row the status bar shares, too narrow for the
+        /// chip (`GameControlForm.narrowTopBar`). Its tap opens the popover,
+        /// which leads with the chip's game, and that row makes the chip's
+        /// switch. Zen's control switches at a tap everywhere.
         func openLiveGameFromControl(_ identifier: String, _ description: String) {
             let control = app.buttons.matching(identifier: identifier).firstMatch
             XCTAssertTrue(control.exists(within: 10), description)
             XCTAssertTrue(waitUntilHittable(control, timeout: 10), description)
             XCTAssertTrue(pollUntil(timeout: 10) { !bar.exists }, "A game shows no Activity bar.")
-            let window = windowFrame(in: app)
-            let onTheDuosRail = isDuo
+            let isTheDuosNativeItem = isDuo
                 && identifier == SurroundUITestContract.AccessibilityID.gameActiveGamesButton
-                && (min(window.width, window.height) < 600 || window.width > window.height)
             activate(control, at: CGVector(dx: 0.5, dy: 0.5))
-            if onTheDuosRail {
+            if isTheDuosNativeItem {
                 let popover = element(SurroundUITestContract.AccessibilityID.gameActiveGamesPopover, in: app)
                 let row = popover.descendants(matching: .any)
                     .matching(identifier: SurroundUITestContract.AccessibilityID.activityRow(liveGameRow))
                     .firstMatch
-                XCTAssertTrue(row.exists(within: 10), "The rail's popover leads with the chip's game")
-                tap(row, description: "the chip's game in the rail's popover", in: app)
+                XCTAssertTrue(row.exists(within: 10), "The native item's popover leads with the chip's game")
+                tap(row, description: "the chip's game in the native item's popover", in: app)
             }
             assertLiveGameOpened()
         }
@@ -3082,10 +3083,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         openLiveGameFromBar()
         backToHome()
 
+        // Home's own scroll view takes the swipes, as for its history row
+        // below: on the Duo's cover screen on its side, View all is below
+        // the fold, and four swipes on the app left it there.
         func openGameHistory() {
             let history = elementAfterScrolling(
                 SurroundUITestContract.AccessibilityID.homeHistoryViewAll,
                 in: app,
+                within: element(SurroundUITestContract.AccessibilityID.screenHome, in: app, matching: .scrollView),
                 matching: .button
             )
             scrollIntoTappableArea(history, in: app)
