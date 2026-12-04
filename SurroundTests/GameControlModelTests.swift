@@ -289,26 +289,26 @@ final class GameControlModelTests: XCTestCase {
 
     func testTheBottomBarDrawsEachStatesParts() throws {
         let chip = try drawing(.chip(gameID: 7, plusN: 3, hasDot: true), .bottomBar, standard)
-        XCTAssertEqual(chip.parts, [.board, .hourglass, .clock, .plusN])
-        XCTAssertEqual(chip.dropOrder, [.hourglass, .plusN, .board], "The hourglass drops first, then +N; the board last.")
+        XCTAssertEqual(chip.parts, [.opponent, .hourglass, .clock, .plusN])
+        XCTAssertEqual(chip.dropOrder, [.hourglass, .plusN, .opponent], "The hourglass drops first, then +N; the opponent last.")
         XCTAssertEqual(chip.plusN, 3)
         XCTAssertTrue(chip.hasDot, "The dot at the top trailing corner while a challenge or message waits.")
         XCTAssertFalse(chip.isSuddenDeath)
 
         let suddenDeath = try drawing(.chip(gameID: 7, plusN: 3, hasDot: false), .bottomBar, standard, suddenDeath: true)
-        XCTAssertEqual(suddenDeath.parts, [.board, .suddenDeathMark, .clock], "The mark in the hourglass's place, and no +N.")
-        XCTAssertEqual(suddenDeath.dropOrder, [.board], "The mark and the clock never drop; the board goes last.")
+        XCTAssertEqual(suddenDeath.parts, [.opponent, .suddenDeathMark, .clock], "The mark in the hourglass's place, and no +N.")
+        XCTAssertEqual(suddenDeath.dropOrder, [.opponent], "The mark and the clock never drop; the opponent goes last.")
         XCTAssertEqual(suddenDeath.plusN, 0)
         XCTAssertTrue(suddenDeath.isSuddenDeath)
 
         let noCountdown = try drawing(.chip(gameID: 7, plusN: 3, hasDot: false), .bottomBar, standard, hasCountdown: false)
-        XCTAssertEqual(noCountdown.parts, [.board, .hourglass, .plusN], "The hourglass alone, which stays.")
+        XCTAssertEqual(noCountdown.parts, [.opponent, .hourglass, .plusN], "The hourglass alone, which stays.")
         XCTAssertEqual(noCountdown.dropOrder, [.plusN])
         XCTAssertEqual(try drawing(.chip(gameID: 7, plusN: 0, hasDot: false), .bottomBar).parts,
-                       [.board, .hourglass, .clock], "No capsule at 0.")
+                       [.opponent, .hourglass, .clock], "No capsule at 0.")
 
         let started = try drawing(.gameStarted(gameID: 8, plusN: 2, hasDot: true), .bottomBar)
-        XCTAssertEqual(started.parts, [.board, .plusN])
+        XCTAssertEqual(started.parts, [.opponent, .plusN])
         XCTAssertEqual(started.dropOrder, [.plusN])
         XCTAssertTrue(started.hasDot)
         XCTAssertEqual(try drawing(.gameOverCard(challengeID: 9, plusN: 2), .bottomBar).parts, [.tile, .plusN])
@@ -325,16 +325,16 @@ final class GameControlModelTests: XCTestCase {
 
     func testTopBarsDrawTheChipWithoutItsCount() throws {
         let chip = try drawing(.chip(gameID: 7, plusN: 3, hasDot: true), .topBar, standard)
-        XCTAssertEqual(chip.parts, [.board, .hourglass, .clock])
-        XCTAssertEqual(chip.dropOrder, [.hourglass, .board], "The hourglass drops first, then the board.")
+        XCTAssertEqual(chip.parts, [.opponent, .hourglass, .clock])
+        XCTAssertEqual(chip.dropOrder, [.hourglass, .opponent], "The hourglass drops first, then the opponent.")
         XCTAssertEqual(chip.plusN, 0)
         XCTAssertFalse(chip.hasDot)
         let suddenDeath = try drawing(.chip(gameID: 7, plusN: 3, hasDot: false), .topBar, suddenDeath: true)
-        XCTAssertEqual(suddenDeath.parts, [.board, .suddenDeathMark, .clock])
-        XCTAssertEqual(suddenDeath.dropOrder, [.board], "The glyph may push the board out; the clock and the glyph stay.")
+        XCTAssertEqual(suddenDeath.parts, [.opponent, .suddenDeathMark, .clock])
+        XCTAssertEqual(suddenDeath.dropOrder, [.opponent], "The glyph may push the opponent out; the clock and the glyph stay.")
         XCTAssertEqual(try drawing(.chip(gameID: 7, plusN: 0, hasDot: false), .topBar, hasCountdown: false).dropOrder, [])
         let started = try drawing(.gameStarted(gameID: 8, plusN: 2, hasDot: true), .topBar)
-        XCTAssertEqual(started.parts, [.board], "The mini board alone.")
+        XCTAssertEqual(started.parts, [.opponent], "The opponent alone.")
         XCTAssertFalse(started.hasDot)
         XCTAssertEqual(try drawing(.gameOverCard(challengeID: 9, plusN: 2), .topBar).parts, [.tile])
         XCTAssertEqual(try drawing(.base(plusN: 3), .topBar).parts, [.icon(.grid), .plusN])
@@ -462,7 +462,7 @@ final class GameControlModelTests: XCTestCase {
     private func widths(_ clock: CGFloat, plusN: CGFloat = 30) -> (GameControlPart) -> CGFloat {
         { part in
             switch part {
-            case .board, .tile: 28
+            case .opponent, .tile: 28
             case .icon: 24
             case .hourglass: 14
             case .suddenDeathMark: 26
@@ -473,25 +473,25 @@ final class GameControlModelTests: XCTestCase {
     }
 
     func testLowerPartsDropUntilTheRestFits() throws {
-        // Unpadded: the board 28, the hourglass 14 and +N 30, around the clock.
+        // Unpadded: the opponent 28, the hourglass 14 and +N 30, around the clock.
         let chip = try drawing(.chip(gameID: 7, plusN: 3, hasDot: false), .bottomBar, standard)
-        XCTAssertEqual(chip.fit(spacing: unpadded, width: widths(44)).parts, [.board, .hourglass, .clock, .plusN])
-        XCTAssertEqual(chip.fit(spacing: unpadded, width: widths(100)).parts, [.board, .clock, .plusN],
+        XCTAssertEqual(chip.fit(spacing: unpadded, width: widths(44)).parts, [.opponent, .hourglass, .clock, .plusN])
+        XCTAssertEqual(chip.fit(spacing: unpadded, width: widths(100)).parts, [.opponent, .clock, .plusN],
                        "172 of 160: the hourglass goes first.")
-        XCTAssertEqual(chip.fit(spacing: unpadded, width: widths(110)).parts, [.board, .clock],
+        XCTAssertEqual(chip.fit(spacing: unpadded, width: widths(110)).parts, [.opponent, .clock],
                        "Then +N, and the hourglass doesn't come back into the room +N leaves.")
         XCTAssertEqual(chip.fit(spacing: unpadded, width: widths(110)).width, 138)
         XCTAssertEqual(chip.fit(spacing: unpadded, width: widths(140)).parts, [.clock],
-                       "The board goes last, for a clock wider than any the chip shows.")
+                       "The opponent goes last, for a clock wider than any the chip shows.")
 
         let narrowChip = try drawing(.chip(gameID: 7, plusN: 3, hasDot: false), .bottomBar, narrow, modes: 3)
-        XCTAssertEqual(narrowChip.fit(spacing: unpadded, width: widths(44)).parts, [.board, .hourglass, .clock, .plusN])
-        XCTAssertEqual(narrowChip.fit(spacing: unpadded, width: widths(50)).parts, [.board, .clock, .plusN])
-        XCTAssertEqual(narrowChip.fit(spacing: unpadded, width: widths(70)).parts, [.board, .clock])
+        XCTAssertEqual(narrowChip.fit(spacing: unpadded, width: widths(44)).parts, [.opponent, .hourglass, .clock, .plusN])
+        XCTAssertEqual(narrowChip.fit(spacing: unpadded, width: widths(50)).parts, [.opponent, .clock, .plusN])
+        XCTAssertEqual(narrowChip.fit(spacing: unpadded, width: widths(70)).parts, [.opponent, .clock])
 
         let topChip = try drawing(.chip(gameID: 7, plusN: 3, hasDot: false), .topBar)
-        XCTAssertEqual(topChip.fit(spacing: unpadded, width: widths(54)).parts, [.board, .hourglass, .clock])
-        XCTAssertEqual(topChip.fit(spacing: unpadded, width: widths(60)).parts, [.board, .clock])
+        XCTAssertEqual(topChip.fit(spacing: unpadded, width: widths(54)).parts, [.opponent, .hourglass, .clock])
+        XCTAssertEqual(topChip.fit(spacing: unpadded, width: widths(60)).parts, [.opponent, .clock])
         XCTAssertEqual(topChip.fit(spacing: unpadded, width: widths(70)).parts, [.clock])
 
         let base = try drawing(.base(plusN: 3), .bottomBar)
@@ -503,10 +503,10 @@ final class GameControlModelTests: XCTestCase {
         let suddenDeath = try drawing(.chip(gameID: 7, plusN: 3, hasDot: false), .bottomBar, narrow, modes: 3,
                                       suddenDeath: true)
         let fits = suddenDeath.fit(spacing: unpadded, width: widths(66))
-        XCTAssertEqual(fits.parts, [.board, .suddenDeathMark, .clock], "120 of 120")
+        XCTAssertEqual(fits.parts, [.opponent, .suddenDeathMark, .clock], "120 of 120")
         XCTAssertTrue(fits.fits)
         let wider = suddenDeath.fit(spacing: unpadded, width: widths(67))
-        XCTAssertEqual(wider.parts, [.suddenDeathMark, .clock], "A clock wider than any in sudden death: the board gives way.")
+        XCTAssertEqual(wider.parts, [.suddenDeathMark, .clock], "A clock wider than any in sudden death: the opponent gives way.")
         XCTAssertTrue(wider.fits)
         let topBar = try drawing(.chip(gameID: 7, plusN: 0, hasDot: false), .topBar, suddenDeath: true)
         let overflows = topBar.fit(spacing: unpadded, width: widths(80))
@@ -518,10 +518,18 @@ final class GameControlModelTests: XCTestCase {
     func testSpacingJoinsTheClockToItsHourglassOrMark() {
         let spacing = GameControlChipSpacing(leading: 5, trailing: 5, between: 4, beforeClock: 2)
         let width = widths(44)
-        XCTAssertEqual(spacing.width(of: [.board, .hourglass, .clock, .plusN], width), 5 + 28 + 4 + 14 + 2 + 44 + 4 + 30 + 5)
-        XCTAssertEqual(spacing.width(of: [.board, .clock], width), 5 + 28 + 4 + 44 + 5)
+        XCTAssertEqual(spacing.width(of: [.opponent, .hourglass, .clock, .plusN], width), 5 + 28 + 4 + 14 + 2 + 44 + 4 + 30 + 5)
+        XCTAssertEqual(spacing.width(of: [.opponent, .clock], width), 5 + 28 + 4 + 44 + 5)
         XCTAssertEqual(spacing.width(of: [.suddenDeathMark, .clock], width), 5 + 26 + 2 + 44 + 5)
         XCTAssertEqual(spacing.width(of: [], width), 0)
+    }
+
+    func testTheOpponentsStoneStaysClearOfTheNextPart() {
+        // The stone's ring reaches past the avatar into the gap every bar
+        // keeps after it, so it never touches the next part.
+        for spacing in [GameControlChipSpacing.bottomBar, .topBar] {
+            XCTAssertLessThan(GameControlChipMetrics.stoneReach.width, spacing.between)
+        }
     }
 
     // MARK: The clock and the mark
