@@ -1096,14 +1096,6 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         return toggle
     }
 
-    /// The iPhone Duo: it lists its outer and its inner screen in every
-    /// pose, where an iPhone 18 Pro, in the same iOS 27 container, lists
-    /// one. Device Hub sets its pose and rotation, and `XCUIDevice`'s
-    /// orientation turns neither it nor the app's window.
-    var isDuo: Bool {
-        UIDevice.current.userInterfaceIdiom == .phone && XCUIScreen.screens.count > 1
-    }
-
     /// Turns the device and waits until the window has turned and settled.
     func turnWindow(to orientation: UIDeviceOrientation, in app: XCUIApplication,
                     file: StaticString = #filePath, line: UInt = #line) {
@@ -1116,6 +1108,19 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         }, "Expected the window to turn and settle: \(windowFrame(in: app))", file: file, line: line)
     }
     #endif
+
+    /// The iPhone Duo: it lists its outer and its inner screen in every
+    /// pose, where an iPhone 18 Pro, in the same iOS 27 container, lists
+    /// one. Device Hub sets its pose and rotation, and `XCUIDevice`'s
+    /// orientation turns neither it nor the app's window. The Mac is never
+    /// one, so a journey that also runs there can ask.
+    var isDuo: Bool {
+        #if targetEnvironment(macCatalyst)
+        false
+        #else
+        UIDevice.current.userInterfaceIdiom == .phone && XCUIScreen.screens.count > 1
+        #endif
+    }
 
     #if targetEnvironment(macCatalyst)
     // MARK: The Mac's journeys
