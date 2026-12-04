@@ -496,6 +496,19 @@ struct DuoTabContainer: UIViewControllerRepresentable {
             }
         }
 
+        /// The drawer closes before UIKit acts on a choice made in it. When
+        /// the choice is the selected tab, UIKit pops that tab's stack by
+        /// itself between this call and `didSelectTab`. A drawer closed
+        /// there laid the container out inside that pop: the stack's root
+        /// came back while a game's route was still set and put the route
+        /// back, so the game could not be opened again (iOS 27.1).
+        func tabBarController(_ tabBarController: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
+            if !changingTabs, RootView(rawValue: tab.identifier) != nil {
+                tabBarController.sidebar.isHidden = true
+            }
+            return true
+        }
+
         func tabBarController(_ tabBarController: UITabBarController, didSelectTab selectedTab: UITab, previousTab: UITab?) {
             guard !changingTabs, let root = RootView(rawValue: selectedTab.identifier) else { return }
             if selection.wrappedValue != root { selection.wrappedValue = root }
