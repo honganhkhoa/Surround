@@ -11,14 +11,7 @@ struct AnalyzeControlBar: View {
         case iconOnly
     }
 
-    /// What the bar's chip says while a score estimate of the selected
-    /// position is on the board.
-    enum Estimate: Equatable {
-        /// Asked for; its result has not come yet.
-        case estimating
-        /// The lead, komi included: positive favors White, zero is even.
-        case difference(Double)
-    }
+    typealias Estimate = AnalyzeChipEstimate
 
     @ObservedObject var moveTree: MoveTree
     @Binding var selectedPosition: BoardPosition?
@@ -190,7 +183,7 @@ struct AnalyzeControlBar: View {
                 )
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, AnalyzeControlBarMetrics.padding)
         .frame(maxWidth: .infinity, minHeight: 52)
         .modifier(AnalyzeControlBarSurface())
         .accessibilityElement(children: .contain)
@@ -321,9 +314,9 @@ struct AnalyzeControlBar: View {
 
     private func estimateBarContent(_ estimate: Estimate, showsAdjacentBranches: Bool,
                                     showsFork: Bool) -> some View {
-        HStack(spacing: 2) {
+        HStack(spacing: AnalyzeControlBarMetrics.controlSpacing) {
             AnalyzeEstimateChip(estimate: estimate, clear: clearEstimate)
-            Spacer(minLength: 8)
+            Spacer(minLength: AnalyzeControlBarMetrics.spacerMinimum)
             navigationControls(showsAdjacentBranches: showsAdjacentBranches, showsFork: showsFork,
                                showsLiveButton: false)
         }
@@ -498,7 +491,7 @@ struct AnalyzeControlBar: View {
         } label: {
             Label(title, systemImage: systemImage)
                 .labelStyle(IconOnlyLabelStyle())
-                .frame(width: 44, height: 44)
+                .frame(width: AnalyzeControlBarMetrics.controlTarget, height: AnalyzeControlBarMetrics.controlTarget)
         }
         .contentShape(RoundedRectangle(cornerRadius: 10))
         .hoverEffect(.highlight)
@@ -533,66 +526,33 @@ struct AnalyzeControlBar: View {
 
 /// The estimate of the selected position, in the bar's leading place: the
 /// estimate glyph, the leader's stone and the lead, then the close mark. The
-/// whole chip clears the estimate.
+/// whole chip clears the estimate. Where the bar is short the chip gives up
+/// its glyph, then text size, so the lead and "Even" are never cut.
 private struct AnalyzeEstimateChip: View {
     var estimate: AnalyzeControlBar.Estimate
     var clear: () -> Void
 
     var body: some View {
         Button(action: clear) {
-            HStack(spacing: 6) {
-                Image(systemName: GameShowingChipMark.estimateSystemImage)
-                    .font(.footnote.weight(.semibold))
-                switch estimate {
-                case .estimating:
-                    ProgressView().controlSize(.small)
-                case .difference(let difference):
-                    if difference == 0 {
-                        Text("Even", comment: "Estimated score is tied; the game has not necessarily ended")
-                    } else {
-                        Circle()
-                            .fill(difference > 0 ? Color.white : Color.black)
-                            .overlay { Circle().strokeBorder(Color.primary.opacity(0.5), lineWidth: 1) }
-                            .frame(width: 13, height: 13)
-                        Text(verbatim: "+\(gameDetailPoints(abs(difference)))")
-                    }
-                }
-                GameShowingChipMark(diameter: 26)
+            ViewThatFits(in: .horizontal) {
+                AnalyzeEstimateChipLabel(estimate: estimate, step: .full)
+                AnalyzeEstimateChipLabel(estimate: estimate, step: .withoutGlyph)
+                AnalyzeEstimateChipLabel(estimate: estimate, step: .smaller)
+                AnalyzeEstimateChipLabel(estimate: estimate, step: .smallest)
             }
-            .font(.body.weight(.semibold))
-            .monospacedDigit()
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .foregroundStyle(.primary)
-            .padding(.leading, 10)
-            .padding(.trailing, 5)
-            .frame(height: 36)
-            .background(Color.primary.opacity(0.12), in: Capsule())
-            .frame(minHeight: 44)
-            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AnalyzeEstimateChipStyle())
         .hoverEffect(.highlight)
-        // The bar's other controls keep one size; the chip grows a little.
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .accessibilityLabel(GameBoardShowing.estimateAccessibilityLabel)
-        .accessibilityValue(accessibilityValue)
+        .accessibilityValue(Text(verbatim: estimate.accessibilityValue))
         .accessibilityIdentifier("game.analyze.estimate.clear")
     }
+}
 
-    private var accessibilityValue: Text {
-        switch estimate {
-        case .estimating:
-            Text(verbatim: "")
-        case .difference(let difference):
-            if difference > 0 {
-                Text("White by \(difference, specifier: "%.1f")")
-            } else if difference < 0 {
-                Text("Black by \(-difference, specifier: "%.1f")")
-            } else {
-                Text("Even", comment: "Estimated score is tied; the game has not necessarily ended")
-            }
-        }
+/// The game's chip dims while pressed; so does this one.
+private struct AnalyzeEstimateChipStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 

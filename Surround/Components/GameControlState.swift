@@ -68,6 +68,20 @@ final class GameControlState: ObservableObject {
         var cancellable: AnyCancellable?
     }
 
+    /// An estimate this screen put on a position, while nothing has
+    /// replaced or cleared it since: another window can, with an estimate
+    /// equal to this one too.
+    private final class OwnEstimate {
+        private(set) var isCurrent = true
+        private var observation: AnyCancellable?
+
+        init(on position: BoardPosition) {
+            observation = position.$estimatedScores.dropFirst().sink { [weak self] _ in
+                self?.isCurrent = false
+            }
+        }
+    }
+
     @Published private(set) var isBusy = false
     @Published var confirmation: GameControlConfirmation?
     @Published var rematchPresentation: GameRematchPresentation?
@@ -81,6 +95,11 @@ final class GameControlState: ObservableObject {
     /// The request of an estimate that was asked for, to tell it from the
     /// other requests when the board is given to something else.
     private var estimateRequestID: UUID?
+    /// The estimates this screen put on the game's positions. An estimate is
+    /// stored on the position, which every window on the game shares; these
+    /// are the ones this screen may take away without being asked, while the
+    /// position still carries them.
+    private let ownEstimates = NSMapTable<BoardPosition, OwnEstimate>.weakToStrongObjects()
     private var scoringRecovery: ScoringRecovery?
     private var scoringRecoveryObservation: AnyCancellable?
     private let scoringDeadline: () -> AnyPublisher<Void, Never>
@@ -112,6 +131,7 @@ final class GameControlState: ObservableObject {
         scoringNotice = nil
         let previousRequest = request
         request = nil
+        estimateRequestID = nil
         isBusy = false
         previousRequest?.cancellable?.cancel()
         previousRequest?.onCancel()
@@ -190,6 +210,7 @@ final class GameControlState: ObservableObject {
         guard request?.id == requestID else { return }
         let completedRequest = request
         request = nil
+        if estimateRequestID == requestID { estimateRequestID = nil }
         isBusy = false
         completedRequest?.cancellable?.cancel()
     }
@@ -546,28 +567,52 @@ final class GameControlState: ObservableObject {
             gameID: game.ID,
             accountID: ogs.user?.id,
             publisher: { position.estimateTerritory(on: game.computeQueue) },
-            receiveValue: { estimatedTerritory in
+            receiveValue: { [weak self] estimatedTerritory in
                 guard game.currentPosition === position,
                       position.scoringRevision == revision,
                       game.scoringRevision == gameRevision,
                       game.gamePhase == phase else { return }
                 position.estimatedScores = estimatedTerritory
+                self?.ownEstimates.setObject(OwnEstimate(on: position), forKey: position)
             }
         )
         // A refused request leaves the one that is pending as it was.
         if started { estimateRequestID = request?.id }
     }
 
-    /// Drops an estimate that was asked for and has not come yet. The screen
-    /// calls it when it gives the board to something else: Analyze, or a
-    /// variation or a move picked in chat. An estimate that has come is on
-    /// the position and is cleared there; one still on its way would land on
-    /// the board after the choice that was meant to replace it. In Analyze
-    /// nothing could clear it, and the board would take no stones.
+    /// Drops an estimate that was asked for and has not come yet. An
+    /// estimate that has come is on the position and is cleared there; one
+    /// still on its way would land on the board after the choice that was
+    /// meant to replace it.
     func cancelPendingEstimate() {
         guard let estimateRequestID, request?.id == estimateRequestID else { return }
-        self.estimateRequestID = nil
         finishRequest(estimateRequestID)
+    }
+
+    /// Clears the game's estimate, whichever window asked for it, and drops
+    /// one still on its way: the Estimate chip's tap, and a variation or a
+    /// move picked in chat, which every window on the game would otherwise
+    /// see the estimate end anyway.
+    func clearEstimate(of game: Game) {
+        cancelPendingEstimate()
+        let position = game.currentPosition
+        ownEstimates.removeObject(forKey: position)
+        if position.estimatedScores != nil { position.estimatedScores = nil }
+    }
+
+    /// Ends this screen's own estimate of the game when Analyze takes the
+    /// board, which it does on entering, on coming back from Zen and when
+    /// the game changes under it: one still on its way, and one this screen
+    /// put on the game's position. An estimate another window asked for
+    /// stays with that window. Analyze's board neither draws nor waits on
+    /// the game's estimate, so it does not need to take it.
+    func endOwnEstimate(of game: Game) {
+        cancelPendingEstimate()
+        let position = game.currentPosition
+        guard let own = ownEstimates.object(forKey: position) else { return }
+        ownEstimates.removeObject(forKey: position)
+        // Another window may have cleared it and asked again since.
+        if own.isCurrent { position.estimatedScores = nil }
     }
 }
 
@@ -583,8 +628,9 @@ final class AnalysisEstimate: ObservableObject {
         let position: BoardPosition
         /// A copy of it that carries the estimate, for the board to draw.
         let board: BoardPosition
-        /// Positive values favor White; zero is even. Komi and White's
-        /// compensation for a handicap included.
+        /// Positive values favor White; zero is even. Counted as the game's
+        /// rules count the final score, from the estimated position's own
+        /// stones and prisoners.
         let difference: Double
     }
 
@@ -601,7 +647,7 @@ final class AnalysisEstimate: ObservableObject {
     /// skipped if it has not begun: stepping through moves leaves one
     /// estimate to wait for, not one for every position passed.
     func estimate(
-        _ position: BoardPosition, komi: Double, handicapCompensation: Int, on queue: DispatchQueue?,
+        _ position: BoardPosition, scoring: EstimateScoring, on queue: DispatchQueue?,
         estimator: @escaping BoardPosition.TerritoryEstimator = BoardPosition.scoreEstimator
     ) {
         requestID += 1
@@ -616,9 +662,7 @@ final class AnalysisEstimate: ObservableObject {
                 self.result = Result(
                     position: position,
                     board: position.copy(showingEstimate: estimate),
-                    difference: BoardPosition.estimatedScoreDifference(
-                        estimate, komi: komi, handicapCompensation: handicapCompensation
-                    )
+                    difference: position.estimatedScoreDifference(estimate, scoring: scoring)
                 )
             }
     }

@@ -41,7 +41,7 @@ private struct GameActionControlsLayout: Layout {
             let reservedMainWidth = max(0, bounds.width - diameter - spacing)
             // A leading-aligned row keeps the pill at the phase's reserved
             // width, not the visible label's, so it never grows (rule 19).
-            let phaseMainWidth = metrics.horizontalSize.width - spacing - diameter
+            let phaseMainWidth = metrics.mainActionReservation
             let mainWidth = alignsToLeading && !columnRow
                 ? min(reservedMainWidth, max(0, phaseMainWidth)) : reservedMainWidth
             subviews[0].place(at: bounds.origin, anchor: .topLeading,
@@ -171,133 +171,6 @@ private struct GameMainActionStyle: ButtonStyle {
             // ordinary rows keep controls centered with the adjacent identity.
             .frame(maxWidth: .infinity, maxHeight: .infinity,
                    alignment: horizontal ? (alignsToBottom ? .bottomTrailing : .trailing) : .center)
-    }
-}
-
-/// What the board shows instead of the game. The chip that takes the main
-/// action's place names it, and a tap on the chip ends it.
-enum GameBoardShowing: Equatable {
-    /// A variation picked in chat.
-    case chatVariation
-    /// A "Move N" divider picked in chat.
-    case chatMove(Int)
-    /// A score estimate of the game's position.
-    case estimate
-
-    var caption: Text {
-        switch self {
-        case .chatVariation:
-            Text("Variation", comment: "Caption of the chip that takes the main action's place while the board shows a variation picked in game chat; a tap on the chip returns to the game. Keep it to one short word.")
-        case .chatMove(let number):
-            Text("Move \(number)")
-        case .estimate:
-            Text("Estimate", comment: "Noun. Caption of the chip that takes the main action's place while the board shows a score estimate; a tap on the chip clears the estimate. Keep it to one short word.")
-        }
-    }
-
-    /// Stands for the caption where no caption fits. A variation wears the
-    /// numbered stone the board draws for it, not Analyze's branch, which
-    /// the toolbar beside it already uses for another thing.
-    var systemImage: String {
-        switch self {
-        case .chatVariation: "1.circle.fill"
-        case .chatMove: "number"
-        case .estimate: GameShowingChipMark.estimateSystemImage
-        }
-    }
-
-    /// What it shows, then what a tap does.
-    var accessibilityLabel: Text {
-        switch self {
-        case .chatVariation:
-            Text("\(Text("Chat variation", comment: "VoiceOver name of the chip shown while the board shows a variation picked in game chat.")), \(Self.returnToGame)")
-        case .chatMove(let number):
-            Text("\(Text("Move \(number)")), \(Self.returnToGame)")
-        case .estimate:
-            Self.estimateAccessibilityLabel
-        }
-    }
-
-    private static var returnToGame: Text {
-        Text("Return to game", comment: "VoiceOver action of the chip that closes a chat variation or an earlier move shown on the board and brings back the game's own position.")
-    }
-
-    static var estimateAccessibilityLabel: Text {
-        Text("\(Text("Estimate", comment: "Noun. Caption of the chip that takes the main action's place while the board shows a score estimate; a tap on the chip clears the estimate. Keep it to one short word.")), \(Text("Clear estimates", comment: "VoiceOver action of the chip shown while the board shows a score estimate: a tap removes the estimate from the board."))")
-    }
-}
-
-/// The chip's close mark, in the action color: the chip's only strong color.
-struct GameShowingChipMark: View {
-    static let estimateSystemImage = "dot.squareshape.split.2x2"
-
-    var diameter: CGFloat
-    @Environment(\.surroundTheme) private var theme
-
-    var body: some View {
-        Image(systemName: "xmark")
-            .font(.system(size: diameter * 0.46, weight: .bold))
-            .foregroundStyle(.white)
-            .frame(width: diameter, height: diameter)
-            .background(theme.actionTint ?? Color.accentColor, in: Circle())
-            .accessibilityHidden(true)
-    }
-}
-
-/// The chip's caption and close mark. A row's chip hugs them; a column's
-/// fills the pill's width. The caption never wraps: where the width is short
-/// it gives up padding first, then size down to 70%, then gives way to a glyph.
-private struct GameShowingChipLabel: View {
-    var showing: GameBoardShowing
-    var metrics: GameControlRowMetrics
-    var font: UIFont
-    var fillsWidth: Bool
-    /// Duo Closed landscape's 74 pt pill holds no caption.
-    var glyphOnly: Bool
-    var foreground: Color
-
-    var body: some View {
-        if glyphOnly {
-            glyph
-        } else {
-            ViewThatFits(in: .horizontal) {
-                captioned(scale: 1, leading: fillsWidth ? 14 : GameControlRowMetrics.chipLeadingPadding,
-                          spacing: fillsWidth ? 6 : GameControlRowMetrics.chipSpacing,
-                          trailing: GameControlRowMetrics.chipTrailingPadding)
-                captioned(scale: 1, leading: 10, spacing: 4, trailing: 6)
-                captioned(scale: 0.85, leading: 10, spacing: 4, trailing: 6)
-                captioned(scale: 0.7, leading: 10, spacing: 4, trailing: 6)
-                glyph
-            }
-        }
-    }
-
-    private func captioned(scale: CGFloat, leading: CGFloat, spacing: CGFloat, trailing: CGFloat) -> some View {
-        HStack(spacing: spacing) {
-            showing.caption
-                .font(.system(size: font.pointSize * scale, weight: .semibold))
-                .lineLimit(1)
-                .fixedSize()
-            if fillsWidth { Spacer(minLength: 0) }
-            GameShowingChipMark(diameter: metrics.chipMarkDiameter)
-        }
-        .foregroundStyle(foreground)
-        .padding(.leading, leading)
-        .padding(.trailing, trailing)
-        .frame(maxWidth: fillsWidth ? .infinity : nil)
-    }
-
-    private var glyph: some View {
-        HStack(spacing: 4) {
-            Image(systemName: showing.systemImage)
-                .font(.system(size: font.pointSize, weight: .semibold))
-                .foregroundStyle(foreground)
-            if fillsWidth { Spacer(minLength: 0) }
-            GameShowingChipMark(diameter: metrics.chipMarkDiameter)
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 6)
-        .frame(maxWidth: fillsWidth ? .infinity : nil)
     }
 }
 
@@ -493,8 +366,10 @@ struct GameControlRow: View {
         state.estimateTerritory(game: game, using: ogs)
     }
 
+    /// The Estimate chip's tap: the board goes back to the game, and a second
+    /// estimate asked for while the first showed does not land after it.
     func clearEstimatedTerritory() {
-        game.currentPosition.estimatedScores = nil
+        state.clearEstimate(of: game)
     }
 
     private var rematchChallenge: OGSChallengeTemplate? {

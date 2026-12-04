@@ -437,6 +437,14 @@ extension OGSGame {
         return agaHandicapScoring ? handicap - 1 : handicap
     }
 
+    /// How these rules count an estimate's lead. Like the web client, only
+    /// territory counting (stones off, prisoners on) is told from area
+    /// counting; a mix of the two is counted as area.
+    var estimateScoring: EstimateScoring {
+        EstimateScoring(komi: komi, handicapCompensation: handicapCompensation,
+                        countsTerritory: !scoreStones && scorePrisoners)
+    }
+
     private enum CodingKeys: String, CodingKey {
         case allowKo, allowSelfCapture, allowSuperko, automaticStoneRemoval, whiteMustPassLast
         case blackPlayerId, whitePlayerId, disableAnalysis, freeHandicapPlacement

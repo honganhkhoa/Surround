@@ -141,10 +141,7 @@ struct SingleGameView: View {
                         // One thing at a time: a variation or a move on the
                         // board ends an estimate of the game's position, one
                         // that is still on its way too.
-                        gameControlState.cancelPendingEstimate()
-                        if game.currentPosition.estimatedScores != nil {
-                            game.currentPosition.estimatedScores = nil
-                        }
+                        gameControlState.clearEstimate(of: game)
                     }
                 }
             }
@@ -305,10 +302,13 @@ struct SingleGameView: View {
                     )
                 )
             } else if let analyticsPosition = analyticsPosition, showsAnalysisPanel {
+                let estimateBoard = analysisEstimate.board(for: analyticsPosition)
                 BoardView(
-                    // An estimate is drawn on a copy of the position, and is
-                    // read, not played on: no stones and no markers meanwhile.
-                    boardPosition: analysisEstimate.board(for: analyticsPosition) ?? analyticsPosition,
+                    // Analyze's estimate is drawn on a copy of the position,
+                    // and is read, not played on: no stones and no markers
+                    // meanwhile. The game's estimate, which another window
+                    // may have asked for, is left out of the position itself.
+                    boardPosition: estimateBoard ?? analyticsPosition,
                     variation: game.moveTree.variation(to: analyticsPosition),
                     showsCoordinate: showsBoardCoordinates,
                     playable: game.analysisAvailable && !analysisEstimate.isActive,
@@ -317,7 +317,8 @@ struct SingleGameView: View {
                     allowsSelfCapture: game.gameData?.allowSelfCapture ?? false,
                     surfaceIsInScene: theme.usesSceneBoardSurface,
                     boardTool: analysisToolSelection,
-                    markups: analyzeMarkupsBinding(for: analyticsPosition)
+                    markups: analyzeMarkupsBinding(for: analyticsPosition),
+                    showsEstimate: estimateBoard != nil
                 )
                 .onChange(of: analyticsPendingMove) { _, newMove in
                     if let newMove = newMove {
@@ -558,8 +559,8 @@ struct SingleGameView: View {
         analyticsPendingMove = nil
         analyticsPendingPosition = nil
         analysisEstimate.estimate(
-            analyticsPosition, komi: game.gameData?.komi ?? 0,
-            handicapCompensation: game.gameData?.handicapCompensation ?? 0, on: game.computeQueue
+            analyticsPosition, scoring: game.gameData?.estimateScoring ?? EstimateScoring(),
+            on: game.computeQueue
         )
     }
 
@@ -1357,17 +1358,20 @@ struct SingleGameView: View {
                 return
             }
             // One thing at a time: Analyze takes the board from a chat
-            // variation and from an estimate of the game's position, which
-            // has no chip here to clear it. That goes for an estimate still
-            // on its way: it would land on the board Analyze shows.
+            // variation. This screen's estimate of the game ends with
+            // `showsAnalysisPanel` below.
             selectedChatItem = nil
-            gameControlState.cancelPendingEstimate()
-            if game.currentPosition.estimatedScores != nil {
-                game.currentPosition.estimatedScores = nil
-            }
             if analyticsPosition == nil {
                 analyticsPosition = game.currentPosition
             }
+        }
+        .onChange(of: showsAnalysisPanel, initial: true) { _, shows in
+            // One thing at a time: Analyze takes the board from this screen's
+            // estimate of the game, which has no chip here, and from one
+            // still on its way. That is on entering Analyze and on leaving
+            // Zen, which keeps Analyze open beneath it and may have asked for
+            // an estimate meanwhile.
+            if shows { gameControlState.endOwnEstimate(of: game) }
         }
         .onChange(of: analyticsPosition.map { ObjectIdentifier($0) }) { _, _ in
             // The estimate follows the selected position.
@@ -1431,6 +1435,9 @@ struct SingleGameView: View {
                 // tree. Keep Analyze on the game that is actually on screen.
                 analyticsPosition = game.currentPosition
             }
+            // An estimate this screen left on the game it comes back to ends
+            // when Analyze shows it, as on entering Analyze.
+            if showsAnalysisPanel { gameControlState.endOwnEstimate(of: game) }
         }
         .onChange(of: reviewGamePhase) { _, _ in
             updateReviewGameObservation()

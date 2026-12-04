@@ -964,6 +964,79 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
                        "Reopening Analyze starts without the earlier estimate")
     }
 
+    /// Taps candidate points until one takes a stone in Analyze, and returns
+    /// it with the board it played.
+    private func playAnalysisStone(on board: XCUIElement, in app: XCUIApplication,
+                                   file: StaticString = #filePath, line: UInt = #line) throws -> (CGVector, String) {
+        let before = try boardValue(in: app)
+        var played: (CGVector, String)?
+        for candidate in [CGVector(dx: 0.5, dy: 0.5), CGVector(dx: 0.24, dy: 0.5), CGVector(dx: 0.5, dy: 0.24),
+                          CGVector(dx: 0.76, dy: 0.76), CGVector(dx: 0.08, dy: 0.5), CGVector(dx: 0.92, dy: 0.08)] {
+            board.coordinate(withNormalizedOffset: candidate).tap()
+            if pollUntil(timeout: 3, condition: { (try? self.boardValue(in: app)) != before }) {
+                played = (candidate, try boardValue(in: app))
+                break
+            }
+        }
+        return try XCTUnwrap(played, "Analyze took no stone at any candidate point", file: file, line: line)
+    }
+
+    /// Zen keeps Analyze open beneath it and lets the game be estimated.
+    /// Coming back from Zen, Analyze takes the board again: the estimate ends,
+    /// the clocks lose its badge, and the board takes stones. It used to keep
+    /// the estimate and take none.
+    func testAnEstimateMadeInZenEndsWhenAnalyzeComesBack() throws {
+        let app = launchNativeGame(additionalLaunchArguments: ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"])
+        let liveBoard = try boardValue(in: app)
+        setGameAnalyzing(true, in: app)
+        element(ID.gameAnalyzeMarkerMenu, in: app)
+        let board = element(ID.gameBoard, in: app)
+        let (point, playedBoard) = try playAnalysisStone(on: board, in: app)
+        tap(ID.gameAnalyzePrevious, in: app, matching: .button)
+        assertProperty("value", equals: liveBoard, of: element(ID.gameBoard, in: app))
+
+        activateZenControl(ID.gameZenEnter, in: app)
+        element(ID.gameZenExit, in: app)
+        tap(ID.gameActionsMenu, in: app, matching: .button)
+        tap(app.buttons["Estimate score"].firstMatch, description: "Estimate the game in Zen", in: app)
+        XCTAssertTrue(app.buttons["game.estimate.clear"].firstMatch.exists(within: 60),
+                      "Zen shows the Estimate chip")
+        tap(ID.gameZenExit, in: app, matching: .button)
+        element(ID.gameAnalyzeControlBar, in: app)
+        element(ID.gameAnalyzeMarkerMenu, in: app)
+        for clock in ["game.clock.black", "game.clock.white"] {
+            let value = element(clock, in: app, matching: .button)
+            XCTAssertTrue(pollUntil(timeout: 10) { !((value.value as? String) ?? "").contains("estimate:") },
+                          "\(clock): \(value.value ?? "")")
+        }
+        board.coordinate(withNormalizedOffset: point).tap()
+        XCTAssertTrue(pollUntil(timeout: 5) { (try? self.boardValue(in: app)) == playedBoard },
+                      "Analyze takes a stone after the Zen round trip")
+        keepScreenshot("Analyze after an estimate in Zen", in: app)
+        setGameAnalyzing(false, in: app)
+        XCTAssertFalse(app.buttons["game.estimate.clear"].firstMatch.exists(within: 2),
+                       "The estimate made in Zen ended with it")
+    }
+
+    /// An estimate on the game's position that this window did not ask for,
+    /// as from another window on the same game, stays with the game: Analyze
+    /// neither draws it nor waits on it, and leaving Analyze finds it there.
+    func testAnalyzeLeavesAnEstimateItDidNotAskFor() throws {
+        let app = launchNativeGame(additionalLaunchArguments: [
+            SurroundUITestContract.gameDetailClockStateLaunchArgument, "estimate-white",
+            "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+        ])
+        XCTAssertTrue(app.buttons["game.estimate.clear"].firstMatch.exists(within: 10))
+        setGameAnalyzing(true, in: app)
+        element(ID.gameAnalyzeMarkerMenu, in: app)
+        XCTAssertFalse(app.buttons["game.analyze.estimate.clear"].exists, "Analyze has no estimate of its own")
+        _ = try playAnalysisStone(on: element(ID.gameBoard, in: app), in: app)
+        keepScreenshot("Analyze over an estimate it did not ask for", in: app)
+        setGameAnalyzing(false, in: app)
+        XCTAssertTrue(app.buttons["game.estimate.clear"].firstMatch.exists(within: 10),
+                      "The game's estimate is still there")
+    }
+
     func testFocusedChatProfileRoundTripKeepsDraftWithoutRestoringKeyboard() {
         let app = launchNativeGame()
         let draft = "Keep this draft while viewing the player"

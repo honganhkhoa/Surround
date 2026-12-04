@@ -226,7 +226,8 @@ final class GameControlStateTests: XCTestCase {
         var suspended = true
         defer { if suspended { queue.resume() } }
         for position in positions {
-            estimate.estimate(position, komi: 0.5, handicapCompensation: 2, on: queue, estimator: counting)
+            estimate.estimate(position, scoring: EstimateScoring(komi: 0.5, handicapCompensation: 2), on: queue,
+                              estimator: counting)
         }
 
         let arrived = expectation(description: "The estimate of the selected position arrives")
@@ -247,7 +248,8 @@ final class GameControlStateTests: XCTestCase {
         // Closing the chip gives up an estimate that waits its turn.
         queue.suspend()
         suspended = true
-        estimate.estimate(positions[0], komi: 0.5, handicapCompensation: 2, on: queue, estimator: counting)
+        estimate.estimate(positions[0], scoring: EstimateScoring(komi: 0.5, handicapCompensation: 2), on: queue,
+                          estimator: counting)
         estimate.clear()
         queue.resume()
         suspended = false
@@ -272,12 +274,12 @@ final class GameControlStateTests: XCTestCase {
         queue.suspend()
         var suspended = true
         defer { if suspended { queue.resume() } }
-        estimate.estimate(first, komi: 6.5, handicapCompensation: 0, on: queue)
+        estimate.estimate(first, scoring: EstimateScoring(komi: 6.5), on: queue)
         XCTAssertTrue(estimate.isActive, "The chip shows while the estimate is on its way")
         XCTAssertNil(estimate.board(for: first))
         XCTAssertNil(estimate.difference(for: first))
         // The selection moves on before the first answer comes.
-        estimate.estimate(second, komi: 6.5, handicapCompensation: 0, on: queue)
+        estimate.estimate(second, scoring: EstimateScoring(komi: 6.5), on: queue)
 
         let arrived = expectation(description: "The estimate of the selected position arrives")
         let observation = estimate.$result.compactMap { $0 }.prefix(1).sink { _ in arrived.fulfill() }
@@ -293,13 +295,13 @@ final class GameControlStateTests: XCTestCase {
         XCTAssertNotNil(drawn.estimatedScores)
         XCTAssertEqual(drawn.board, second.board)
         XCTAssertEqual(estimate.difference(for: second),
-                       BoardPosition.estimatedScoreDifference(try XCTUnwrap(drawn.estimatedScores), komi: 6.5,
-                                                              handicapCompensation: 0))
+                       second.estimatedScoreDifference(try XCTUnwrap(drawn.estimatedScores),
+                                                       scoring: EstimateScoring(komi: 6.5)))
         XCTAssertNil(first.estimatedScores, "Analyze never marks the game's own positions")
         XCTAssertNil(second.estimatedScores)
 
         // Selecting another position takes the old estimate off the board at once.
-        estimate.estimate(first, komi: 6.5, handicapCompensation: 0, on: queue)
+        estimate.estimate(first, scoring: EstimateScoring(komi: 6.5), on: queue)
         XCTAssertTrue(estimate.isActive)
         XCTAssertNil(estimate.result)
         XCTAssertNil(estimate.board(for: second))
@@ -313,6 +315,146 @@ final class GameControlStateTests: XCTestCase {
         XCTAssertNil(estimate.result)
         XCTAssertNil(estimate.board(for: first))
         XCTAssertNil(first.estimatedScores)
+    }
+
+    /// Under territory rules the Analyze chip's lead counts the selected
+    /// position's own stones and prisoners, not the game's.
+    @MainActor
+    func testAnalysisLeadCountsTheSelectedPositionsStonesAndPrisoners() throws {
+        // Black owns the three columns on the left, White the two on the right.
+        let halves: BoardPosition.TerritoryEstimator = { width, height, data, _ in
+            for index in 0..<width * height { data[index] = index % width < 3 ? 1 : -1 }
+        }
+        let position = BoardPosition(width: 5, height: 5)
+        // Eight black stones and five white ones, as a handicap of three leaves.
+        for row in 0..<5 {
+            position.board[row][2] = .hasStone(.black)
+            position.board[row][3] = .hasStone(.white)
+        }
+        for row in 0..<3 { position.board[row][0] = .hasStone(.black) }
+        position.captures = [.black: 2, .white: 1]
+        let estimate = AnalysisEstimate()
+        let arrived = expectation(description: "The estimate arrives")
+        let observation = estimate.$result.compactMap { $0 }.prefix(1).sink { _ in arrived.fulfill() }
+        defer { observation.cancel() }
+        estimate.estimate(position, scoring: EstimateScoring(komi: 6.5, countsTerritory: true), on: nil,
+                          estimator: halves)
+        wait(for: [arrived], timeout: 10)
+        // Komi 6.5, owners 10 against 15, three more black stones on the
+        // board, and Black's one more prisoner: White by 3.5. Counted as
+        // area, it would be White by 1.5.
+        XCTAssertEqual(estimate.difference(for: position), 3.5)
+    }
+
+    /// The Estimate chip's tap clears the estimate the board shows and drops
+    /// a second one asked for while the first showed, which used to land
+    /// after it.
+    @MainActor
+    func testClearingTheEstimateDropsOneStillOnItsWay() throws {
+        let game = Game(width: 9, height: 9, blackName: "black", whiteName: "white", gameId: firstGame)
+        game.gamePhase = .play
+        let position = game.currentPosition
+        let state = GameControlState()
+        let service = OGSService(previewState: .init())
+        state.updateContext(gameID: game.ID, accountID: service.user?.id)
+        // Entering the play phase clears removed stones a turn later, which
+        // moves the scoring revision an estimate is checked against.
+        let phaseSettled = expectation(description: "The play phase has settled")
+        DispatchQueue.main.async { DispatchQueue.main.async { phaseSettled.fulfill() } }
+        wait(for: [phaseSettled], timeout: 10)
+
+        let arrived = expectation(description: "The first estimate arrives")
+        let observation = position.$estimatedScores.compactMap { $0 }.prefix(1).sink { _ in arrived.fulfill() }
+        state.estimateTerritory(game: game, using: service)
+        wait(for: [arrived], timeout: 60)
+        observation.cancel()
+        let idle = expectation(description: "The request has finished")
+        DispatchQueue.main.async { idle.fulfill() }
+        wait(for: [idle], timeout: 10)
+        XCTAssertFalse(state.isBusy)
+        XCTAssertFalse(state.blocksGameActions, "More > Estimate score is enabled while an estimate shows")
+
+        let queue = game.computeQueue
+        queue.suspend()
+        var suspended = true
+        defer { if suspended { queue.resume() } }
+        state.estimateTerritory(game: game, using: service)
+        XCTAssertTrue(state.isBusy, "A second estimate is accepted while the first shows")
+        XCTAssertNotNil(position.estimatedScores, "The first estimate is still on the board, so its chip shows")
+        state.clearEstimate(of: game)
+        XCTAssertNil(position.estimatedScores)
+        XCTAssertFalse(state.isBusy, "The row is free again at once")
+        queue.resume()
+        suspended = false
+        let settled = expectation(description: "The worker queue drains")
+        queue.async { DispatchQueue.main.async { DispatchQueue.main.async { settled.fulfill() } } }
+        wait(for: [settled], timeout: 60)
+        XCTAssertNil(position.estimatedScores, "An estimate the chip cleared stays cleared")
+    }
+
+    /// When Analyze takes the board, a screen ends its own estimate of the
+    /// game, and not one another window on the same game asked for: that one
+    /// stays with its window, and Analyze's board leaves it out.
+    @MainActor
+    func testAnalyzeEndsOnlyThisScreensOwnEstimate() throws {
+        let game = Game(width: 9, height: 9, blackName: "black", whiteName: "white", gameId: firstGame)
+        game.gamePhase = .play
+        let position = game.currentPosition
+        let service = OGSService(previewState: .init())
+        let thisWindow = GameControlState()
+        let otherWindow = GameControlState()
+        for state in [thisWindow, otherWindow] {
+            state.updateContext(gameID: game.ID, accountID: service.user?.id)
+        }
+        let phaseSettled = expectation(description: "The play phase has settled")
+        DispatchQueue.main.async { DispatchQueue.main.async { phaseSettled.fulfill() } }
+        wait(for: [phaseSettled], timeout: 10)
+
+        func estimate(in state: GameControlState) {
+            let arrived = expectation(description: "The estimate arrives")
+            let observation = position.$estimatedScores.compactMap { $0 }.prefix(1).sink { _ in arrived.fulfill() }
+            state.estimateTerritory(game: game, using: service)
+            wait(for: [arrived], timeout: 60)
+            observation.cancel()
+        }
+
+        // Another window's estimate stays.
+        estimate(in: otherWindow)
+        thisWindow.endOwnEstimate(of: game)
+        XCTAssertNotNil(position.estimatedScores, "Another window's estimate is not taken from it")
+
+        // This screen's own ends.
+        position.estimatedScores = nil
+        estimate(in: thisWindow)
+        otherWindow.endOwnEstimate(of: game)
+        XCTAssertNotNil(position.estimatedScores)
+        thisWindow.endOwnEstimate(of: game)
+        XCTAssertNil(position.estimatedScores, "This screen's estimate ends when Analyze takes the board")
+
+        // An estimate another window put in place of this screen's stays.
+        estimate(in: thisWindow)
+        var replacement = Array(repeating: Array(repeating: PointState.empty, count: 9), count: 9)
+        replacement[0][0] = .hasStone(.white)
+        position.estimatedScores = replacement
+        thisWindow.endOwnEstimate(of: game)
+        XCTAssertEqual(position.estimatedScores, replacement)
+
+        // One still on its way is dropped.
+        position.estimatedScores = nil
+        let queue = game.computeQueue
+        queue.suspend()
+        var suspended = true
+        defer { if suspended { queue.resume() } }
+        thisWindow.estimateTerritory(game: game, using: service)
+        XCTAssertTrue(thisWindow.isBusy)
+        thisWindow.endOwnEstimate(of: game)
+        XCTAssertFalse(thisWindow.isBusy)
+        queue.resume()
+        suspended = false
+        let settled = expectation(description: "The worker queue drains")
+        queue.async { DispatchQueue.main.async { DispatchQueue.main.async { settled.fulfill() } } }
+        wait(for: [settled], timeout: 60)
+        XCTAssertNil(position.estimatedScores)
     }
 
     @MainActor

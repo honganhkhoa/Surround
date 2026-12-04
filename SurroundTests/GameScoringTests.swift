@@ -118,10 +118,13 @@ final class GameScoringTests: XCTestCase {
     }
 
     func testHandicapScoring() throws {
+        // Three more black stones than white ones, as a handicap of three
+        // leaves. A board with as many stones of each colour hid that an
+        // estimate under territory rules counted stones as area.
         let board = [
-            "--bw-",
-            "--bw-",
-            "--bw-",
+            "b-bw-",
+            "b-bw-",
+            "b-bw-",
             "--bw-",
             "--bw-"
         ]
@@ -145,16 +148,18 @@ final class GameScoringTests: XCTestCase {
         XCTAssertEqual(agaEvenScore.white.handicap, 0)
         XCTAssertEqual(agaEvenScore.white.total, 17.5)
 
-        // Territory rules never add the handicap to the total.
+        // Territory rules never add the handicap to the total, and count
+        // prisoners: Black has taken two, White one.
         let territory = try makeGame(visualStrings: board, rules: .territory, komi: 6.5, handicap: 3)
+        territory.currentPosition.captures = [.black: 2, .white: 1]
         let territoryScore = try XCTUnwrap(territory.computeScore())
         XCTAssertEqual(territoryScore.white.handicap, 3)
-        XCTAssertEqual(territoryScore.white.total, 11.5)
+        XCTAssertEqual(territoryScore.white.total, 12.5)
+        XCTAssertEqual(territoryScore.black.total, 9)
 
-        // An estimate's lead counts the same compensation as the final
-        // score, so the two name the same leader for the same ownership:
-        // here Black holds the three columns on the left and White the two
-        // on the right.
+        // An estimate's lead counts as the final score does, so the two are
+        // the same for the same ownership: here Black holds the three columns
+        // on the left and White the two on the right.
         let ownership = Array(repeating: [PointState.hasStone(.black), .hasStone(.black), .hasStone(.black),
                                           .hasStone(.white), .hasStone(.white)], count: 5)
         for game in [area, aga, agaEven, territory] {
@@ -167,9 +172,43 @@ final class GameScoringTests: XCTestCase {
         XCTAssertEqual(aga.estimatedScoreDifference, agaScore.white.total - agaScore.black.total)
         XCTAssertEqual(aga.estimatedScoreDifference, -2.5)
         XCTAssertEqual(agaEven.gameData?.handicapCompensation, 0)
-        XCTAssertEqual(agaEven.estimatedScoreDifference, 2.5)
-        XCTAssertEqual(territory.gameData?.handicapCompensation, 0)
-        XCTAssertEqual(territory.estimatedScoreDifference, 1.5, "Territory rules give nothing for a handicap")
+        XCTAssertEqual(agaEven.estimatedScoreDifference, agaEvenScore.white.total - agaEvenScore.black.total)
+        XCTAssertEqual(territory.gameData?.handicapCompensation, 0, "Territory rules give nothing for a handicap")
+        XCTAssertEqual(territory.estimatedScoreDifference, territoryScore.white.total - territoryScore.black.total)
+        XCTAssertEqual(territory.estimatedScoreDifference, 3.5)
+    }
+
+    /// Under territory rules an estimate's lead equals the final score for
+    /// the same ownership, whatever the stones on the board: an even game in
+    /// which Black has played one more stone, and a dead stone, which is its
+    /// owner's loss twice (territory and a prisoner).
+    func testEstimateLeadMatchesTheFinalScoreUnderTerritoryRules() throws {
+        let ownership = Array(repeating: [PointState.hasStone(.black), .hasStone(.black), .hasStone(.black),
+                                          .hasStone(.white), .hasStone(.white)], count: 5)
+        let even = try makeGame(visualStrings: [
+            "b-bw-",
+            "--bw-",
+            "--bw-",
+            "--bw-",
+            "--bw-"
+        ], rules: .territory, komi: 6.5)
+        let evenScore = try XCTUnwrap(even.computeScore())
+        even.currentPosition.estimatedScores = ownership
+        XCTAssertEqual(even.estimatedScoreDifference, evenScore.white.total - evenScore.black.total)
+        XCTAssertEqual(even.estimatedScoreDifference, 2.5)
+
+        let dead = try makeGame(visualStrings: [
+            "--bw-",
+            "--bw-",
+            "--bwb",
+            "--bw-",
+            "--bw-"
+        ], rules: .territory, komi: 6.5, removed: "ec")
+        dead.currentPosition.captures[.black] = 2
+        let deadScore = try XCTUnwrap(dead.computeScore())
+        dead.currentPosition.estimatedScores = ownership
+        XCTAssertEqual(dead.estimatedScoreDifference, deadScore.white.total - deadScore.black.total)
+        XCTAssertEqual(dead.estimatedScoreDifference, 0.5)
     }
 
     func testMutualLibertiesBetweenLiveGroupsScoreNothing() throws {

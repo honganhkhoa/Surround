@@ -337,9 +337,56 @@ class BoardPositionTests: XCTestCase {
         XCTAssertEqual(plan.visibleMarkups, marks)
         played.estimatedScores = nil
 
+        // A board that leaves the position's estimate out (Analyze, over
+        // the game's estimate) keeps the ring the square would have taken.
+        played.estimatedScores = estimate
+        plan = BoardIndicatorPlan(position: played, variation: nil, markups: [:], includesEstimate: false)
+        XCTAssertEqual(plan.lastMove, BoardIndicatorPlan.LastMove(point: lastPoint, pending: false))
+        XCTAssertFalse(played.hasOwnershipMark(atRow: 2, column: 2, includingEstimate: false))
+        played.estimatedScores = nil
+
         // Stone removal draws no ring.
         plan = BoardIndicatorPlan(position: played, variation: nil, markups: [:], showsLastMove: false)
         XCTAssertNil(plan.lastMove)
+    }
+
+    /// An ownership square gives way to whatever else is drawn on its point:
+    /// a variation's move number, an annotation and an undo glyph. Under an
+    /// Analyze estimate the square merged with a number or a letter.
+    func testOwnershipSquaresGiveWayToNumbersAndAnnotations() throws {
+        let base = BoardPosition(width: 5, height: 5)
+        // The second stone is captured later in the variation, so its number
+        // stands on an empty point.
+        let variation = try Variation(basePosition: base, moves: [
+            .placeStone(2, 2), .placeStone(0, 0), .placeStone(0, 1), .placeStone(4, 4), .placeStone(1, 0)
+        ])
+        XCTAssertEqual(variation.position[0, 0], .empty, "The variation captures its second stone")
+        let letter = BoardPoint(row: 3, column: 3)
+        let hidden = BoardPoint(row: 3, column: 1)
+        let marks: BoardMarkups = [letter: BoardMarkup(label: "A"), hidden: BoardMarkup()]
+        let plan = BoardIndicatorPlan(position: variation.position, variation: variation, markups: marks)
+        let numbered: Set<BoardPoint> = [
+            BoardPoint(row: 2, column: 2), BoardPoint(row: 0, column: 0), BoardPoint(row: 0, column: 1),
+            BoardPoint(row: 4, column: 4), BoardPoint(row: 1, column: 0)
+        ]
+        XCTAssertEqual(plan.squareHiddenPoints, numbered.union([letter]),
+                       "Every number and every annotation drawn keeps its point clear; an empty annotation draws nothing")
+
+        // Without a variation: annotations and undo glyphs, and not the point
+        // of an annotation a pending cross holds back.
+        let played = try base.makeMove(move: .placeStone(2, 2))
+        let lastPoint = BoardPoint(row: 2, column: 2)
+        let positionMarks: BoardMarkups = [letter: BoardMarkup(shapes: [.triangle]),
+                                           lastPoint: BoardMarkup(label: "B")]
+        var positionPlan = BoardIndicatorPlan(position: played, variation: nil, markups: positionMarks)
+        XCTAssertEqual(positionPlan.squareHiddenPoints, [letter, lastPoint])
+        positionPlan = BoardIndicatorPlan(position: played, variation: nil, markups: positionMarks,
+                                          isLastMovePending: true)
+        XCTAssertEqual(positionPlan.squareHiddenPoints, [letter])
+        positionPlan = BoardIndicatorPlan(position: played, variation: nil, markups: [:],
+                                          undoRequestCoordinates: [[2, 2]])
+        XCTAssertEqual(positionPlan.squareHiddenPoints, [lastPoint])
+        XCTAssertTrue(BoardIndicatorPlan(position: played, variation: nil, markups: [:]).squareHiddenPoints.isEmpty)
     }
 
     /// Analyze draws its estimate on a copy, so the position that the game,
@@ -366,17 +413,28 @@ class BoardPositionTests: XCTestCase {
         XCTAssertEqual(copy.captures, position.captures)
         XCTAssertTrue(copy.previousPosition === first, "The copy keeps the move before it")
 
-        // Positive favors White, komi included.
-        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: 6.5, handicapCompensation: 0), 7.5)
-        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: 0, handicapCompensation: 0), 1)
+        // Positive favors White, komi included. Area counting counts the
+        // estimate's owners alone.
+        func lead(komi: Double, handicap: Int = 0) -> Double {
+            position.estimatedScoreDifference(estimate, scoring: EstimateScoring(komi: komi, handicapCompensation: handicap))
+        }
+        XCTAssertEqual(lead(komi: 6.5), 7.5)
+        XCTAssertEqual(lead(komi: 0), 1)
         estimate[4][4] = .hasStone(.black)
-        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: 0, handicapCompensation: 0), -1)
+        XCTAssertEqual(lead(komi: 0), -1)
         // White's points for a handicap count like komi: nine stones turn
         // Black by 4.5 into White by 4.5.
-        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: -3.5, handicapCompensation: 0), -4.5)
-        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: -3.5, handicapCompensation: 9), 4.5)
+        XCTAssertEqual(lead(komi: -3.5), -4.5)
+        XCTAssertEqual(lead(komi: -3.5, handicap: 9), 4.5)
         estimate[4][4] = .empty
-        XCTAssertEqual(BoardPosition.estimatedScoreDifference(estimate, komi: 0, handicapCompensation: 0), 0, "Even")
+        XCTAssertEqual(lead(komi: 0), 0, "Even")
+        // Territory counting gives each stone on the board, here one of each
+        // colour, back to its opponent, and adds the prisoners taken.
+        let territory = EstimateScoring(countsTerritory: true)
+        XCTAssertEqual(position.estimatedScoreDifference(estimate, scoring: territory), 0)
+        position.captures = [.black: 3, .white: 1]
+        XCTAssertEqual(position.estimatedScoreDifference(estimate, scoring: territory), -2)
+        XCTAssertEqual(lead(komi: 0), 0, "Area counting leaves prisoners out")
     }
 
     /// The estimator cannot be stopped once it runs, so work nobody waits

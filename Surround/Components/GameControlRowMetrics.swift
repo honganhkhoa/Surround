@@ -30,6 +30,10 @@ struct GameControlRowMetrics {
     var chipChromeWidth: CGFloat {
         Self.chipLeadingPadding + Self.chipSpacing + chipMarkDiameter + Self.chipTrailingPadding
     }
+    /// The main action's slot in a row: the phase's reservation beside More.
+    var mainActionReservation: CGFloat {
+        max(0, horizontalSize.width - Self.spacing - moreButtonDiameter)
+    }
 
     /// - Parameter relabelsOffline: The main action reads "Reconnecting…",
     ///   or "Connecting…" before the window's first connection, while the
@@ -38,8 +42,8 @@ struct GameControlRowMetrics {
     ///   reserved, so no other layout's pill changes.
     /// - Parameter localizedChipCaptions: The showing chip's fixed captions,
     ///   which share the pill's slot in every phase. "Move 38" is not among
-    ///   them: its number varies, so it takes the width it needs while it
-    ///   shows, as any current action does.
+    ///   them: its number varies, so where it is wider than the slot the chip
+    ///   steps down to fit it (`GameShowingChipLabel`).
     init(dynamicTypeSize: DynamicTypeSize, locale: Locale = .current,
          phase: OGSGamePhase? = .play,
          localizedLabels: [String]? = nil,
@@ -201,3 +205,305 @@ struct GameControlRowMetrics {
     }
 }
 
+// MARK: The showing chip
+//
+// The chip that takes the main action's place while the board shows
+// something other than the game, and the Analyze bar's estimate chip.
+// They live beside the row's metrics so that unit tests can measure them.
+
+/// What the board shows instead of the game. The chip that takes the main
+/// action's place names it, and a tap on the chip ends it.
+enum GameBoardShowing: Equatable {
+    /// A variation picked in chat.
+    case chatVariation
+    /// A "Move N" divider picked in chat.
+    case chatMove(Int)
+    /// A score estimate of the game's position.
+    case estimate
+
+    var caption: Text {
+        switch self {
+        case .chatVariation:
+            Text("Variation", comment: "Caption of the chip that takes the main action's place while the board shows a variation picked in game chat; a tap on the chip returns to the game. Keep it to one short word.")
+        case .chatMove(let number):
+            Text("Move \(number)")
+        case .estimate:
+            Text("Estimate", comment: "Noun. Caption of the chip that takes the main action's place while the board shows a score estimate; a tap on the chip clears the estimate. Keep it to one short word.")
+        }
+    }
+
+    /// Stands for the caption where no caption fits. A variation wears the
+    /// numbered stone the board draws for it, not Analyze's branch, which
+    /// the toolbar beside it already uses for another thing.
+    var systemImage: String {
+        switch self {
+        case .chatVariation: "1.circle.fill"
+        case .chatMove: "number"
+        case .estimate: GameShowingChipMark.estimateSystemImage
+        }
+    }
+
+    /// What it shows, then what a tap does.
+    var accessibilityLabel: Text {
+        switch self {
+        case .chatVariation:
+            Text("\(Text("Chat variation", comment: "VoiceOver name of the chip shown while the board shows a variation picked in game chat.")), \(Self.returnToGame)")
+        case .chatMove(let number):
+            Text("\(Text("Move \(number)")), \(Self.returnToGame)")
+        case .estimate:
+            Self.estimateAccessibilityLabel
+        }
+    }
+
+    private static var returnToGame: Text {
+        Text("Return to game", comment: "VoiceOver action of the chip that closes a chat variation or an earlier move shown on the board and brings back the game's own position.")
+    }
+
+    static var estimateAccessibilityLabel: Text {
+        Text("\(Text("Estimate", comment: "Noun. Caption of the chip that takes the main action's place while the board shows a score estimate; a tap on the chip clears the estimate. Keep it to one short word.")), \(Text("Clear estimates", comment: "VoiceOver action of the chip shown while the board shows a score estimate: a tap removes the estimate from the board."))")
+    }
+}
+
+/// The chip's close mark, in the action color: the chip's only strong color.
+struct GameShowingChipMark: View {
+    static let estimateSystemImage = "dot.squareshape.split.2x2"
+
+    var diameter: CGFloat
+    @Environment(\.surroundTheme) private var theme
+
+    var body: some View {
+        Image(systemName: "xmark")
+            .font(.system(size: diameter * 0.46, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: diameter, height: diameter)
+            .background(theme.actionTint ?? Color.accentColor, in: Circle())
+            .accessibilityHidden(true)
+    }
+}
+
+/// The chip's caption and close mark. A row's chip hugs them; a column's
+/// fills the pill's width. The caption never wraps: where the width is short
+/// it gives up padding first, then size down to 70%, then gives way to a glyph,
+/// which itself shrinks where even it does not fit.
+struct GameShowingChipLabel: View {
+    var showing: GameBoardShowing
+    var metrics: GameControlRowMetrics
+    var font: UIFont
+    var fillsWidth: Bool
+    /// Duo Closed landscape's 74 pt pill holds no caption.
+    var glyphOnly: Bool
+    var foreground: Color
+
+    var body: some View {
+        if glyphOnly {
+            glyph
+        } else if fillsWidth {
+            steps
+        } else {
+            // A row reads its main action's natural width as the least it may
+            // give it. The chip's natural width is the step that fits the
+            // phase's reserved slot, so a wide "Move 388" steps down there
+            // instead of widening the row and taking the name's room.
+            ProposesWidthWhenUnspecified(width: metrics.mainActionReservation) { steps }
+        }
+    }
+
+    private var steps: some View {
+        ViewThatFits(in: .horizontal) {
+            captioned(scale: 1, leading: fillsWidth ? 14 : GameControlRowMetrics.chipLeadingPadding,
+                      spacing: fillsWidth ? 6 : GameControlRowMetrics.chipSpacing,
+                      trailing: GameControlRowMetrics.chipTrailingPadding)
+            captioned(scale: 1, leading: 10, spacing: 4, trailing: 6)
+            captioned(scale: 0.85, leading: 10, spacing: 4, trailing: 6)
+            captioned(scale: 0.7, leading: 10, spacing: 4, trailing: 6)
+            glyph
+        }
+    }
+
+    private func captioned(scale: CGFloat, leading: CGFloat, spacing: CGFloat, trailing: CGFloat) -> some View {
+        HStack(spacing: spacing) {
+            showing.caption
+                .font(.system(size: font.pointSize * scale, weight: .semibold))
+                .lineLimit(1)
+                .fixedSize()
+            if fillsWidth { Spacer(minLength: 0) }
+            GameShowingChipMark(diameter: metrics.chipMarkDiameter)
+        }
+        .foregroundStyle(foreground)
+        .padding(.leading, leading)
+        .padding(.trailing, trailing)
+        .frame(maxWidth: fillsWidth ? .infinity : nil)
+    }
+
+    /// The glyph at the caption's size, or, where that does not fit (the
+    /// narrowest side column at the largest text sizes), scaled down into
+    /// the width that is left beside the close mark.
+    private var glyph: some View {
+        ViewThatFits(in: .horizontal) {
+            glyphRow(shrinks: false)
+            glyphRow(shrinks: true)
+        }
+    }
+
+    private func glyphRow(shrinks: Bool) -> some View {
+        HStack(spacing: 4) {
+            if shrinks {
+                Image(systemName: showing.systemImage)
+                    .resizable()
+                    .scaledToFit()
+                    .font(.system(size: font.pointSize, weight: .semibold))
+                    .frame(maxWidth: .infinity, maxHeight: font.pointSize)
+                    .foregroundStyle(foreground)
+                    // Ahead of the spacer, so the glyph takes what it needs.
+                    .layoutPriority(1)
+            } else {
+                Image(systemName: showing.systemImage)
+                    .font(.system(size: font.pointSize, weight: .semibold))
+                    .foregroundStyle(foreground)
+            }
+            if fillsWidth { Spacer(minLength: 0) }
+            GameShowingChipMark(diameter: metrics.chipMarkDiameter)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .frame(maxWidth: fillsWidth ? .infinity : nil)
+    }
+}
+
+/// Proposes `width` to its content where its container proposes no width,
+/// as a row does when it reads its main action's natural width.
+private struct ProposesWidthWhenUnspecified: Layout {
+    var width: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width ?? width,
+                                                      height: proposal.height)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading,
+                              proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+}
+
+/// What the bar's chip says while a score estimate of the selected
+/// position is on the board.
+enum AnalyzeChipEstimate: Equatable {
+    /// Asked for; its result has not come yet.
+    case estimating
+    /// The lead, komi included: positive favors White, zero is even.
+    case difference(Double)
+
+    /// What VoiceOver reads after the chip's name.
+    var accessibilityValue: String {
+        switch self {
+        case .estimating:
+            String(localized: "Calculating score…")
+        case .difference(let difference):
+            if difference > 0 {
+                String(localized: "White by \(difference, specifier: "%.1f")")
+            } else if difference < 0 {
+                String(localized: "Black by \(-difference, specifier: "%.1f")")
+            } else {
+                String(localized: "Even", comment: "Estimated score is tied; the game has not necessarily ended")
+            }
+        }
+    }
+}
+
+/// The Analyze bar's fixed measures, which its estimate chip must fit.
+enum AnalyzeControlBarMetrics {
+    /// The narrowest bar its rows are laid out for.
+    static let minimumWidth: CGFloat = 254
+    static let padding: CGFloat = 8
+    static let controlSpacing: CGFloat = 2
+    static let spacerMinimum: CGFloat = 8
+    static let controlTarget: CGFloat = 44
+    /// The estimate chip's width on the narrowest bar, where Previous and
+    /// Next are all that stay beside it.
+    static let narrowestEstimateChipWidth = minimumWidth - 2 * padding - spacerMinimum
+        - 3 * controlSpacing - 2 * controlTarget
+}
+
+/// One step of the Analyze estimate chip, from its widest to its narrowest.
+struct AnalyzeEstimateChipLabel: View {
+    enum Step: CaseIterable {
+        /// The glyph, the leader's stone, the lead and the close mark. The
+        /// bar's other controls keep one size; the chip grows a little.
+        case full
+        case withoutGlyph
+        case smaller
+        /// The narrowest bar at the largest text sizes, with "+123.5" or a
+        /// long word for "Even": one size below the default, where German's
+        /// "Gleichstand" is 1 pt too wide at the default.
+        case smallest
+
+        var largestTypeSize: DynamicTypeSize {
+            switch self {
+            case .full, .withoutGlyph: .accessibility1
+            case .smaller: .xxxLarge
+            case .smallest: .medium
+            }
+        }
+    }
+
+    /// The leader's stone; nil when even or still estimating.
+    var leader: StoneColor?
+    /// The lead or "Even"; nil while estimating.
+    var text: Text?
+    var step: Step
+
+    init(leader: StoneColor?, text: Text?, step: Step) {
+        self.leader = leader
+        self.text = text
+        self.step = step
+    }
+
+    init(estimate: AnalyzeChipEstimate, step: Step) {
+        switch estimate {
+        case .estimating:
+            self.init(leader: nil, text: nil, step: step)
+        case .difference(let difference) where difference == 0:
+            self.init(leader: nil,
+                      text: Text("Even", comment: "Estimated score is tied; the game has not necessarily ended"),
+                      step: step)
+        case .difference(let difference):
+            self.init(leader: difference > 0 ? .white : .black,
+                      text: Text(verbatim: "+\(gameDetailPoints(abs(difference)))"), step: step)
+        }
+    }
+
+    var body: some View {
+        let tight = step == .smallest
+        HStack(spacing: tight ? 4 : 6) {
+            if step == .full {
+                Image(systemName: GameShowingChipMark.estimateSystemImage)
+                    .font(.footnote.weight(.semibold))
+            }
+            if let text {
+                if let leader {
+                    Circle()
+                        .fill(leader == .white ? Color.white : Color.black)
+                        .overlay { Circle().strokeBorder(Color.primary.opacity(0.5), lineWidth: 1) }
+                        .frame(width: 13, height: 13)
+                }
+                text
+            } else {
+                ProgressView().controlSize(.small)
+            }
+            GameShowingChipMark(diameter: 26)
+        }
+        .font(.body.weight(.semibold))
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .foregroundStyle(.primary)
+        .padding(.leading, tight ? 8 : 10)
+        .padding(.trailing, tight ? 4 : 5)
+        .frame(height: 36)
+        .background(Color.primary.opacity(0.12), in: Capsule())
+        .frame(minHeight: 44)
+        .contentShape(Capsule())
+        .dynamicTypeSize(...step.largestTypeSize)
+    }
+}

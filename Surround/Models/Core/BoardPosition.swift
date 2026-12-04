@@ -682,6 +682,17 @@ class BoardPosition: ObservableObject {
     }
 }
 
+/// What a game's rules make of a territory estimate's ownership.
+struct EstimateScoring: Equatable {
+    var komi: Double = 0
+    /// White's points for Black's handicap stones where the rules score them
+    /// (`OGSGame.handicapCompensation`).
+    var handicapCompensation = 0
+    /// Territory counting (Japanese and Korean rules): territory and
+    /// prisoners score, stones on the board do not.
+    var countsTerritory = false
+}
+
 extension BoardPosition {
     /// A detached copy of the stones that shows `estimate`. This position,
     /// which the game, its move tree and its clocks share, is left as it is.
@@ -700,27 +711,40 @@ extension BoardPosition {
         return copy
     }
 
-    /// A territory estimate's lead. It includes komi and the points White
-    /// gets for a handicap where the rules score one
-    /// (`OGSGame.handicapCompensation`), as the final score does. Positive
-    /// values favor White; zero is even.
-    static func estimatedScoreDifference(
-        _ estimate: [[PointState]], komi: Double, handicapCompensation: Int
-    ) -> Double {
-        var difference = komi + Double(handicapCompensation)
-        for row in estimate {
-            for point in row {
-                if case .hasStone(let color) = point {
-                    difference += color == .white ? 1 : -1
+    /// The lead of `estimate`, an estimate of this position's stones, counted
+    /// as the final score counts it (`Game.computeScore`). Positive values
+    /// favor White; zero is even.
+    ///
+    /// The estimator marks every point with its owner, live stones included,
+    /// which is an area count. Under territory counting a stone is no point:
+    /// a live one is not territory, and a dead one is its owner's loss twice,
+    /// as the opponent's territory and as a prisoner. So each stone on the
+    /// board gives its opponent a point back, and the prisoners already taken
+    /// are added, as the web client's `adjust_estimate` does.
+    func estimatedScoreDifference(_ estimate: [[PointState]], scoring: EstimateScoring) -> Double {
+        var difference = scoring.komi + Double(scoring.handicapCompensation)
+        for row in 0..<min(height, estimate.count) {
+            for column in 0..<min(width, estimate[row].count) {
+                if case .hasStone(let owner) = estimate[row][column] {
+                    difference += owner == .white ? 1 : -1
+                }
+                if scoring.countsTerritory, case .hasStone(let stone) = self[row, column] {
+                    difference += stone == .black ? 1 : -1
                 }
             }
+        }
+        if scoring.countsTerritory {
+            // `captures[color]` holds the prisoners that color has taken.
+            difference += Double((captures[.white] ?? 0) - (captures[.black] ?? 0))
         }
         return difference
     }
 
     /// Whether scoring draws an ownership square at a point: a scored or
     /// estimated owner. Dame marks only empty removed points, never a square.
-    func hasOwnershipMark(atRow row: Int, column: Int) -> Bool {
+    /// A board that leaves the position's estimate out passes
+    /// `includingEstimate: false`.
+    func hasOwnershipMark(atRow row: Int, column: Int, includingEstimate: Bool = true) -> Bool {
         guard row >= 0, row < height, column >= 0, column < width else { return false }
         if let scores = gameScores,
            !(self[row, column] == .empty && (removedStones?.contains([row, column]) ?? false)),
@@ -728,7 +752,7 @@ extension BoardPosition {
             || scores.white.scoringPositions.contains([row, column]) {
             return true
         }
-        if let estimate = estimatedScores, case .hasStone = estimate[row][column] {
+        if includingEstimate, let estimate = estimatedScores, case .hasStone = estimate[row][column] {
             return true
         }
         return false

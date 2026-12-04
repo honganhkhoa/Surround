@@ -107,6 +107,109 @@ final class GameControlRowMetricsTests: XCTestCase {
         XCTAssertGreaterThan(scoring.horizontalSize.width, accept.horizontalSize.width)
     }
 
+    /// A "Move 388" chip is wider than the captions every phase reserves in
+    /// English and four other languages. In a row that is not wrapped it
+    /// steps down to fit the phase's slot, as it does elsewhere, instead of
+    /// widening the row and taking the name's room.
+    @MainActor
+    func testARowChipStepsDownInsteadOfWideningTheRow() {
+        for size: DynamicTypeSize in [.large, .accessibility3] {
+            let metrics = GameControlRowMetrics(dynamicTypeSize: size, locale: locale)
+            let caption = ("Move 388" as NSString).size(withAttributes: [.font: metrics.font]).width
+            if size == .large {
+                XCTAssertGreaterThan(ceil(caption) + metrics.chipChromeWidth, metrics.mainActionReservation,
+                                     "The chip at its widest is wider than the slot")
+            }
+            let chip = GameShowingChipLabel(showing: .chatMove(388), metrics: metrics, font: metrics.font,
+                                            fillsWidth: false, glyphOnly: false, foreground: .primary)
+            // The row reads its main action's width with no width proposed
+            // (`GameActionControlsLayout`), as `fixedSize` proposes it.
+            let natural = Self.size(of: chip.fixedSize(horizontal: true, vertical: false),
+                                    proposing: CGSize(width: 1000, height: metrics.moreButtonDiameter)).width
+            XCTAssertLessThanOrEqual(natural, metrics.mainActionReservation + 0.5, "\(size)")
+            let rowWidth = metrics.rowSize(proposedWidth: 1000, mainActionWidth: natural,
+                                           wrapsMainAction: false).width
+            XCTAssertEqual(rowWidth, metrics.horizontalSize.width, accuracy: 0.5,
+                           "\(size): the row keeps the phase's width with the chip in it")
+            let placed = Self.size(of: chip, proposing: CGSize(width: metrics.mainActionReservation,
+                                                                height: metrics.moreButtonDiameter))
+            XCTAssertLessThanOrEqual(placed.width, metrics.mainActionReservation + 0.5, "\(size)")
+        }
+    }
+
+    /// Where no caption fits, the chip shows a glyph beside its close mark.
+    /// At the largest text sizes the glyph at the caption's size is wider
+    /// than the narrowest side column (103 pt) and than Duo Closed
+    /// landscape's 74 pt pill, so it shrinks into the width it is given.
+    @MainActor
+    func testTheChipsGlyphFitsTheNarrowestColumnAtTheLargestTextSizes() {
+        for size: DynamicTypeSize in [.large, .accessibility3, .accessibility5] {
+            let metrics = GameControlRowMetrics(dynamicTypeSize: size, locale: locale)
+            for showing: GameBoardShowing in [.chatVariation, .chatMove(388), .estimate] {
+                for (width, glyphOnly) in [(CGFloat(103), false), (74, true)] {
+                    let chip = GameShowingChipLabel(showing: showing, metrics: metrics, font: metrics.columnFont,
+                                                    fillsWidth: false, glyphOnly: glyphOnly, foreground: .primary)
+                    let fitted = Self.size(of: chip, proposing: CGSize(width: width, height: metrics.moreButtonDiameter))
+                    XCTAssertLessThanOrEqual(fitted.width, width + 0.5,
+                                             "\(size) \(showing) in \(width) pt: \(fitted.width)")
+                }
+            }
+        }
+    }
+
+    /// The Analyze chip steps down (its glyph, then its text size) where the
+    /// bar is short. Its narrowest step must hold a three-digit lead and every
+    /// language's word for "Even" beside Previous and Next on the narrowest
+    /// bar, at the largest text size, so that no step needs to cut the text.
+    @MainActor
+    func testTheAnalyzeChipNeverCutsItsLeadOnTheNarrowestBar() throws {
+        let budget = AnalyzeControlBarMetrics.narrowestEstimateChipWidth
+        XCTAssertEqual(budget, 136)
+        var cases: [(StoneColor?, String)] = [(.white, "+123.5"), (.black, "+368.5"), (nil, "Even")]
+        for language in ["de", "es", "fr", "id", "ja", "ko", "ms", "pt-BR", "pt-PT", "th", "vi", "zh-Hans", "zh-Hant"] {
+            cases.append((nil, try Self.catalogValue("Even", language)))
+        }
+        for size: DynamicTypeSize in [.large, .accessibility1, .accessibility5] {
+            for (leader, text) in cases {
+                let chip = AnalyzeEstimateChipLabel(leader: leader, text: Text(verbatim: text), step: .smallest)
+                    .dynamicTypeSize(size)
+                    .fixedSize()
+                let width = Self.size(of: chip, proposing: CGSize(width: 1000, height: 100)).width
+                XCTAssertLessThanOrEqual(width, budget, "\(size) '\(text)': \(width)")
+            }
+        }
+    }
+
+    /// VoiceOver reads the Analyze chip's state after its name, while the
+    /// estimate is on its way too.
+    func testTheAnalyzeChipsValueSaysWhatItShows() {
+        XCTAssertEqual(AnalyzeChipEstimate.estimating.accessibilityValue, "Calculating score…")
+        XCTAssertEqual(AnalyzeChipEstimate.difference(2.5).accessibilityValue, "White by 2.5")
+        XCTAssertEqual(AnalyzeChipEstimate.difference(-12.5).accessibilityValue, "Black by 12.5")
+        XCTAssertEqual(AnalyzeChipEstimate.difference(0).accessibilityValue, "Even")
+    }
+
+    /// The size SwiftUI gives `view` for `proposal`.
+    @MainActor
+    private static func size<V: View>(of view: V, proposing proposal: CGSize) -> CGSize {
+        UIHostingController(rootView: view).sizeThatFits(in: proposal)
+    }
+
+    /// A translation from the app's catalog: unit tests run without the
+    /// app's localization bundle.
+    private static func catalogValue(_ key: String, _ language: String) throws -> String {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Surround/Localizable.xcstrings")
+        let catalog = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let strings = try XCTUnwrap(catalog["strings"] as? [String: Any])
+        let entry = try XCTUnwrap(strings[key] as? [String: Any])
+        let localizations = try XCTUnwrap(entry["localizations"] as? [String: Any])
+        let localization = try XCTUnwrap(localizations[language] as? [String: Any], "\(key) in \(language)")
+        let unit = try XCTUnwrap(localization["stringUnit"] as? [String: Any])
+        return try XCTUnwrap(unit["value"] as? String)
+    }
+
     func testNameBorrowsOnlyUnusedReservationBeforeActionShrinks() {
         let metrics = GameControlRowMetrics(dynamicTypeSize: .large, locale: locale)
         let actionWidth: CGFloat = 64
@@ -137,8 +240,8 @@ final class GameControlRowMetricsTests: XCTestCase {
         let metrics = GameControlRowMetrics(dynamicTypeSize: .accessibility3,
                                             locale: locale, phase: .play)
         let reserved = metrics.horizontalSize
-        // Includes no action, Pass, Next, and a "Move 388" chip, which is wider
-        // than the captions the phase reserves.
+        // Includes no action, Pass, Next, and an action wider than the
+        // labels the phase reserves.
         for currentWidth: CGFloat in [0, 64, 120, reserved.width + 60] {
             let row = metrics.rowSize(proposedWidth: 300, mainActionWidth: currentWidth,
                                       wrapsMainAction: false)

@@ -1198,11 +1198,14 @@ struct Stones: View {
     var geometry: GeometryProxy
     /// Which status indicators to draw, shared with the annotation overlay.
     var indicators: BoardIndicatorPlan
+    /// Whether the position's score estimate is drawn (`BoardView.showsEstimate`).
+    var showsEstimate = true
 
     var body: some View {
         let width = boardPosition.width
         let height = boardPosition.height
         let indicatorMode = BoardStoneIndicatorMode(variation: variation)
+        let estimatedScores = showsEstimate ? boardPosition.estimatedScores : nil
                 
         let size = stoneSize(geometry: geometry, boardSize: max(width, height), displayScale: displayScale)
         let whiteLivingPath = CGMutablePath()
@@ -1228,7 +1231,7 @@ struct Stones: View {
         let whitePaths = [CGMutablePath(), CGMutablePath(), CGMutablePath(), CGMutablePath()]
         let blackPaths = [CGMutablePath(), CGMutablePath(), CGMutablePath(), CGMutablePath()]
 
-        let scoreHiddenPoints = Set(indicators.undoPoints.map { [$0.row, $0.column] })
+        let scoreHiddenPoints = indicators.squareHiddenPoints
 
         for row in 0..<height {
             for column in 0..<width {
@@ -1264,9 +1267,10 @@ struct Stones: View {
                     }
                     
                 }
-                // An active undo request must stay readable over a score estimate.
-                // The estimate data remains intact and returns when the request ends.
-                if scoreHiddenPoints.contains([row, column]) { continue }
+                // An undo glyph, a variation's number and an annotation stay
+                // readable over a score square. The scores remain intact, and
+                // the square returns when what covered it ends.
+                if scoreHiddenPoints.contains(BoardPoint(row: row, column: column)) { continue }
                 let scoringRectSize = max(size / 3, 2)
                 let scoringRectPadding = (size - scoringRectSize) / 2
                 let scoringRect = CGRect(
@@ -1286,7 +1290,7 @@ struct Stones: View {
                         }
                     }
                 }
-                if let estimatedScores = boardPosition.estimatedScores {
+                if let estimatedScores {
                     if case .hasStone(let color) = estimatedScores[row][column] {
                         if color == .black {
                             blackEstimatedScore.addRect(scoringRect)
@@ -1295,7 +1299,7 @@ struct Stones: View {
                         }
                     }
                 }
-                if boardPosition.hasOwnershipMark(atRow: row, column: column),
+                if boardPosition.hasOwnershipMark(atRow: row, column: column, includingEstimate: showsEstimate),
                    case .hasStone(let color) = boardPosition[row, column] {
                     (color == .black ? scoresOnBlackStones : scoresOnWhiteStones).addRect(scoringRect)
                 }
@@ -1427,7 +1431,7 @@ struct Stones: View {
                 Path(blackScoreIndicator).stroke(appearance.markOutline, lineWidth: 0.5)
             }
 
-            if boardPosition.estimatedScores != nil {
+            if estimatedScores != nil {
                 Path(whiteEstimatedScore).fill(white.territoryMark)
                 Path(whiteEstimatedScore).stroke(appearance.markOutline, lineWidth: 0.5)
                 Path(blackEstimatedScore).fill(black.territoryMark)
@@ -1866,6 +1870,11 @@ struct BoardView: View {
     var undoRequestCoordinates: [[Int]] = []
     var boardTool: Binding<AnalyzeBoardTool> = .constant(.moves)
     var markups: Binding<BoardMarkups> = .constant([:])
+    /// Whether the position's score estimate is drawn, and keeps the board
+    /// from taking stones while it shows. The game's estimate is stored on
+    /// its position, which Analyze shows at the latest move: Analyze draws
+    /// its own estimate on a copy and leaves the position's out.
+    var showsEstimate = true
     #if DEBUG
     var markerAuditState: BoardMarkerAuditState? = nil
     #endif
@@ -1903,7 +1912,8 @@ struct BoardView: View {
         let indicators = BoardIndicatorPlan(
             position: displayedPosition, variation: variation, markups: markups.wrappedValue,
             undoRequestCoordinates: undoRequestCoordinates,
-            isLastMovePending: newMove.wrappedValue != nil, showsLastMove: !stoneRemovable)
+            isLastMovePending: newMove.wrappedValue != nil, showsLastMove: !stoneRemovable,
+            includesEstimate: showsEstimate)
         return withMarkerAudit(GeometryReader { boardGeometry in
             ZStack(alignment: .center) {
                 Goban(
@@ -1922,7 +1932,7 @@ struct BoardView: View {
                 .allowsHitTesting(
                     playable
                         && boardTool.wrappedValue == .moves
-                        && displayedPosition.estimatedScores == nil
+                        && !(showsEstimate && displayedPosition.estimatedScores != nil)
                 )
                 .onChange(of: hoveredPoint) { _, value in
                     isHoveredPointValid = nil
@@ -1939,7 +1949,8 @@ struct BoardView: View {
                     boardPosition: displayedPosition,
                     variation: variation,
                     geometry: boardGeometry,
-                    indicators: indicators
+                    indicators: indicators,
+                    showsEstimate: showsEstimate
                 )
                 BoardMarkupOverlay(
                     boardPosition: displayedPosition,
