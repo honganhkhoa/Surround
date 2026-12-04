@@ -250,6 +250,14 @@ struct Goban: View {
                         highlight: appearance.boardDepth?.highlight ?? .white
                     ).equatable()
                 }
+                if appearance.gridStyle == .soilSeam {
+                    SoilSeamGrid(
+                        geometry: EngravedGridGeometry(width: width, height: height,
+                                                      cellSize: size, lineScale: appearance.gridLineScale),
+                        shade: appearance.gridColor,
+                        highlight: appearance.boardDepth?.highlight ?? .white
+                    ).equatable()
+                }
                 if appearance.gridStyle == .incised {
                     // The far wall of a knife-cut groove catches the light.
                     // Its dark core and hoshi use the exact native paths below.
@@ -764,6 +772,46 @@ private struct WhittledBoardRim: View {
     }
 }
 
+/// The nursery's slim timber lip stays inside the empty half-cell margin.
+/// It paints only the perimeter and never changes the board's measured face.
+struct SoilBoardRim: View {
+    let material: BoardDepth
+    let cellSize: CGFloat
+    let cornerRadius: CGFloat
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        let width = max(0, min(4, cellSize * 0.18))
+        Canvas { context, size in
+            guard width > 0 else { return }
+            // Sample a rounded cross-section across the lip rather than draw
+            // parallel keylines. Light rolls over its crest and falls away
+            // gently at both sides; the lower-right edge turns from the sun.
+            let steps = 12
+            let band = width / CGFloat(steps)
+            for step in 0..<steps {
+                let t = (CGFloat(step) + 0.5) / CGFloat(steps)
+                let inset = width * t
+                let crest = sin(Double(t) * .pi)
+                let path = Path(roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset),
+                                cornerRadius: max(0, cornerRadius - inset))
+                let stroke = band + 0.20 / displayScale
+                context.stroke(path, with: .color(material.upperFace), lineWidth: stroke)
+                context.stroke(path, with: .color(material.shade.opacity(0.16 * (1 - crest))), lineWidth: stroke)
+                context.stroke(path, with: .linearGradient(Gradient(stops: [
+                    .init(color: material.highlight.opacity(0.10 + 0.58 * crest), location: 0),
+                    .init(color: .clear, location: 0.48),
+                    .init(color: material.shade.opacity(0.12 + 0.24 * (1 - crest)), location: 1)
+                ]), startPoint: .zero, endPoint: CGPoint(x: size.width, y: size.height)), lineWidth: stroke)
+            }
+        }
+        .opacity(usesDetailedStoneRendering(at: cellSize) ? 1 : 0)
+        .animation(nil, value: usesDetailedStoneRendering(at: cellSize))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 /// A shallow material face below the board, contained in its layout slot.
 /// Only this simple silhouette casts a shadow; the stones are never flattened
 /// into an offscreen image to obtain a board-shaped shadow.
@@ -773,6 +821,7 @@ private struct BoardDepthView: View {
     let cornerRadius: CGFloat
     let shadowRadius: CGFloat
     let shadowOffset: CGFloat
+    var shadowXOffset: CGFloat = 0
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
@@ -810,7 +859,7 @@ private struct BoardDepthView: View {
             .clipShape(shape)
             .background {
                 shape.fill(material.lowerFace)
-                    .shadow(color: material.shadow, radius: shadowRadius, y: shadowOffset)
+                    .shadow(color: material.shadow, radius: shadowRadius, x: shadowXOffset, y: shadowOffset)
             }
             .frame(width: geometry.size.width, height: geometry.size.height + thickness)
         }
@@ -1041,8 +1090,8 @@ private struct ImageStoneCanvas: View, Equatable {
         Canvas(rendersAsynchronously: false) { context, _ in
             guard let images, !stones.isEmpty else { return }
             context.translateBy(x: overhang, y: overhang)
-            let black = images.black.map { context.resolve(Image(uiImage: $0).interpolation(.high)) }
-            let white = images.white.map { context.resolve(Image(uiImage: $0).interpolation(.high)) }
+            let black = images.variants(.black, at: cellSize).map { context.resolve(Image(uiImage: $0).interpolation(.high)) }
+            let white = images.variants(.white, at: cellSize).map { context.resolve(Image(uiImage: $0).interpolation(.high)) }
             let backingOffset = IvoryPaperBacking.offset(forCellSize: cellSize)
 
             // Long casts shift the apparent center of a tiny stone. Keep
@@ -1062,6 +1111,18 @@ private struct ImageStoneCanvas: View, Equatable {
                 drawShadow(in: context, radius: min(1.8, max(0.65, cellSize * 0.04)),
                            x: min(0.8, cellSize * 0.018), y: min(1.2, cellSize * 0.03),
                            inset: 0.25, opacity: shadowStyle.contactOpacity(for: .black, cellSize: cellSize))
+            } else if shadowStyle == .raisedBloom {
+                // Short casts reveal the cupped petals without shifting a
+                // phone bloom's center or joining neighboring flower heads.
+                // Each cast follows the same petal variant as its visible face.
+                drawArtworkShadow(in: context, black: black, white: white, footprint: images.footprint,
+                                  radius: min(1.6, max(0.8, cellSize * 0.04)),
+                                  x: min(1.2, cellSize * 0.03), y: min(1.8, cellSize * 0.055),
+                                  inset: 0.35, opacity: 0.38)
+                drawArtworkShadow(in: context, black: black, white: white, footprint: images.footprint,
+                                  radius: min(0.65, max(0.35, cellSize * 0.015)),
+                                  x: min(0.6, cellSize * 0.018), y: min(0.85, cellSize * 0.03),
+                                  inset: 0.35, opacity: shadowStyle.contactOpacity(for: .black, cellSize: cellSize))
             } else if shadowStyle != .contact {
                 // A full-footprint cast stays visible against wood grain at
                 // phone size. Cap its spread so larger boards do not float.
@@ -1157,10 +1218,35 @@ private struct ImageStoneCanvas: View, Equatable {
         // Tint only the rendered stones and their black contact shadows;
         // move numbers, territory and interaction marks remain independent.
         .colorMultiply(images?.tint ?? .white)
+        .animation(nil, value: images?.usesSmallArtwork(at: cellSize) ?? false)
         // Room for the edge stones' shadows.
         .padding(-overhang)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private func drawArtworkShadow(in context: GraphicsContext,
+                                   black: [GraphicsContext.ResolvedImage], white: [GraphicsContext.ResolvedImage],
+                                   footprint: CGFloat, radius: CGFloat,
+                                   x: CGFloat, y: CGFloat, inset: CGFloat, opacity: Double) {
+        var shadows = context
+        shadows.opacity *= opacity
+        shadows.addFilter(.blur(radius: radius))
+        // Composite the silhouettes before filtering, so each pass blurs one
+        // shared layer rather than creating a filtered layer for every stone.
+        shadows.drawLayer { layer in
+            for stone in stones where !stone.isRemoved {
+                let variants = stone.color == .black ? black : white
+                guard !variants.isEmpty else { continue }
+                let rect = stone.rect.insetBy(dx: inset, dy: inset)
+                    .offsetBy(dx: lightDirection.shadowXSign * x, dy: y)
+                let side = rect.width / footprint
+                var silhouette = variants[stone.variant % variants.count]
+                silhouette.shading = .color(.black)
+                layer.draw(silhouette, in: CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2,
+                                                 width: side, height: side))
+            }
+        }
     }
 
     private func drawShadow(in context: GraphicsContext, radius: CGFloat,
@@ -1240,7 +1326,7 @@ struct Stones: View {
                         imageStones.append(ImageStone(
                             rect: stoneRect, color: stoneColor, isRemoved: isRemoved,
                             variant: StoneImages.variantIndex(row: row, column: column,
-                                                              count: stoneImages.variants(stoneColor).count),
+                                                              count: stoneImages.variants(stoneColor, at: size).count),
                             fiberSeed: UInt32(StoneImages.variantIndex(row: row, column: column, count: 8))
                         ))
                     }
@@ -1987,7 +2073,8 @@ struct BoardView: View {
             let detailed = usesDetailedStoneRendering(at: cellSize)
             let padded = appearance.gridStyle.usesPaddedCells(at: cellSize)
             let feltRadius = padded ? min(12, cellSize * 0.24) : 0
-            let faceRadius = max(cornerRadius, detailed ? max(depthGeometry.cornerRadius, feltRadius) : 0)
+            let soilRadius = appearance.gridStyle == .soilSeam && detailed ? min(8, cellSize * 0.35) : 0
+            let faceRadius = max(cornerRadius, detailed ? max(depthGeometry.cornerRadius, max(feltRadius, soilRadius)) : 0)
             #if MAIN_APP || TESTING
             let showsWaterGlass = appearance.waterGlass != nil
             #else
@@ -2057,6 +2144,9 @@ struct BoardView: View {
                                         .opacity(padded ? 1 : 0)
                                         .animation(nil, value: padded)
                                 }
+                                if appearance.gridStyle == .soilSeam, let depth = appearance.boardDepth {
+                                    SoilBoardRim(material: depth, cellSize: cellSize, cornerRadius: faceRadius)
+                                }
                                 if appearance.boardBevel && appearance.boardDepth?.edgeStyle != .whittled {
                                     Group {
                                         if let depth = appearance.boardDepth, depth.edgeStyle == .frosted {
@@ -2102,7 +2192,8 @@ struct BoardView: View {
                                         } else {
                                             BoardDepthView(material: depth, thickness: depthGeometry.thickness,
                                                            cornerRadius: faceRadius, shadowRadius: depthGeometry.shadowRadius,
-                                                           shadowOffset: depthGeometry.shadowOffset)
+                                                           shadowOffset: depthGeometry.shadowOffset,
+                                                           shadowXOffset: appearance.gridStyle == .soilSeam ? depthGeometry.shadowOffset : 0)
                                         }
                                     }
                                     .opacity(detailed ? 1 : 0)

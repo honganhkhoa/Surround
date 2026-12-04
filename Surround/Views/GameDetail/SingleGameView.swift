@@ -384,9 +384,9 @@ struct SingleGameView: View {
             }
             #endif
         }
-        // Only the primary board owns Summit Mist's mountain. A detailed
-        // variation thumbnail in chat must not become a summit when it hides.
-        .transformEnvironment(\.excludesBoardsFromSceneShadows) { $0 = $0 || theme == .summitMist }
+        // Only the primary board anchors board-aligned garden or summit art. A detailed
+        // variation thumbnail in chat must not reposition the scene when it hides.
+        .transformEnvironment(\.excludesBoardsFromSceneShadows) { $0 = $0 || theme == .summitMist || theme == .dahliaNursery }
     }
 
     #if DEBUG && MAIN_APP

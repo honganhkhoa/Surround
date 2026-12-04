@@ -637,6 +637,54 @@ final class GameDetailIPadArtboardAuditTests: SurroundJourneyUITestCase {
                                appearance: .dark)
     }
 
+    func testDahliaNurseryThemeOrientations() {
+        auditThemeOrientations(theme: "dahliaNursery", title: "Dahlia Nursery",
+                               suffix: "-dahlia-nursery", appearance: .light)
+    }
+
+    func testDahliaNurseryNightThemeOrientations() {
+        auditThemeOrientations(theme: "dahliaNursery", title: "Dahlia Nursery in Dark Mode",
+                               suffix: "-dahlia-nursery-night", appearance: .dark)
+    }
+
+    func testDahliaNurseryThemePanels() {
+        auditThemePanels(theme: "dahliaNursery", title: "Dahlia Nursery",
+                         suffix: "-dahlia-nursery", appearance: .light)
+    }
+
+    func testDahliaNurseryNightThemePanels() {
+        auditThemePanels(theme: "dahliaNursery", title: "Dahlia Nursery in Dark Mode",
+                         suffix: "-dahlia-nursery-night", appearance: .dark)
+    }
+
+    func testDahliaNurseryThemePanelTransitions() {
+        auditThemePanelTransitions(theme: "dahliaNursery", title: "Dahlia Nursery",
+                                   suffix: "-dahlia-nursery", appearance: .light)
+    }
+
+    func testDahliaNurseryNightThemePanelTransitions() {
+        auditThemePanelTransitions(theme: "dahliaNursery", title: "Dahlia Nursery in Dark Mode",
+                                   suffix: "-dahlia-nursery-night", appearance: .dark)
+    }
+
+    func testDahliaNurseryThemeNarrowWindow() {
+        auditNarrowNativeWindowArtboard(theme: "dahliaNursery", suffix: "-dahlia-nursery", appearance: .light)
+    }
+
+    func testDahliaNurseryNightThemeNarrowWindow() {
+        auditNarrowNativeWindowArtboard(theme: "dahliaNursery", suffix: "-dahlia-nursery-night", appearance: .dark)
+    }
+
+    func testDahliaNurseryThemeTallWindow() {
+        auditNarrowNativeWindowArtboard(theme: "dahliaNursery", suffix: "-dahlia-nursery-tall",
+                                        appearance: .light, requestedSize: CGSize(width: 375, height: 1000))
+    }
+
+    func testDahliaNurseryNightThemeTallWindow() {
+        auditNarrowNativeWindowArtboard(theme: "dahliaNursery", suffix: "-dahlia-nursery-night-tall",
+                                        appearance: .dark, requestedSize: CGSize(width: 375, height: 1000))
+    }
+
     func testSummitMistThemeOrientations() {
         auditThemeOrientations(theme: "summitMist", title: "Summit Mist",
                                suffix: "-summit-mist", appearance: .light)
@@ -1728,7 +1776,7 @@ final class GameDetailIPadArtboardAuditTests: SurroundJourneyUITestCase {
                                                  requestedSize: CGSize = CGSize(width: 375, height: 548)) {
         let app = launchGame(artboard: 84, portrait: true, theme: theme, appearance: appearance)
         defer {
-            if theme?.hasPrefix("flowingInk") == true || ["paperBlossoms", "sakuraStream", "reefLight", "koiPond", "goldenCrumb", "summitMist"].contains(theme) {
+            if theme?.hasPrefix("flowingInk") == true || ["paperBlossoms", "sakuraStream", "reefLight", "koiPond", "goldenCrumb", "summitMist", "dahliaNursery"].contains(theme) {
                 restoreFullWindow(in: app)
                 app.terminate()
             }

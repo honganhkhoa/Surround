@@ -5183,6 +5183,7 @@ final class SurroundThemeTests: XCTestCase {
         XCTAssertEqual(SurroundTheme.current(storedID: "flowingInk"), .flowingInk)
         XCTAssertEqual(SurroundTheme.current(storedID: "flowingInkJadePlain"), .flowingInkJadePlain)
         XCTAssertEqual(SurroundTheme.current(storedID: "summitMist"), .summitMist)
+        XCTAssertEqual(SurroundTheme.current(storedID: "dahliaNursery"), .dahliaNursery)
         #else
         XCTAssertEqual(SurroundTheme.current(storedID: "nebulaPearl"), .nebulaPearl)
         XCTAssertEqual(SurroundTheme.current(storedID: "rakedGarden"), .rakedGarden)
@@ -5198,6 +5199,7 @@ final class SurroundThemeTests: XCTestCase {
         XCTAssertEqual(SurroundTheme.current(storedID: "koiPond"), .standard)
         XCTAssertEqual(SurroundTheme.current(storedID: "goldenCrumb"), .standard)
         XCTAssertEqual(SurroundTheme.current(storedID: "summitMist"), .standard)
+        XCTAssertEqual(SurroundTheme.current(storedID: "dahliaNursery"), .standard)
         #endif
     }
 
@@ -5209,7 +5211,7 @@ final class SurroundThemeTests: XCTestCase {
                                                 .flowingInk, .frostPine, .feltMeadow, .christmasKeepsakes])
         let otherLooks: [SurroundTheme] = [.flowingInkJade, .flowingInkJadePlain, .flowingInkPlain]
         let unreleased: [SurroundTheme] = [.nightGarden, .paperBlossoms, .sakuraStream, .whittledWoodland,
-                                          .reefLight, .koiPond, .goldenCrumb, .summitMist]
+                                          .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery]
         XCTAssertEqual(SurroundTheme.allCases.filter(\.isDebugOnly), unreleased)
         #if DEBUG
         XCTAssertEqual(SurroundTheme.available, SurroundTheme.released + otherLooks + unreleased)
@@ -6997,6 +6999,440 @@ final class SurroundThemeTests: XCTestCase {
         }
     }
 
+    func testDahliaNurserySceneFollowsVisibleBoardScaleAndKeepsCornerArtSquare() {
+        let size = CGSize(width: 402, height: 874)
+        let main = BoardSceneShadowRegion(bounds: CGRect(x: 10, y: 300, width: 380, height: 390),
+                                          cellSize: 20, frontDepth: 10)
+        let thumbnail = BoardSceneShadowRegion(bounds: CGRect(x: 320, y: 30, width: 70, height: 70),
+                                               isDetailed: false, cellSize: 7)
+        let hidden = BoardSceneShadowRegion(bounds: CGRect(x: -3000, y: 0, width: 2500, height: 2500),
+                                            cellSize: 100)
+        let invalid = BoardSceneShadowRegion(bounds: CGRect(x: CGFloat.nan, y: 0, width: 500, height: 500),
+                                             cellSize: 80)
+        let initial = DahliaNurserySceneLayout(size: size, boards: [main, thumbnail])
+        for regions in [[main, thumbnail, hidden, invalid], [invalid, hidden, thumbnail, main]] {
+            let layout = DahliaNurserySceneLayout(size: size, boards: regions)
+            XCTAssertEqual(layout.cellSize, 20, "The largest visible face sets the flower scale")
+            XCTAssertEqual(layout, initial, "Offscreen or invalid boards and input ordering do not alter the planting")
+        }
+        let translated = [main, thumbnail].map { region in
+            var copy = region
+            copy.bounds = copy.bounds.offsetBy(dx: 8, dy: -12)
+            return copy
+        }
+        let moved = DahliaNurserySceneLayout(size: size, boards: translated)
+        XCTAssertEqual(moved.apricot, initial.apricot, "Opening a panel does not drag the corner flowers with the board")
+        XCTAssertEqual(moved.coral, initial.coral)
+        XCTAssertEqual(moved.gravelTileSize, initial.gravelTileSize)
+        for viewport in [size, CGSize(width: 874, height: 402), CGSize(width: 1280, height: 720)] {
+            let layout = DahliaNurserySceneLayout(size: viewport, boards: [main])
+            XCTAssertEqual(layout.apricot.width, layout.apricot.height)
+            XCTAssertEqual(layout.coral.width, layout.coral.height)
+            XCTAssertEqual(layout.apricot.origin, initial.apricot.origin,
+                           "The upper planting stays anchored while viewport proportions change")
+            XCTAssertTrue(layout.apricot.contains(CGPoint.zero),
+                          "The cropped upper planting still reaches the viewport corner")
+            XCTAssertEqual(layout.coral.maxX, viewport.width, accuracy: 0.001)
+            XCTAssertEqual(layout.coral.maxY, viewport.height, accuracy: 0.001)
+            XCTAssertEqual(layout.apricot.size, initial.apricot.size,
+                           "Viewport aspect ratio does not stretch or magnify the generated flowers")
+            XCTAssertEqual(layout.coral.size, initial.coral.size)
+            XCTAssertGreaterThanOrEqual(layout.gravelTileSize, max(viewport.width, viewport.height),
+                                        "One ground field covers the whole viewport without exposed edges")
+        }
+    }
+
+    func testDahliaNurseryHiddenAndInvalidBoardsLeaveFiniteFallbackScenery() {
+        for viewport in [CGSize.zero, CGSize(width: 375, height: 548), CGSize(width: 1600, height: 900),
+                         CGSize(width: CGFloat.nan, height: CGFloat.infinity)] {
+            for cell: CGFloat in [0, -1, .nan, .infinity] {
+                let layout = DahliaNurserySceneLayout(size: viewport,
+                    boards: [BoardSceneShadowRegion(bounds: CGRect(x: 12, y: 12, width: 120, height: 100),
+                                                   cellSize: cell)])
+                XCTAssertTrue(layout.cellSize.isFinite)
+                XCTAssertGreaterThanOrEqual(layout.cellSize, 14)
+                XCTAssertLessThanOrEqual(layout.cellSize, 32)
+                for value in [layout.gravelTileSize, layout.apricot.minX, layout.apricot.minY,
+                              layout.apricot.width, layout.apricot.height,
+                              layout.coral.minX, layout.coral.minY, layout.coral.width, layout.coral.height] {
+                    XCTAssertTrue(value.isFinite)
+                }
+            }
+        }
+        let viewport = CGSize(width: 375, height: 548)
+        let hidden = DahliaNurserySceneLayout(size: viewport, boards: [])
+        let offscreen = BoardSceneShadowRegion(bounds: CGRect(x: -1000, y: -1000, width: 500, height: 500),
+                                               cellSize: 100)
+        let invalid = BoardSceneShadowRegion(bounds: CGRect(x: CGFloat.nan, y: 0, width: 500, height: 500),
+                                             cellSize: 80)
+        XCTAssertEqual(DahliaNurserySceneLayout(size: viewport, boards: [offscreen, invalid]), hidden,
+                       "Hidden and invalid boards use the same finite scenery as an absent board")
+        XCTAssertFalse(SurroundTheme.dahliaNursery.usesSceneBoardSurface,
+                       "The playing surface remains the native board in every layout")
+    }
+
+    @MainActor
+    func testDahliaNurserySceneKeepsPlantingIntactWhenBoardsMove() throws {
+        let main = BoardSceneShadowRegion(bounds: CGRect(x: 60, y: 100, width: 200, height: 208),
+                                          cellSize: 20, frontDepth: 8)
+        var moved = main
+        moved.bounds = main.bounds.offsetBy(dx: -40, dy: 80)
+        let thumbnail = BoardSceneShadowRegion(bounds: CGRect(x: 240, y: 20, width: 70, height: 70),
+                                               isDetailed: false, cellSize: 7)
+        for scheme: ColorScheme in [.light, .dark] {
+            let original = try nativeMaterialPixelsUsingDirectContext(
+                DahliaNurseryScene(scheme: scheme, boards: [main])
+                    .frame(width: 320, height: 480).environment(\.colorScheme, scheme), scale: 1)
+            let translated = try nativeMaterialPixelsUsingDirectContext(
+                DahliaNurseryScene(scheme: scheme, boards: [thumbnail, moved])
+                    .frame(width: 320, height: 480).environment(\.colorScheme, scheme), scale: 1)
+            XCTAssertEqual(original.width, translated.width)
+            XCTAssertEqual(original.height, translated.height)
+            XCTAssertEqual(original.pixels, translated.pixels,
+                           "Board motion and compact thumbnails must not cut or fade the planting; the opaque board supplies occlusion")
+        }
+    }
+
+    @MainActor
+    func testDahliaNurserySoilSeamsLeaveCompactBoardsAndBlockCentersPlain() throws {
+        XCTAssertEqual(SurroundTheme.dahliaNursery.board(for: .light).gridStyle, .soilSeam)
+        XCTAssertEqual(SurroundTheme.dahliaNursery.board(for: .dark).gridStyle, .soilSeam)
+        let ground = Color(red: 0.76, green: 0.72, blue: 0.66)
+        for cell: CGFloat in [7, 13.99, 14, 20, 40] {
+            let size = CGSize(width: 9 * cell, height: 13 * cell)
+            let plain = try nativeMaterialPixels(ground.frame(width: size.width, height: size.height))
+            let seams = try nativeMaterialPixels(ground.overlay {
+                SoilSeamGrid(geometry: EngravedGridGeometry(width: 9, height: 13, cellSize: cell),
+                             shade: .black, highlight: .white)
+            }.frame(width: size.width, height: size.height))
+            XCTAssertEqual(seams.width, plain.width)
+            XCTAssertEqual(seams.height, plain.height)
+            if cell < 14 {
+                XCTAssertEqual(seams.pixels, plain.pixels,
+                               "The mounted soil relief is exactly absent below the detailed threshold: \(cell)")
+            } else {
+                XCTAssertNotEqual(seams.pixels, plain.pixels, "Detailed soil has visible narrow seams: \(cell)")
+                for row in 1..<13 {
+                    for column in 1..<9 {
+                        let x = Int(CGFloat(column) * cell * 3)
+                        let y = Int(CGFloat(row) * cell * 3)
+                        let index = (y * seams.width + x) * 4
+                        XCTAssertEqual(Array(seams.pixels[index..<(index + 4)]),
+                                       Array(plain.pixels[index..<(index + 4)]),
+                                       "Relief stays beside the native grid and leaves soil block centers unchanged")
+                    }
+                }
+            }
+        }
+        let plain = try nativeMaterialPixels(ground.frame(width: 180, height: 180))
+        let invalid = try nativeMaterialPixels(ground.overlay {
+            SoilSeamGrid(geometry: EngravedGridGeometry(width: 0, height: 9, cellSize: 20),
+                         shade: .black, highlight: .white)
+        }.frame(width: 180, height: 180))
+        XCTAssertEqual(invalid.pixels, plain.pixels, "Invalid board geometry draws no soil seam")
+    }
+
+    func testDahliaNurseryCachedBloomsStayCenteredWithMarkerSafeCores() throws {
+        let day = SurroundTheme.dahliaNursery.board(for: .light)
+        let night = SurroundTheme.dahliaNursery.board(for: .dark)
+        let dayTexture = try XCTUnwrap(day.boardTexture)
+        let nightTexture = try XCTUnwrap(night.boardTexture)
+        XCTAssertTrue(dayTexture.image === nightTexture.image,
+                      "Light and Dark grade the same cached pressed-soil texture")
+        let soil = try rgbaPixels(for: XCTUnwrap(dayTexture.image.cgImage), side: 128)
+        XCTAssertTrue(stride(from: 3, to: soil.count, by: 4).allSatisfy { soil[$0] == 255 },
+                      "The soil covers the board without transparent holes")
+        let dayBlooms = try XCTUnwrap(day.stoneImages), nightBlooms = try XCTUnwrap(night.stoneImages)
+        let daySmall = try XCTUnwrap(dayBlooms.smallArtwork)
+        let nightSmall = try XCTUnwrap(nightBlooms.smallArtwork)
+        XCTAssertEqual(daySmall.black.count, 4)
+        XCTAssertEqual(daySmall.white.count, 4)
+        let defaults = StoneImages(black: [], white: [])
+        XCTAssertEqual(defaults.detailedOutset, 0, "Existing image themes keep their original footprint by default")
+        for scheme: ColorScheme in [.light, .dark] {
+            for theme in SurroundTheme.allCases where theme != .dahliaNursery {
+                XCTAssertEqual(theme.board(for: scheme).stoneImages?.detailedOutset ?? 0, 0,
+                               "Only the nursery opts into fuller detailed blooms: \(theme)")
+                XCTAssertNil(theme.board(for: scheme).stoneImages?.smallArtwork,
+                             "Other themes keep their existing artwork at every detailed size")
+            }
+        }
+        for images in [dayBlooms, nightBlooms] {
+            XCTAssertGreaterThan(images.detailedOutset, 0)
+            for cell: CGFloat in [7, 13.99, 14, 14.001, 16, 20, 24, 27.99, 28, 32, 40, 80] {
+                let nominal = CGRect(x: 3 * cell + 1, y: 5 * cell + 1,
+                                     width: cell - 2, height: cell - 2)
+                let visible = images.displayRect(in: nominal, cellSize: cell)
+                XCTAssertEqual(defaults.displayRect(in: nominal, cellSize: cell), nominal)
+                XCTAssertEqual(visible.midX, nominal.midX, accuracy: 0.000001,
+                               "Fuller petals keep the intersection and marker center fixed")
+                XCTAssertEqual(visible.midY, nominal.midY, accuracy: 0.000001)
+                XCTAssertEqual(visible.width, visible.height, accuracy: 0.000001)
+                let standalone = CGRect(x: 3, y: 5, width: cell, height: cell)
+                XCTAssertEqual(images.displayRect(in: standalone, cellSize: cell), standalone,
+                               "Standalone flowers cannot borrow space from a neighboring board cell")
+                if cell <= 14 {
+                    XCTAssertEqual(visible, nominal, "Compact rendering and its threshold stay unchanged")
+                } else {
+                    XCTAssertTrue(visible.contains(nominal))
+                    XCTAssertGreaterThan(visible.width, nominal.width,
+                                         "Detailed board blooms use a little of the existing empty margin")
+                }
+                let next = images.displayRect(in: nominal.offsetBy(dx: cell, dy: 0), cellSize: cell)
+                XCTAssertGreaterThanOrEqual(next.minX - visible.maxX, 1 - 0.000001,
+                                            "Adjacent blooms retain a visible strip of board")
+                if cell == 14.001 {
+                    XCTAssertLessThan(visible.width - nominal.width, 0.01,
+                                      "Entering detailed rendering cannot jump the petal silhouette")
+                }
+            }
+        }
+        let side = 128
+        for color: StoneColor in [.black, .white] {
+            let smallDay = color == .black ? daySmall.black : daySmall.white
+            let smallNight = color == .black ? nightSmall.black : nightSmall.white
+            let variants = dayBlooms.variants(color) + smallDay
+            let nightVariants = nightBlooms.variants(color) + smallNight
+            XCTAssertEqual(variants.count, 8, "Each side has four rich and four simple bloom variants")
+            XCTAssertEqual(nightVariants.count, variants.count)
+            XCTAssertEqual(Set(try variants.map { try XCTUnwrap($0.pngData()) }).count, 8,
+                           "Variants are distinct flower cutouts, not repeated references")
+            for (index, images) in zip(variants, nightVariants).enumerated() {
+                let (dayImage, nightImage) = images
+                let sample = "\(color) bloom \(index)"
+                XCTAssertTrue(dayImage === nightImage, "Appearance changes retain the cached bloom: \(sample)")
+                let source = try XCTUnwrap(dayImage.cgImage, sample)
+                XCTAssertEqual(source.width, source.height, sample)
+                XCTAssertGreaterThanOrEqual(source.width, 256, "Keep petals sharp on large boards: \(sample)")
+                let pixels = try rgbaPixels(for: source, side: side)
+                var minX = side, minY = side, maxX = -1, maxY = -1
+                for y in 0..<side {
+                    for x in 0..<side {
+                        let alpha = pixels[(y * side + x) * 4 + 3]
+                        if x == 0 || y == 0 || x == side - 1 || y == side - 1 {
+                            XCTAssertLessThanOrEqual(alpha, 1, "No clipped petals or canvas-edge flecks: \(sample)")
+                        }
+                        if (44..<84).contains(x) && (44..<84).contains(y) {
+                            XCTAssertGreaterThanOrEqual(alpha, 250,
+                                                       "The central label/last-move marker sits on an opaque flower: \(sample)")
+                        }
+                        if alpha > 127 {
+                            minX = min(minX, x); maxX = max(maxX, x)
+                            minY = min(minY, y); maxY = max(maxY, y)
+                        }
+                    }
+                }
+                // Organic petals need not have equal alpha mass or a circular
+                // outline. Their bounding margins, which markers align with,
+                // stay centered and retain the shared 94% longest-axis size.
+                XCTAssertLessThanOrEqual(abs(minX - (side - 1 - maxX)), 1, sample)
+                XCTAssertLessThanOrEqual(abs(minY - (side - 1 - maxY)), 1, sample)
+                let width = maxX - minX + 1, height = maxY - minY + 1
+                XCTAssertGreaterThanOrEqual(min(width, height), 102, "A bloom stays broad enough to read as a stone: \(sample)")
+                XCTAssertGreaterThanOrEqual(max(width, height), 118, sample)
+                XCTAssertLessThanOrEqual(max(width, height), 123, sample)
+            }
+        }
+    }
+
+    func testSizeAwareStoneArtworkKeepsVariantIdentityAndFallsBackAsAPair() {
+        let black = (0..<4).map { _ in UIImage() }
+        let white = (0..<4).map { _ in UIImage() }
+        let smallBlack = (0..<4).map { _ in UIImage() }
+        let smallWhite = (0..<4).map { _ in UIImage() }
+        let small = StoneImages.SmallArtwork(black: smallBlack, white: smallWhite, below: 28)
+        var images = StoneImages(black: black, white: white, smallArtwork: small)
+        func assertSameReferences(_ actual: [UIImage], _ expected: [UIImage], _ message: String) {
+            XCTAssertEqual(actual.count, expected.count, message)
+            for (actual, expected) in zip(actual, expected) { XCTAssertTrue(actual === expected, message) }
+        }
+        // Repeat both directions to catch a stale bank after a resize.
+        let cases: [(CGFloat, Bool)] = [(7, false), (13.99, false), (14, true), (24, true),
+                                       (27.99, true), (28, false), (32, false), (24, true),
+                                       (28, false), (14, true), (.nan, false), (.infinity, false)]
+        for (size, simple) in cases {
+            assertSameReferences(images.variants(.black, at: size), simple ? smallBlack : black,
+                                 "Black must retain cached corresponding variants at \(size)")
+            assertSameReferences(images.variants(.white, at: size), simple ? smallWhite : white,
+                                 "White must retain cached corresponding variants at \(size)")
+        }
+        let invalid: [StoneImages.SmallArtwork?] = [nil,
+            .init(black: [], white: smallWhite, below: 28),
+            .init(black: smallBlack, white: Array(smallWhite.dropLast()), below: 28),
+            .init(black: smallBlack + [UIImage()], white: smallWhite, below: 28),
+            .init(black: smallBlack, white: smallWhite, below: 14),
+            .init(black: smallBlack, white: smallWhite, below: .nan),
+            .init(black: smallBlack, white: smallWhite, below: .infinity)]
+        for bank in invalid {
+            images.smallArtwork = bank
+            assertSameReferences(images.variants(.black, at: 24), black,
+                                 "An incomplete or invalid bank falls back for both players")
+            assertSameReferences(images.variants(.white, at: 24), white,
+                                 "Fallback cannot mix simple and rich players or reassign variants")
+        }
+    }
+
+    @MainActor
+    func testDahliaNurseryStandaloneStonesUseSizeAwareArtworkAndKeepCompactRendering() throws {
+        for scheme: ColorScheme in [.light, .dark] {
+            let board = SurroundTheme.dahliaNursery.board(for: scheme)
+            let images = try XCTUnwrap(board.stoneImages)
+            let small = try XCTUnwrap(images.smallArtwork)
+            XCTAssertEqual(small.black.count, 4)
+            XCTAssertEqual(small.white.count, 4)
+            var richBoard = board
+            richBoard.stoneImages?.smallArtwork = nil
+            var simpleBoard = richBoard
+            simpleBoard.stoneImages?.black = small.black
+            simpleBoard.stoneImages?.white = small.white
+            var flatBoard = board
+            flatBoard.stoneImages = nil
+            for color: StoneColor in [.black, .white] {
+                func render(_ appearance: BoardAppearance, size: CGFloat, shadow: CGFloat = 1) throws -> [UInt8] {
+                    try nativeMaterialPixels(Stone(color: color, shadowRadius: shadow)
+                        .frame(width: size, height: size).padding(4)
+                        .environment(\.boardAppearance, appearance)
+                        .environment(\.colorScheme, scheme), scale: 3).pixels
+                }
+                for size: CGFloat in [7, 13.99, 14, 24, 27.99, 28, 32] {
+                    let actual = try render(board, size: size)
+                    let sample = "\(scheme) \(color) \(size)pt"
+                    if size < 14 {
+                        XCTAssertEqual(actual, try render(flatBoard, size: size),
+                                       "Compact stones contain no artwork or image shadow: \(sample)")
+                    } else {
+                        let expected = size < 28 ? simpleBoard : richBoard
+                        let other = size < 28 ? richBoard : simpleBoard
+                        XCTAssertEqual(actual, try render(expected, size: size),
+                                       "The production standalone renderer uses the selected bank: \(sample)")
+                        XCTAssertNotEqual(actual, try render(other, size: size),
+                                          "The visible banks must differ, not fall back to the same image: \(sample)")
+                    }
+                    XCTAssertEqual(try render(board, size: size, shadow: 0),
+                                   try render(flatBoard, size: size, shadow: 0),
+                                   "Flat identity tokens never gain artwork: \(sample)")
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testDahliaNurserySeedTrayControlsKeepReadableLabelsAtNativeSizes() throws {
+        let theme = SurroundTheme.dahliaNursery
+        for name in ["DahliaNurseryControlReliefBlack", "DahliaNurseryControlReliefWhite"] {
+            XCTAssertNotNil(UIImage(named: name, in: DahliaNursery.bundle, compatibleWith: nil),
+                            "The normal material must exercise its real floral artwork: \(name)")
+        }
+        let samples: [(size: CGSize, compact: Bool, role: DahliaNurseryControlRole)] = [
+            (CGSize(width: 86, height: 36), true, .clock),
+            (CGSize(width: 150, height: 54), true, .identity),
+            (CGSize(width: 208, height: 96), false, .clock),
+            // Duo Closed landscape: compact clock, stacked player chip,
+            // and full column clock. Their original frames remain unchanged.
+            (CGSize(width: 126, height: 68), true, .clock),
+            (CGSize(width: 126, height: 83), true, .identity),
+            (CGSize(width: 126, height: 91), true, .clock),
+        ]
+        let modes: [(name: String, reduceTransparency: Bool, contrast: ColorSchemeContrast)] = [
+            ("standard", false, .standard),
+            ("Reduce Transparency", true, .standard),
+            ("Increased Contrast", false, .increased),
+        ]
+        for scheme: ColorScheme in [.light, .dark] {
+            let style: UIUserInterfaceStyle = scheme == .dark ? .dark : .light
+            for stone: StoneColor in [.black, .white] {
+                let inks: [(name: String, color: Color)] = [
+                    ("identityForeground", theme.identityForeground(stone)),
+                    ("identitySecondary", theme.identitySecondary(stone)),
+                    ("clockForeground", theme.clockForeground(stone, scheme: scheme)),
+                    ("clockAccent", theme.clockAccent(stone)),
+                    ("suddenDeath", theme.clockSuddenDeathAccent(stone, scheme: scheme)),
+                    ("agreement", theme.clockAgreementAccent(stone, scheme: scheme)),
+                    ("disconnected", theme.clockDisconnectedAccent(stone, scheme: scheme)),
+                    ("undo", theme.clockUndoAccent(stone, scheme: scheme)),
+                    ("moderator", theme.roleColor(for: OGSUser(username: "moderator", id: 1, isModerator: true), on: stone)),
+                    ("supporter", theme.roleColor(for: OGSUser(username: "supporter", id: 2, supporter: true), on: stone)),
+                ]
+                for (size, compact, role) in samples {
+                    for mode in modes {
+                        var normalByEdge: [[UInt8]] = []
+                        var renderedWidth = 0, renderedHeight = 0
+                        for leading in [false, true] {
+                            for warning in [false, true] {
+                                let surface = DahliaNurseryControlMaterial(color: stone, cornerRadius: 11,
+                                    compact: compact, scheme: scheme,
+                                    reduceTransparency: mode.reduceTransparency, contrast: mode.contrast,
+                                    running: true, isWarning: warning,
+                                    role: role, reliefOnLeadingEdge: leading)
+                                    .frame(width: size.width, height: size.height)
+                                    .padding(4)
+                                    .environment(\.colorScheme, scheme)
+                                let image = try nativeMaterialPixels(surface, scale: 1)
+                                renderedWidth = image.width; renderedHeight = image.height
+                                var lowest = Double.infinity, highest = -Double.infinity
+                                var darkest = Color.white, lightest = Color.black
+                                var opaque = true
+                                // Seven points inside the card, plus the four-point
+                                // exterior used below to check decorative clipping.
+                                // Check every label-field pixel, not average relief color.
+                                for y in 11..<(image.height - 11) {
+                                    for x in 11..<(image.width - 11) {
+                                        let i = (y * image.width + x) * 4
+                                        opaque = opaque && image.pixels[i + 3] == 255
+                                        let pigment = Color(red: Double(image.pixels[i]) / 255,
+                                                            green: Double(image.pixels[i + 1]) / 255,
+                                                            blue: Double(image.pixels[i + 2]) / 255)
+                                        let brightness = luminance(pigment, style: style)
+                                        if brightness < lowest { lowest = brightness; darkest = pigment }
+                                        if brightness > highest { highest = brightness; lightest = pigment }
+                                    }
+                                }
+                                let sample = "\(scheme) \(stone) \(size) \(role) \(mode.name) leading:\(leading) warning:\(warning)"
+                                XCTAssertTrue(opaque, "The pressed-clay face fully backs its labels: \(sample)")
+                                XCTAssertTrue(lowest.isFinite && highest.isFinite)
+                                for (name, ink) in inks {
+                                    let diagnostic = "\(sample) ink:\(name) inkL:\(luminance(ink, style: style)) faceL:\(lowest)...\(highest)"
+                                    XCTAssertGreaterThanOrEqual(contrast(ink, darkest, style: style), 4.5,
+                                                               "\(diagnostic) darkest pixel")
+                                    XCTAssertGreaterThanOrEqual(contrast(ink, lightest, style: style), 4.5,
+                                                               "\(diagnostic) lightest pixel")
+                                }
+                                if !warning {
+                                    normalByEdge.append(image.pixels)
+                                } else if mode.contrast == .standard {
+                                    XCTAssertNotEqual(image.pixels, normalByEdge[normalByEdge.count - 1],
+                                                      "Warning must remain distinct from the running rim: \(sample)")
+                                }
+                            }
+                        }
+                        let sample = "\(scheme) \(stone) \(size) \(role) \(mode.name)"
+                        XCTAssertEqual(normalByEdge.count, 2)
+                        if mode.reduceTransparency || mode.contrast == .increased {
+                            XCTAssertEqual(normalByEdge[0], normalByEdge[1],
+                                           "Accessibility uses the opaque plain face without relief: \(sample)")
+                        } else {
+                            XCTAssertNotEqual(normalByEdge[0], normalByEdge[1],
+                                              "Real floral artwork adapts to the text edge: \(sample)")
+                            var unchangedOutsideCard = true
+                            for y in 0..<renderedHeight {
+                                for x in 0..<renderedWidth
+                                    where x < 4 || y < 4 || x >= renderedWidth - 4 || y >= renderedHeight - 4 {
+                                    let i = (y * renderedWidth + x) * 4
+                                    for channel in 0..<4 {
+                                        unchangedOutsideCard = unchangedOutsideCard
+                                            && normalByEdge[0][i + channel] == normalByEdge[1][i + channel]
+                                    }
+                                }
+                            }
+                            XCTAssertTrue(unchangedOutsideCard,
+                                          "Cropped petals cannot escape the card or alter its contact shadow: \(sample)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @MainActor
     func testSummitMistMineralControlsKeepReadableLabelsAtNativeSizes() throws {
         let theme = SurroundTheme.summitMist
@@ -7244,6 +7680,14 @@ final class SurroundThemeTests: XCTestCase {
         }
     }
 
+    func testDahliaNurseryControlSurfacesAndAnalysisMarksInBothAppearances() throws {
+        for scheme: ColorScheme in [.light, .dark] {
+            try assertNightControlFallbacksKeepReadableTextAndRoles(.dahliaNursery, scheme: scheme)
+            try assertNightAnalysisMarksRemainReadable(.dahliaNursery, scheme: scheme)
+        }
+        assertAdaptiveColorsFollowRepeatedTraitChanges(.dahliaNursery)
+    }
+
     func testSummitMistControlSurfacesAndAnalysisMarksInBothAppearances() throws {
         for scheme: ColorScheme in [.light, .dark] {
             try assertNightControlFallbacksKeepReadableTextAndRoles(.summitMist, scheme: scheme)
@@ -7285,7 +7729,7 @@ final class SurroundThemeTests: XCTestCase {
                 XCTAssertGreaterThan(contrast(theme.clockAccent(color), surface, style: style), 4.5)
                 XCTAssertGreaterThanOrEqual(
                     contrast(theme.clockSuddenDeathAccent(color, scheme: scheme), surface, style: style), 4.5)
-                if theme == .surroundStudio || theme == .feltMeadow || theme == .nightGarden || theme == .christmasKeepsakes || theme == .paperBlossoms || theme == .sakuraStream || theme == .whittledWoodland || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb || theme == .summitMist {
+                if theme == .surroundStudio || theme == .feltMeadow || theme == .nightGarden || theme == .christmasKeepsakes || theme == .paperBlossoms || theme == .sakuraStream || theme == .whittledWoodland || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb || theme == .summitMist || theme == .dahliaNursery {
                     for (state, accent) in [
                         ("Accepted", theme.clockAgreementAccent(color, scheme: scheme)),
                         ("Disconnected", theme.clockDisconnectedAccent(color, scheme: scheme)),
@@ -7308,7 +7752,7 @@ final class SurroundThemeTests: XCTestCase {
         }
         XCTAssertGreaterThan(contrast(.white, try XCTUnwrap(theme.actionTint), style: style), 4.5)
         XCTAssertGreaterThan(contrast(.white, theme.statusBadge, style: style), 4.5)
-        if theme == .surroundStudio || theme == .feltMeadow || theme == .nightGarden || theme == .christmasKeepsakes || theme == .paperBlossoms || theme == .sakuraStream || theme == .whittledWoodland || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb || theme == .summitMist {
+        if theme == .surroundStudio || theme == .feltMeadow || theme == .nightGarden || theme == .christmasKeepsakes || theme == .paperBlossoms || theme == .sakuraStream || theme == .whittledWoodland || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb || theme == .summitMist || theme == .dahliaNursery {
             XCTAssertGreaterThanOrEqual(contrast(.white, theme.clockUndoBadge(scheme: scheme), style: style), 4.5,
                                        "The Undo badge keeps its white text readable")
             XCTAssertGreaterThanOrEqual(contrast(.white, theme.clockSuddenDeathBadge(scheme: scheme), style: style), 4.5,

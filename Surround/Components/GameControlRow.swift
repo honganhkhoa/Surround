@@ -105,7 +105,7 @@ private struct GameControlGlass<Surface: Shape>: ViewModifier {
             } else {
                 // Scene decorations can pass beneath More. Give its ink
                 // a stable surface that follows the current appearance.
-                content.glassEffect((theme == .nightGarden || theme == .christmasKeepsakes || theme == .sakuraStream || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb || theme == .summitMist
+                content.glassEffect((theme == .nightGarden || theme == .christmasKeepsakes || theme == .sakuraStream || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb || theme == .summitMist || theme == .dahliaNursery
                     ? Glass.regular.tint(theme.panel.opacity(0.9)) : .clear)
                     .interactive(interactive), in: shape)
             }
@@ -263,7 +263,7 @@ struct GameControlRow: View {
 
     private var moreForeground: Color {
         if theme.isFlowingInk || theme == .paperBlossoms || theme == .whittledWoodland { return theme.homeActionForeground }
-        guard theme == .nightGarden || theme == .christmasKeepsakes || theme == .sakuraStream || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb || theme == .summitMist else {
+        guard theme == .nightGarden || theme == .christmasKeepsakes || theme == .sakuraStream || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb || theme == .summitMist || theme == .dahliaNursery else {
             return theme == .feltMeadow ? theme.foreground : .accentColor
         }
         // Glass can choose its own content appearance over the scene. Keep

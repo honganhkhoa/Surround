@@ -23,6 +23,7 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
     case koiPond
     case goldenCrumb
     case summitMist
+    case dahliaNursery
 
     var id: Self { self }
 
@@ -134,6 +135,7 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
         case .whittledWoodland: String(localized: "Whittled Woodland", comment: "Theme name: a miniature woodland carved by hand, with a maple board and walnut and birch stones.")
         case .goldenCrumb: String(localized: "Golden Crumb", comment: "Theme name for a golden shortbread board with cocoa and vanilla cookie stones on a flour-dusted walnut workbench.")
         case .summitMist: String(localized: "Summit Mist", comment: "Theme name: a bluestone board on a mossy mountain summit above mist, with dark basalt and cloud-white quartzite stones.")
+        case .dahliaNursery: String(localized: "Dahlia Nursery", comment: "Theme name: pressed pale soil with recessed grid seams, dark espresso and ivory dahlia blooms, and apricot and coral flowers on warm gravel.")
         case .koiPond: String(localized: "Koi Pond", comment: "Theme name: a Japanese koi pond with a clear glass board and charcoal and cream pebble stones.")
         case .reefLight: String(localized: "Reef Light", comment: "Sunlight filters onto a sandy reef where the players use dark abalone and pale mother-of-pearl stones.")
         case .sakuraStream: String(localized: "Sakura Stream", comment: "Theme name: a clear stream beside cherry blossoms, with ivory ceramic and pale pink porcelain. Use a short, natural title preserving the cherry-blossom and stream imagery.")
@@ -155,7 +157,7 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
         switch self {
         case .flowingInk, .flowingInkJade, .flowingInkJadePlain, .flowingInkPlain:
             nil
-        case .standard, .rakedGarden, .surroundStudio, .frostPine, .feltMeadow, .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist: nil
+        case .standard, .rakedGarden, .surroundStudio, .frostPine, .feltMeadow, .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery: nil
         case .nebulaPearl: .dark
         }
     }
@@ -164,6 +166,7 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
     /// stay cached, so an appearance change does not decode or regenerate art.
     func board(for scheme: ColorScheme) -> BoardAppearance {
         if self == .summitMist { return SummitMist.board(for: scheme) }
+        if self == .dahliaNursery { return DahliaNursery.board(for: scheme) }
         if self == .goldenCrumb { return GoldenCrumb.board(for: scheme) }
         if self == .koiPond { return KoiPondBoard.appearance(for: scheme) }
         if self == .reefLight { return ReefLight.board(for: scheme) }
@@ -424,6 +427,7 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
     var board: BoardAppearance {
         switch self {
         case .summitMist: return SummitMist.board(for: .light)
+        case .dahliaNursery: return DahliaNursery.board(for: .light)
         case .whittledWoodland: return WhittledWoodland.board(for: .light)
         case .koiPond: return KoiPondBoard.appearance(for: .light)
         case .goldenCrumb: return GoldenCrumb.board(for: .light)
@@ -1824,6 +1828,103 @@ final class SummitMist {
     static let turnGlow = adaptive(0xA3B979, 0xA8BF88)
 }
 
+/// Muted, deeper soil with native seams and individual dahlia blooms. Images
+/// are cached once; compact boards use the same quiet palette without artwork.
+final class DahliaNursery {
+    private init() {}
+    static let bundle = Bundle(for: DahliaNursery.self)
+    private static let soil = UIImage(named: "DahliaNurserySoil", in: bundle, compatibleWith: nil)
+        .map { BoardTexture(image: $0, mapping: .board) }
+    private static let blooms: StoneImages? = {
+        let black = (0..<4).compactMap { UIImage(named: "DahliaNurseryBlackStone\($0)", in: bundle, compatibleWith: nil) }
+        let white = (0..<4).compactMap { UIImage(named: "DahliaNurseryWhiteStone\($0)", in: bundle, compatibleWith: nil) }
+        guard black.count == 4, white.count == 4 else { return nil }
+        let smallBlack = (0..<4).compactMap { UIImage(named: "DahliaNurseryBlackSmallStone\($0)", in: bundle, compatibleWith: nil) }
+        let smallWhite = (0..<4).compactMap { UIImage(named: "DahliaNurseryWhiteSmallStone\($0)", in: bundle, compatibleWith: nil) }
+        // Keep every petal's native silhouette; the source art owns its alpha.
+        return StoneImages(black: black, white: white,
+                           smallArtwork: .init(black: smallBlack, white: smallWhite, below: 28),
+                           footprint: 0.94, detailedOutset: 0.45)
+    }()
+
+    static func board(for scheme: ColorScheme) -> BoardAppearance {
+        let night = scheme == .dark
+        let ground = Color(themeHex: 0x9A836C)
+        let charcoal = Color(themeHex: 0x373632)
+        let ivory = Color(themeHex: 0xF4ECD9)
+        let ink = Color(themeHex: 0x211A14)
+        let seam = Color(themeHex: 0x3C3127)
+        let green = Color(themeHex: 0x253A2A)
+        let coral = Color(themeHex: 0x5F232B)
+        let blue = Color(themeHex: 0x203544)
+        var texture = soil
+        // Deepen and quiet the original soil without changing the bloom art.
+        // A shared pigment in both appearances keeps ivory and charcoal clear;
+        // the base also gives compact boards the same solid, readable material.
+        texture?.tint = Color(themeHex: 0xC4BFC1)
+        texture?.opacity = 0.75
+        return BoardAppearance(
+            boardColor: ground, compactBoardColor: ground,
+            boardEdge: Color(themeHex: night ? 0x6E5946 : 0x8B7257),
+            boardTexture: texture,
+            boardDepth: BoardDepth(
+                upperFace: Color(themeHex: night ? 0xA57A50 : 0xC99F70),
+                lowerFace: Color(themeHex: night ? 0x775332 : 0x9B6C44),
+                highlight: Color(themeHex: night ? 0xD9C09A : 0xF3DFC0),
+                shade: Color(themeHex: night ? 0x4D3A2B : 0x59422E),
+                shadow: Color(themeHex: 0x30251D).opacity(0.55),
+                // Preserve the original measured playing face. The timber
+                // lip is painted inward, entirely within its empty margin.
+                thicknessRatio: 0.006, maximumThickness: 4),
+            // Both appearances preserve the authored ceramic colors and share
+            // the deeper soil; the timber and surrounding scene remain adaptive.
+            gridStyle: .soilSeam, stoneImages: blooms, imageStoneShadow: .raisedBloom,
+            gridColor: seam, coordinateColor: ink,
+            black: StonePalette(highlight: Color(themeHex: 0x74716A), shade: charcoal,
+                                flat: charcoal, outline: ink, lastMove: ivory, label: ivory,
+                                detailedMarkerCasing: charcoal),
+            white: StonePalette(highlight: Color(themeHex: 0xFFF9EC), shade: Color(themeHex: 0xD6C4A7),
+                                flat: ivory, outline: ink, lastMove: charcoal, label: charcoal,
+                                detailedMarkerCasing: ivory),
+            emptyPointMarker: ink, markOutline: ink, dameColor: Color(themeHex: 0x4B301C),
+            highlightColor: blue, highlightCasing: ivory,
+            crosshair: .init(valid: green, invalid: coral, removal: blue), crosshairWidth: 1.5,
+            removeMark: coral, restoreMark: green, removalMarkCasing: ivory, removedStoneOutline: ink)
+    }
+
+    private static func adaptive(_ day: UInt32, _ night: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            UIColor(Color(themeHex: traits.userInterfaceStyle == .dark ? night : day))
+        })
+    }
+
+    static let page = adaptive(0xD8D1C6, 0x292622)
+    static let panel = adaptive(0xF4EEE3, 0x39332C)
+    static let foreground = adaptive(0x332A23, 0xF8EFE0)
+    static let detailSecondary = adaptive(0x615244, 0xD8C9B4)
+    static let panelBorder = adaptive(0x8C7964, 0xBDA58A)
+    static let espresso = adaptive(0x392D28, 0x2D2420)
+    static let ivory = adaptive(0xF4EBD9, 0xDFD4BF)
+    static let blackSurfaceTop = adaptive(0x493B31, 0x3A2F28)
+    static let blackSurfaceBottom = adaptive(0x2D231E, 0x251D19)
+    static let whiteSurfaceTop = adaptive(0xE5D8C3, 0xD1C4AC)
+    static let whiteSurfaceBottom = adaptive(0xFAF2E2, 0xE9DFCC)
+    static let blackForeground = adaptive(0xFFF6E6, 0xFBF1DF)
+    static let whiteForeground = adaptive(0x33261E, 0x2D231C)
+    static let blackAccent = adaptive(0xEBD3A6, 0xE8D3AF)
+    static let whiteAccent = adaptive(0x594124, 0x4C3923)
+    static let blackSecondary = adaptive(0xEADCCC, 0xE0D1BF)
+    static let whiteSecondary = adaptive(0x5A4939, 0x4B3E30)
+    static let action = adaptive(0x4F5B3D, 0x4B583B)
+    static let selection = adaptive(0x465331, 0xD9DFB2)
+    static let conditional = adaptive(0x74482F, 0xE8C4A0)
+    static let chatBubble = adaptive(0xE7DDCE, 0x4A4035)
+    static let keyline = adaptive(0xFFF9ED, 0x211A15)
+    static let idle = adaptive(0xD9CAB6, 0x655541)
+    static let turnOutline = adaptive(0x637144, 0xC7D398)
+    static let turnGlow = adaptive(0x9AA46F, 0x9EA975)
+}
+
 // MARK: - Game Detail surfaces
 
 extension SurroundTheme {
@@ -1847,6 +1948,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.page
         case .goldenCrumb: GoldenCrumb.page
         case .summitMist: SummitMist.page
+        case .dahliaNursery: DahliaNursery.page
         }
     }
 
@@ -1869,6 +1971,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.panel
         case .goldenCrumb: GoldenCrumb.panel
         case .summitMist: SummitMist.panel
+        case .dahliaNursery: DahliaNursery.panel
         }
     }
 
@@ -1890,6 +1993,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.foreground
         case .goldenCrumb: GoldenCrumb.foreground
         case .summitMist: SummitMist.foreground
+        case .dahliaNursery: DahliaNursery.foreground
         }
     }
 
@@ -1909,6 +2013,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.detailSecondary
         case .goldenCrumb: GoldenCrumb.detailSecondary
         case .summitMist: SummitMist.detailSecondary
+        case .dahliaNursery: DahliaNursery.detailSecondary
         default: .secondary
         }
     }
@@ -1937,6 +2042,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.panelBorder.opacity(0.28)
         case .goldenCrumb: GoldenCrumb.panelBorder.opacity(0.28)
         case .summitMist: SummitMist.panelBorder.opacity(0.28)
+        case .dahliaNursery: DahliaNursery.panelBorder.opacity(0.28)
         }
     }
 
@@ -1949,7 +2055,7 @@ extension SurroundTheme {
     var usesSceneBoardSurface: Bool { self == .reefLight || self == .koiPond || self == .summitMist }
 
     /// These scenes position artwork relative to the playable board.
-    var usesBoardAlignedBackdrop: Bool { self == .sakuraStream || usesSceneBoardSurface }
+    var usesBoardAlignedBackdrop: Bool { self == .sakuraStream || self == .dahliaNursery || usesSceneBoardSurface }
 
     /// Whether the scene includes decorative artwork behind its surfaces.
     var showsSceneArt: Bool { hasScene && self != .flowingInkJadePlain && self != .flowingInkPlain }
@@ -2000,7 +2106,7 @@ extension SurroundTheme {
 
     /// The natural scenes use their own foregrounds, translucent pigment
     /// on older systems, and opaque controls under Increase Contrast.
-    var usesLightSceneSurfaces: Bool { isFlowingInk || self == .rakedGarden || self == .surroundStudio || self == .frostPine || self == .feltMeadow || self == .nightGarden || self == .christmasKeepsakes || self == .paperBlossoms || self == .sakuraStream || self == .whittledWoodland || self == .reefLight || self == .koiPond || self == .goldenCrumb || self == .summitMist }
+    var usesLightSceneSurfaces: Bool { isFlowingInk || self == .rakedGarden || self == .surroundStudio || self == .frostPine || self == .feltMeadow || self == .nightGarden || self == .christmasKeepsakes || self == .paperBlossoms || self == .sakuraStream || self == .whittledWoodland || self == .reefLight || self == .koiPond || self == .goldenCrumb || self == .summitMist || self == .dahliaNursery }
 
     /// Tinted Liquid Glass for a player's clock, in the stone's color.
     /// Light stones use a strong tint to preserve their material color over
@@ -2028,7 +2134,7 @@ extension SurroundTheme {
             color == .black ? ChristmasKeepsakesColors.blackGlass.opacity(0.82) : ChristmasKeepsakesColors.whiteGlass.opacity(0.84)
         case .paperBlossoms:
             color == .black ? PaperBlossomsColors.blackGlass.opacity(0.82) : PaperBlossomsColors.whiteGlass.opacity(0.84)
-        case .reefLight, .koiPond, .goldenCrumb, .summitMist:
+        case .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery:
             clockSolidSurface(color).opacity(color == .black ? 0.92 : 0.95)
         case .whittledWoodland:
             clockSolidSurface(color)
@@ -2060,7 +2166,7 @@ extension SurroundTheme {
             color == .black ? ChristmasKeepsakesColors.blackGlass.opacity(0.86) : ChristmasKeepsakesColors.whiteIdentityGlass.opacity(0.90)
         case .paperBlossoms:
             color == .black ? PaperBlossomsColors.blackGlass.opacity(0.86) : PaperBlossomsColors.whiteIdentityGlass.opacity(0.90)
-        case .reefLight, .koiPond, .goldenCrumb, .summitMist:
+        case .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery:
             clockSolidSurface(color).opacity(color == .black ? 0.92 : 0.95)
         case .whittledWoodland:
             clockSolidSurface(color)
@@ -2088,6 +2194,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.action
         case .goldenCrumb: GoldenCrumb.action
         case .summitMist: SummitMist.action
+        case .dahliaNursery: DahliaNursery.action
         }
     }
 
@@ -2100,7 +2207,7 @@ extension SurroundTheme {
         case .nightGarden: actionTint?.opacity(0.86)
         case .sakuraStream: actionTint?.opacity(0.86)
         case .christmasKeepsakes: actionTint?.opacity(0.86)
-        case .paperBlossoms, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist: actionTint?.opacity(0.86)
+        case .paperBlossoms, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery: actionTint?.opacity(0.86)
         case .rakedGarden: actionTint?.opacity(0.88)
         default: actionTint
         }
@@ -2122,6 +2229,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.selection
         case .goldenCrumb: GoldenCrumb.selection
         case .summitMist: SummitMist.selection
+        case .dahliaNursery: DahliaNursery.selection
         default: Color(uiColor: .systemIndigo)
         }
     }
@@ -2146,6 +2254,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.chatBubble
         case .goldenCrumb: GoldenCrumb.chatBubble
         case .summitMist: SummitMist.chatBubble
+        case .dahliaNursery: DahliaNursery.chatBubble
         }
     }
 }
@@ -2174,6 +2283,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.selection
         case .goldenCrumb: GoldenCrumb.selection
         case .summitMist: SummitMist.selection
+        case .dahliaNursery: DahliaNursery.selection
         }
     }
 
@@ -2198,6 +2308,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.conditional
         case .goldenCrumb: GoldenCrumb.conditional
         case .summitMist: SummitMist.conditional
+        case .dahliaNursery: DahliaNursery.conditional
         }
     }
 
@@ -2222,6 +2333,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.keyline
         case .goldenCrumb: GoldenCrumb.keyline
         case .summitMist: SummitMist.keyline
+        case .dahliaNursery: DahliaNursery.keyline
         }
     }
 
@@ -2245,6 +2357,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.panelBorder.opacity(0.24)
         case .goldenCrumb: GoldenCrumb.panelBorder.opacity(0.24)
         case .summitMist: SummitMist.panelBorder.opacity(0.24)
+        case .dahliaNursery: DahliaNursery.panelBorder.opacity(0.24)
         }
     }
 
@@ -2268,6 +2381,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.selection
         case .goldenCrumb: GoldenCrumb.selection
         case .summitMist: SummitMist.selection
+        case .dahliaNursery: DahliaNursery.selection
         }
     }
 
@@ -2279,7 +2393,7 @@ extension SurroundTheme {
             nil
         case .standard: nil
         case .nebulaPearl: Color(themeHex: 0xB7A4FF).opacity(0.85)
-        case .rakedGarden, .surroundStudio, .frostPine, .feltMeadow, .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist: nil
+        case .rakedGarden, .surroundStudio, .frostPine, .feltMeadow, .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery: nil
         }
     }
 
@@ -2303,6 +2417,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.conditional
         case .goldenCrumb: GoldenCrumb.conditional
         case .summitMist: SummitMist.conditional
+        case .dahliaNursery: DahliaNursery.conditional
         }
     }
 
@@ -2326,6 +2441,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.idle
         case .goldenCrumb: GoldenCrumb.idle
         case .summitMist: SummitMist.idle
+        case .dahliaNursery: DahliaNursery.idle
         }
     }
 }
@@ -2421,7 +2537,7 @@ extension SurroundTheme {
             }
             return [.init(color: PaperBlossomsColors.whiteSurfaceTop, location: 0),
                     .init(color: PaperBlossomsColors.whiteSurfaceBottom, location: 1)]
-        case .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist:
+        case .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery:
             let surfaces = identityChipColors(color)
             return [.init(color: surfaces[0], location: 0), .init(color: surfaces[1], location: 1)]
         }
@@ -2447,6 +2563,7 @@ extension SurroundTheme {
         case .koiPond: color == .black ? KoiPond.deepGlass : KoiPond.paleGlass
         case .goldenCrumb: color == .black ? GoldenCrumb.cocoa : GoldenCrumb.vanilla
         case .summitMist: color == .black ? SummitMist.basalt : SummitMist.quartzite
+        case .dahliaNursery: color == .black ? DahliaNursery.espresso : DahliaNursery.ivory
         }
     }
 
@@ -2469,6 +2586,7 @@ extension SurroundTheme {
         case .koiPond: color == .black ? KoiPond.blackForeground : KoiPond.whiteForeground
         case .goldenCrumb: color == .black ? GoldenCrumb.blackForeground : GoldenCrumb.whiteForeground
         case .summitMist: color == .black ? SummitMist.blackForeground : SummitMist.whiteForeground
+        case .dahliaNursery: color == .black ? DahliaNursery.blackForeground : DahliaNursery.whiteForeground
         }
     }
 
@@ -2494,12 +2612,13 @@ extension SurroundTheme {
         case .koiPond: color == .black ? KoiPond.blackAccent : KoiPond.whiteAccent
         case .goldenCrumb: color == .black ? GoldenCrumb.blackAccent : GoldenCrumb.whiteAccent
         case .summitMist: color == .black ? SummitMist.blackAccent : SummitMist.whiteAccent
+        case .dahliaNursery: color == .black ? DahliaNursery.blackAccent : DahliaNursery.whiteAccent
         }
     }
 
     private var usesWarmClockStatusColors: Bool {
         switch self {
-        case .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist: true
+        case .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery: true
         default: false
         }
     }
@@ -2624,6 +2743,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.turnOutline
         case .goldenCrumb: GoldenCrumb.turnOutline
         case .summitMist: SummitMist.turnOutline
+        case .dahliaNursery: DahliaNursery.turnOutline
         }
     }
 
@@ -2647,6 +2767,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.turnGlow
         case .goldenCrumb: GoldenCrumb.turnGlow
         case .summitMist: SummitMist.turnGlow
+        case .dahliaNursery: DahliaNursery.turnGlow
         }
     }
 
@@ -2672,6 +2793,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.action
         case .goldenCrumb: GoldenCrumb.action
         case .summitMist: SummitMist.action
+        case .dahliaNursery: DahliaNursery.action
         }
     }
 
@@ -2727,6 +2849,10 @@ extension SurroundTheme {
             color == .black
                 ? [SummitMist.blackSurfaceTop, SummitMist.blackSurfaceBottom]
                 : [SummitMist.whiteSurfaceTop, SummitMist.whiteSurfaceBottom]
+        case .dahliaNursery:
+            color == .black
+                ? [DahliaNursery.blackSurfaceTop, DahliaNursery.blackSurfaceBottom]
+                : [DahliaNursery.whiteSurfaceTop, DahliaNursery.whiteSurfaceBottom]
         case .koiPond:
             color == .black
                 ? [KoiPond.blackSurfaceTop, KoiPond.blackSurfaceBottom]
@@ -2780,7 +2906,7 @@ extension SurroundTheme {
             color == .black
                 ? PaperBlossomsColors.blackBorder.opacity(0.3)
                 : PaperBlossomsColors.whiteBorder.opacity(0.35)
-        case .reefLight, .koiPond, .goldenCrumb, .summitMist:
+        case .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery:
             identityForeground(color).opacity(0.28)
         case .whittledWoodland:
             color == .black
@@ -2808,6 +2934,7 @@ extension SurroundTheme {
         case .koiPond: color == .black ? KoiPond.blackForeground : KoiPond.whiteForeground
         case .goldenCrumb: color == .black ? GoldenCrumb.blackForeground : GoldenCrumb.whiteForeground
         case .summitMist: color == .black ? SummitMist.blackForeground : SummitMist.whiteForeground
+        case .dahliaNursery: color == .black ? DahliaNursery.blackForeground : DahliaNursery.whiteForeground
         }
     }
 
@@ -2839,6 +2966,8 @@ extension SurroundTheme {
             color == .black ? GoldenCrumb.blackSecondary : GoldenCrumb.whiteSecondary
         case .summitMist:
             color == .black ? SummitMist.blackSecondary : SummitMist.whiteSecondary
+        case .dahliaNursery:
+            color == .black ? DahliaNursery.blackSecondary : DahliaNursery.whiteSecondary
         case .koiPond:
             color == .black ? KoiPond.blackSecondary : KoiPond.whiteSecondary
         case .reefLight:
@@ -3008,6 +3137,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.selection
         case .goldenCrumb: GoldenCrumb.selection
         case .summitMist: SummitMist.selection
+        case .dahliaNursery: DahliaNursery.selection
         default: actionTint ?? .accentColor
         }
     }
@@ -3781,7 +3911,7 @@ extension SurroundTheme {
     /// Themes with their own readable ink for unselected toolbar symbols and detail text.
     var usesCustomDetailTint: Bool {
         switch self {
-        case .feltMeadow, .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist: true
+        case .feltMeadow, .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery: true
         default: false
         }
     }
@@ -4529,7 +4659,7 @@ struct ThemeStatusBarContrast: View {
         return switch theme {
         case .nightGarden: 0.8
         case .flowingInk, .flowingInkJade: 0.85
-        case .rakedGarden, .frostPine, .surroundStudio, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb: 0.55
+        case .rakedGarden, .frostPine, .surroundStudio, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .dahliaNursery: 0.55
         default: 0
         }
     }
@@ -4540,7 +4670,7 @@ struct ThemeStatusBarContrast: View {
         #else
         if !hidden, theme.showsSceneArt, opacity > 0 {
             StatusBarContrastSurface(color: UIColor(theme.pageBackground), opacity: opacity,
-                                     gradesCornerTray: theme == .koiPond || theme == .goldenCrumb,
+                                     gradesCornerTray: theme == .koiPond || theme == .goldenCrumb || theme == .dahliaNursery,
                                      keepsLinenClear: theme == .goldenCrumb)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -4717,6 +4847,8 @@ struct GameDetailBackdrop: View {
             SakuraStreamScene(scheme: colorScheme, boards: sceneBoards)
         case .summitMist:
             SummitMistScene(scheme: colorScheme, boards: sceneBoards)
+        case .dahliaNursery:
+            DahliaNurseryScene(scheme: colorScheme, boards: sceneBoards)
         }
     }
 }

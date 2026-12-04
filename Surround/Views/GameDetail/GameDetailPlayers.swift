@@ -480,7 +480,7 @@ private struct GameDetailClockCard: View {
                             if theme.usesTintedClockShoulder && state.running {
                                 TintedClockShoulder(theme: theme, color: color,
                                                     isWarning: state.suddenDeath, shape: shape)
-                            } else if style != .inline && theme != .summitMist {
+                            } else if style != .inline && theme != .summitMist && theme != .dahliaNursery {
                                 ChristmasKeepsakesSurfaceLighting(profile: showsThemeGlass
                                     ? (color == .white ? .ivoryGlassCard : .glassCard) : .pigmentCard)
                                     .clipShape(shape)
@@ -495,7 +495,7 @@ private struct GameDetailClockCard: View {
                     }
                 }
                 .overlay {
-                    if theme != .koiPond && theme != .whittledWoodland && theme != .frostPine && theme != .nightGarden && theme != .paperBlossoms && theme != .summitMist {
+                    if theme != .koiPond && theme != .whittledWoodland && theme != .frostPine && theme != .nightGarden && theme != .paperBlossoms && theme != .summitMist && theme != .dahliaNursery {
                         clockOutline
                     }
                 }
@@ -667,6 +667,11 @@ private struct GameDetailClockCard: View {
             SummitMistControlSurface(color: color, cornerRadius: clockCornerRadius,
                                      compact: compactClockArtwork,
                                      running: state.running, isWarning: state.suddenDeath)
+        } else if theme == .dahliaNursery {
+            DahliaNurseryControlSurface(color: color, cornerRadius: clockCornerRadius,
+                                       compact: compactClockArtwork,
+                                       running: state.running, isWarning: state.suddenDeath,
+                                       role: .clock, reliefOnLeadingEdge: mirrored)
         } else if theme == .reefLight {
             ReefLightShellSurface(color: color, cornerRadius: clockCornerRadius, role: .clock,
                                   compact: style != .full || narrowFullCard || columnCard)
@@ -1420,7 +1425,7 @@ struct GameDetailPlayerIdentity: View {
         .background {
             // This background is part of the glass's foreground content, so
             // native glass cannot cover the light and names remain above it.
-            if !navigationHeader && !avatarOnly && theme != .summitMist {
+            if !navigationHeader && !avatarOnly && theme != .summitMist && theme != .dahliaNursery {
                 ChristmasKeepsakesSurfaceLighting(profile: showsThemeGlass
                     ? (color == .white ? .ivoryGlassCard : .glassCard) : .pigmentCard)
                     .clipShape(RoundedRectangle(cornerRadius: chipCornerRadius))
@@ -1435,6 +1440,10 @@ struct GameDetailPlayerIdentity: View {
             } else if theme == .summitMist {
                 SummitMistControlSurface(color: color, cornerRadius: chipCornerRadius,
                                          compact: true)
+            } else if theme == .dahliaNursery {
+                DahliaNurseryControlSurface(color: color, cornerRadius: chipCornerRadius,
+                                           compact: true, role: .identity,
+                                           reliefOnLeadingEdge: identityAlignment == .trailing)
             } else if theme == .reefLight {
                 ReefLightShellSurface(color: color, cornerRadius: chipCornerRadius, role: .player,
                                       compact: navigationHeader || compactHeader || compactColumn || avatarOnly,

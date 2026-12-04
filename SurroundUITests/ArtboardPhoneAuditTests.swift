@@ -1003,6 +1003,103 @@ final class ArtboardPhoneAuditTests: SurroundJourneyUITestCase {
         }
     }
 
+    func testDahliaNurseryGardenConceptPreview() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone,
+                          "The garden concept review uses the native phone composition.")
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for appearance in [SurroundUITestContract.Appearance.light, .dark] {
+            let app = launch(artboard: 1, theme: "dahliaNursery", appearance: appearance)
+            XCTAssertNotNil(element(ID.gameBoard, in: app).value,
+                            "Record the real Home-to-game fixture before reviewing the garden artwork")
+            capture(1, app: app,
+                    note: "Living Garden Border concept review. Native portrait Play with normal navigation chrome.",
+                    suffix: "-dahlia-nursery-garden-\(appearance.rawValue)")
+            app.terminate()
+        }
+    }
+
+    func testDahliaNurseryThemeStates() throws {
+        try auditThemeStates(theme: "dahliaNursery", title: "Dahlia Nursery", suffix: "-dahlia-nursery",
+                             appearance: .light)
+    }
+
+    func testDahliaNurseryNightThemeStates() throws {
+        try auditThemeStates(theme: "dahliaNursery", title: "Dahlia Nursery in Dark Mode",
+                             suffix: "-dahlia-nursery-night", appearance: .dark)
+    }
+
+    func testDahliaNurseryThemeScoring() throws {
+        try auditThemeScoring(theme: "dahliaNursery", title: "Dahlia Nursery", suffix: "-dahlia-nursery",
+                              appearance: .light)
+    }
+
+    func testDahliaNurseryNightThemeScoring() throws {
+        try auditThemeScoring(theme: "dahliaNursery", title: "Dahlia Nursery in Dark Mode",
+                              suffix: "-dahlia-nursery-night", appearance: .dark)
+    }
+
+    func testDahliaNurseryThemeSmallPhone() throws {
+        try auditThemeSmallPhone(theme: "dahliaNursery", title: "Dahlia Nursery", suffix: "-dahlia-nursery",
+                                 appearance: .light)
+    }
+
+    func testDahliaNurseryNightThemeSmallPhone() throws {
+        try auditThemeSmallPhone(theme: "dahliaNursery", title: "Dahlia Nursery in Dark Mode",
+                                 suffix: "-dahlia-nursery-night", appearance: .dark)
+    }
+
+    func testDahliaNurseryThemeLargeText() {
+        auditDahliaNurseryLargeText(appearance: .light, suffix: "-dahlia-nursery")
+    }
+
+    func testDahliaNurseryNightThemeLargeText() {
+        auditDahliaNurseryLargeText(appearance: .dark, suffix: "-dahlia-nursery-night")
+    }
+
+    private func auditDahliaNurseryLargeText(appearance: SurroundUITestContract.Appearance,
+                                         suffix: String) {
+        for (number, size) in [(56, UIContentSizeCategory.extraExtraExtraLarge),
+                              (57, UIContentSizeCategory.accessibilityExtraLarge)] {
+            let app = launch(artboard: number, textSize: size, theme: "dahliaNursery",
+                             appearance: appearance)
+            capture(number, app: app, note: "Dahlia Nursery Dynamic Type \(size.rawValue).",
+                    suffix: suffix)
+            app.terminate()
+        }
+    }
+
+    func testDahliaNurseryThemeControlStates() {
+        auditThemeControlStates(theme: "dahliaNursery", title: "Dahlia Nursery",
+                                appearance: .light, suffix: "-dahlia-nursery")
+    }
+
+    func testDahliaNurseryNightThemeControlStates() {
+        auditThemeControlStates(theme: "dahliaNursery", title: "Dahlia Nursery in Dark Mode",
+                                appearance: .dark, suffix: "-dahlia-nursery-night")
+    }
+
+    func testDahliaNurseryThemePanelTransitions() throws {
+        try auditThemePanelTransitions(theme: "dahliaNursery", title: "Dahlia Nursery",
+                                       suffix: "-dahlia-nursery", appearance: .light)
+    }
+
+    func testDahliaNurseryNightThemePanelTransitions() throws {
+        try auditThemePanelTransitions(theme: "dahliaNursery", title: "Dahlia Nursery in Dark Mode",
+                                       suffix: "-dahlia-nursery-night", appearance: .dark)
+    }
+
+    func testDahliaNurseryBoardMarkerGallery() throws {
+        try auditThemeBoardMarkerGallery(theme: "dahliaNursery", appearance: .light,
+                                         suffix: "dahlia-nursery", pageBrightnessBand: 0.70...0.95,
+                                         boardBrightnessBand: 0.55...0.90)
+    }
+
+    func testDahliaNurseryNightBoardMarkerGallery() throws {
+        try auditThemeBoardMarkerGallery(theme: "dahliaNursery", appearance: .dark,
+                                         suffix: "dahlia-nursery-night", pageBrightnessBand: 0...0.30,
+                                         boardBrightnessBand: 0.45...0.80)
+    }
+
     func testSummitMistThemeStates() throws {
         try auditThemeStates(theme: "summitMist", title: "Summit Mist", suffix: "-summit-mist",
                              appearance: .light)

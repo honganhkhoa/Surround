@@ -108,12 +108,24 @@ struct StonePalette: Equatable {
 /// filling `footprint` of the square, opaque inside and transparent outside,
 /// with no shadow or board baked in.
 struct StoneImages: Equatable {
+    /// An optional simpler rendering of the same variants, with identical
+    /// centers and source-alpha calibration. An incomplete pair is ignored.
+    struct SmallArtwork: Equatable {
+        var black: [UIImage]
+        var white: [UIImage]
+        var below: CGFloat
+    }
+
     var black: [UIImage]
     var white: [UIImage]
+    var smallArtwork: SmallArtwork? = nil
     var footprint: CGFloat = 0.94
     /// Extra breathing room for detailed phone stones, independent of the
     /// source image's transparent margin. Large and solid stones keep their size.
     var smallStoneInset: CGFloat = 0
+    /// A fuller detailed silhouette can borrow a little of a board's existing
+    /// two-point stone gap. Source-alpha calibration and marker centers stay fixed.
+    var detailedOutset: CGFloat = 0
     /// Scene lighting applied to the artwork, independently of game marks.
     var tint: Color = .white
     /// Lift dark material facets without changing their black point, alpha,
@@ -124,20 +136,46 @@ struct StoneImages: Equatable {
     var blackFiberContours: [FeltFiberContour] = []
     var whiteFiberContours: [FeltFiberContour] = []
 
-    func variants(_ color: StoneColor) -> [UIImage] {
-        color == .black ? black : white
+    func usesSmallArtwork(at size: CGFloat) -> Bool {
+        guard size.isFinite, usesDetailedStoneRendering(at: size),
+              let smallArtwork, smallArtwork.below.isFinite, smallArtwork.below > 14,
+              size < smallArtwork.below,
+              !black.isEmpty, !white.isEmpty,
+              smallArtwork.black.count == black.count,
+              smallArtwork.white.count == white.count else { return false }
+        return true
+    }
+
+    /// Select once per rendered size in both the board Canvas and standalone
+    /// stones. Matching counts keep each point on its corresponding variant.
+    /// Omitting size returns the original artwork for asset inspection.
+    func variants(_ color: StoneColor, at size: CGFloat? = nil) -> [UIImage] {
+        if let size, usesSmallArtwork(at: size), let smallArtwork {
+            return color == .black ? smallArtwork.black : smallArtwork.white
+        }
+        return color == .black ? black : white
     }
 
     func displayRect(in rect: CGRect, cellSize: CGFloat) -> CGRect {
-        guard cellSize.isFinite, usesDetailedStoneRendering(at: cellSize), smallStoneInset.isFinite,
-              smallStoneInset > 0, rect.width.isFinite, rect.height.isFinite,
+        guard cellSize.isFinite, usesDetailedStoneRendering(at: cellSize),
+              rect.width.isFinite, rect.height.isFinite,
               rect.width > 0, rect.height > 0 else { return rect }
+        let growth = min(1, max(0, (cellSize - 14) / 2))
+        var result = rect
+        if detailedOutset.isFinite, detailedOutset > 0 {
+            // Leave at least one point between adjacent detailed silhouettes.
+            // Standalone artwork already fills its supplied diameter and has
+            // no spare board gap, so it retains its original rectangle.
+            let available = max(0, (cellSize - max(rect.width, rect.height) - 1) / 2)
+            let outset = min(detailedOutset * growth, available)
+            result = rect.insetBy(dx: -outset, dy: -outset)
+        }
+        guard smallStoneInset.isFinite, smallStoneInset > 0 else { return result }
         // A normal board's stone is two points narrower than its cell.
         // Key the taper to the visible diameter so standalone previews agree.
-        let growth = min(1, max(0, (cellSize - 14) / 2))
         let fade = min(1, max(0, (30 - rect.width) / 10))
         let inset = min(smallStoneInset * growth * fade, min(rect.width, rect.height) / 4)
-        return rect.insetBy(dx: inset, dy: inset)
+        return result.insetBy(dx: inset, dy: inset)
     }
 
     func fiberContour(_ color: StoneColor, variant: Int = 0) -> FeltFiberContour? {
@@ -181,6 +219,8 @@ enum StoneLightDirection: Equatable {
 enum ImageStoneShadowStyle: Equatable {
     case contact
     case raised
+    /// Petals sit above dry soil, with a short directional cast and tight core.
+    case raisedBloom
     /// Clear ice rests close to the polished surface with a gentle contact.
     case ice
     /// A firmer contact edge gives polished glass depth on dark enamel.
@@ -195,6 +235,7 @@ enum ImageStoneShadowStyle: Equatable {
         switch self {
         case .contact: return 0.5
         case .raised: return 0.32
+        case .raisedBloom: return 0.42
         case .ice: return 0.26
         case .raisedGlass, .raisedIvoryGlass:
             let ivory = self == .raisedIvoryGlass && color == .white
@@ -764,7 +805,7 @@ struct StoneMarkerText: View, Equatable {
 }
 
 enum BoardGridStyle: Equatable {
-    case straight, ragged, stitched, engraved, incised, shortbreadScore
+    case straight, ragged, stitched, engraved, incised, shortbreadScore, soilSeam
 
     func usesEngraving(at cellSize: CGFloat) -> Bool {
         self == .engraved && usesDetailedStoneRendering(at: cellSize)
@@ -789,6 +830,42 @@ enum BoardGridStyle: Equatable {
         case .shortbreadScore: return 0.72
         default: return 1
         }
+    }
+}
+
+/// Shallow seams between pressed soil blocks. The ordinary grid remains the
+/// continuous dark core; these two narrow walls add relief without shifting it.
+struct SoilSeamGrid: View, Equatable {
+    var geometry: EngravedGridGeometry
+    var shade: Color
+    var highlight: Color
+
+    var body: some View {
+        Canvas { context, _ in
+            let cell = geometry.cellSize
+            guard usesDetailedStoneRendering(at: cell), !geometry.gridRect.isEmpty else { return }
+            // A soft trough belongs to the soil on either side of the live
+            // grid. Its shallow shoulders never reach a block's center.
+            let shoulders: [(fraction: CGFloat, opacity: Double)] = [(0.14, 0.035), (0.09, 0.045)]
+            for (fraction, opacity) in shoulders {
+                let width = min(3.6, cell * fraction) * geometry.lineScale
+                context.stroke(geometry.innerPath, with: .color(shade.opacity(opacity)), lineWidth: width)
+                context.stroke(geometry.outlinePath, with: .color(shade.opacity(opacity)), lineWidth: width)
+            }
+            let width = min(1.35, cell * 0.045) * geometry.lineScale
+            let offset = min(0.55, cell * 0.018)
+            var nearWall = context
+            nearWall.translateBy(x: -offset, y: -offset)
+            nearWall.stroke(geometry.innerPath, with: .color(shade.opacity(0.19)), lineWidth: width)
+            nearWall.stroke(geometry.outlinePath, with: .color(shade.opacity(0.23)), lineWidth: width)
+            var farWall = context
+            farWall.translateBy(x: offset, y: offset)
+            farWall.stroke(geometry.innerPath, with: .color(highlight.opacity(0.20)), lineWidth: width)
+            farWall.stroke(geometry.outlinePath, with: .color(highlight.opacity(0.20)), lineWidth: width)
+        }
+        .animation(nil, value: usesDetailedStoneRendering(at: geometry.cellSize))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -1280,7 +1357,7 @@ struct Stone: View {
                     let palette = appearance.stones(color!)
                     if appearance.usesShadedStones, shadowRadius > 0, usesDetailedStoneRendering(at: size),
                        let images = appearance.stoneImages,
-                       let image = images.variants(color!).first {
+                       let image = images.variants(color!, at: size).first {
                         let faceGain = color == .black ? images.blackFaceGain : 1
                         let imageSize = images.displayRect(in: CGRect(x: 0, y: 0, width: size, height: size),
                                                            cellSize: size).width
@@ -1323,6 +1400,7 @@ struct Stone: View {
                             .shadow(color: .black.opacity(appearance.imageStoneShading.keepsAccentOutOfShadow ? 0 : 0.35), radius: shadowRadius,
                                     x: shadowXSign * shadowRadius / 2, y: shadowRadius)
                             .frame(width: size, height: size)
+                            .animation(nil, value: images.usesSmallArtwork(at: size))
                     } else {
                         // Small stones stay flat, as on small boards.
                         let detailed = appearance.usesShadedStones && shadowRadius > 0 && usesDetailedStoneRendering(at: size)

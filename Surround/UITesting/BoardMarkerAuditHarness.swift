@@ -34,6 +34,13 @@ extension BoardMarkerAuditContract {
         return exportsImages || argumentValue(panelArgument) != nil || argumentValue(sampleArgument) != nil ? 20 : nil
     }
 
+    /// Opt in only: requested board sizes become pixel-aligned fitted targets.
+    /// The ordinary audit retains its existing slot-size contract.
+    static var fitsRequestedCellSizes: Bool {
+        SurroundUITestContract.isEnabled && ProcessInfo.processInfo.arguments
+            .contains("--surround-board-marker-export-fitted-cells")
+    }
+
     fileprivate static func argumentValue(_ name: String) -> String? {
         let arguments = ProcessInfo.processInfo.arguments
         guard let index = arguments.firstIndex(of: name), arguments.indices.contains(index + 1) else { return nil }
@@ -64,7 +71,7 @@ private struct MarkerAuditSample: Identifiable {
     var notes = ""
 
     @MainActor
-    func containerSize(for cellSize: CGFloat) -> CGSize {
+    private func nominalContainerSize(for cellSize: CGFloat) -> CGSize {
         let gutter = coordinates ? 1 : 0
         if position.width == position.height {
             let side = cellSize * CGFloat(position.width + gutter)
@@ -81,6 +88,45 @@ private struct MarkerAuditSample: Identifiable {
         // requested threshold. This increment is far smaller than one pixel.
         let side = (cellSize * max(width, height) / coordinateFraction).nextUp
         return CGSize(width: side, height: side)
+    }
+
+    @MainActor
+    func containerSize(for cellSize: CGFloat, appearance: BoardAppearance,
+                       displayScale: CGFloat) -> CGSize {
+        let nominal = nominalContainerSize(for: cellSize)
+        guard BoardMarkerAuditContract.fitsRequestedCellSizes else { return nominal }
+        let scale = max(1, displayScale)
+        let target = floor(cellSize * scale) / scale
+        guard target.isFinite, target > 0 else { return nominal }
+        func fitted(_ proposed: CGFloat) -> CGFloat {
+            BoardDepthGeometry(containerSize: nominalContainerSize(for: proposed),
+                               boardWidth: position.width, boardHeight: position.height,
+                               showsCoordinates: coordinates, displayScale: scale,
+                               depth: renderingMode == .fullColor ? appearance.boardDepth : nil).cellSize
+        }
+        // Search the production geometry, not a second copy of its depth math.
+        // Choose the middle of the target's pixel interval, avoiding a floating
+        // point boundary that SwiftUI proposal rounding could push one pixel down.
+        func lowerBound(for fittedTarget: CGFloat) -> CGFloat {
+            var low: CGFloat = 0
+            var high = max(1, cellSize)
+            for _ in 0..<20 {
+                if fitted(high) >= fittedTarget { break }
+                high *= 2
+            }
+            precondition(fitted(high) >= fittedTarget, "Cannot fit requested audit cell")
+            for _ in 0..<60 {
+                let middle = (low + high) / 2
+                if fitted(middle) < fittedTarget { low = middle } else { high = middle }
+            }
+            return high
+        }
+        let lower = lowerBound(for: target)
+        let upper = lowerBound(for: target + 1 / scale)
+        let proposed = (lower + upper) / 2
+        precondition(abs(fitted(proposed) - target) < 0.000001,
+                     "Audit calibration must preserve the native fitted cell")
+        return nominalContainerSize(for: proposed)
     }
 }
 
@@ -469,6 +515,7 @@ private enum MarkerAuditFixtures {
 @MainActor
 private struct MarkerAuditSampleView: View {
     @Environment(\.boardAppearance) private var appearance
+    @Environment(\.displayScale) private var displayScale
     let sample: MarkerAuditSample
     let cellSize: CGFloat
     var showsIdentifier = false
@@ -493,7 +540,7 @@ private struct MarkerAuditSampleView: View {
     }
 
     var body: some View {
-        let size = sample.containerSize(for: cellSize)
+        let size = sample.containerSize(for: cellSize, appearance: appearance, displayScale: displayScale)
         VStack(alignment: .leading, spacing: 4) {
             Text(sample.title).font(.caption2.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
             if showsIdentifier { Text(sample.id).font(.system(size: 9, design: .monospaced)).foregroundStyle(.secondary) }
@@ -567,8 +614,8 @@ private struct MarkerAuditCalibrationPanel: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let boardWidth = samples.map { $0.containerSize(for: cellSize).width }.max() ?? 0
-            let boardHeight = samples.map { $0.containerSize(for: cellSize).height }.max() ?? 0
+            let boardWidth = samples.map { $0.containerSize(for: cellSize, appearance: theme.board(for: scheme), displayScale: displayScale).width }.max() ?? 0
+            let boardHeight = samples.map { $0.containerSize(for: cellSize, appearance: theme.board(for: scheme), displayScale: displayScale).height }.max() ?? 0
             let columns = samples.count > 1 && geometry.size.width >= boardWidth * 2 + 52 ? 2 : 1
             let tileWidth = max(boardWidth, (geometry.size.width - 32 - CGFloat(columns - 1) * 20) / CGFloat(columns))
             let rows = (samples.count + columns - 1) / columns
@@ -621,12 +668,20 @@ private struct MarkerAuditPanel: View {
 
     private var columns: Int { samples.first?.group == "board-sizes" ? 1 : 2 }
     private var tileWidth: CGFloat {
-        max(max(200, cellSize * 8), samples.map { $0.containerSize(for: cellSize).width }.max() ?? 0) + 24
+        max(max(200, cellSize * 8), samples.map { $0.containerSize(for: cellSize, appearance: appearance.theme.board(for: appearance.scheme), displayScale: scale).width }.max() ?? 0) + 24
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("\(appearance.id) · \(cellSize.formatted()) pt · \(Int(scale))× · \(panelID)")
                 .font(.system(size: 14, weight: .semibold))
+            if BoardMarkerAuditContract.fitsRequestedCellSizes {
+                HStack(spacing: 12) {
+                    Text("Standalone · \(cellSize.formatted()) pt").font(.caption)
+                    Stone(color: .black, shadowRadius: 1).frame(width: cellSize, height: cellSize)
+                    Stone(color: .white, shadowRadius: 1).frame(width: cellSize, height: cellSize)
+                }
+                .padding(4)
+            }
             VStack(alignment: .leading, spacing: 20) {
                 ForEach(0..<(samples.count + columns - 1) / columns, id: \.self) { row in
                     HStack(alignment: .top, spacing: 20) {
@@ -718,6 +773,8 @@ private enum MarkerAuditExporter {
         let pixelHeight: Int
         let sampleIDs: [String]
         let sampleGeometries: [SampleGeometryRecord]
+        /// The exact production standalone Stone proposal, unlike fitted boards.
+        let standaloneStoneSize: Double?
     }
     private struct SampleGeometryRecord: Encodable {
         let sampleID: String
@@ -730,9 +787,13 @@ private enum MarkerAuditExporter {
         let faceWidth: Double
         let faceHeight: Double
         let depthThickness: Double
+        let artworkBank: String?
     }
     private struct Manifest: Encodable {
-        var schemaVersion = 3
+        var schemaVersion = BoardMarkerAuditContract.fitsRequestedCellSizes ? 4 : 3
+        let fittedCellCalibration: String? = BoardMarkerAuditContract.fitsRequestedCellSizes
+            ? "Requested board cells quantize down to 1/rendererScale; actualCellSize is authoritative. Standalone Stone receives the exact requested size."
+            : nil
         let runID: String
         let startedAt: String
         var completedAt: String? = nil
@@ -836,7 +897,8 @@ private enum MarkerAuditExporter {
                                                                displayScale: Double(scale), rendererScale: Double(scale),
                                                                pixelWidth: dimensions.0, pixelHeight: dimensions.1,
                                                                sampleIDs: samples.map(\.id),
-                                                               sampleGeometries: sampleGeometries))
+                                                               sampleGeometries: sampleGeometries,
+                                                               standaloneStoneSize: BoardMarkerAuditContract.fitsRequestedCellSizes ? Double(size) : nil))
                             try write(Progress(state: "rendering", runID: runID, completedPanels: count + 1, totalPanels: total,
                                                currentPanel: name, error: nil), to: root.appendingPathComponent("progress.json"))
                             await Task.yield()
@@ -877,7 +939,8 @@ private enum MarkerAuditExporter {
 
     private static func geometryRecord(_ sample: MarkerAuditSample, appearance: MarkerAuditAppearance,
                                        cellSize: CGFloat, scale: CGFloat) -> SampleGeometryRecord {
-        let size = sample.containerSize(for: cellSize)
+        let board = appearance.theme.board(for: appearance.scheme)
+        let size = sample.containerSize(for: cellSize, appearance: board, displayScale: scale)
         let geometry = BoardDepthGeometry(
             containerSize: size,
             boardWidth: sample.position.width, boardHeight: sample.position.height, showsCoordinates: sample.coordinates,
@@ -888,7 +951,12 @@ private enum MarkerAuditExporter {
                                     actualCellSize: Double(geometry.cellSize),
                                     faceOriginX: Double(geometry.faceRect.minX), faceOriginY: Double(geometry.faceRect.minY),
                                     faceWidth: Double(geometry.faceRect.width), faceHeight: Double(geometry.faceRect.height),
-                                    depthThickness: Double(geometry.thickness))
+                                    depthThickness: Double(geometry.thickness),
+                                    artworkBank: BoardMarkerAuditContract.fitsRequestedCellSizes
+                                        ? (sample.renderingMode != .fullColor ? "widget-policy"
+                                           : !usesDetailedStoneRendering(at: geometry.cellSize) ? "solid"
+                                           : board.stoneImages?.usesSmallArtwork(at: geometry.cellSize) == true ? "small" : "rich")
+                                        : nil)
     }
 
     private static func record(_ sample: MarkerAuditSample) -> SampleRecord {
