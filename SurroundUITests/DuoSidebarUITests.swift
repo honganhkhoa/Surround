@@ -79,4 +79,68 @@ final class DuoSidebarUITests: SurroundJourneyUITestCase {
         XCTAssertEqual(game.frame.width, closedFrame.width, accuracy: 1)
         #endif
     }
+
+    /// Choosing the sidebar's Home while Home is selected makes UIKit pop
+    /// Home's stack by itself. The game that pop closed must open again.
+    func testHomeGameReopensAfterSidebarHomePopsIt() throws {
+        #if targetEnvironment(macCatalyst)
+        if expectsOpenSidebar {
+            XCTFail("An explicitly requested Duo Open run requires an iOS 27 phone.")
+            return
+        }
+        throw XCTSkip("This journey exercises the iPhone Duo sidebar.")
+        #else
+        guard #available(iOS 27.0, *), UIDevice.current.userInterfaceIdiom == .phone else {
+            if expectsOpenSidebar {
+                XCTFail("An explicitly requested Duo Open run requires an iOS 27 phone.")
+                return
+            }
+            throw XCTSkip("The owned sidebar requires an iOS 27 phone.")
+        }
+        let app = launchApp(orientation: .portrait)
+        element("navigation.container.duo", in: app)
+        let gameID = SurroundUITestContract.fixtureGameID
+        let card = SurroundUITestContract.AccessibilityID.homeGamePlayerInfo(gameID)
+        let game = app.descendants(matching: .any)
+            .matching(identifier: SurroundUITestContract.AccessibilityID.gameDetail(gameID)).firstMatch
+        tap(card, in: app)
+        XCTAssertTrue(game.exists(within: 10), "Home's fixture game must open from its card.")
+        let toggle = app.buttons[SurroundUITestContract.AccessibilityID.gameSidebarToggle].firstMatch
+        guard toggle.exists(within: expectsOpenSidebar ? 10 : 2) else {
+            if expectsOpenSidebar {
+                XCTFail("Expected the game's own sidebar toggle on an explicitly requested Duo Open run.")
+                return
+            }
+            throw XCTSkip("Run this journey with the Duo in Open pose.")
+        }
+
+        tap(toggle, description: "Reveal the sidebar over the game", in: app)
+        // Home is the selected destination: only a hittable entry is the
+        // sidebar's own row.
+        let homeEntries = app.descendants(matching: .any)
+            .matching(identifier: SurroundUITestContract.AccessibilityID.navigationHome)
+        var home: XCUIElement?
+        let homeListed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            home = homeEntries.allElementsBoundByIndex.first(where: { $0.isHittable })
+            return home != nil
+        }, object: nil)
+        XCTAssertEqual(waitWithFinalCheck(for: [homeListed], timeout: 10), .completed,
+                       "The sidebar must list Home over the game.")
+        guard let home else { return }
+        tap(home, description: "Choose Home, the selected destination", in: app)
+
+        let returnedHome = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in !game.exists && !home.isHittable }, object: nil
+        )
+        XCTAssertEqual(waitWithFinalCheck(for: [returnedHome], timeout: 10), .completed,
+                       "Choosing the selected Home must close the sidebar and the game.")
+        element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
+
+        tap(card, in: app)
+        XCTAssertTrue(game.exists(within: 10),
+                      "The game must open again after the sidebar's Home returned to Home's first screen.")
+        element(SurroundUITestContract.AccessibilityID.gameBoard, in: app)
+        keepScreenshot("Duo game reopened after the sidebar's Home", in: app)
+        #endif
+    }
 }
