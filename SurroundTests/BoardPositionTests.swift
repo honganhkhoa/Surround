@@ -478,6 +478,23 @@ class BoardPositionTests: XCTestCase {
         XCTAssertEqual(answer?[1][1], .hasStone(.black), "The estimator marked nothing, so the stone stays as it was")
     }
 
+    func testConcurrentNativeEstimatesKeepEachBoardsDimensions() {
+        // Each group lives with two eyes, so every rollout has the same
+        // owner at every point, including the far edge of the larger board.
+        let boards: [(width: Int, height: Int, color: CInt)] = [(19, 13, 1), (9, 9, -1)]
+        DispatchQueue.concurrentPerform(iterations: boards.count) { index in
+            let (width, height, color) = boards[index]
+            let expected = Array(repeating: color, count: width * height)
+            for _ in 0..<4 {
+                var stones = expected
+                stones[width + 1] = 0
+                stones[(height - 2) * width + width - 2] = 0
+                se_estimate(CInt(width), CInt(height), &stones, 1, 64, 0.3)
+                XCTAssertEqual(stones, expected)
+            }
+        }
+    }
+
     func testIndicatorPlanKeepsOnlyUndoRequestsOnStones() throws {
         let position = try BoardPosition(width: 5, height: 5).makeMove(move: .placeStone(1, 1))
         let plan = BoardIndicatorPlan(position: position, variation: nil, markups: [:],
