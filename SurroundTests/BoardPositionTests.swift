@@ -5,6 +5,7 @@
 //  Created by Anh Khoa Hong on 25/05/2021.
 //
 
+import Combine
 import XCTest
 
 class BoardPositionTests: XCTestCase {
@@ -336,9 +337,330 @@ class BoardPositionTests: XCTestCase {
         XCTAssertEqual(plan.visibleMarkups, marks)
         played.estimatedScores = nil
 
+        // A board that leaves the position's estimate out (Analyze, over
+        // the game's estimate) keeps the ring the square would have taken.
+        played.estimatedScores = estimate
+        plan = BoardIndicatorPlan(position: played, variation: nil, markups: [:], includesEstimate: false)
+        XCTAssertEqual(plan.lastMove, BoardIndicatorPlan.LastMove(point: lastPoint, pending: false))
+        XCTAssertFalse(played.hasOwnershipMark(atRow: 2, column: 2, includingEstimate: false))
+        played.estimatedScores = nil
+
         // Stone removal draws no ring.
         plan = BoardIndicatorPlan(position: played, variation: nil, markups: [:], showsLastMove: false)
         XCTAssertNil(plan.lastMove)
+    }
+
+    /// An ownership square gives way to whatever else is drawn on its point:
+    /// a variation's move number, an annotation and an undo glyph. Under an
+    /// Analyze estimate the square merged with a number or a letter.
+    func testOwnershipSquaresGiveWayToNumbersAndAnnotations() throws {
+        let base = BoardPosition(width: 5, height: 5)
+        // The second stone is captured later in the variation, so its number
+        // stands on an empty point.
+        let variation = try Variation(basePosition: base, moves: [
+            .placeStone(2, 2), .placeStone(0, 0), .placeStone(0, 1), .placeStone(4, 4), .placeStone(1, 0)
+        ])
+        XCTAssertEqual(variation.position[0, 0], .empty, "The variation captures its second stone")
+        let letter = BoardPoint(row: 3, column: 3)
+        let hidden = BoardPoint(row: 3, column: 1)
+        let marks: BoardMarkups = [letter: BoardMarkup(label: "A"), hidden: BoardMarkup()]
+        let plan = BoardIndicatorPlan(position: variation.position, variation: variation, markups: marks)
+        let numbered: Set<BoardPoint> = [
+            BoardPoint(row: 2, column: 2), BoardPoint(row: 0, column: 0), BoardPoint(row: 0, column: 1),
+            BoardPoint(row: 4, column: 4), BoardPoint(row: 1, column: 0)
+        ]
+        XCTAssertEqual(plan.squareHiddenPoints, numbered.union([letter]),
+                       "Every number and every annotation drawn keeps its point clear; an empty annotation draws nothing")
+
+        // Without a variation: annotations and undo glyphs, and not the point
+        // of an annotation a pending cross holds back.
+        let played = try base.makeMove(move: .placeStone(2, 2))
+        let lastPoint = BoardPoint(row: 2, column: 2)
+        let positionMarks: BoardMarkups = [letter: BoardMarkup(shapes: [.triangle]),
+                                           lastPoint: BoardMarkup(label: "B")]
+        var positionPlan = BoardIndicatorPlan(position: played, variation: nil, markups: positionMarks)
+        XCTAssertEqual(positionPlan.squareHiddenPoints, [letter, lastPoint])
+        positionPlan = BoardIndicatorPlan(position: played, variation: nil, markups: positionMarks,
+                                          isLastMovePending: true)
+        XCTAssertEqual(positionPlan.squareHiddenPoints, [letter])
+        positionPlan = BoardIndicatorPlan(position: played, variation: nil, markups: [:],
+                                          undoRequestCoordinates: [[2, 2]])
+        XCTAssertEqual(positionPlan.squareHiddenPoints, [lastPoint])
+        XCTAssertTrue(BoardIndicatorPlan(position: played, variation: nil, markups: [:]).squareHiddenPoints.isEmpty)
+    }
+
+    /// Analyze draws its estimate on a copy, so the position that the game,
+    /// its move tree, its clocks and other windows share never carries it.
+    func testCopyShowingEstimateLeavesThePositionItself() throws {
+        let first = try BoardPosition(width: 5, height: 5).makeMove(move: .placeStone(1, 1))
+        let position = try first.makeMove(move: .placeStone(3, 3))
+        var estimate = Array(repeating: Array(repeating: PointState.empty, count: 5), count: 5)
+        estimate[0][0] = .hasStone(.black)
+        estimate[4][4] = .hasStone(.white)
+        estimate[4][3] = .hasStone(.white)
+
+        let copy = position.copy(showingEstimate: estimate)
+        XCTAssertFalse(copy === position)
+        XCTAssertNil(position.estimatedScores, "The shared position stays unmarked")
+        XCTAssertFalse(position.hasOwnershipMark(atRow: 4, column: 4))
+        XCTAssertEqual(copy.estimatedScores, estimate)
+        XCTAssertTrue(copy.hasOwnershipMark(atRow: 4, column: 4))
+        XCTAssertEqual(copy.board, position.board)
+        XCTAssertEqual(copy.nextToMove, position.nextToMove)
+        XCTAssertEqual(copy.lastMove, position.lastMove)
+        XCTAssertEqual(copy.lastMoveColor, position.lastMoveColor)
+        XCTAssertEqual(copy.lastMoveNumber, position.lastMoveNumber)
+        XCTAssertEqual(copy.captures, position.captures)
+        XCTAssertTrue(copy.previousPosition === first, "The copy keeps the move before it")
+
+        // Positive favors White, komi included. Area counting counts the
+        // estimate's owners alone.
+        func lead(komi: Double, handicap: Int = 0) -> Double {
+            position.estimatedScoreDifference(estimate, scoring: EstimateScoring(komi: komi, handicapCompensation: handicap))
+        }
+        XCTAssertEqual(lead(komi: 6.5), 7.5)
+        XCTAssertEqual(lead(komi: 0), 1)
+        estimate[4][4] = .hasStone(.black)
+        XCTAssertEqual(lead(komi: 0), -1)
+        // White's points for a handicap count like komi: nine stones turn
+        // Black by 4.5 into White by 4.5.
+        XCTAssertEqual(lead(komi: -3.5), -4.5)
+        XCTAssertEqual(lead(komi: -3.5, handicap: 9), 4.5)
+        estimate[4][4] = .empty
+        XCTAssertEqual(lead(komi: 0), 0, "Even")
+        // Territory counting gives each stone on the board, here one of each
+        // colour, back to its opponent, and adds the prisoners taken.
+        let territory = EstimateScoring(countsTerritory: true)
+        XCTAssertEqual(position.estimatedScoreDifference(estimate, scoring: territory), 0)
+        position.captures = [.black: 3, .white: 1]
+        XCTAssertEqual(position.estimatedScoreDifference(estimate, scoring: territory), -2)
+        XCTAssertEqual(lead(komi: 0), 0, "Area counting leaves prisoners out")
+    }
+
+    /// The estimator cannot be stopped once it runs, so work nobody waits
+    /// for any more is skipped when its turn comes on the queue.
+    func testAnEstimateNobodyWaitsForIsSkipped() throws {
+        final class Runs: @unchecked Sendable {
+            private let lock = NSLock()
+            private var count = 0
+            var value: Int { lock.withLock { count } }
+            func add() { lock.withLock { count += 1 } }
+        }
+        let runs = Runs()
+        let counting: BoardPosition.TerritoryEstimator = { _, _, _, _ in runs.add() }
+        // Stones of both colours, so the estimator would run.
+        let position = try BoardPosition(width: 5, height: 5).makeMove(move: .placeStone(1, 1))
+            .makeMove(move: .placeStone(3, 3))
+        let queue = DispatchQueue(label: "BoardPositionTests.estimates")
+        queue.suspend()
+        var suspended = true
+        defer { if suspended { queue.resume() } }
+
+        // Three estimates wait their turn; the first two are given up.
+        let first = position.estimateTerritory(on: queue, estimator: counting).sink { _ in }
+        let second = position.estimateTerritory(on: queue, estimator: counting).sink { _ in }
+        let arrived = expectation(description: "The estimate still wanted arrives")
+        var answer: [[PointState]]?
+        let third = position.estimateTerritory(on: queue, estimator: counting)
+            .receive(on: DispatchQueue.main)
+            .sink { estimate in
+                answer = estimate
+                arrived.fulfill()
+            }
+        defer { third.cancel() }
+        first.cancel()
+        second.cancel()
+
+        queue.resume()
+        suspended = false
+        wait(for: [arrived], timeout: 10)
+        queue.sync {}
+        XCTAssertEqual(runs.value, 1, "Only the estimate somebody still waits for runs")
+        XCTAssertEqual(answer?.count, 5)
+        XCTAssertEqual(answer?[1][1], .hasStone(.black), "The estimator marked nothing, so the stone stays as it was")
+    }
+
+    /// Whoever is to move, the estimator gives every point of an empty board
+    /// to Black, Black by 354.5 at move zero of a 19×19 game, and every point
+    /// of a board with stones of one colour to that colour. A board without
+    /// stones of both colours is not estimated unless it is counted for
+    /// scoring. Each stone stays its own side's and the rest is left open, as
+    /// the estimator leaves it once both colours remain on the board.
+    func testABoardWithoutStonesOfBothColoursIsNotEstimated() throws {
+        let empty = BoardPosition(width: 9, height: 9)
+        let blackOnly = try empty.makeMove(move: .placeStone(4, 4))
+        let whiteOnly = BoardPosition(width: 9, height: 9)
+        whiteOnly.board[2][2] = .hasStone(.white)
+        whiteOnly.board[6][6] = .hasStone(.white)
+        for (name, position) in [("empty", empty), ("Black only", blackOnly), ("White only", whiteOnly)] {
+            let estimate = try XCTUnwrap(estimateTerritory(of: position), name)
+            for row in 0..<9 {
+                for column in 0..<9 {
+                    XCTAssertEqual(estimate[row][column], position[row, column],
+                                   "\(name): only the stones have an owner, at \(row), \(column)")
+                }
+            }
+        }
+        // Komi alone at move zero, and one point for Black's first stone.
+        let area = EstimateScoring(komi: 6.5)
+        XCTAssertEqual(empty.estimatedScoreDifference(try XCTUnwrap(estimateTerritory(of: empty)), scoring: area), 6.5)
+        XCTAssertEqual(blackOnly.estimatedScoreDifference(try XCTUnwrap(estimateTerritory(of: blackOnly)),
+                                                          scoring: area), 5.5)
+
+        // Once both colours are on the board, the estimator runs.
+        let runs = EstimatorRuns()
+        let counting: BoardPosition.TerritoryEstimator = { _, _, _, _ in runs.add() }
+        _ = estimateTerritory(of: blackOnly, estimator: counting)
+        XCTAssertEqual(runs.value, 0)
+        _ = estimateTerritory(of: try blackOnly.makeMove(move: .placeStone(2, 6)), estimator: counting)
+        XCTAssertEqual(runs.value, 1)
+    }
+
+    /// An opening capture (B19, A19, A18 on 19×19) leaves only Black stones on
+    /// the board even though White has played. The display estimator must not
+    /// claim all 361 points for Black, whereas `forScoring: true` still runs
+    /// the estimator so settled one-colour territory stays owned.
+    func testOneColourBoardAfterOpeningCaptureStaysUnclaimedWhileScoringStillEstimates() throws {
+        // On 19×19: Black plays B19 (0, 1), White plays A19 (0, 0), Black
+        // captures at A18 (1, 0), leaving two Black stones and one prisoner.
+        let captured = try BoardPosition(width: 19, height: 19)
+            .makeMove(move: .placeStone(0, 1))
+            .makeMove(move: .placeStone(0, 0))
+            .makeMove(move: .placeStone(1, 0))
+        XCTAssertEqual(captured[0, 0], .empty)
+        XCTAssertEqual(captured.captures[.black], 1)
+        let estimate = try XCTUnwrap(estimateTerritory(of: captured))
+        for row in 0..<19 {
+            for column in 0..<19 {
+                XCTAssertEqual(estimate[row][column], captured[row, column],
+                               "Empty board remains unclaimed after opening capture at \(row), \(column)")
+            }
+        }
+        XCTAssertEqual(
+            captured.estimatedScoreDifference(estimate, scoring: EstimateScoring(komi: 6.5, countsTerritory: true)),
+            5.5
+        )
+
+        // One living Black group with two eyes, and White never played.
+        let settled = BoardPosition(width: 3, height: 3)
+        for (row, column) in [(0, 0), (0, 2), (1, 0), (1, 1), (1, 2), (2, 0), (2, 2)] {
+            settled.board[row][column] = .hasStone(.black)
+        }
+        let opening = try XCTUnwrap(estimateTerritory(of: settled))
+        XCTAssertEqual(opening[0][1], .empty, "Estimated for the reader, empty points stay open")
+        let scored = try XCTUnwrap(estimateTerritory(of: settled, forScoring: true))
+        for row in 0..<3 {
+            for column in 0..<3 {
+                XCTAssertEqual(scored[row][column], .hasStone(.black), "Counted for scoring, Black's at \(row), \(column)")
+            }
+        }
+    }
+
+    /// Another game's estimate holds the estimator while this game's work
+    /// waits for it. Work given up meanwhile, as the selection moved on, is
+    /// skipped once it holds the estimator instead of running ahead of the
+    /// estimate that is wanted.
+    func testAnEstimateGivenUpWhileAnotherGameHeldTheEstimatorIsSkipped() throws {
+        let runs = EstimatorRuns()
+        let counting: BoardPosition.TerritoryEstimator = { _, _, _, _ in runs.add() }
+        let held = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let holding: BoardPosition.TerritoryEstimator = { _, _, _, _ in
+            held.signal()
+            release.wait()
+        }
+        // Stones of both colours, so the estimator would run.
+        let position = try BoardPosition(width: 5, height: 5).makeMove(move: .placeStone(1, 1))
+            .makeMove(move: .placeStone(3, 3))
+        let otherGame = DispatchQueue(label: "BoardPositionTests.otherGame")
+        let thisGame = DispatchQueue(label: "BoardPositionTests.thisGame")
+
+        let other = position.estimateTerritory(on: otherGame, estimator: holding).sink { _ in }
+        defer { other.cancel() }
+        XCTAssertEqual(held.wait(timeout: .now() + 10), .success)
+        var released = false
+        defer { if !released { release.signal() } }
+
+        let givenUp = position.estimateTerritory(on: thisGame, estimator: counting).sink { _ in }
+        // This game's work starts and waits for the estimator, so a block
+        // queued behind it does not run while the other game holds it.
+        let behind = DispatchSemaphore(value: 0)
+        thisGame.async { behind.signal() }
+        XCTAssertEqual(behind.wait(timeout: .now() + 0.5), .timedOut)
+        givenUp.cancel()
+
+        release.signal()
+        released = true
+        XCTAssertEqual(behind.wait(timeout: .now() + 10), .success)
+        XCTAssertEqual(runs.value, 0, "The estimate given up while it waited does not run")
+    }
+
+    /// The territory `position.estimateTerritory` publishes, waited for here.
+    private func estimateTerritory(
+        of position: BoardPosition, forScoring: Bool = false,
+        estimator: @escaping BoardPosition.TerritoryEstimator = BoardPosition.scoreEstimator
+    ) -> [[PointState]]? {
+        let arrived = expectation(description: "The estimate arrives")
+        var answer: [[PointState]]?
+        let request = position.estimateTerritory(on: nil, forScoring: forScoring, estimator: estimator)
+            .receive(on: DispatchQueue.main)
+            .sink { estimate in
+                answer = estimate
+                arrived.fulfill()
+            }
+        defer { request.cancel() }
+        wait(for: [arrived], timeout: 60)
+        return answer
+    }
+
+    /// Two games estimate on their own queues at once. The estimator sizes
+    /// its scratch grids by dimensions it keeps for the whole process, which
+    /// each estimate sets as it starts, and clears only the cells inside the
+    /// size a grid takes. A grid sized for the small board while the large
+    /// one is estimated leaves the rest of the large board's counts as the
+    /// stack had them. The stack is filled with a large White count before
+    /// each large estimate, so such a grid turns the large board's Black
+    /// group White. Without the filling those cells held zeros from the
+    /// thread's previous estimate, and the test passed without the lock.
+    func testConcurrentNativeEstimatesKeepEachBoardsDimensions() {
+        let large = TwoEyedBoard(width: 19, height: 19, color: 1)
+        let small = TwoEyedBoard(width: 9, height: 9, color: -1)
+        let race = ConcurrentEstimates()
+        let finished = DispatchGroup()
+        func run(_ body: @escaping @Sendable () -> Void) {
+            finished.enter()
+            let thread = Thread {
+                body()
+                finished.leave()
+            }
+            // Room for the filled blocks below the estimator's own frames.
+            thread.stackSize = 8 << 20
+            thread.start()
+        }
+        run {
+            for _ in 0..<12 {
+                fillStackBelowCaller(with: -2_000_000_000, blocks: 64)
+                let isRight = large.estimatesItsOwnColor(trials: 256)
+                race.update { if !isRight { $0.wrongLarge += 1 } }
+            }
+            race.update { $0.largeFinished = true }
+        }
+        run {
+            while !race.counts.largeFinished {
+                let isRight = small.estimatesItsOwnColor(trials: 64)
+                race.update {
+                    $0.smallEstimates += 1
+                    if !isRight { $0.wrongSmall += 1 }
+                }
+                // Leaves the lock free for the large board's next estimate.
+                usleep(200)
+            }
+        }
+        XCTAssertEqual(finished.wait(timeout: .now() + 120), .success)
+        let counts = race.counts
+        XCTAssertGreaterThan(counts.smallEstimates, 0)
+        XCTAssertEqual(counts.wrongLarge, 0, "Large-board estimates that took the small board's size")
+        XCTAssertEqual(counts.wrongSmall, 0)
     }
 
     func testIndicatorPlanKeepsOnlyUndoRequestsOnStones() throws {
@@ -541,4 +863,64 @@ class BoardPositionTests: XCTestCase {
             }
         }
     }
+}
+
+/// A board filled by one group of `color` with two eyes: every rollout gives
+/// every point to that group, the far corner of the board included.
+private struct TwoEyedBoard: Sendable {
+    let width: Int
+    let height: Int
+    let color: CInt
+
+    func estimatesItsOwnColor(trials: CInt) -> Bool {
+        let expected = Array(repeating: color, count: width * height)
+        var stones = expected
+        stones[width + 1] = 0
+        stones[(height - 2) * width + width - 2] = 0
+        se_estimate(CInt(width), CInt(height), &stones, 1, trials, 0.3)
+        return stones == expected
+    }
+}
+
+/// What two threads estimating at once have counted.
+private final class ConcurrentEstimates: @unchecked Sendable {
+    struct Counts {
+        var largeFinished = false
+        var smallEstimates = 0
+        var wrongLarge = 0
+        var wrongSmall = 0
+    }
+
+    private let lock = NSLock()
+    private var current = Counts()
+
+    var counts: Counts { lock.withLock { current } }
+
+    func update(_ change: (inout Counts) -> Void) {
+        lock.withLock { change(&current) }
+    }
+}
+
+/// Writes `value` over `blocks` blocks of 4 KB of the stack below the
+/// caller, where the next call's frames will be.
+@inline(never)
+private func fillStackBelowCaller(with value: CInt, blocks: Int) {
+    let lane = SIMD64<CInt>(repeating: value)
+    var block = (lane, lane, lane, lane, lane, lane, lane, lane,
+                 lane, lane, lane, lane, lane, lane, lane, lane)
+    withUnsafeMutableBytes(of: &block) { keepFilledBlock($0) }
+    if blocks > 1 {
+        fillStackBelowCaller(with: value, blocks: blocks - 1)
+    }
+}
+
+@inline(never)
+private func keepFilledBlock(_ bytes: UnsafeMutableRawBufferPointer) {}
+
+/// Counts the runs of an estimator that tests pass in its place.
+private final class EstimatorRuns: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func add() { lock.withLock { count += 1 } }
 }

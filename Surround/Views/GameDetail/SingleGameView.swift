@@ -88,6 +88,9 @@ struct SingleGameView: View {
     @State private var analyzeMarkupsByPosition =
         [ObjectIdentifier: BoardMarkups]()
     
+    /// The score estimate of the position selected in Analyze. It is this
+    /// screen's own, so the game's clocks keep showing the game.
+    @StateObject private var analysisEstimate = AnalysisEstimate()
     @StateObject private var stoneSoundPlayer = StonePlacementSoundPlayer()
     @StateObject private var conditionalMoveRequest = GameControlState()
     @State private var showingConditionalMoveSubmissionError = false
@@ -137,6 +140,10 @@ struct SingleGameView: View {
                     interaction.beginChatPreview()
                     if newSelection?.preview.position != nil {
                         showsCompactChatBoard.wrappedValue = true
+                        // One thing at a time: a variation or a move on the
+                        // board ends an estimate of the game's position, one
+                        // that is still on its way too.
+                        gameControlState.clearEstimate(of: game)
                     }
                 }
             }
@@ -272,37 +279,14 @@ struct SingleGameView: View {
         !zenMode && selectedChatItem?.preview.position != nil
     }
 
-    private var chatPreviewTitle: Text {
+    /// What the chip in the main action's place says while a chat variation
+    /// or move is on the board.
+    private var chatPreviewShowing: GameBoardShowing? {
+        guard showsChatPreview else { return nil }
         if case let .move(number) = selectedChatItem?.target {
-            Text("Move \(number)")
-        } else {
-            Text("Chat variation")
+            return .chatMove(number)
         }
-    }
-
-    private var chatPreviewBar: some View {
-        HStack(spacing: 12) {
-            chatPreviewTitle
-                .foregroundStyle(theme == .goldenCrumb ? AnyShapeStyle(theme.detailSecondaryForeground) : AnyShapeStyle(.secondary))
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            Button {
-                selectedChatItem = nil
-            } label: {
-                Label("Return to game", systemImage: "arrow.uturn.backward")
-                    .fontWeight(.semibold)
-                    .lineLimit(1)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(theme == .goldenCrumb ? theme.selectionMark : .purple)
-            // The title gives way first: the action stays readable.
-            .layoutPriority(1)
-            .accessibilityIdentifier("game.chat.preview.return")
-        }
-        .font(.callout)
-        .padding(.horizontal, 12)
-        .frame(minHeight: 44)
-        .background(theme == .goldenCrumb ? theme.panel : .purple.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        return .chatVariation
     }
 
     var boardView: some View {
@@ -320,17 +304,23 @@ struct SingleGameView: View {
                     )
                 )
             } else if let analyticsPosition = analyticsPosition, showsAnalysisPanel {
+                let estimateBoard = analysisEstimate.board(for: analyticsPosition)
                 BoardView(
-                    boardPosition: analyticsPosition,
+                    // Analyze's estimate is drawn on a copy of the position,
+                    // and is read, not played on: no stones and no markers
+                    // meanwhile. The game's estimate, which another window
+                    // may have asked for, is left out of the position itself.
+                    boardPosition: estimateBoard ?? analyticsPosition,
                     variation: game.moveTree.variation(to: analyticsPosition),
                     showsCoordinate: showsBoardCoordinates,
-                    playable: game.analysisAvailable,
+                    playable: game.analysisAvailable && !analysisEstimate.isActive,
                     newMove: $analyticsPendingMove,
                     newPosition: $analyticsPendingPosition,
                     allowsSelfCapture: game.gameData?.allowSelfCapture ?? false,
                     surfaceIsInScene: theme.usesSceneBoardSurface,
                     boardTool: analysisToolSelection,
-                    markups: analyzeMarkupsBinding(for: analyticsPosition)
+                    markups: analyzeMarkupsBinding(for: analyticsPosition),
+                    showsEstimate: estimateBoard != nil
                 )
                 .onChange(of: analyticsPendingMove) { _, newMove in
                     if let newMove = newMove {
@@ -554,6 +544,25 @@ struct SingleGameView: View {
         }
     }
 
+    /// What the Analyze bar's chip says: nothing until an estimate is asked
+    /// for, then the selected position's lead once it has come.
+    private var analysisEstimateChip: AnalyzeControlBar.Estimate? {
+        guard analysisEstimate.isActive else { return nil }
+        guard let analyticsPosition,
+              let difference = analysisEstimate.difference(for: analyticsPosition, in: game) else { return .estimating }
+        return .difference(difference)
+    }
+
+    private func estimateSelectedPosition() {
+        guard game.analysisAvailable, let analyticsPosition else {
+            analysisEstimate.clear()
+            return
+        }
+        analyticsPendingMove = nil
+        analyticsPendingPosition = nil
+        analysisEstimate.estimate(analyticsPosition, on: game.computeQueue)
+    }
+
     func analyzeControlBar(verticalTree: Bool) -> some View {
         let state = analyzeControlBarConditionalState
         return AnalyzeControlBar(
@@ -581,7 +590,10 @@ struct SingleGameView: View {
                 removeSelectedVariationFromConditionalMoves,
             deleteBranch: deleteAnalysisBranch,
             verticalTree: verticalTree,
-            currentPosition: game.currentPosition
+            currentPosition: game.currentPosition,
+            estimate: analysisEstimateChip,
+            estimateScore: estimateSelectedPosition,
+            clearEstimate: { analysisEstimate.clear() }
         )
     }
 
@@ -790,7 +802,9 @@ struct SingleGameView: View {
                        goToNextGame: goToNextGame, stoneRemovalOption: $stoneRemovalOption,
                        connectionAction: connectionPlacement.action,
                        connectionWords: connection.status.gameActionWords(hasConnected: connection.hasConnected,
-                                                                          socket: ogs.socketStatus))
+                                                                          socket: ogs.socketStatus),
+                       chatPreview: chatPreviewShowing,
+                       endChatPreview: { selectedChatItem = nil })
     }
 
 
@@ -829,7 +843,7 @@ struct SingleGameView: View {
         // also take the stack's 10 pt spacing, which your name needs (iPhone
         // 15 Pro: "Submit move" left it 105 of its 110 pt).
         return layout {
-            if !showsAnalysisPanel && !showsChatPreview {
+            if !showsAnalysisPanel {
                 actionRow(horizontal: !plan.verticalActions || plan.horizontalActionsInColumn,
                           columnRow: plan.columnActionRow,
                           wrapsMainAction: plan.wrapsMainAction,
@@ -999,7 +1013,7 @@ struct SingleGameView: View {
             actionSize: actionMetrics.horizontalSize, actionMetrics: actionMetrics,
             composerHeight: chatComposerHeight, keyboardOverlap: keyboardOverlap,
             division: Self.activeDivision(in: geometry), panelDivision: Self.availablePanelDivision(in: geometry),
-            usesVerticalToolbar: isVerticalToolbar || verticalToolbarPose, preview: showsChatPreview,
+            usesVerticalToolbar: isVerticalToolbar || verticalToolbarPose,
             zenBoardCenterY: zenBoardCenterY,
             identityRowHeight: GameDetailPlayerIdentity.rowHeight(dynamicTypeSize: dynamicTypeSize),
             identityTwoLineRowHeight: GameDetailPlayerIdentity.twoLineRowHeight(dynamicTypeSize: dynamicTypeSize),
@@ -1100,10 +1114,6 @@ struct SingleGameView: View {
                                              wrapsName: plan.wrapsColumnNames)
                         .koiPondControlReservation(theme == .koiPond && !plan[.opponent].isEmpty)
                         .layoutPriority(1)
-                    if showsChatPreview && plan.previewInOpponentRow {
-                        chatPreviewBar.frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .modifier(SummitMistAtmosphereExclusion())
-                    }
                 }
                     .frame(maxWidth: .infinity, maxHeight: .infinity,
                            alignment: opponentFacesBoard ? .topTrailing : .leading)
@@ -1134,16 +1144,12 @@ struct SingleGameView: View {
                 } }
                     .modifier(SummitMistAtmosphereExclusion())
                     .gameDetailSlot(.composer, plan: chatPlan)
-                Group { if showsChatPreview && !plan.previewInOpponentRow { chatPreviewBar } }
-                    .modifier(SummitMistAtmosphereExclusion())
-                    .gameDetailSlot(.preview, plan: plan)
             }
             .transformAnchorPreference(key: GameDetailForegroundAnchorsKey.self, value: .bounds) { anchors, bounds in
                 guard theme == .koiPond else { return }
                 var panels = [plan[.clocks], plan[.status], plan[.analysis], plan[.analysisControls],
-                              plan[.information], plan[.preview]]
+                              plan[.information]]
                 if showsChatPanel { panels += [chatPlan[.chat], chatPlan[.composer]] }
-                if showsChatPreview && plan.previewInOpponentRow { panels.append(plan[.opponent]) }
                 anchors.pondLayout = KoiPondGameLayout(bounds: bounds, panels: panels.filter { !$0.isEmpty },
                                                        showsBoard: !plan[.board].isEmpty)
             }
@@ -1345,11 +1351,37 @@ struct SingleGameView: View {
             }
         }
         .onChange(of: interaction.isAnalyzing, initial: true) { _, analyzing in
-            guard analyzing else { return }
+            guard analyzing else {
+                // An estimate made in Analyze ends with it.
+                analysisEstimate.clear()
+                return
+            }
+            // One thing at a time: Analyze takes the board from a chat
+            // variation. This screen's estimate of the game ends with
+            // `showsAnalysisPanel` below.
             selectedChatItem = nil
             if analyticsPosition == nil {
                 analyticsPosition = game.currentPosition
             }
+        }
+        .onChange(of: showsAnalysisPanel, initial: true) { _, shows in
+            // One thing at a time: Analyze takes the board from this screen's
+            // estimate of the game, which has no chip here, and from one
+            // still on its way. That is on entering Analyze and on leaving
+            // Zen, which keeps Analyze open beneath it and may have asked for
+            // an estimate meanwhile.
+            if shows { gameControlState.endOwnEstimate(of: game) }
+        }
+        .onChange(of: analyticsPosition.map { AnalysisEstimate.Selection($0) }) { _, _ in
+            // The estimate follows the selected position, and its stones: the
+            // game's data can put a handicap on the first position after
+            // Analyze selected it.
+            if analysisEstimate.isActive { estimateSelectedPosition() }
+        }
+        .onChange(of: game.currentPosition.estimatedScores != nil) { _, estimated in
+            // One thing at a time: an estimate that arrives, from this window
+            // or another one on the game, ends a chat variation on the board.
+            if estimated { selectedChatItem = nil }
         }
         .onChange(of: showsChatPanel, initial: true) { _, visible in
             if visible { game.markAllChatAsRead() }
@@ -1357,6 +1389,7 @@ struct SingleGameView: View {
         .onChange(of: interaction.analysisResetRevision) { _, _ in
             // Account and game-speed changes reset the session. Panel switches,
             // folding and chat previews retain its position and tools.
+            analysisEstimate.clear()
             analyticsPosition = interaction.isAnalyzing ? game.currentPosition : nil
             analyticsPendingMove = nil
             analyticsPendingPosition = nil
@@ -1395,6 +1428,7 @@ struct SingleGameView: View {
             pendingPosition = nil
             stoneRemovalSelectedPoints.removeAll()
             selectedChatItem = nil
+            analysisEstimate.clear()
             analyzeMarkupsByPosition.removeAll()
             resetAnalyzeBoardTool()
             if analyticsPosition != nil {
@@ -1402,6 +1436,9 @@ struct SingleGameView: View {
                 // tree. Keep Analyze on the game that is actually on screen.
                 analyticsPosition = game.currentPosition
             }
+            // An estimate this screen left on the game it comes back to ends
+            // when Analyze shows it, as on entering Analyze.
+            if showsAnalysisPanel { gameControlState.endOwnEstimate(of: game) }
         }
         .onChange(of: reviewGamePhase) { _, _ in
             updateReviewGameObservation()
@@ -1420,6 +1457,7 @@ struct SingleGameView: View {
             conditionalMoveRequest.updateContext(gameID: game.ID, accountID: ogs.user?.id)
             showingConditionalMoveSubmissionError = false
             selectedChatItem = nil
+            analysisEstimate.clear()
             pendingMove = nil
             pendingPosition = nil
             stopReviewGameObservation()
@@ -1431,6 +1469,7 @@ struct SingleGameView: View {
         .onChange(of: game.analysisAvailable) { _, newValue in
             if !newValue {
                 resetAnalyzeBoardTool()
+                analysisEstimate.clear()
             }
         }
         .onChange(of: game.conditionalMoveBranches.map(\.id)) {

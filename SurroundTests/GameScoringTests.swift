@@ -118,10 +118,13 @@ final class GameScoringTests: XCTestCase {
     }
 
     func testHandicapScoring() throws {
+        // Three more black stones than white ones, as a handicap of three
+        // leaves. A board with as many stones of each colour hid that an
+        // estimate under territory rules counted stones as area.
         let board = [
-            "--bw-",
-            "--bw-",
-            "--bw-",
+            "b-bw-",
+            "b-bw-",
+            "b-bw-",
             "--bw-",
             "--bw-"
         ]
@@ -145,11 +148,67 @@ final class GameScoringTests: XCTestCase {
         XCTAssertEqual(agaEvenScore.white.handicap, 0)
         XCTAssertEqual(agaEvenScore.white.total, 17.5)
 
-        // Territory rules never add the handicap to the total.
+        // Territory rules never add the handicap to the total, and count
+        // prisoners: Black has taken two, White one.
         let territory = try makeGame(visualStrings: board, rules: .territory, komi: 6.5, handicap: 3)
+        territory.currentPosition.captures = [.black: 2, .white: 1]
         let territoryScore = try XCTUnwrap(territory.computeScore())
         XCTAssertEqual(territoryScore.white.handicap, 3)
-        XCTAssertEqual(territoryScore.white.total, 11.5)
+        XCTAssertEqual(territoryScore.white.total, 12.5)
+        XCTAssertEqual(territoryScore.black.total, 9)
+
+        // An estimate's lead counts as the final score does, so the two are
+        // the same for the same ownership: here Black holds the three columns
+        // on the left and White the two on the right.
+        let ownership = Array(repeating: [PointState.hasStone(.black), .hasStone(.black), .hasStone(.black),
+                                          .hasStone(.white), .hasStone(.white)], count: 5)
+        for game in [area, aga, agaEven, territory] {
+            game.currentPosition.estimatedScores = ownership
+        }
+        XCTAssertEqual(area.gameData?.handicapCompensation, 3)
+        XCTAssertEqual(area.estimatedScoreDifference, areaScore.white.total - areaScore.black.total)
+        XCTAssertEqual(area.estimatedScoreDifference, -1.5)
+        XCTAssertEqual(aga.gameData?.handicapCompensation, 2)
+        XCTAssertEqual(aga.estimatedScoreDifference, agaScore.white.total - agaScore.black.total)
+        XCTAssertEqual(aga.estimatedScoreDifference, -2.5)
+        XCTAssertEqual(agaEven.gameData?.handicapCompensation, 0)
+        XCTAssertEqual(agaEven.estimatedScoreDifference, agaEvenScore.white.total - agaEvenScore.black.total)
+        XCTAssertEqual(territory.gameData?.handicapCompensation, 0, "Territory rules give nothing for a handicap")
+        XCTAssertEqual(territory.estimatedScoreDifference, territoryScore.white.total - territoryScore.black.total)
+        XCTAssertEqual(territory.estimatedScoreDifference, 3.5)
+    }
+
+    /// Under territory rules an estimate's lead equals the final score for
+    /// the same ownership, whatever the stones on the board: an even game in
+    /// which Black has played one more stone, and a dead stone, which is its
+    /// owner's loss twice (territory and a prisoner).
+    func testEstimateLeadMatchesTheFinalScoreUnderTerritoryRules() throws {
+        let ownership = Array(repeating: [PointState.hasStone(.black), .hasStone(.black), .hasStone(.black),
+                                          .hasStone(.white), .hasStone(.white)], count: 5)
+        let even = try makeGame(visualStrings: [
+            "b-bw-",
+            "--bw-",
+            "--bw-",
+            "--bw-",
+            "--bw-"
+        ], rules: .territory, komi: 6.5)
+        let evenScore = try XCTUnwrap(even.computeScore())
+        even.currentPosition.estimatedScores = ownership
+        XCTAssertEqual(even.estimatedScoreDifference, evenScore.white.total - evenScore.black.total)
+        XCTAssertEqual(even.estimatedScoreDifference, 2.5)
+
+        let dead = try makeGame(visualStrings: [
+            "--bw-",
+            "--bw-",
+            "--bwb",
+            "--bw-",
+            "--bw-"
+        ], rules: .territory, komi: 6.5, removed: "ec")
+        dead.currentPosition.captures[.black] = 2
+        let deadScore = try XCTUnwrap(dead.computeScore())
+        dead.currentPosition.estimatedScores = ownership
+        XCTAssertEqual(dead.estimatedScoreDifference, deadScore.white.total - deadScore.black.total)
+        XCTAssertEqual(dead.estimatedScoreDifference, 0.5)
     }
 
     func testMutualLibertiesBetweenLiveGroupsScoreNothing() throws {
@@ -366,6 +425,196 @@ final class GameScoringTests: XCTestCase {
         XCTAssertEqual(removalPublications, 50)
         XCTAssertEqual(game.currentPosition.gameScores?.white.prisoners, 1)
         XCTAssertEqual(game.currentPosition.gameScores?.white.total, 12.5)
+    }
+
+    /// Under territory rules the Analyze chip's lead counts the selected
+    /// position's own stones and prisoners, not the game's.
+    @MainActor
+    func testAnalysisLeadCountsTheSelectedPositionsStonesAndPrisoners() throws {
+        let game = try makeGame(visualStrings: Array(repeating: "-----", count: 5), rules: .territory, komi: 6.5)
+        let position = BoardPosition(width: 5, height: 5)
+        // Eight black stones and five white ones, as a handicap of three leaves.
+        for row in 0..<5 {
+            position.board[row][2] = .hasStone(.black)
+            position.board[row][3] = .hasStone(.white)
+        }
+        for row in 0..<3 { position.board[row][0] = .hasStone(.black) }
+        position.captures = [.black: 2, .white: 1]
+        let estimate = AnalysisEstimate()
+        let arrived = expectation(description: "The estimate arrives")
+        let observation = estimate.$result.compactMap { $0 }.prefix(1).sink { _ in arrived.fulfill() }
+        defer { observation.cancel() }
+        estimate.estimate(position, on: nil, estimator: Self.leftThreeColumnsBlack)
+        wait(for: [arrived], timeout: 10)
+        // Komi 6.5, owners 10 against 15, three more black stones on the
+        // board, and Black's one more prisoner: White by 3.5. Counted as
+        // area, it would be White by 1.5.
+        XCTAssertEqual(estimate.difference(for: position, in: game), 3.5)
+    }
+
+    /// A game opened from a list can enter Analyze before its rules arrive,
+    /// and an estimate asked for then is counted without komi. The rules
+    /// arriving at move zero keep the position the estimate was made of, so
+    /// nothing asks again. The lead used to keep the rules it was counted
+    /// with; it now counts with the rules as they stand, as the game's own
+    /// estimate does.
+    @MainActor
+    func testAnAnalyzeLeadFollowsRulesThatArriveAfterTheEstimate() throws {
+        let board = [
+            "b-bw-",
+            "b-bw-",
+            "b-bw-",
+            "--bw-",
+            "--bw-"
+        ]
+        let short = Game(width: 5, height: 5, blackName: "black", whiteName: "white", gameId: .OGS(1))
+        let position = short.currentPosition
+        for row in 0..<5 {
+            position.board[row][2] = .hasStone(.black)
+            position.board[row][3] = .hasStone(.white)
+        }
+        for row in 0..<3 { position.board[row][0] = .hasStone(.black) }
+        XCTAssertNil(short.gameData)
+
+        let estimate = AnalysisEstimate()
+        let arrived = expectation(description: "The estimate arrives")
+        let observation = estimate.$result.compactMap { $0 }.prefix(1).sink { _ in arrived.fulfill() }
+        defer { observation.cancel() }
+        estimate.estimate(position, on: nil, estimator: Self.leftThreeColumnsBlack)
+        wait(for: [arrived], timeout: 10)
+        // No rules yet: owners 15 against 10, counted as area without komi.
+        XCTAssertEqual(estimate.difference(for: position, in: short), -5)
+
+        let rules = try makeGame(visualStrings: board, rules: .territory, komi: 6.5)
+        short.gameData = rules.gameData
+        drainScoring(for: short)
+        XCTAssertTrue(short.currentPosition === position, "The rules keep the position that was estimated")
+        XCTAssertNotNil(estimate.board(for: position))
+        // Komi 6.5, owners 10 against 15, and three more black stones on the
+        // board: White by 4.5.
+        XCTAssertEqual(estimate.difference(for: position, in: short), 4.5)
+
+        // The game's own estimate of the same ownership counts the same way.
+        position.estimatedScores = try XCTUnwrap(estimate.board(for: position)?.estimatedScores)
+        XCTAssertEqual(short.estimatedScoreDifference, 4.5)
+    }
+
+    /// A settled board with stones of one colour: one living Black group
+    /// with two eyes, and White never played. Stone removal proposes nothing,
+    /// so the eyes stay Black's: Black by 1.5 under Japanese rules with 0.5
+    /// komi, not White by 0.5 with the eyes left to nobody.
+    func testStoneRemovalKeepsTheTerritoryOfABoardWithStonesOfOneColour() throws {
+        let game = try makeGame(visualStrings: ["b-b", "bbb", "b-b"], rules: .territory, komi: 0.5)
+        let proposed = expectation(description: "The proposal arrives")
+        var removed: Set<[Int]>?
+        let request = game.estimatedRemovedStones(of: game.currentPosition)
+            .receive(on: DispatchQueue.main)
+            .sink { removed = $0; proposed.fulfill() }
+        defer { request.cancel() }
+        wait(for: [proposed], timeout: 60)
+        XCTAssertEqual(removed, [])
+
+        game.gamePhase = .stoneRemoval
+        game.setRemovedStones(removedString: BoardPosition.positionString(fromPoints: try XCTUnwrap(removed)))
+        drainScoring(for: game)
+        let scores = try XCTUnwrap(game.currentPosition.gameScores)
+        XCTAssertEqual(scores.black.total - scores.white.total, 1.5)
+    }
+
+    /// Analyze estimates a handicap game's first position before the game's
+    /// data arrives. The data puts the two handicap stones on that position in
+    /// place. The estimate made without them is not drawn, the screen's key
+    /// for the selection changes so it asks again, and the new estimate has
+    /// the stones: White by 0.5 under area rules with 0.5 komi and two points
+    /// of compensation, not White by 2.5 on an empty board.
+    @MainActor
+    func testAnAnalyzeEstimateIsMadeAgainWhenTheHandicapStonesArrive() throws {
+        var rows = Array(repeating: "---------", count: 9)
+        rows[2] = "------b--"
+        rows[6] = "--b------"
+        let game = Game(width: 9, height: 9, blackName: "black", whiteName: "white", gameId: .OGS(1))
+        let position = game.currentPosition
+        func stones(_ position: BoardPosition) -> Int {
+            position.board.joined().filter { if case .hasStone = $0 { return true } else { return false } }.count
+        }
+        let estimate = AnalysisEstimate()
+        let first = expectation(description: "The first estimate arrives")
+        let firstObservation = estimate.$result.compactMap { $0 }.prefix(1).sink { _ in first.fulfill() }
+        defer { firstObservation.cancel() }
+        estimate.estimate(position, on: game.computeQueue)
+        wait(for: [first], timeout: 60)
+        let selected = AnalysisEstimate.Selection(position)
+
+        let rules = try makeGame(visualStrings: rows, rules: .area, komi: 0.5, handicap: 2)
+        game.gameData = rules.gameData
+        drainScoring(for: game)
+        XCTAssertTrue(game.initialPosition === position, "The stones are put on the same position")
+        XCTAssertEqual(stones(position), 2)
+        XCTAssertNotEqual(AnalysisEstimate.Selection(position), selected, "The screen asks again")
+        XCTAssertNil(estimate.board(for: position), "The empty board's estimate is not drawn")
+        XCTAssertNil(estimate.difference(for: position, in: game))
+
+        let again = expectation(description: "The new estimate arrives")
+        let againObservation = estimate.$result.dropFirst().compactMap { $0 }.prefix(1).sink { _ in again.fulfill() }
+        defer { againObservation.cancel() }
+        estimate.estimate(position, on: game.computeQueue)
+        wait(for: [again], timeout: 60)
+        XCTAssertEqual(estimate.board(for: position).map(stones), 2)
+        XCTAssertEqual(estimate.difference(for: position, in: game), 0.5)
+    }
+
+    /// When a game is opened at move 0 before its data arrives and the player
+    /// requests the game's own score estimate, arriving `gameData` with handicap
+    /// stones mutates `initialPosition` in place (`currentPosition === position`).
+    /// The stale estimate from before the stones arrived must be cleared, while
+    /// re-receiving identical `initialState` keeps an already valid estimate.
+    @MainActor
+    func testGamesOwnEstimateClearsWhenHandicapStonesArriveInPlace() throws {
+        var rows = Array(repeating: "---------", count: 9)
+        rows[2] = "------b--"
+        rows[6] = "--b------"
+        let game = Game(width: 9, height: 9, blackName: "black", whiteName: "white", gameId: .OGS(1))
+        let position = game.currentPosition
+        let first = expectation(description: "The first estimate arrives")
+        let firstObservation = position.estimateTerritory(on: game.computeQueue)
+            .receive(on: DispatchQueue.main)
+            .sink { estimate in
+                position.estimatedScores = estimate
+                first.fulfill()
+            }
+        defer { firstObservation.cancel() }
+        wait(for: [first], timeout: 60)
+        XCTAssertEqual(game.estimatedScoreDifference, 0)
+
+        let rules = try makeGame(visualStrings: rows, rules: .area, komi: 0.5, handicap: 2, phase: "play")
+        game.gameData = rules.gameData
+        drainScoring(for: game)
+        XCTAssertTrue(game.initialPosition === position)
+        XCTAssertTrue(game.currentPosition === position)
+        XCTAssertNil(game.currentPosition.estimatedScores)
+        XCTAssertNil(game.estimatedScoreDifference)
+
+        let again = expectation(description: "The updated estimate arrives")
+        let againObservation = position.estimateTerritory(on: game.computeQueue)
+            .receive(on: DispatchQueue.main)
+            .sink { estimate in
+                position.estimatedScores = estimate
+                again.fulfill()
+            }
+        defer { againObservation.cancel() }
+        wait(for: [again], timeout: 60)
+        XCTAssertEqual(game.estimatedScoreDifference, 0.5)
+
+        // Re-delivering the same game data must keep the valid move-0 estimate.
+        game.gameData = rules.gameData
+        drainScoring(for: game)
+        XCTAssertNotNil(game.currentPosition.estimatedScores)
+        XCTAssertEqual(game.estimatedScoreDifference, 0.5)
+    }
+
+    /// Black owns the three columns on the left, White the rest.
+    private static let leftThreeColumnsBlack: BoardPosition.TerritoryEstimator = { width, height, data, _ in
+        for index in 0..<width * height { data[index] = index % width < 3 ? 1 : -1 }
     }
 
     private func drainScoring(for game: Game) {

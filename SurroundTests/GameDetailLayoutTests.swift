@@ -3,17 +3,19 @@ import SwiftUI
 
 final class GameDetailLayoutTests: XCTestCase {
     // The logic-test target has no localization catalog. Match the visible
-    // English app labels, including the catalog's short scoring action.
+    // English app labels, including the catalog's short scoring action, and
+    // the showing chip's two fixed captions.
     private let englishActionLabels = [
-        "Pass", "Submit move", "Accept", "Clear estimates", "Rematch", "Next (999+)"
+        "Pass", "Submit move", "Accept", "Rematch", "Next (999+)"
     ]
+    private let englishChipCaptions = ["Variation", "Estimate"]
 
     private func plan(_ size: CGSize, compact: Bool = false, zen: Bool = false,
                       analyze: Bool = false, chat: Bool = false, keyboard: Bool = false,
                       hidesBoard: Bool = false,
                       composerHeight: CGFloat = 0, keyboardOverlap: CGFloat = 0,
                       division: CGRect? = nil, panelDivision: CGRect? = nil,
-                      usesVerticalToolbar: Bool = false, preview: Bool = false,
+                      usesVerticalToolbar: Bool = false,
                       zenBoardCenterY: CGFloat? = nil,
                       recoveryHeight: CGFloat = 0, fullClockFooterWidth: CGFloat = 0,
                       compactClockLineWidth: CGFloat = 0,
@@ -27,7 +29,7 @@ final class GameDetailLayoutTests: XCTestCase {
                              accessibility: false, foldsClock: false,
                              composerHeight: composerHeight, keyboardOverlap: keyboardOverlap,
                              division: division, panelDivision: panelDivision,
-                             usesVerticalToolbar: usesVerticalToolbar, preview: preview,
+                             usesVerticalToolbar: usesVerticalToolbar,
                              zenBoardCenterY: zenBoardCenterY,
                              identityTwoLineRowHeight: identityTwoLineRowHeight,
                              recoveryHeight: recoveryHeight,
@@ -853,14 +855,15 @@ final class GameDetailLayoutTests: XCTestCase {
     func testAccessibilityLandscapeFooterKeepsBoardAcrossPhasesAndShortWindows() {
         let phases: [(OGSGamePhase, [String])] = [
             (.play, ["Pass", "Submit move", "Rematch", "Next (999+)"]),
-            (.stoneRemoval, ["Accept", "Clear estimates"]),
+            (.stoneRemoval, ["Accept"]),
         ]
         for size in [CGSize(width: 750, height: 358), CGSize(width: 750, height: 324),
                      CGSize(width: 667, height: 331)] {
             for dynamicType in [DynamicTypeSize.accessibility3, .accessibility5] {
                 for (phase, labels) in phases {
                     let metrics = GameControlRowMetrics(dynamicTypeSize: dynamicType,
-                        phase: phase, localizedLabels: labels)
+                        phase: phase, localizedLabels: labels,
+                        localizedChipCaptions: englishChipCaptions)
                     for zen in [false, true] {
                         let p = GameDetailLayoutPlan(size: size, compact: true, zen: zen,
                             analyze: false, chat: false, hidesBoard: false, keyboard: false,
@@ -882,7 +885,8 @@ final class GameDetailLayoutTests: XCTestCase {
 
     func testAccessibilityActionWrapsAcrossFullRowAfterIdentityHides() {
         let metrics = GameControlRowMetrics(dynamicTypeSize: .accessibility5,
-                                           localizedLabels: englishActionLabels)
+                                           localizedLabels: englishActionLabels,
+                                           localizedChipCaptions: englishChipCaptions)
         let p = GameDetailLayoutPlan(
             size: CGSize(width: 320, height: 740), compact: true, zen: false,
             analyze: false, chat: false, hidesBoard: false, keyboard: false,
@@ -898,7 +902,8 @@ final class GameDetailLayoutTests: XCTestCase {
 
     func testAccessibility3PhoneUsesFullActionRowWithoutAvatarReservation() {
         let metrics = GameControlRowMetrics(dynamicTypeSize: .accessibility3,
-                                           localizedLabels: englishActionLabels)
+                                           localizedLabels: englishActionLabels,
+                                           localizedChipCaptions: englishChipCaptions)
         let size = CGSize(width: 402, height: 682)
         let p = GameDetailLayoutPlan(
             size: size, compact: true, zen: false, analyze: false, chat: false,
@@ -1491,13 +1496,14 @@ final class GameDetailLayoutTests: XCTestCase {
     func testClosedDuoLandscapeChatReservesComposerAcrossPhasesAndDepth() {
         let phases: [(OGSGamePhase, [String])] = [
             (.play, ["Pass", "Submit move", "Rematch", "Next (999+)"]),
-            (.stoneRemoval, ["Accept", "Clear estimates"]),
+            (.stoneRemoval, ["Accept"]),
         ]
         for size in [CGSize(width: 594, height: 466), CGSize(width: 594, height: 454),
                      CGSize(width: 594, height: 430)] {
             for (phase, labels) in phases {
                 let metrics = GameControlRowMetrics(dynamicTypeSize: .accessibility5,
-                    phase: phase, localizedLabels: labels)
+                    phase: phase, localizedLabels: labels,
+                    localizedChipCaptions: englishChipCaptions)
                 for depth in [nil, studioDepth()] {
                     for composerHeight: CGFloat in [50, 92, 188] {
                         let p = GameDetailLayoutPlan(size: size, compact: true, zen: false,
@@ -1751,7 +1757,8 @@ final class GameDetailLayoutTests: XCTestCase {
 
     func testRegularLandscapeActionRowsReserveMeasuredLabelsAndIdentityHeight() {
         let metrics = GameControlRowMetrics(dynamicTypeSize: .accessibility3,
-            localizedLabels: ["Confirm all stones selected for removal", "Clear estimates"])
+            localizedLabels: ["Confirm all stones selected for removal"],
+            localizedChipCaptions: englishChipCaptions)
         let size = CGSize(width: 1180, height: 820)
         let p = GameDetailLayoutPlan(size: size, compact: false, zen: false,
             analyze: false, chat: true, hidesBoard: false, keyboard: false,
@@ -1774,7 +1781,8 @@ final class GameDetailLayoutTests: XCTestCase {
             (.accessibility3, CGFloat(1.65), CGFloat(108))
         ] {
             let metrics = GameControlRowMetrics(dynamicTypeSize: dynamicType,
-                                                localizedLabels: englishActionLabels)
+                                                localizedLabels: englishActionLabels,
+                                           localizedChipCaptions: englishChipCaptions)
             for size in [CGSize(width: 820, height: 1074), CGSize(width: 820, height: 820)] {
                 func layout(analyze: Bool) -> GameDetailLayoutPlan {
                     GameDetailLayoutPlan(size: size, compact: false, zen: false,
@@ -1824,27 +1832,29 @@ final class GameDetailLayoutTests: XCTestCase {
         }
     }
 
-    func testChatPreviewBarSharesTheOpponentRowInRegularLandscape() {
-        for size in [CGSize(width: 1376, height: 958), CGSize(width: 1194, height: 790)] {
-            let chat = plan(size, chat: true)
-            let previewing = plan(size, chat: true, preview: true)
-            XCTAssertTrue(previewing.previewInOpponentRow)
-            XCTAssertTrue(previewing[.preview].isEmpty, "The opponent's row carries the bar.")
-            XCTAssertEqual(previewing[.board], chat[.board], "Previewing never moves the board.")
-            XCTAssertEqual(previewing[.opponent], chat[.opponent])
-            XCTAssertLessThanOrEqual(previewing[.opponent].maxY, previewing[.board].minY)
-        }
-    }
-
-    func testChatPreviewBarSitsAboveTheBoardInRegularPortrait() {
-        for size in [CGSize(width: 1032, height: 1290), CGSize(width: 834, height: 1100)] {
-            let chat = plan(size, chat: true, composerHeight: 50)
-            let previewing = plan(size, chat: true, composerHeight: 50, preview: true)
-            XCTAssertEqual(previewing[.board], chat[.board], "Previewing never moves the board.")
-            XCTAssertFalse(previewing[.preview].isEmpty)
-            XCTAssertLessThanOrEqual(previewing[.preview].maxY, previewing[.board].minY)
-            XCTAssertLessThanOrEqual(previewing[.composer].maxY, previewing[.preview].minY)
-            XCTAssertEqual(previewing[.preview].minX, previewing[.board].minX)
+    /// A chat variation or an estimate on the board is no input of the plan:
+    /// its chip stands in the main action's place, so every chat layout keeps
+    /// an action slot wide enough for the chip beside More.
+    func testChatLayoutsKeepAnActionSlotForTheShowingChip() {
+        let metrics = GameControlRowMetrics(dynamicTypeSize: .large,
+                                            localizedLabels: englishActionLabels,
+                                            localizedChipCaptions: englishChipCaptions)
+        let chipAndMore = metrics.chipChromeWidth + GameControlRowMetrics.spacing
+            + metrics.moreButtonDiameter
+        for size in [CGSize(width: 1376, height: 958), CGSize(width: 1194, height: 790),
+                     CGSize(width: 1032, height: 1290), CGSize(width: 834, height: 1100)] {
+            let p = GameDetailLayoutPlan(size: size, compact: false, zen: false,
+                analyze: false, chat: true, hidesBoard: false, keyboard: false,
+                accessibility: false, foldsClock: false,
+                actionSize: metrics.horizontalSize, actionMetrics: metrics,
+                composerHeight: 50)
+            XCTAssertFalse(p[.actions].isEmpty, "\(size)")
+            if p.verticalActions {
+                XCTAssertGreaterThanOrEqual(p[.actions].width, metrics.moreButtonDiameter, "\(size)")
+            } else {
+                XCTAssertGreaterThanOrEqual(p[.actions].width, chipAndMore, "\(size)")
+            }
+            assertOccupiedSlotsFit(p, in: size)
         }
     }
 
@@ -2071,9 +2081,9 @@ final class GameDetailLayoutTests: XCTestCase {
         }
         let layouts: [(String, (BoardDepthPlacement?) -> GameDetailLayoutPlan)] = [
             ("iPad portrait", { self.plan(CGSize(width: 820, height: 1074), recoveryHeight: 80, boardDepth: $0) }),
-            ("iPad landscape", { self.plan(CGSize(width: 1180, height: 820), preview: true, boardDepth: $0) }),
+            ("iPad landscape", { self.plan(CGSize(width: 1180, height: 820), boardDepth: $0) }),
             ("iPad portrait chat", { self.plan(CGSize(width: 820, height: 1074), chat: true, composerHeight: 50,
-                                               preview: true, boardDepth: $0) }),
+                                               boardDepth: $0) }),
             ("phone landscape analyze", { self.plan(CGSize(width: 756, height: 334), compact: true, analyze: true,
                                                     boardDepth: $0) }),
             ("Duo Closed analyze", { self.plan(CGSize(width: 594, height: 466), compact: true, analyze: true,
@@ -2110,18 +2120,14 @@ final class GameDetailLayoutTests: XCTestCase {
         assertRow(zen[.actions], along: depth.visibleBoard(in: zen[.board]), "Zen actions")
         let recovery = plan(portrait, recoveryHeight: 80, boardDepth: depth)
         assertRow(recovery[.status], along: depth.visibleBoard(in: recovery[.board]), "Recovery banner")
-        let preview = plan(CGSize(width: 1180, height: 820), preview: true, boardDepth: depth)
-        XCTAssertTrue(preview.previewInOpponentRow)
-        assertRow(preview[.opponent], along: depth.visibleBoard(in: preview[.board]), "Preview row")
     }
 
     func testDepthPanelsFollowTheDrawnBoardInRegularPortrait() {
         let depth = studioDepth()
         let size = CGSize(width: 820, height: 1074)
-        let chat = plan(size, chat: true, composerHeight: 50, preview: true, boardDepth: depth)
-        XCTAssertEqual(chat[.board], plan(size, chat: true, composerHeight: 50, preview: true)[.board])
+        let chat = plan(size, chat: true, composerHeight: 50, boardDepth: depth)
+        XCTAssertEqual(chat[.board], plan(size, chat: true, composerHeight: 50)[.board])
         let drawnChatBoard = depth.visibleBoard(in: chat[.board])
-        assertRow(chat[.preview], along: drawnChatBoard, "Chat preview bar")
         XCTAssertEqual(chat[.chat].minX, drawnChatBoard.minX, accuracy: 0.01, "The conversation above it")
         XCTAssertEqual(chat[.composer].minX, drawnChatBoard.minX, accuracy: 0.01)
         XCTAssertEqual(chat[.chat].maxX, size.width - 24, "Its other side keeps the screen's margin")

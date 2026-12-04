@@ -422,6 +422,41 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    /// Analyze stays open across a switch between games of one speed. An
+    /// estimate this window left on a game ends when Analyze comes back to
+    /// that game, as it does on entering Analyze: leaving Analyze there
+    /// finds the game without it.
+    func testAnEstimateLeftOnAGameEndsWhenAnalyzeComesBackToIt() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip(Self.iOSOnly)
+        #else
+        let app = launchLiveBanner(["-AppleLanguages", "(en)", "-AppleLocale", "en_US"])
+        let second = SurroundUITestContract.liveBannerCorrespondenceGameIDs[1]
+        let estimateChip = app.buttons["game.estimate.clear"].firstMatch
+        openFromHome(gameID, in: app)
+        tap(ID.gameActionsMenu, in: app, matching: .button)
+        tap(app.buttons["Estimate score"].firstMatch, description: "Estimate the first game", in: app)
+        XCTAssertTrue(estimateChip.exists(within: 60), "The first game shows the Estimate chip")
+
+        func switchTo(_ id: Int) {
+            let popover = openGameControlPopover(in: app)
+            tap(ID.gameActiveGamesEntry(id), in: app, matching: .button)
+            element(ID.gameDetail(id), in: app)
+            XCTAssertTrue(pollUntil(timeout: 10) { !popover.exists }, "Picking a game closes the popover")
+        }
+        switchTo(second)
+        XCTAssertFalse(estimateChip.exists(within: 2), "The second game has no estimate")
+        setGameAnalyzing(true, in: app)
+        element(ID.gameAnalyzeMarkerMenu, in: app)
+
+        switchTo(gameID)
+        element(ID.gameAnalyzeMarkerMenu, in: app)
+        keepScreenshot("Analyze back on the game that was estimated", in: app)
+        setGameAnalyzing(false, in: app)
+        XCTAssertFalse(estimateChip.exists(within: 2), "The estimate ended when Analyze showed its game")
+        #endif
+    }
+
     /// Off Home's route the chip goes through Home: the live game shows on
     /// Home's route, and Game history's stack goes.
     func testOffHomesRouteTheChipGoesThroughHome() throws {

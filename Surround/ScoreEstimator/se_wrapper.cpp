@@ -5,12 +5,16 @@
 //  Created by Anh Khoa Hong on 7/29/20.
 //
 
-#include <stdio.h>
-#include <stdlib.h>
+#include <mutex>
 
 #include "Goban.h"
 
 extern "C" void se_estimate(int width, int height, int *data, int player_to_move, int trials, float tolerance) {
+    // Different games estimate on different queues. Goban sets process-wide
+    // scratch-grid dimensions in its constructor and uses them throughout
+    // the rollouts, which also draw from the shared rand() sequence.
+    static std::mutex estimatorMutex;
+    const std::lock_guard<std::mutex> lock(estimatorMutex);
     Goban goban(width, height);
     int i = 0;
     

@@ -429,6 +429,22 @@ struct OGSGame: Decodable {
 }
 
 extension OGSGame {
+    /// The points White gets for Black's handicap stones where the rules
+    /// score them: one a stone, and one fewer under AGA rules. The final
+    /// score adds them (`Game.computeScore`), so an estimate's lead does too.
+    var handicapCompensation: Int {
+        guard scoreHandicap, handicap > 0 else { return 0 }
+        return agaHandicapScoring ? handicap - 1 : handicap
+    }
+
+    /// How these rules count an estimate's lead. Like the web client, only
+    /// territory counting (stones off, prisoners on) is told from area
+    /// counting; a mix of the two is counted as area.
+    var estimateScoring: EstimateScoring {
+        EstimateScoring(komi: komi, handicapCompensation: handicapCompensation,
+                        countsTerritory: !scoreStones && scorePrisoners)
+    }
+
     private enum CodingKeys: String, CodingKey {
         case allowKo, allowSelfCapture, allowSuperko, automaticStoneRemoval, whiteMustPassLast
         case blackPlayerId, whitePlayerId, disableAnalysis, freeHandicapPlacement

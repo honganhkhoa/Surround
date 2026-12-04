@@ -184,6 +184,16 @@ class TerritoryGroup: Equatable, Hashable {
     }
 }
 
+/// Whether anyone still waits for a piece of queued work. The wait ends on
+/// the main thread; the worker queue reads it when the work's turn comes.
+private final class QueuedWorkInterest: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting = true
+
+    var isWaiting: Bool { lock.withLock { waiting } }
+    func end() { lock.withLock { waiting = false } }
+}
+
 class BoardPosition: ObservableObject {
     var width: Int {
         didSet { scoringRevision &+= 1 }
@@ -466,17 +476,55 @@ class BoardPosition: ObservableObject {
         return result
     }
     
+    /// Marks each point of a row-major board (1 Black, -1 White, 0 empty)
+    /// with the side expected to own it.
+    typealias TerritoryEstimator = (_ width: Int, _ height: Int, _ data: inout [CInt], _ whiteToMove: Bool) -> Void
+
+    static let scoreEstimator: TerritoryEstimator = { width, height, data, whiteToMove in
+        se_estimate(CInt(width), CInt(height), &data, whiteToMove ? -1 : 1, 1000, Float(0.3))
+    }
+
+    /// One estimate at a time across games. `se_estimate` keeps a lock of its
+    /// own for every caller; this one is taken before it, so that work given
+    /// up while another game's estimate held the estimator is skipped once
+    /// its turn comes instead of running.
+    private static let estimatorLock = NSLock()
+
     /// Call on the main thread to capture live state before dispatching work.
-    func estimateTerritory(on queue: DispatchQueue?) -> AnyPublisher<[[PointState]], Never> {
+    ///
+    /// The work waits its turn on `queue`, and the estimator cannot be stopped
+    /// once it runs: a 19×19 estimate takes a few tenths of a second. So work
+    /// whose subscriber has gone by the time its turn comes is skipped, on
+    /// the queue and again once it holds the estimator, which another game
+    /// may have held meanwhile. A queue of estimates nobody waits for would
+    /// otherwise hold up the one that is wanted, and the scoring that shares
+    /// the queue. The publisher is for one subscriber: when it cancels,
+    /// nobody waits.
+    ///
+    /// A board without stones of both colours is not estimated unless
+    /// `forScoring` is true. `Goban.cc` (`computeTerritory` +
+    /// `computeStrongLife`) assigns every point of an empty or one-colour
+    /// board to the lone colour regardless of who is to move or whether stones
+    /// were captured — so an opening capture (such as B19, A19, A18) would
+    /// otherwise award all points to Black. Leaving the rest open keeps each
+    /// stone on its own side as the estimator does once both colours remain on
+    /// the board. A board estimated `forScoring` always goes to the estimator
+    /// so enclosed territory on a settled one-colour board stays that colour's.
+    func estimateTerritory(
+        on queue: DispatchQueue?, forScoring: Bool = false,
+        estimator: @escaping TerritoryEstimator = BoardPosition.scoreEstimator
+    ) -> AnyPublisher<[[PointState]], Never> {
         precondition(Thread.isMainThread)
         let snapshot = scoringSnapshot()
         let width = snapshot.width
         let height = snapshot.height
         let board = snapshot.board
         let nextToMove = self.nextToMove
+        let interest = QueuedWorkInterest()
         return Future<[[PointState]], Never> { promise in
             let queue = queue ?? DispatchQueue.global()
             queue.async {
+                guard interest.isWaiting else { return }
                 var data = board.joined().map({ state -> CInt in
                     switch state {
                     case .empty:
@@ -485,8 +533,15 @@ class BoardPosition: ObservableObject {
                         return color == .white ? -1 : 1
                     }
                 })
-                se_estimate(CInt(width), CInt(height), &data, nextToMove == .white ? -1 : 1, 1000, Float(0.3))
-                
+                if forScoring || (data.contains(1) && data.contains(-1)) {
+                    let ran = BoardPosition.estimatorLock.withLock { () -> Bool in
+                        guard interest.isWaiting else { return false }
+                        estimator(width, height, &data, nextToMove == .white)
+                        return true
+                    }
+                    guard ran else { return }
+                }
+
                 var estimatedTerritory = Array(repeating: Array(repeating: PointState.empty, count: width), count: height)
                 for i in 0..<height * width {
                     let row = i / width
@@ -501,7 +556,9 @@ class BoardPosition: ObservableObject {
                 }
                 promise(.success(estimatedTerritory))
             }
-        }.eraseToAnyPublisher()
+        }
+        .handleEvents(receiveCancel: { interest.end() })
+        .eraseToAnyPublisher()
     }
     
     func estimateScore() {
@@ -651,10 +708,69 @@ class BoardPosition: ObservableObject {
     }
 }
 
+/// What a game's rules make of a territory estimate's ownership.
+struct EstimateScoring: Equatable {
+    var komi: Double = 0
+    /// White's points for Black's handicap stones where the rules score them
+    /// (`OGSGame.handicapCompensation`).
+    var handicapCompensation = 0
+    /// Territory counting (Japanese and Korean rules): territory and
+    /// prisoners score, stones on the board do not.
+    var countsTerritory = false
+}
+
 extension BoardPosition {
+    /// A detached copy of the stones that shows `estimate`. This position,
+    /// which the game, its move tree and its clocks share, is left as it is.
+    /// Scoring marks and removed stones stay behind: an estimate is of the
+    /// stones as they stand.
+    func copy(showingEstimate estimate: [[PointState]]) -> BoardPosition {
+        let copy = BoardPosition(width: width, height: height)
+        copy.board = board
+        copy.nextToMove = nextToMove
+        copy.previousPosition = previousPosition
+        copy.lastMove = lastMove
+        copy.lastMoveColor = lastMoveColor
+        copy.captures = captures
+        copy.lastMoveNumber = lastMoveNumber
+        copy.estimatedScores = estimate
+        return copy
+    }
+
+    /// The lead of `estimate`, an estimate of this position's stones, counted
+    /// as the final score counts it (`Game.computeScore`). Positive values
+    /// favor White; zero is even.
+    ///
+    /// The estimator marks every point with its owner, live stones included,
+    /// which is an area count. Under territory counting a stone is no point:
+    /// a live one is not territory, and a dead one is its owner's loss twice,
+    /// as the opponent's territory and as a prisoner. So each stone on the
+    /// board gives its opponent a point back, and the prisoners already taken
+    /// are added, as the web client's `adjust_estimate` does.
+    func estimatedScoreDifference(_ estimate: [[PointState]], scoring: EstimateScoring) -> Double {
+        var difference = scoring.komi + Double(scoring.handicapCompensation)
+        for row in 0..<min(height, estimate.count) {
+            for column in 0..<min(width, estimate[row].count) {
+                if case .hasStone(let owner) = estimate[row][column] {
+                    difference += owner == .white ? 1 : -1
+                }
+                if scoring.countsTerritory, case .hasStone(let stone) = self[row, column] {
+                    difference += stone == .black ? 1 : -1
+                }
+            }
+        }
+        if scoring.countsTerritory {
+            // `captures[color]` holds the prisoners that color has taken.
+            difference += Double((captures[.white] ?? 0) - (captures[.black] ?? 0))
+        }
+        return difference
+    }
+
     /// Whether scoring draws an ownership square at a point: a scored or
     /// estimated owner. Dame marks only empty removed points, never a square.
-    func hasOwnershipMark(atRow row: Int, column: Int) -> Bool {
+    /// A board that leaves the position's estimate out passes
+    /// `includingEstimate: false`.
+    func hasOwnershipMark(atRow row: Int, column: Int, includingEstimate: Bool = true) -> Bool {
         guard row >= 0, row < height, column >= 0, column < width else { return false }
         if let scores = gameScores,
            !(self[row, column] == .empty && (removedStones?.contains([row, column]) ?? false)),
@@ -662,7 +778,7 @@ extension BoardPosition {
             || scores.white.scoringPositions.contains([row, column]) {
             return true
         }
-        if let estimate = estimatedScores, case .hasStone = estimate[row][column] {
+        if includingEstimate, let estimate = estimatedScores, case .hasStone = estimate[row][column] {
             return true
         }
         return false

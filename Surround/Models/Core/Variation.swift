@@ -130,22 +130,36 @@ struct BoardIndicatorPlan: Equatable {
     let lastMove: LastMove?
     /// Annotations left visible; a status point's returns when it ends.
     let visibleMarkups: BoardMarkups
+    /// Points whose ownership square gives way to what else is drawn there:
+    /// an undo glyph, a variation's move number or an annotation. A square
+    /// under a number or a letter merged with it; the count it stands for
+    /// does not change.
+    let squareHiddenPoints: Set<BoardPoint>
 
+    /// - Parameter includesEstimate: Whether the board draws the position's
+    ///   estimate. A board that leaves it out keeps the last-move ring the
+    ///   estimate's square would have taken.
     init(
         position: BoardPosition,
         variation: Variation?,
         markups: BoardMarkups,
         undoRequestCoordinates: [[Int]] = [],
         isLastMovePending: Bool = false,
-        showsLastMove: Bool = true
+        showsLastMove: Bool = true,
+        includesEstimate: Bool = true
     ) {
         let policy = BoardPointIndicatorPolicy(markups: markups)
         self.policy = policy
+        let markedPoints = Set(markups.filter { $0.value.isVisible }.keys)
         // A variation numbers its own moves; status indicators do not apply.
         guard BoardStoneIndicatorMode(variation: variation) == .positionIndicators else {
             undoPoints = []
             lastMove = nil
             visibleMarkups = markups
+            let numberedPoints = variation?.nonDuplicatingMoveCoordinatesByLabel.values.map {
+                BoardPoint(row: $0[0], column: $0[1])
+            } ?? []
+            squareHiddenPoints = markedPoints.union(numberedPoints)
             return
         }
         let undoPoints = undoRequestCoordinates.compactMap { coordinate -> BoardPoint? in
@@ -161,7 +175,7 @@ struct BoardIndicatorPlan: Equatable {
         // annotation on its point; a pending cross yields to none but squares.
         if showsLastMove, case .placeStone(let row, let column) = position.lastMove,
            case .hasStone = position[row, column],
-           !position.hasOwnershipMark(atRow: row, column: column) {
+           !position.hasOwnershipMark(atRow: row, column: column, includingEstimate: includesEstimate) {
             let point = BoardPoint(row: row, column: column)
             if !undoPoints.contains(point), policy.showsLastMove(at: point, pending: isLastMovePending) {
                 lastMove = LastMove(point: point, pending: isLastMovePending)
@@ -170,8 +184,10 @@ struct BoardIndicatorPlan: Equatable {
         self.lastMove = lastMove
         let pendingPoint = lastMove?.pending == true ? lastMove?.point : nil
         let undoSet = Set(undoPoints)
-        visibleMarkups = markups.filter {
+        let visibleMarkups = markups.filter {
             policy.showsMarkup(at: $0.key, pendingMove: pendingPoint, undoPoints: undoSet)
         }
+        self.visibleMarkups = visibleMarkups
+        squareHiddenPoints = undoSet.union(visibleMarkups.filter { $0.value.isVisible }.keys)
     }
 }

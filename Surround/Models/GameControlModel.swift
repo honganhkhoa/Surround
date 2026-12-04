@@ -1611,8 +1611,8 @@ struct GameConnectionPlacement: Equatable {
         /// (`mainActionNeedsConnection(game:blocksActions:)`), so a relabel
         /// on it can say the outage.
         var mainActionNeedsConnection: Bool
-        /// A chat message's position is on the board, which takes the action
-        /// row's place, as Analyze does.
+        /// A chat message's position is on the board: its chip takes the
+        /// main action's place, so no action there can say the outage.
         var showsChatPreview = false
     }
 
@@ -1663,10 +1663,10 @@ struct GameConnectionPlacement: Equatable {
         } else {
             action = .disabled
         }
-        // Zen draws its action row whatever the panel; elsewhere Analyze and
-        // a chat preview take its place.
-        let drawsActionRow = input.isZen || (panel != .analyze && !input.showsChatPreview)
-        let relabelShows = action == .relabelled && input.mainActionNeedsConnection && drawsActionRow
+        // Zen draws its main action whatever the panel; elsewhere Analyze
+        // takes the action row's place and a chat preview's chip the action's.
+        let drawsMainAction = input.isZen || (panel != .analyze && !input.showsChatPreview)
+        let relabelShows = action == .relabelled && input.mainActionNeedsConnection && drawsMainAction
         if input.hasClockInPlay {
             clocks = .toMoveClock
         } else if showsTitleCapsule || relabelShows {
@@ -1748,7 +1748,7 @@ extension GameConnectionPlacement.Input {
     /// removed stones while the user's acceptance is due, as the row shows
     /// them (`GameControlRow.mainActionButton`). The row shows neither while
     /// an action is sending or a scoring change waits for its refresh
-    /// (`blocksActions`), nor over an estimate.
+    /// (`blocksActions`), nor over an estimate, whose chip takes their place.
     static func mainActionNeedsConnection(game: Game, blocksActions: Bool) -> Bool {
         guard !blocksActions, game.currentPosition.estimatedScores == nil,
               let userColor = game.userStoneColor else { return false }

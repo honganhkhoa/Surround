@@ -68,7 +68,8 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(blackValue.contains("04:32"))
         XCTAssertTrue(blackValue.contains("running"), "The other clock still identifies the turn")
         XCTAssertFalse(blackValue.contains("move"), "The estimate replaces the ordinary turn badge")
-        XCTAssertTrue(app.buttons["Clear estimates"].exists(within: 10))
+        XCTAssertTrue(app.buttons["game.estimate.clear"].exists(within: 10),
+                      "The Estimate chip stands in the main action's place")
         keepScreenshot("Estimate lead on full clock", in: app)
 
         openGameChat(in: app)
@@ -82,7 +83,8 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
         XCTAssertTrue((titleClock.value as? String)?.contains("06:15") == true)
         keepScreenshot("Estimate lead in Chat title clock", in: app)
 
-        let clear = app.buttons["Clear estimates"].firstMatch
+        let clear = app.buttons["game.estimate.clear"].firstMatch
+        XCTAssertEqual(clear.label, "Estimate, Clear estimates")
         XCTAssertTrue(waitUntilHittable(clear, timeout: 10))
         clear.tap()
         XCTAssertTrue(pollUntil(timeout: 10) { !clear.exists })
@@ -906,6 +908,135 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
         }
     }
 
+    /// Analyze's own estimate: More › Estimate score estimates the selected
+    /// position, its chip takes the editing tools' place, the estimate
+    /// follows the arrows, and the game itself never carries it.
+    func testAnalyzeEstimateFollowsTheSelectionAndEndsWithAnalyze() throws {
+        let app = launchNativeGame(additionalLaunchArguments: ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"])
+        let liveBoard = try boardValue(in: app)
+        setGameAnalyzing(true, in: app)
+        element(ID.gameAnalyzeMarkerMenu, in: app)
+
+        func estimate() -> XCUIElement {
+            tap(ID.gameAnalyzeActionsMenu, in: app)
+            tap(analyzeMenuItem("game.analyze.estimate", catalystTitle: "Estimate score", in: app),
+                description: "Estimate the selected position", in: app)
+            return element("game.analyze.estimate.clear", in: app, matching: .button)
+        }
+        func showsLead(_ chip: XCUIElement) -> Bool {
+            let value = chip.value as? String ?? ""
+            return value.contains(" by ") || value == "Even"
+        }
+        let markerMenu = app.descendants(matching: .any).matching(identifier: ID.gameAnalyzeMarkerMenu).firstMatch
+
+        let chip = estimate()
+        XCTAssertEqual(chip.label, "Estimate, Clear estimates")
+        XCTAssertTrue(pollUntil(timeout: 60) { showsLead(chip) }, "The chip carries the lead once it has come")
+        XCTAssertFalse(markerMenu.exists, "The editing tools give way to the chip")
+        assertProperty("value", equals: liveBoard, of: element(ID.gameBoard, in: app))
+        keepScreenshot("Analyze estimate – latest position", in: app)
+
+        tap(ID.gameAnalyzePrevious, in: app, matching: .button)
+        XCTAssertNotEqual(try boardValue(in: app), liveBoard)
+        XCTAssertTrue(chip.exists, "The estimate follows the selected position")
+        XCTAssertTrue(pollUntil(timeout: 60) { showsLead(chip) })
+        keepScreenshot("Analyze estimate – previous position", in: app)
+
+        tap(chip, description: "Clear the Analyze estimate", in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !chip.exists })
+        XCTAssertTrue(markerMenu.exists(within: 10), "Clearing the estimate returns the editing tools")
+
+        // An estimate made in Analyze ends with it, and the game's own
+        // position, which the clocks and the main action read, never had it.
+        let again = estimate()
+        XCTAssertTrue(pollUntil(timeout: 60) { showsLead(again) })
+        setGameAnalyzing(false, in: app)
+        assertProperty("value", equals: liveBoard, of: element(ID.gameBoard, in: app))
+        XCTAssertFalse(app.buttons["game.estimate.clear"].exists,
+                       "An Analyze estimate must not reach the game's position")
+        for clock in ["game.clock.black", "game.clock.white"] {
+            let value = element(clock, in: app, matching: .button).value as? String ?? ""
+            XCTAssertFalse(value.contains("estimate:"), "\(clock): \(value)")
+        }
+        setGameAnalyzing(true, in: app)
+        element(ID.gameAnalyzeMarkerMenu, in: app)
+        XCTAssertFalse(app.buttons["game.analyze.estimate.clear"].exists,
+                       "Reopening Analyze starts without the earlier estimate")
+    }
+
+    /// Taps candidate points until one takes a stone in Analyze, and returns
+    /// it with the board it played.
+    private func playAnalysisStone(on board: XCUIElement, in app: XCUIApplication,
+                                   file: StaticString = #filePath, line: UInt = #line) throws -> (CGVector, String) {
+        let before = try boardValue(in: app)
+        var played: (CGVector, String)?
+        for candidate in [CGVector(dx: 0.5, dy: 0.5), CGVector(dx: 0.24, dy: 0.5), CGVector(dx: 0.5, dy: 0.24),
+                          CGVector(dx: 0.76, dy: 0.76), CGVector(dx: 0.08, dy: 0.5), CGVector(dx: 0.92, dy: 0.08)] {
+            board.coordinate(withNormalizedOffset: candidate).tap()
+            if pollUntil(timeout: 3, condition: { (try? self.boardValue(in: app)) != before }) {
+                played = (candidate, try boardValue(in: app))
+                break
+            }
+        }
+        return try XCTUnwrap(played, "Analyze took no stone at any candidate point", file: file, line: line)
+    }
+
+    /// Zen keeps Analyze open beneath it and lets the game be estimated.
+    /// Coming back from Zen, Analyze takes the board again: the estimate ends,
+    /// the clocks lose its badge, and the board takes stones. It used to keep
+    /// the estimate and take none.
+    func testAnEstimateMadeInZenEndsWhenAnalyzeComesBack() throws {
+        let app = launchNativeGame(additionalLaunchArguments: ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"])
+        let liveBoard = try boardValue(in: app)
+        setGameAnalyzing(true, in: app)
+        element(ID.gameAnalyzeMarkerMenu, in: app)
+        let board = element(ID.gameBoard, in: app)
+        let (point, playedBoard) = try playAnalysisStone(on: board, in: app)
+        tap(ID.gameAnalyzePrevious, in: app, matching: .button)
+        assertProperty("value", equals: liveBoard, of: element(ID.gameBoard, in: app))
+
+        activateZenControl(ID.gameZenEnter, in: app)
+        element(ID.gameZenExit, in: app)
+        tap(ID.gameActionsMenu, in: app, matching: .button)
+        tap(app.buttons["Estimate score"].firstMatch, description: "Estimate the game in Zen", in: app)
+        XCTAssertTrue(app.buttons["game.estimate.clear"].firstMatch.exists(within: 60),
+                      "Zen shows the Estimate chip")
+        tap(ID.gameZenExit, in: app, matching: .button)
+        element(ID.gameAnalyzeControlBar, in: app)
+        element(ID.gameAnalyzeMarkerMenu, in: app)
+        for clock in ["game.clock.black", "game.clock.white"] {
+            let value = element(clock, in: app, matching: .button)
+            XCTAssertTrue(pollUntil(timeout: 10) { !((value.value as? String) ?? "").contains("estimate:") },
+                          "\(clock): \(value.value ?? "")")
+        }
+        board.coordinate(withNormalizedOffset: point).tap()
+        XCTAssertTrue(pollUntil(timeout: 5) { (try? self.boardValue(in: app)) == playedBoard },
+                      "Analyze takes a stone after the Zen round trip")
+        keepScreenshot("Analyze after an estimate in Zen", in: app)
+        setGameAnalyzing(false, in: app)
+        XCTAssertFalse(app.buttons["game.estimate.clear"].firstMatch.exists(within: 2),
+                       "The estimate made in Zen ended with it")
+    }
+
+    /// An estimate on the game's position that this window did not ask for,
+    /// as from another window on the same game, stays with the game: Analyze
+    /// neither draws it nor waits on it, and leaving Analyze finds it there.
+    func testAnalyzeLeavesAnEstimateItDidNotAskFor() throws {
+        let app = launchNativeGame(additionalLaunchArguments: [
+            SurroundUITestContract.gameDetailClockStateLaunchArgument, "estimate-white",
+            "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+        ])
+        XCTAssertTrue(app.buttons["game.estimate.clear"].firstMatch.exists(within: 10))
+        setGameAnalyzing(true, in: app)
+        element(ID.gameAnalyzeMarkerMenu, in: app)
+        XCTAssertFalse(app.buttons["game.analyze.estimate.clear"].exists, "Analyze has no estimate of its own")
+        _ = try playAnalysisStone(on: element(ID.gameBoard, in: app), in: app)
+        keepScreenshot("Analyze over an estimate it did not ask for", in: app)
+        setGameAnalyzing(false, in: app)
+        XCTAssertTrue(app.buttons["game.estimate.clear"].firstMatch.exists(within: 10),
+                      "The game's estimate is still there")
+    }
+
     func testFocusedChatProfileRoundTripKeepsDraftWithoutRestoringKeyboard() {
         let app = launchNativeGame()
         let draft = "Keep this draft while viewing the player"
@@ -1000,12 +1131,12 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
                 return board.frame.width > 100 && board.frame.height > 100
                     && abs(board.frame.width - board.frame.height) <= 1
                     && window.contains(board.frame) && window.contains(returnButton.frame)
-                    && returnButton.frame.maxY <= board.frame.minY + 1
+                    && !returnButton.frame.insetBy(dx: 1, dy: 1).intersects(board.frame)
             }, object: nil)
             let result = waitWithFinalCheck(for: [fits], timeout: 10)
             keepScreenshot("Chat preview – largest Dynamic Type – \(orientation.rawValue)", in: app)
             XCTAssertEqual(result, .completed,
-                           "The full board and preview action must fit without overlapping at the largest text size. Window: \(app.windows.firstMatch.frame); board: \(board.frame); return: \(returnButton.frame).")
+                           "The full board and the chip in the main action's place must fit without overlapping at the largest text size. Window: \(app.windows.firstMatch.frame); board: \(board.frame); chip: \(returnButton.frame).")
             XCTAssertTrue(returnButton.isHittable)
         }
         tap("game.chat.preview.return", in: app, matching: .button)

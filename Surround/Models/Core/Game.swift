@@ -144,6 +144,8 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
                 
                 do {
                     if data.initialState.white.count > 0 || data.initialState.black.count > 0 {
+                        let previousBoard = initialPosition.board
+                        let previousNextToMove = initialPosition.nextToMove
                         for point in BoardPosition.points(fromPositionString: data.initialState.black) {
                             initialPosition.putStone(row: point[0], column: point[1], color: .black)
                         }
@@ -151,6 +153,10 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
                             initialPosition.putStone(row: point[0], column: point[1], color: .white)
                         }
                         initialPosition.nextToMove = data.initialPlayer
+                        if initialPosition.estimatedScores != nil,
+                           initialPosition.board != previousBoard || initialPosition.nextToMove != previousNextToMove {
+                            initialPosition.estimatedScores = nil
+                        }
                     }
                     var position = initialPosition
                     if !position.hasTheSamePosition(with: moveTree.initialPosition) {
@@ -397,25 +403,15 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
                     let position = currentPosition
                     let revision = scoringRevision
                     let positionRevision = position.scoringRevision
-                    self.autoScoringCancellable = position.estimateTerritory(on: computeQueue)
+                    self.autoScoringCancellable = estimatedRemovedStones(of: position)
                         .receive(on: DispatchQueue.main)
-                        .sink(receiveValue: { [weak self, weak position] territory in
+                        .sink(receiveValue: { [weak self, weak position] estimatedRemovedStones in
                             guard let self, let position,
                                   self.gamePhase == .stoneRemoval,
                                   self.currentPosition === position,
                                   self.scoringRevision == revision,
                                   position.scoringRevision == positionRevision else {
                                 return
-                            }
-                            var estimatedRemovedStones = Set<[Int]>()
-                            for row in 0..<position.height {
-                                for column in 0..<position.width {
-                                    let isCaptured = position[row, column] != .empty && position[row, column] != territory[row][column]
-                                    let isDame = territory[row][column] == .empty && position[row, column] == .empty
-                                    if isCaptured || isDame {
-                                        estimatedRemovedStones.insert([row, column])
-                                    }
-                                }
                             }
                             self.toggleRemovedStoneCancellable = self.ogs?.toggleRemovedStones(stones: estimatedRemovedStones, forGame: self)
                                 .sink(receiveCompletion: { _ in}, receiveValue: { _ in})
@@ -442,6 +438,29 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
             }
         }
     }
+
+    /// What to propose as removed when stone removal begins: the stones the
+    /// estimate does not give to their own side, and the empty points it
+    /// gives to nobody. The position is estimated for scoring, so the empty points
+    /// that stones of one colour enclose stay that colour's even when the
+    /// other side has no stones on the board. Call on the main thread.
+    func estimatedRemovedStones(of position: BoardPosition) -> AnyPublisher<Set<[Int]>, Never> {
+        let board = position.board
+        return position.estimateTerritory(on: computeQueue, forScoring: true)
+            .map { territory in
+                var removed = Set<[Int]>()
+                for row in board.indices {
+                    for column in board[row].indices {
+                        let isCaptured = board[row][column] != .empty && board[row][column] != territory[row][column]
+                        let isDame = territory[row][column] == .empty && board[row][column] == .empty
+                        if isCaptured || isDame { removed.insert([row, column]) }
+                    }
+                }
+                return removed
+            }
+            .eraseToAnyPublisher()
+    }
+
     @Published var removedStonesAccepted = [StoneColor: Set<[Int]>]()
     lazy var computeQueue = DispatchQueue(label: "com.honganhkhoa.Surround.computeQueue", qos: .default)
     private(set) var scoringRevision: UInt64 = 0
@@ -1305,19 +1324,21 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         return self.clock?.currentPlayerId == user.id
     }
     
-    /// The local territory estimate's lead, including komi. Positive values
-    /// favor White; zero is even. It is separate from authoritative scoring.
+    /// The local territory estimate's lead, counted as the rules count the
+    /// final score: komi, White's compensation for a handicap, and under
+    /// territory counting the stones and prisoners. Positive values favor
+    /// White; zero is even. It is separate from authoritative scoring.
     var estimatedScoreDifference: Double? {
         guard let estimatedScores = currentPosition.estimatedScores else { return nil }
-        var difference = gameData?.komi ?? 0
-        for row in 0..<currentPosition.height {
-            for column in 0..<currentPosition.width {
-                if case .hasStone(let color) = estimatedScores[row][column] {
-                    difference += color == .white ? 1 : -1
-                }
-            }
-        }
-        return difference
+        return estimatedScoreDifference(estimatedScores, of: currentPosition)
+    }
+
+    /// The lead of `estimate`, an estimate of `position`, counted with this
+    /// game's rules as they stand now. The game's own estimate and Analyze's
+    /// both count here, when they show, so a lead follows the rules when the
+    /// game's data arrives after the estimate.
+    func estimatedScoreDifference(_ estimate: [[PointState]], of position: BoardPosition) -> Double {
+        position.estimatedScoreDifference(estimate, scoring: gameData?.estimateScoring ?? EstimateScoring())
     }
 
     var status: String {

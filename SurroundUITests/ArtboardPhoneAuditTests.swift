@@ -1704,11 +1704,13 @@ final class ArtboardPhoneAuditTests: SurroundJourneyUITestCase {
             tap(app.buttons["Estimate score"].firstMatch,
                 description: "Estimate the current playing position", in: app)
 
-            let clear = app.buttons["Clear estimates"].firstMatch
+            // The Estimate chip takes the main action's place; its whole
+            // surface clears the estimate.
+            let clear = app.buttons["game.estimate.clear"].firstMatch
             XCTAssertTrue(clear.waitForExistence(timeout: 30))
             let more = element(ID.gameActionsMenu, in: app, matching: .button)
             capture(77, app: app,
-                    note: "Playing phase after Estimate score, long names, \(size.rawValue). The visible Clear estimates label is outside the playing-phase reservation by design.",
+                    note: "Playing phase after Estimate score, long names, \(size.rawValue). The Estimate chip stands in the main action's place; its caption is part of the phase's reservation.",
                     suffix: suffix)
             XCTAssertEqual(board.frame.minX, originalFrame.minX, accuracy: 1)
             XCTAssertEqual(board.frame.minY, originalFrame.minY, accuracy: 1)
@@ -1719,7 +1721,7 @@ final class ArtboardPhoneAuditTests: SurroundJourneyUITestCase {
             XCTAssertLessThanOrEqual(clear.frame.maxY, app.frame.maxY + 1)
             XCTAssertTrue(clear.isHittable && more.isHittable)
             let frameEvidence = XCTAttachment(string: """
-                Clear estimates: \(clear.frame)
+                Estimate chip: \(clear.frame)
                 More: \(more.frame)
                 Board: \(board.frame)
                 Accessibility hierarchy:
@@ -1733,7 +1735,7 @@ final class ArtboardPhoneAuditTests: SurroundJourneyUITestCase {
                 dx: navigationFrame.midX - app.frame.minX,
                 dy: navigationFrame.midY - app.frame.minY
             ))
-            tap(more, description: "Open More beside Clear estimates", in: app)
+            tap(more, description: "Open More beside the Estimate chip", in: app)
             XCTAssertTrue(app.buttons["Estimate score"].firstMatch.waitForExistence(timeout: 5),
                           "Activating More must open its menu without clearing the estimate")
             keepScreenshot("more-open" + suffix, in: app)
@@ -1748,7 +1750,7 @@ final class ArtboardPhoneAuditTests: SurroundJourneyUITestCase {
                                             "At accessibility sizes More grows with the large main action")
             }
             XCTAssertLessThanOrEqual(clear.frame.maxX, more.frame.minX + 1,
-                                     "The current action keeps its width without covering More")
+                                     "The chip keeps its width without covering More")
 
             tap(clear, description: "Clear the local score estimate", in: app)
             XCTAssertTrue(pollUntil(timeout: 5) { !clear.exists })
@@ -1756,6 +1758,94 @@ final class ArtboardPhoneAuditTests: SurroundJourneyUITestCase {
                            "Clearing an estimate must retain the playing-phase board frame")
             app.terminate()
         }
+    }
+
+    /// The chip that takes the main action's place while the board shows an
+    /// estimate, a chat variation or an earlier move, in both orientations and
+    /// in Zen, and the Analyze bar's own estimate chip.
+    func testShowingChipStates() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone,
+                          "The showing chip audit requires an iPhone.")
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launch(artboard: 1)
+        let board = element(ID.gameBoard, in: app)
+        let more = element(ID.gameActionsMenu, in: app, matching: .button)
+        let liveBoard = try XCTUnwrap(board.value as? String)
+
+        func assertChipFits(_ chip: XCUIElement, _ state: String) {
+            XCTAssertTrue(pollUntil(timeout: 10) { chip.isHittable && more.isHittable }, state)
+            XCTAssertFalse(chip.frame.intersects(more.frame), "\(state): the chip covers More")
+            XCTAssertFalse(chip.frame.insetBy(dx: 1, dy: 1).intersects(board.frame),
+                           "\(state): the chip covers the board")
+            XCTAssertGreaterThanOrEqual(chip.frame.height, 43, "\(state): the chip keeps a full tap target")
+            XCTAssertEqual(chip.frame.height, more.frame.height, accuracy: 1, "\(state): the chip is as tall as More")
+        }
+
+        // An estimate: a row chip in portrait, a column chip in landscape,
+        // and still there in Zen.
+        tap(more, description: "Open More", in: app)
+        tap(app.buttons["Estimate score"].firstMatch,
+            description: "Estimate the current playing position", in: app)
+        let estimate = app.buttons["game.estimate.clear"].firstMatch
+        XCTAssertTrue(estimate.waitForExistence(timeout: 30))
+        XCTAssertEqual(estimate.label, "Estimate, Clear estimates")
+        assertChipFits(estimate, "Estimate, portrait")
+        keepScreenshot("showing-chip-estimate-portrait", in: app)
+        rotate(.landscapeLeft, app: app)
+        assertChipFits(estimate, "Estimate, landscape")
+        keepScreenshot("showing-chip-estimate-landscape", in: app)
+        rotate(.portrait, app: app)
+        tap(ID.gameZenEnter, in: app, matching: .button)
+        element(ID.gameZenExit, in: app, matching: .button)
+        assertChipFits(estimate, "Estimate, Zen portrait")
+        keepScreenshot("showing-chip-estimate-zen-portrait", in: app)
+        rotate(.landscapeLeft, app: app)
+        assertChipFits(estimate, "Estimate, Zen landscape")
+        keepScreenshot("showing-chip-estimate-zen-landscape", in: app)
+        rotate(.portrait, app: app)
+        tap(ID.gameZenExit, in: app, matching: .button)
+        tap(estimate, description: "Clear the estimate", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { !estimate.exists })
+
+        // A chat variation, then an earlier move: one chip, another caption.
+        startChat(in: app, typing: false)
+        tapChatItem(ID.gameChatLine("app-store-chat-variation"), in: app, matching: .button)
+        let back = app.buttons["game.chat.preview.return"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
+        XCTAssertEqual(back.label, "Chat variation, Return to game")
+        XCTAssertNotEqual(board.value as? String, liveBoard)
+        assertChipFits(back, "Variation, portrait chat")
+        keepScreenshot("showing-chip-variation-portrait", in: app)
+        rotate(.landscapeLeft, app: app)
+        assertChipFits(back, "Variation, landscape chat")
+        keepScreenshot("showing-chip-variation-landscape", in: app)
+        rotate(.portrait, app: app)
+        tapChatItem(ID.gameChatMove(38), in: app, matching: .button)
+        XCTAssertTrue(pollUntil(timeout: 10) { back.label == "Move 38, Return to game" })
+        assertChipFits(back, "Move, portrait chat")
+        keepScreenshot("showing-chip-move-portrait", in: app)
+        tap(back, description: "Return to the game", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { !back.exists && board.value as? String == liveBoard })
+
+        // Analyze's own estimate: the chip takes the editing tools' place.
+        setGameAnalyzing(true, in: app)
+        tap(ID.gameAnalyzeActionsMenu, in: app)
+        tap(analyzeMenuItem("game.analyze.estimate", catalystTitle: "Estimate score", in: app),
+            description: "Estimate the selected position", in: app)
+        let analyzeChip = element("game.analyze.estimate.clear", in: app, matching: .button)
+        XCTAssertTrue(pollUntil(timeout: 60) {
+            let value = analyzeChip.value as? String ?? ""
+            return value.contains(" by ") || value == "Even"
+        })
+        let next = element(ID.gameAnalyzeNext, in: app, matching: .button)
+        XCTAssertLessThanOrEqual(analyzeChip.frame.maxX, next.frame.minX + 1)
+        keepScreenshot("showing-chip-analyze-portrait", in: app)
+        rotate(.landscapeLeft, app: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { analyzeChip.isHittable })
+        keepScreenshot("showing-chip-analyze-landscape", in: app)
+        tap(analyzeChip, description: "Clear the Analyze estimate", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { !analyzeChip.exists })
+        app.terminate()
     }
 
     func testPhoneClockDetails() {

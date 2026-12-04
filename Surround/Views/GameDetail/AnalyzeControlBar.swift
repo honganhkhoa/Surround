@@ -11,6 +11,8 @@ struct AnalyzeControlBar: View {
         case iconOnly
     }
 
+    typealias Estimate = AnalyzeChipEstimate
+
     @ObservedObject var moveTree: MoveTree
     @Binding var selectedPosition: BoardPosition?
     @Binding var preferredNextPositionByPosition: [ObjectIdentifier: BoardPosition]
@@ -30,6 +32,11 @@ struct AnalyzeControlBar: View {
     var deleteBranch: (BoardPosition) -> Void
     var verticalTree = false
     var currentPosition: BoardPosition? = nil
+    /// The estimate on the board, if any. Its chip takes the editing tools'
+    /// place: a tap on it clears the estimate.
+    var estimate: Estimate? = nil
+    var estimateScore: () -> Void = {}
+    var clearEstimate: () -> Void = {}
 
     @State private var showingDeleteConfirmation = false
     #if SURROUND_ANIMATION_DIAGNOSTICS
@@ -119,7 +126,15 @@ struct AnalyzeControlBar: View {
         // leading edge and navigation at the trailing edge. Fixing the rows'
         // width would collapse that spacer and centre every control together.
         ViewThatFits(in: .horizontal) {
-            if analysisAvailable {
+            if let estimate {
+                // The editing tools do not apply to an estimate, so its chip
+                // takes their place. The arrows still move, and the estimate
+                // follows them; the outer ones give way first, and at the
+                // bar's 254 pt minimum Previous and Next remain.
+                estimateBarContent(estimate, showsAdjacentBranches: true, showsFork: true)
+                estimateBarContent(estimate, showsAdjacentBranches: false, showsFork: true)
+                estimateBarContent(estimate, showsAdjacentBranches: false, showsFork: false)
+            } else if analysisAvailable {
                 if showsConditionalMoveQuickAction && selectedPosition != nil
                     && (canAddConditionalMoves || canRemoveConditionalMoves) {
                     // Measure the complete row rather than impose width
@@ -168,7 +183,7 @@ struct AnalyzeControlBar: View {
                 )
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, AnalyzeControlBarMetrics.padding)
         .frame(maxWidth: .infinity, minHeight: 52)
         .modifier(AnalyzeControlBarSurface())
         .accessibilityElement(children: .contain)
@@ -236,51 +251,8 @@ struct AnalyzeControlBar: View {
                 }
             }
             Spacer(minLength: 8)
-            if analysisAvailable && showsAdjacentBranches {
-                controlButton(
-                    "Previous branch",
-                    systemImage: verticalTree ? "arrow.left" : "arrow.up",
-                    accessibilityIdentifier: SurroundUITestContract
-                        .AccessibilityID.gameAnalyzePreviousBranch,
-                    destination: previousBranch
-                )
-                controlButton(
-                    "Next branch",
-                    systemImage: verticalTree ? "arrow.right" : "arrow.down",
-                    accessibilityIdentifier: SurroundUITestContract
-                        .AccessibilityID.gameAnalyzeNextBranch,
-                    destination: nextBranch
-                )
-            }
-            if analysisAvailable {
-                controlButton(
-                    "Back to fork",
-                    systemImage: verticalTree ? "arrow.turn.up.left" : "arrow.turn.left.up",
-                    accessibilityIdentifier: SurroundUITestContract
-                        .AccessibilityID.gameAnalyzeBackToFork,
-                    destination: nearestForkDestination
-                )
-            }
-            controlButton(
-                "Previous",
-                systemImage: verticalTree ? "chevron.up" : "chevron.left",
-                accessibilityIdentifier: SurroundUITestContract
-                    .AccessibilityID.gameAnalyzePrevious,
-                destination: previousPosition,
-                remembersCurrentPosition: true
-            )
-            controlButton(
-                "Next",
-                systemImage: verticalTree ? "chevron.down" : "chevron.right",
-                accessibilityIdentifier: SurroundUITestContract
-                    .AccessibilityID.gameAnalyzeNext,
-                destination: nextPosition
-            )
-            if showsLiveButton {
-                controlButton("Back to live", systemImage: "forward.end",
-                              accessibilityIdentifier: "game.analyze.live",
-                              destination: livePosition)
-            }
+            navigationControls(showsAdjacentBranches: analysisAvailable && showsAdjacentBranches,
+                               showsFork: analysisAvailable, showsLiveButton: showsLiveButton)
         }
         #if SURROUND_ANIMATION_DIAGNOSTICS
         .surroundAnimationObservation(
@@ -288,6 +260,66 @@ struct AnalyzeControlBar: View {
             context: "\(showsAdjacentBranches ? "adjacent" : "basic").\(conditionalMoveQuickActionPresentation)"
         )
         #endif
+    }
+
+    @ViewBuilder
+    private func navigationControls(showsAdjacentBranches: Bool, showsFork: Bool,
+                                    showsLiveButton: Bool) -> some View {
+        if showsAdjacentBranches {
+            controlButton(
+                "Previous branch",
+                systemImage: verticalTree ? "arrow.left" : "arrow.up",
+                accessibilityIdentifier: SurroundUITestContract
+                    .AccessibilityID.gameAnalyzePreviousBranch,
+                destination: previousBranch
+            )
+            controlButton(
+                "Next branch",
+                systemImage: verticalTree ? "arrow.right" : "arrow.down",
+                accessibilityIdentifier: SurroundUITestContract
+                    .AccessibilityID.gameAnalyzeNextBranch,
+                destination: nextBranch
+            )
+        }
+        if showsFork {
+            controlButton(
+                "Back to fork",
+                systemImage: verticalTree ? "arrow.turn.up.left" : "arrow.turn.left.up",
+                accessibilityIdentifier: SurroundUITestContract
+                    .AccessibilityID.gameAnalyzeBackToFork,
+                destination: nearestForkDestination
+            )
+        }
+        controlButton(
+            "Previous",
+            systemImage: verticalTree ? "chevron.up" : "chevron.left",
+            accessibilityIdentifier: SurroundUITestContract
+                .AccessibilityID.gameAnalyzePrevious,
+            destination: previousPosition,
+            remembersCurrentPosition: true
+        )
+        controlButton(
+            "Next",
+            systemImage: verticalTree ? "chevron.down" : "chevron.right",
+            accessibilityIdentifier: SurroundUITestContract
+                .AccessibilityID.gameAnalyzeNext,
+            destination: nextPosition
+        )
+        if showsLiveButton {
+            controlButton("Back to live", systemImage: "forward.end",
+                          accessibilityIdentifier: "game.analyze.live",
+                          destination: livePosition)
+        }
+    }
+
+    private func estimateBarContent(_ estimate: Estimate, showsAdjacentBranches: Bool,
+                                    showsFork: Bool) -> some View {
+        HStack(spacing: AnalyzeControlBarMetrics.controlSpacing) {
+            AnalyzeEstimateChip(estimate: estimate, clear: clearEstimate)
+            Spacer(minLength: AnalyzeControlBarMetrics.spacerMinimum)
+            navigationControls(showsAdjacentBranches: showsAdjacentBranches, showsFork: showsFork,
+                               showsLiveButton: false)
+        }
     }
 
     // Group these actions with Divider rather than Section. iOS 27 drops the
@@ -312,6 +344,12 @@ struct AnalyzeControlBar: View {
             .accessibilityIdentifier(
                 SurroundUITestContract.AccessibilityID.gameAnalyzeShare
             )
+
+            Button(action: estimateScore) {
+                Label("Estimate score", systemImage: GameShowingChipMark.estimateSystemImage)
+            }
+            .disabled(selectedPosition == nil)
+            .accessibilityIdentifier("game.analyze.estimate")
 
             Divider()
 
@@ -453,7 +491,7 @@ struct AnalyzeControlBar: View {
         } label: {
             Label(title, systemImage: systemImage)
                 .labelStyle(IconOnlyLabelStyle())
-                .frame(width: 44, height: 44)
+                .frame(width: AnalyzeControlBarMetrics.controlTarget, height: AnalyzeControlBarMetrics.controlTarget)
         }
         .contentShape(RoundedRectangle(cornerRadius: 10))
         .hoverEffect(.highlight)
@@ -483,6 +521,38 @@ struct AnalyzeControlBar: View {
         if retainedPreferences.count != preferredNextPositionByPosition.count {
             preferredNextPositionByPosition = retainedPreferences
         }
+    }
+}
+
+/// The estimate of the selected position, in the bar's leading place: the
+/// estimate glyph, the leader's stone and the lead, then the close mark. The
+/// whole chip clears the estimate. Where the bar is short the chip gives up
+/// its glyph, then text size, so the lead and "Even" are never cut.
+private struct AnalyzeEstimateChip: View {
+    var estimate: AnalyzeControlBar.Estimate
+    var clear: () -> Void
+
+    var body: some View {
+        Button(action: clear) {
+            ViewThatFits(in: .horizontal) {
+                AnalyzeEstimateChipLabel(estimate: estimate, step: .full)
+                AnalyzeEstimateChipLabel(estimate: estimate, step: .withoutGlyph)
+                AnalyzeEstimateChipLabel(estimate: estimate, step: .smaller)
+                AnalyzeEstimateChipLabel(estimate: estimate, step: .smallest)
+            }
+        }
+        .buttonStyle(AnalyzeEstimateChipStyle())
+        .hoverEffect(.highlight)
+        .accessibilityLabel(GameBoardShowing.estimateAccessibilityLabel)
+        .accessibilityValue(Text(verbatim: estimate.accessibilityValue))
+        .accessibilityIdentifier("game.analyze.estimate.clear")
+    }
+}
+
+/// The game's chip dims while pressed; so does this one.
+private struct AnalyzeEstimateChipStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 

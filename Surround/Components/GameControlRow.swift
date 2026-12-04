@@ -41,7 +41,7 @@ private struct GameActionControlsLayout: Layout {
             let reservedMainWidth = max(0, bounds.width - diameter - spacing)
             // A leading-aligned row keeps the pill at the phase's reserved
             // width, not the visible label's, so it never grows (rule 19).
-            let phaseMainWidth = metrics.horizontalSize.width - spacing - diameter
+            let phaseMainWidth = metrics.mainActionReservation
             let mainWidth = alignsToLeading && !columnRow
                 ? min(reservedMainWidth, max(0, phaseMainWidth)) : reservedMainWidth
             subviews[0].place(at: bounds.origin, anchor: .topLeading,
@@ -174,6 +174,23 @@ private struct GameMainActionStyle: ButtonStyle {
     }
 }
 
+/// The chip keeps its own surface, not the main action's, and sits where the
+/// painted pill would: beside More in a row, across the pill's slot in a column.
+private struct GameShowingChipStyle: ButtonStyle {
+    var height: CGFloat
+    var alignment: Alignment
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(height: height)
+            .contentShape(Capsule())
+            .modifier(GameControlGlass(shape: Capsule()))
+            .modifier(SummitMistAtmosphereExclusion(cornerRadius: 1000))
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+    }
+}
+
 private struct RematchChallengeSheet: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -225,6 +242,9 @@ struct GameControlRow: View {
     /// before the window's first connection, else Reconnecting…; nil while
     /// nothing shows (`ConnectionStatusModel.Status.gameActionWords`).
     var connectionWords: RootConnectionLine.Words?
+    /// The chat variation or move this screen shows on the board, if any.
+    var chatPreview: GameBoardShowing?
+    var endChatPreview: () -> Void = {}
 
     @Setting(.autoSubmitForLiveGames) var autoSubmitForLiveGames: Bool
     @Setting(.autoSubmitForCorrespondenceGames) var autoSubmitForCorrespondenceGames: Bool
@@ -272,6 +292,44 @@ struct GameControlRow: View {
         return Color(uiColor: UIColor(theme.foreground).resolvedColor(with: traits))
     }
 
+    /// The chip's caption wears the theme's ink on More's surface: More's own
+    /// where a theme gives it one, the page's where More uses the accent.
+    private var chipForeground: Color {
+        if theme.isFlowingInk || theme == .paperBlossoms || theme == .whittledWoodland { return theme.foreground }
+        let more = moreForeground
+        return more == .accentColor ? theme.foreground : more
+    }
+
+    /// What the board shows instead of the game. A chat variation or move is
+    /// this screen's own; an estimate belongs to the game's position, so every
+    /// window on the game shows it, a spectator's and Zen included.
+    private var showing: GameBoardShowing? {
+        chatPreview ?? (game.currentPosition.estimatedScores != nil ? .estimate : nil)
+    }
+
+    private func showingChip(_ showing: GameBoardShowing) -> some View {
+        let row = horizontal && !columnRow
+        return Button {
+            if showing == .estimate {
+                clearEstimatedTerritory()
+            } else {
+                endChatPreview()
+            }
+        } label: {
+            GameShowingChipLabel(showing: showing, metrics: metrics,
+                                 font: row ? metrics.font : metrics.columnFont,
+                                 fillsWidth: !row, glyphOnly: columnRow,
+                                 foreground: chipForeground)
+        }
+        .buttonStyle(GameShowingChipStyle(
+            height: metrics.moreButtonDiameter,
+            alignment: row ? (alignsControlsToBottom ? .bottomTrailing : .trailing)
+                : (columnRow && alignsControlsToBottom ? .bottom : .center)
+        ))
+        .accessibilityLabel(showing.accessibilityLabel)
+        .accessibilityIdentifier(showing == .estimate ? "game.estimate.clear" : "game.chat.preview.return")
+    }
+
     private func performGameAction(_ action: () -> Void) {
         guard !blocksGameActions else { return }
         action()
@@ -301,13 +359,17 @@ struct GameControlRow: View {
 
     func estimateTerritory() {
         guard !state.blocksGameActions else { return }
+        // One thing at a time: an estimate ends a chat variation on the board.
+        endChatPreview()
         pendingMove.wrappedValue = nil
         pendingPosition.wrappedValue = nil
         state.estimateTerritory(game: game, using: ogs)
     }
 
+    /// The Estimate chip's tap: the board goes back to the game, and a second
+    /// estimate asked for while the first showed does not land after it.
     func clearEstimatedTerritory() {
-        game.currentPosition.estimatedScores = nil
+        state.clearEstimate(of: game)
     }
 
     private var rematchChallenge: OGSChallengeTemplate? {
@@ -462,7 +524,12 @@ struct GameControlRow: View {
     
     var mainActionButton: some View {
         Group {
-            if state.requiresScoringRefresh {
+            if let showing {
+                // The board shows something other than the game: its chip
+                // stands here whatever the game would offer, for a spectator
+                // too, so there is always a way back.
+                showingChip(showing)
+            } else if state.requiresScoringRefresh {
                 // The persistent recovery banner owns Refresh; normal scoring
                 // actions stay unavailable until a fresh snapshot arrives.
                 EmptyView()
@@ -475,12 +542,7 @@ struct GameControlRow: View {
                         && game.removedStonesAccepted[userColor] != game.currentPosition.removedStones
                     let isHandicapPlacement = (game.gameData?.freeHandicapPlacement ?? false) && (game.currentPosition.lastMoveNumber < (game.gameData?.handicap ?? 0))
                     Group {
-                        if game.currentPosition.estimatedScores != nil {
-                            Button(action: { clearEstimatedTerritory() }) {
-                                Text("Clear estimates")
-                                    .minimumScaleFactor(0.7)
-                            }
-                        } else if let rematch = rematchChallenge {
+                        if let rematch = rematchChallenge {
                             connectionGatedButton(Text("Rematch")) {
                                 state.presentRematch(
                                     rematch, gameID: game.ID,
