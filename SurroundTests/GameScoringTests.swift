@@ -563,6 +563,55 @@ final class GameScoringTests: XCTestCase {
         XCTAssertEqual(estimate.difference(for: position, in: game), 0.5)
     }
 
+    /// When a game is opened at move 0 before its data arrives and the player
+    /// requests the game's own score estimate, arriving `gameData` with handicap
+    /// stones mutates `initialPosition` in place (`currentPosition === position`).
+    /// The stale estimate from before the stones arrived must be cleared, while
+    /// re-receiving identical `initialState` keeps an already valid estimate.
+    @MainActor
+    func testGamesOwnEstimateClearsWhenHandicapStonesArriveInPlace() throws {
+        var rows = Array(repeating: "---------", count: 9)
+        rows[2] = "------b--"
+        rows[6] = "--b------"
+        let game = Game(width: 9, height: 9, blackName: "black", whiteName: "white", gameId: .OGS(1))
+        let position = game.currentPosition
+        let first = expectation(description: "The first estimate arrives")
+        let firstObservation = position.estimateTerritory(on: game.computeQueue)
+            .receive(on: DispatchQueue.main)
+            .sink { estimate in
+                position.estimatedScores = estimate
+                first.fulfill()
+            }
+        defer { firstObservation.cancel() }
+        wait(for: [first], timeout: 60)
+        XCTAssertEqual(game.estimatedScoreDifference, 0)
+
+        let rules = try makeGame(visualStrings: rows, rules: .area, komi: 0.5, handicap: 2, phase: "play")
+        game.gameData = rules.gameData
+        drainScoring(for: game)
+        XCTAssertTrue(game.initialPosition === position)
+        XCTAssertTrue(game.currentPosition === position)
+        XCTAssertNil(game.currentPosition.estimatedScores)
+        XCTAssertNil(game.estimatedScoreDifference)
+
+        let again = expectation(description: "The updated estimate arrives")
+        let againObservation = position.estimateTerritory(on: game.computeQueue)
+            .receive(on: DispatchQueue.main)
+            .sink { estimate in
+                position.estimatedScores = estimate
+                again.fulfill()
+            }
+        defer { againObservation.cancel() }
+        wait(for: [again], timeout: 60)
+        XCTAssertEqual(game.estimatedScoreDifference, 0.5)
+
+        // Re-delivering the same game data must keep the valid move-0 estimate.
+        game.gameData = rules.gameData
+        drainScoring(for: game)
+        XCTAssertNotNil(game.currentPosition.estimatedScores)
+        XCTAssertEqual(game.estimatedScoreDifference, 0.5)
+    }
+
     /// Black owns the three columns on the left, White the rest.
     private static let leftThreeColumnsBlack: BoardPosition.TerritoryEstimator = { width, height, data, _ in
         for index in 0..<width * height { data[index] = index % width < 3 ? 1 : -1 }

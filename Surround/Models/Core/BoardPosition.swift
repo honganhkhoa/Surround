@@ -488,7 +488,7 @@ class BoardPosition: ObservableObject {
     /// own for every caller; this one is taken before it, so that work given
     /// up while another game's estimate held the estimator is skipped once
     /// its turn comes instead of running.
-    static let estimatorLock = NSLock()
+    private static let estimatorLock = NSLock()
 
     /// Call on the main thread to capture live state before dispatching work.
     ///
@@ -501,15 +501,15 @@ class BoardPosition: ObservableObject {
     /// the queue. The publisher is for one subscriber: when it cancels,
     /// nobody waits.
     ///
-    /// A board in its opening (`isOpening`), where a side has yet to put a
-    /// stone on it, is not estimated. Whoever is to move, the estimator gives
-    /// every point of an empty board to Black, and every point of a board with
-    /// stones of one colour to that colour. There each stone stays its own
-    /// side's and the rest is left open, as the estimator leaves it once both
-    /// sides have played. A board estimated `forScoring` always goes to the
-    /// estimator: once the game is over, the empty points that stones of one
-    /// colour enclose are that colour's, whether or not the other side has
-    /// played.
+    /// A board without stones of both colours is not estimated unless
+    /// `forScoring` is true. `Goban.cc` (`computeTerritory` +
+    /// `computeStrongLife`) assigns every point of an empty or one-colour
+    /// board to the lone colour regardless of who is to move or whether stones
+    /// were captured — so an opening capture (such as B19, A19, A18) would
+    /// otherwise award all points to Black. Leaving the rest open keeps each
+    /// stone on its own side as the estimator does once both colours remain on
+    /// the board. A board estimated `forScoring` always goes to the estimator
+    /// so enclosed territory on a settled one-colour board stays that colour's.
     func estimateTerritory(
         on queue: DispatchQueue?, forScoring: Bool = false,
         estimator: @escaping TerritoryEstimator = BoardPosition.scoreEstimator
@@ -519,7 +519,6 @@ class BoardPosition: ObservableObject {
         let width = snapshot.width
         let height = snapshot.height
         let board = snapshot.board
-        let captures = snapshot.captures
         let nextToMove = self.nextToMove
         let interest = QueuedWorkInterest()
         return Future<[[PointState]], Never> { promise in
@@ -534,7 +533,7 @@ class BoardPosition: ObservableObject {
                         return color == .white ? -1 : 1
                     }
                 })
-                if forScoring || !BoardPosition.isOpening(data, captures: captures) {
+                if forScoring || (data.contains(1) && data.contains(-1)) {
                     let ran = BoardPosition.estimatorLock.withLock { () -> Bool in
                         guard interest.isWaiting else { return false }
                         estimator(width, height, &data, nextToMove == .white)
@@ -562,16 +561,6 @@ class BoardPosition: ObservableObject {
         .eraseToAnyPublisher()
     }
     
-    /// Whether a board (1 Black, -1 White, 0 empty) is in its opening: a side
-    /// has yet to put a stone on it. That side has no stones on the board and
-    /// none were captured (`captures[color]` holds the prisoners `color` has
-    /// taken). A side whose stones were all captured has played.
-    static func isOpening(_ data: [CInt], captures: [StoneColor: Int]) -> Bool {
-        if !data.contains(1) && (captures[.white] ?? 0) == 0 { return true }
-        if !data.contains(-1) && (captures[.black] ?? 0) == 0 { return true }
-        return false
-    }
-
     func estimateScore() {
         DispatchQueue.global().async { [self] in
             var data = board.joined().map({ state -> CInt in

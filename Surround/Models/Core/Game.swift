@@ -144,6 +144,8 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
                 
                 do {
                     if data.initialState.white.count > 0 || data.initialState.black.count > 0 {
+                        let previousBoard = initialPosition.board
+                        let previousNextToMove = initialPosition.nextToMove
                         for point in BoardPosition.points(fromPositionString: data.initialState.black) {
                             initialPosition.putStone(row: point[0], column: point[1], color: .black)
                         }
@@ -151,6 +153,10 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
                             initialPosition.putStone(row: point[0], column: point[1], color: .white)
                         }
                         initialPosition.nextToMove = data.initialPlayer
+                        if initialPosition.estimatedScores != nil,
+                           initialPosition.board != previousBoard || initialPosition.nextToMove != previousNextToMove {
+                            initialPosition.estimatedScores = nil
+                        }
                     }
                     var position = initialPosition
                     if !position.hasTheSamePosition(with: moveTree.initialPosition) {

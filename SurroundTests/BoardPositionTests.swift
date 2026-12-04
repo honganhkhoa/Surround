@@ -482,11 +482,11 @@ class BoardPositionTests: XCTestCase {
 
     /// Whoever is to move, the estimator gives every point of an empty board
     /// to Black, Black by 354.5 at move zero of a 19×19 game, and every point
-    /// of a board with stones of one colour to that colour. A board where a
-    /// side has yet to put a stone is not estimated. Each stone stays its own
-    /// side's and the rest is left open, as the estimator leaves it once both
-    /// sides have played.
-    func testABoardInItsOpeningIsNotEstimated() throws {
+    /// of a board with stones of one colour to that colour. A board without
+    /// stones of both colours is not estimated unless it is counted for
+    /// scoring. Each stone stays its own side's and the rest is left open, as
+    /// the estimator leaves it once both colours remain on the board.
+    func testABoardWithoutStonesOfBothColoursIsNotEstimated() throws {
         let empty = BoardPosition(width: 9, height: 9)
         let blackOnly = try empty.makeMove(move: .placeStone(4, 4))
         let whiteOnly = BoardPosition(width: 9, height: 9)
@@ -507,7 +507,7 @@ class BoardPositionTests: XCTestCase {
         XCTAssertEqual(blackOnly.estimatedScoreDifference(try XCTUnwrap(estimateTerritory(of: blackOnly)),
                                                           scoring: area), 5.5)
 
-        // Once both colours have played, the estimator runs.
+        // Once both colours are on the board, the estimator runs.
         let runs = EstimatorRuns()
         let counting: BoardPosition.TerritoryEstimator = { _, _, _, _ in runs.add() }
         _ = estimateTerritory(of: blackOnly, estimator: counting)
@@ -516,20 +516,30 @@ class BoardPositionTests: XCTestCase {
         XCTAssertEqual(runs.value, 1)
     }
 
-    /// A side whose stones were all captured has played, and a board counted
-    /// for scoring is settled: the estimator runs on a board with stones of
-    /// one colour in both cases. On a settled board it gives the empty points
-    /// that colour encloses to it.
-    func testABoardOfOneColourIsEstimatedOnceTheOtherSideHasPlayedOrForScoring() throws {
-        // Black takes White's only stone in the corner.
-        let captured = try BoardPosition(width: 9, height: 9).makeMove(move: .placeStone(0, 1))
-            .makeMove(move: .placeStone(0, 0)).makeMove(move: .placeStone(1, 0))
+    /// An opening capture (B19, A19, A18 on 19×19) leaves only Black stones on
+    /// the board even though White has played. The display estimator must not
+    /// claim all 361 points for Black, whereas `forScoring: true` still runs
+    /// the estimator so settled one-colour territory stays owned.
+    func testOneColourBoardAfterOpeningCaptureStaysUnclaimedWhileScoringStillEstimates() throws {
+        // On 19×19: Black plays B19 (0, 1), White plays A19 (0, 0), Black
+        // captures at A18 (1, 0), leaving two Black stones and one prisoner.
+        let captured = try BoardPosition(width: 19, height: 19)
+            .makeMove(move: .placeStone(0, 1))
+            .makeMove(move: .placeStone(0, 0))
+            .makeMove(move: .placeStone(1, 0))
         XCTAssertEqual(captured[0, 0], .empty)
         XCTAssertEqual(captured.captures[.black], 1)
-        let runs = EstimatorRuns()
-        let counting: BoardPosition.TerritoryEstimator = { _, _, _, _ in runs.add() }
-        _ = estimateTerritory(of: captured, estimator: counting)
-        XCTAssertEqual(runs.value, 1, "White has played: its stone was captured")
+        let estimate = try XCTUnwrap(estimateTerritory(of: captured))
+        for row in 0..<19 {
+            for column in 0..<19 {
+                XCTAssertEqual(estimate[row][column], captured[row, column],
+                               "Empty board remains unclaimed after opening capture at \(row), \(column)")
+            }
+        }
+        XCTAssertEqual(
+            captured.estimatedScoreDifference(estimate, scoring: EstimateScoring(komi: 6.5, countsTerritory: true)),
+            5.5
+        )
 
         // One living Black group with two eyes, and White never played.
         let settled = BoardPosition(width: 3, height: 3)
@@ -537,7 +547,7 @@ class BoardPositionTests: XCTestCase {
             settled.board[row][column] = .hasStone(.black)
         }
         let opening = try XCTUnwrap(estimateTerritory(of: settled))
-        XCTAssertEqual(opening[0][1], .empty, "Estimated for the reader, the board is in its opening")
+        XCTAssertEqual(opening[0][1], .empty, "Estimated for the reader, empty points stay open")
         let scored = try XCTUnwrap(estimateTerritory(of: settled, forScoring: true))
         for row in 0..<3 {
             for column in 0..<3 {
