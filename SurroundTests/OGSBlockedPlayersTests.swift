@@ -31,6 +31,8 @@ final class OGSBlockedPlayersTests: XCTestCase {
         /// each is answered with the message, as OGS answers.
         private(set) var sentPrivateMessagePeers = [Int]()
         var echoesPrivateMessages = false
+        var privateMessageTimestamp = 200.0
+        var beforePrivateMessageAcknowledgement: (([String: Any]) -> Void)?
 
         func connect() {}
         func close() {}
@@ -44,11 +46,13 @@ final class OGSBlockedPlayersTests: XCTestCase {
                let peerID = message["player_id"] as? Int {
                 sentPrivateMessagePeers.append(peerID)
                 if echoesPrivateMessages, let senderID = authenticatedUserID {
-                    resultCallback?([
+                    let acknowledgement: [String: Any] = [
                         "from": ["id": senderID, "username": "player-\(senderID)"],
                         "to": ["id": peerID, "username": "player-\(peerID)"],
-                        "message": ["i": message["uid"] ?? "probe.1", "m": message["message"] ?? "", "t": 200.0],
-                    ] as [String: Any], nil)
+                        "message": ["i": message["uid"] ?? "probe.1", "m": message["message"] ?? "", "t": privateMessageTimestamp],
+                    ]
+                    beforePrivateMessageAcknowledgement?(acknowledgement)
+                    resultCallback?(acknowledgement, nil)
                     return
                 }
             }
@@ -804,8 +808,12 @@ final class OGSBlockedPlayersTests: XCTestCase {
         socket.deliver("private-superchat", superchat(moderatorID, enable: false))
         XCTAssertEqual(store.covers[viewerID]?.awaitsDone, true)
         socket.deliver("private-message", message(from: moderatorID, to: viewerID, id: "after the end", at: afterTheEnd))
-        socket.deliver("private-message", message(from: viewerID, to: moderatorID, id: "last answer", at: afterTheEnd))
-        XCTAssertEqual(Set(service.privateMessagesByPeerId[moderatorID]?.map(\.content.id) ?? []),
+        let moderator = OGSUser(username: "moderator", id: moderatorID)
+        socket.echoesPrivateMessages = true
+        socket.privateMessageTimestamp = afterTheEnd
+        service.sendPrivateMessage(to: moderator, message: "last answer")
+            .sink(receiveCompletion: { _ in }, receiveValue: { _ in }).store(in: &cancellables)
+        XCTAssertEqual(Set(service.privateMessagesByPeerId[moderatorID]?.map(\.content.message) ?? []),
                        ["during", "last answer"])
         // The list read again while the end card is up keeps what it shows.
         socket.deliverBlocksChanged()
@@ -814,7 +822,10 @@ final class OGSBlockedPlayersTests: XCTestCase {
         XCTAssertEqual(service.privateMessagesByPeerId[moderatorID]?.count, 2)
 
         // Done: the conversation goes with the cover, and its stored place.
-        store.done(accountID: viewerID)
+        // Another window can dismiss the cover while the reply is in flight.
+        socket.beforePrivateMessageAcknowledgement = { _ in store.done(accountID: self.viewerID) }
+        service.sendPrivateMessage(to: moderator, message: "in flight")
+            .sink(receiveCompletion: { _ in }, receiveValue: { _ in }).store(in: &cancellables)
         XCTAssertNil(store.covers[viewerID])
         XCTAssertNil(service.privateMessagesByPeerId[moderatorID])
         XCTAssertFalse(service.privateMessagesActivePeerIds.contains(moderatorID))
@@ -948,6 +959,29 @@ final class OGSBlockedPlayersTests: XCTestCase {
         socket.deliverBlocksChanged()
         waitUntil("the unblock") { service.blockedPlayersByID.isEmpty }
         XCTAssertEqual(Set(service.eligibleOpenChallengeById.keys), [51, 52])
+    }
+
+    func testSwitchingAccountsRechecksAlreadyListedOpenChallenges() throws {
+        let preferences = makePreferences()
+        let other = makeService(preferences: preferences, socket: FakeWebsocket())
+        try signIn(other, as: viewerID)
+        let socket = FakeWebsocket()
+        let window = makeService(preferences: preferences, socket: socket)
+        try restoreSignIn(window, as: viewerID)
+        BlocksURLProtocol.answer(.body(blocks(games: [otherAccountID])))
+        socket.authenticate()
+        waitUntil("the first account's block") { window.blockedPlayersByID[self.otherAccountID]?.blockGames == true }
+        socket.deliver("seekgraph/global", [
+            seekGraphChallenge(51, challengerID: otherAccountID),
+            seekGraphChallenge(52, challengerID: strangerID),
+            seekGraphChallenge(53, challengerID: viewerID),
+        ])
+        XCTAssertEqual(Set(window.eligibleOpenChallengeById.keys), [52])
+
+        try signIn(other, as: otherAccountID)
+        waitUntil("the first window releases the old block") { window.eligibleOpenChallengeById[51] != nil }
+        try restoreSignIn(window, as: otherAccountID)
+        XCTAssertEqual(Set(window.eligibleOpenChallengeById.keys), [52, 53])
     }
 
     func testAFixtureServicesOpenChallengesAreFilteredAndDirectChallengesAreNot() throws {
@@ -1351,6 +1385,29 @@ final class OGSBlockedPlayersTests: XCTestCase {
         XCTAssertEqual(game.chatUnreadCount, 1)
     }
 
+    func testASecondResetKeepsTheOriginalCutoffUntilTheReadLineReturns() throws {
+        let service = makeFixtureService(blocked: [OGSBlockedPlayer(playerID: ignoredID, blockChat: true)])
+        let game = makeGame(id: 53, service: service)
+        let oldest = try chatLine(id: "oldest", from: strangerID, at: 1)
+        let middle = try chatLine(id: "middle", from: strangerID, at: 2)
+        let lastRead = try chatLine(id: "last-read", from: strangerID, at: 3)
+        [oldest, middle, lastRead].forEach { game.addChatLine($0) }
+        game.markAllChatAsRead()
+
+        game.resetChats()
+        game.addChatLine(oldest)
+        game.resetChats()
+        game.addChatLine(middle)
+        XCTAssertEqual(game.chatUnreadCount, 0)
+
+        game.addChatLine(try chatLine(id: "hidden", from: ignoredID, at: 5))
+        game.addChatLine(try chatLine(id: "new", from: strangerID, at: 4))
+        game.addChatLine(oldest)
+        XCTAssertEqual(game.chatUnreadCount, 1)
+        game.addChatLine(lastRead)
+        XCTAssertEqual(game.chatUnreadCount, 1)
+    }
+
     // MARK: Writing to an ignored player
 
     /// A message typed in a thread whose peer the account ignores, opened
@@ -1367,6 +1424,11 @@ final class OGSBlockedPlayersTests: XCTestCase {
         service.setUpNewPeerIfNecessary(peerId: ignoredID)
 
         socket.echoesPrivateMessages = true
+        var echo: [String: Any]?
+        socket.beforePrivateMessageAcknowledgement = { frame in
+            echo = frame
+            socket.deliver("private-message", frame)
+        }
         var outcome = "no answer"
         service.sendPrivateMessage(to: OGSUser(username: "player-\(ignoredID)", id: ignoredID, rank: 25), message: "Hello")
             .sink(receiveCompletion: { if case .failure(let error) = $0 { outcome = "failure: \(error)" } },
@@ -1378,6 +1440,10 @@ final class OGSBlockedPlayersTests: XCTestCase {
         XCTAssertEqual(service.privateMessagesByPeerId[ignoredID]?.map(\.content.message), ["Hello"],
                        "And shows in the thread it was typed in.")
 
+        socket.beforePrivateMessageAcknowledgement = nil
+        socket.deliver("private-message", try XCTUnwrap(echo))
+        socket.deliver("private-message", message(from: viewerID, to: ignoredID, id: "old replay", at: 50))
+        socket.deliver("private-message", message(from: viewerID, to: ignoredID, id: "another window", at: 250))
         socket.deliver("private-message", message(from: ignoredID, to: viewerID, id: "reply", at: 300))
         XCTAssertEqual(service.privateMessagesByPeerId[ignoredID]?.map(\.content.message), ["Hello"],
                        "The ignored player's reply stays hidden.")
@@ -1387,6 +1453,40 @@ final class OGSBlockedPlayersTests: XCTestCase {
         waitUntil("the list was read again") { BlocksURLProtocol.blocksRequestCount == 2 }
         settle()
         XCTAssertEqual(service.privateMessagesByPeerId[ignoredID]?.map(\.content.message), ["Hello"])
+    }
+
+    func testDoneRestoresOnlyMessagesSentLocallyBeforeTheSuperchat() throws {
+        let preferences = makePreferences()
+        let socket = FakeWebsocket()
+        let service = makeService(preferences: preferences, socket: socket)
+        let store = SuperchatStore(preferences: nil, scheduler: IdleScheduler())
+        service.superchatStore = store
+        try signIn(service, as: viewerID)
+        socket.authenticatedUserID = viewerID
+        BlocksURLProtocol.answer(.body(blocks(chat: [moderatorID])))
+        socket.authenticate()
+        waitUntil("the list") { service.chatBlockedPlayerIDs == [self.moderatorID] }
+
+        let moderator = OGSUser(username: "moderator", id: moderatorID)
+        socket.echoesPrivateMessages = true
+        service.sendPrivateMessage(to: moderator, message: "ordinary send")
+            .sink(receiveCompletion: { _ in }, receiveValue: { _ in }).store(in: &cancellables)
+        socket.deliver("private-superchat", superchat(moderatorID, enable: true))
+        socket.deliver("private-message", message(from: moderatorID, to: viewerID, id: "notice", at: 300))
+        socket.deliver("private-superchat", superchat(moderatorID, enable: false))
+        service.sendPrivateMessage(to: moderator, message: "end card reply")
+            .sink(receiveCompletion: { _ in }, receiveValue: { _ in }).store(in: &cancellables)
+        XCTAssertEqual(Set(service.privateMessagesByPeerId[moderatorID]?.map(\.content.message) ?? []),
+                       ["ordinary send", "notice", "end card reply"])
+
+        store.done(accountID: viewerID)
+        XCTAssertEqual(service.privateMessagesByPeerId[moderatorID]?.map(\.content.message), ["ordinary send"])
+        XCTAssertEqual(service.privateMessagesUnreadCount, 0)
+        XCTAssertEqual(preferences[.latestPrivateMessageTimestampByOGSAccountAndPeerID]?[viewerID]?[moderatorID], 200)
+        // A later superchat may replay the same notice.
+        socket.deliver("private-superchat", superchat(moderatorID, enable: true))
+        socket.deliver("private-message", message(from: moderatorID, to: viewerID, id: "notice", at: 300))
+        XCTAssertEqual(service.privateMessagesByPeerId[moderatorID]?.map(\.content.message), ["ordinary send", "notice"])
     }
 
     /// A conversation left open in the Messages pane when its peer is

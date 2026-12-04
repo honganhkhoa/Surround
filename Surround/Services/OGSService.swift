@@ -5917,7 +5917,7 @@ class OGSService: ObservableObject {
         // A player no longer ignored loses the exemption of what was sent to
         // them meanwhile, so blocking them again empties their thread as any
         // new block does.
-        _privateMessagePeersWrittenToWhileIgnored.formIntersection(chatBlocked)
+        localIgnoredMessageSends = localIgnoredMessageSends.filter { chatBlocked.contains($0.key) }
         removeHiddenPrivateMessageConversations()
         applyBlockedPlayersToOpenChallenges()
     }
@@ -6014,33 +6014,52 @@ class OGSService: ObservableObject {
     private func removeHiddenPrivateMessageConversations() {
         let hidden = chatBlockedPlayerIDs.filter {
             hidesPrivateMessages(withPeer: $0) && !superchatCoverShowsConversation(withPeer: $0)
-                && !_privateMessagePeersWrittenToWhileIgnored.contains($0)
         }
         guard !hidden.isEmpty else { return }
+        var removedPeers = hidden
+        var retainedTimestamps = [Int: Double]()
         for peerID in hidden {
+            // A superchat can temporarily add the moderator's whole history to a
+            // thread that already showed a local send. At Done keep only those sends.
+            if let keys = localIgnoredMessageSends[peerID]?.messageKeys, !keys.isEmpty,
+               let messages = privateMessagesByPeerId[peerID] {
+                removedPeers.remove(peerID)
+                let retained = messages.filter { keys.contains($0.messageKey) }
+                if retained.count != messages.count {
+                    privateMessagesByPeerId[peerID] = retained
+                    _receivedMessagesKeysByPeerId[peerID] = Set(retained.map(\.messageKey))
+                    _privateMessagePeersMissingMessages.insert(peerID)
+                    retainedTimestamps[peerID] = retained.last?.content.timestamp
+                }
+                continue
+            }
             _receivedMessagesKeysByPeerId.removeValue(forKey: peerID)
             _privateMessagesUIDByPeerId.removeValue(forKey: peerID)
             _privateMessagePeersMissingMessages.remove(peerID)
         }
-        if privateMessagesByPeerId.keys.contains(where: hidden.contains) {
-            privateMessagesByPeerId = privateMessagesByPeerId.filter { !hidden.contains($0.key) }
+        if privateMessagesByPeerId.keys.contains(where: removedPeers.contains) {
+            privateMessagesByPeerId = privateMessagesByPeerId.filter { !removedPeers.contains($0.key) }
         }
-        if !privateMessagesActivePeerIds.isDisjoint(with: hidden) {
-            privateMessagesActivePeerIds.subtract(hidden)
+        if !privateMessagesActivePeerIds.isDisjoint(with: removedPeers) {
+            privateMessagesActivePeerIds.subtract(removedPeers)
         }
         _calculatePrivateMessageUnreadCount()
 
         guard persistsRecentPrivateMessagePeers,
               let accountID = currentPrivateMessageAccountID, accountID > 0 else { return }
         var allPeers = preferences[.recentPrivateMessagePeerIDsByOGSAccountID] ?? [:]
-        if let peers = allPeers[accountID], peers.contains(where: hidden.contains) {
-            allPeers[accountID] = peers.filter { !hidden.contains($0) }
+        if let peers = allPeers[accountID], peers.contains(where: removedPeers.contains) {
+            allPeers[accountID] = peers.filter { !removedPeers.contains($0) }
             preferences[.recentPrivateMessagePeerIDsByOGSAccountID] = allPeers
         }
         var allTimestamps = preferences[.latestPrivateMessageTimestampByOGSAccountAndPeerID] ?? [:]
-        if let timestamps = allTimestamps[accountID], timestamps.keys.contains(where: hidden.contains) {
-            allTimestamps[accountID] = timestamps.filter { !hidden.contains($0.key) }
+        let removedTimestamps = removedPeers.union(retainedTimestamps.keys)
+        if let timestamps = allTimestamps[accountID], timestamps.keys.contains(where: removedTimestamps.contains) {
+            allTimestamps[accountID] = timestamps.filter { !removedTimestamps.contains($0.key) }
             preferences[.latestPrivateMessageTimestampByOGSAccountAndPeerID] = allTimestamps
+        }
+        for (peerID, timestamp) in retainedTimestamps {
+            rememberRecentPrivateMessagePeer(peerID, timestamp: timestamp)
         }
     }
 
@@ -6060,21 +6079,23 @@ class OGSService: ObservableObject {
     /// graph still lists.
     private func applyBlockedPlayersToOpenChallenges() {
         var eligible = eligibleOpenChallengeById.filter { !hidesOpenChallenge($0.value) }
-        if let user {
-            for (id, challenge) in openChallengeById
-            where eligible[id] == nil && challenge.isUserEligible(user: user) && !hidesOpenChallenge(challenge) {
-                var challenge = challenge
-                // As when the seek graph lists it: its row needs its player,
-                // who may have been cached while the challenge was hidden.
-                if let challengerID = challenge.challenger?.id {
-                    if let cachedUser = cachedUsersById[challengerID] {
-                        challenge.challenger = OGSUser.mergeUserInfoFromCache(user: challenge.challenger,
-                                                                             cachedUser: cachedUser)
-                    }
-                    cachedUserIds.insert(challengerID)
-                }
-                eligible[id] = challenge
+        for (id, challenge) in openChallengeById {
+            // The window may have adopted a different account since these rows were listed.
+            guard let user, challenge.isUserEligible(user: user) else {
+                eligible.removeValue(forKey: id)
+                continue
             }
+            guard eligible[id] == nil, !hidesOpenChallenge(challenge) else { continue }
+            var challenge = challenge
+            // The challenger may have been cached while the challenge was hidden.
+            if let challengerID = challenge.challenger?.id {
+                if let cachedUser = cachedUsersById[challengerID] {
+                    challenge.challenger = OGSUser.mergeUserInfoFromCache(user: challenge.challenger,
+                                                                         cachedUser: cachedUser)
+                }
+                cachedUserIds.insert(challengerID)
+            }
+            eligible[id] = challenge
         }
         if eligible.count != eligibleOpenChallengeById.count
             || Set(eligible.keys) != Set(eligibleOpenChallengeById.keys) {
@@ -6618,7 +6639,7 @@ class OGSService: ObservableObject {
         _receivedMessagesKeysByPeerId.removeAll()
         _privateMessagesUIDByPeerId.removeAll()
         _privateMessagePeersMissingMessages.removeAll()
-        _privateMessagePeersWrittenToWhileIgnored.removeAll()
+        localIgnoredMessageSends.removeAll()
         privateMessagesByPeerId.removeAll()
         privateMessagesActivePeerIds.removeAll()
         privateMessagesUnreadPeerIds.removeAll()
@@ -6696,37 +6717,25 @@ class OGSService: ObservableObject {
     /// Peers whose conversation was set up here when the block list dropped
     /// a message of it: what a superchat's start asks OGS for again.
     private var _privateMessagePeersMissingMessages = Set<Int>()
-    /// Ignored players the user sent a message to from this window: their
-    /// conversation keeps the user's own messages, as the web client's chat
-    /// window shows what was typed in it, while the player stays ignored and
-    /// the account stays the same.
-    private var _privateMessagePeersWrittenToWhileIgnored = Set<Int>()
+    /// Messages acknowledged for sends from an ordinary thread while this peer
+    /// was ignored. Unblocking or changing account detaches the record, so a
+    /// delayed acknowledgement from that period cannot exempt a later message.
+    private final class LocalIgnoredMessageSends {
+        var messageKeys = Set<String>()
+    }
+    private var localIgnoredMessageSends = [Int: LocalIgnoredMessageSends]()
 
-    /// - Parameter sentHere: The message is the user's own, sent from this
-    ///   window (`sendPrivateMessage`).
-    func handlePrivateMessage(_ message: OGSPrivateMessage, sentHere: Bool = false) {
+    func handlePrivateMessage(_ message: OGSPrivateMessage) {
         guard let accountID = currentPrivateMessageAccountID, accountID > 0,
               message.from.id == accountID || message.to.id == accountID else { return }
         let otherPlayerId = message.from.id == accountID ? message.to.id : message.from.id
 
-        // A conversation with a player the account ignores: nothing of it is
-        // kept, the user's own messages included, before a peer is set up or
-        // remembered. So it has no row, no unread count and no Activity line.
         if hidesPrivateMessages(withPeer: otherPlayerId) {
             let isOwn = message.from.id == accountID
-            if sentHere && isOwn {
-                // The web client sends to an ignored player and shows what
-                // was sent in the chat window it was typed in.
-                _privateMessagePeersWrittenToWhileIgnored.insert(otherPlayerId)
-            } else if isOwn && _privateMessagePeersWrittenToWhileIgnored.contains(otherPlayerId) {
-                // The copy of a message sent here, from the socket.
-            } else if superchatCoverShowsMessage(message, withPeer: otherPlayerId) {
-                // The end card of an ignored moderator's superchat shows the
-                // conversation as it stood at the end.
-            } else if isOwn, superchatCoverShowsConversation(withPeer: otherPlayerId) {
-                // And the user's own reply after it, whose reply field is
-                // still there. Both leave with the conversation at Done.
-            } else {
+            let sentHere = isOwn && localIgnoredMessageSends[otherPlayerId]?.messageKeys.contains(message.messageKey) == true
+            let shownOnCover = superchatCoverShowsMessage(message, withPeer: otherPlayerId)
+                || (isOwn && superchatCoverShowsConversation(withPeer: otherPlayerId))
+            if !sentHere && !shownOnCover {
                 if _receivedMessagesKeysByPeerId[otherPlayerId] != nil {
                     _privateMessagePeersMissingMessages.insert(otherPlayerId)
                 }
@@ -6896,6 +6905,15 @@ class OGSService: ObservableObject {
             var uid = self._privateMessagesUIDByPeerId[peer.id]!
             uid[1] += 1
             self._privateMessagesUIDByPeerId[peer.id] = uid
+            // Capture the ordinary thread at submission. An acknowledgement
+            // for the cover can arrive after Done, when no cover is visible.
+            let localSends: LocalIgnoredMessageSends?
+            if self.hidesPrivateMessages(withPeer: peer.id) && !self.superchatCoverShowsConversation(withPeer: peer.id) {
+                localSends = self.localIgnoredMessageSends[peer.id] ?? LocalIgnoredMessageSends()
+                self.localIgnoredMessageSends[peer.id] = localSends
+            } else {
+                localSends = nil
+            }
             self.ogsWebsocket.emit(command: "chat/pm", data: [
                 "player_id": peer.id,
                 "username": peer.username,
@@ -6915,7 +6933,10 @@ class OGSService: ObservableObject {
                     if let message = try? self.dictionaryDecoder.decode(OGSPrivateMessage.self, from: messageData),
                        self.currentPrivateMessageAccountID == accountID,
                        message.from.id == accountID, message.to.id == peer.id {
-                        self.handlePrivateMessage(message, sentHere: true)
+                        if let localSends, self.localIgnoredMessageSends[peer.id] === localSends {
+                            localSends.messageKeys.insert(message.messageKey)
+                        }
+                        self.handlePrivateMessage(message)
                         promise(.success(message))
                         return
                     }

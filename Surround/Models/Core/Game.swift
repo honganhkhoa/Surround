@@ -1557,37 +1557,26 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
                 }
             }
         }
-        if self.chatLog.count == 0 || self.chatLog.last!.timestamp <= line.timestamp {
-            self.chatLog.append(line)
-            if line.id == lastSeenChatId {
-                lastSeenChatIndex = self.chatLog.count - 1
-                hiddenUnreadChatLineCount = 0
-            } else if chatHiddenPlayerIDs.contains(line.user.id) {
-                hiddenUnreadChatLineCount += 1
-            }
+        let insertionIndex: Int
+        if let latest = chatLog.last, line.timestamp < latest.timestamp {
+            let previousIndex = chatLog.lastIndex { $0.timestamp <= line.timestamp }
+            insertionIndex = previousIndex.map { $0 + 1 } ?? 0
         } else {
-            var i = self.chatLog.count - 1
-            while (i >= 0 && self.chatLog[i].timestamp > line.timestamp) {
-                i -= 1
-            }
-            self.chatLog.insert(line, at: i + 1)
-            if line.id == lastSeenChatId {
-                lastSeenChatIndex = i + 1
-                hiddenUnreadChatLineCount = hiddenChatLineCount(after: i + 1)
-            } else if let readIndex = lastSeenChatIndex, i + 1 <= readIndex {
-                // Placed before the line last read, which moves down by one.
-                lastSeenChatIndex = readIndex + 1
-            } else if chatHiddenPlayerIDs.contains(line.user.id) {
-                hiddenUnreadChatLineCount += 1
-            }
+            insertionIndex = chatLog.endIndex
         }
-        if let readThrough = chatReadThroughTimestamp {
-            if line.id == lastSeenChatId {
-                chatReadThroughTimestamp = nil
-            } else {
-                lastSeenChatIndex = chatLog.lastIndex { $0.timestamp <= readThrough }
-                hiddenUnreadChatLineCount = hiddenChatLineCount(after: lastSeenChatIndex)
-            }
+        chatLog.insert(line, at: insertionIndex)
+
+        if line.id == lastSeenChatId {
+            chatReadThroughTimestamp = nil
+            lastSeenChatIndex = insertionIndex
+            hiddenUnreadChatLineCount = hiddenChatLineCount(after: insertionIndex)
+        } else if let readIndex = lastSeenChatIndex, insertionIndex <= readIndex {
+            lastSeenChatIndex = readIndex + 1
+        } else if let readThrough = chatReadThroughTimestamp, line.timestamp <= readThrough {
+            // The replay reached another read line before finding the saved ID.
+            lastSeenChatIndex = insertionIndex
+        } else if chatHiddenPlayerIDs.contains(line.user.id) {
+            hiddenUnreadChatLineCount += 1
         }
 
         // A hidden line is in the log and is never counted as unread.
@@ -1597,7 +1586,8 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     func resetChats() {
         // The read position is an index into the log, which empties. The
         // replay brings the line last read back, and with it the index.
-        if let index = lastSeenChatIndex, chatLog.indices.contains(index) {
+        // A second reset can interrupt the replay before it reaches that line.
+        if chatReadThroughTimestamp == nil, let index = lastSeenChatIndex, chatLog.indices.contains(index) {
             chatReadThroughTimestamp = chatLog[index].timestamp
         }
         lastSeenChatIndex = nil
