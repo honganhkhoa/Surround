@@ -137,13 +137,13 @@ final class GameControlChipFitTests: XCTestCase {
         let fit = drawing.fit(metrics, clock: GameControlClock(timeLeft: 42),
                               mark: GameControlSuddenDeathMark(bottomBar: try localizedSD("en")))
         XCTAssertEqual(drawing.frame.width, 160)
-        XCTAssertEqual(fit.parts, [.board, .hourglass, .clock, .plusN])
+        XCTAssertEqual(fit.parts, [.opponent, .hourglass, .clock, .plusN])
         let top = try XCTUnwrap(GameControlDrawing(.chip(gameID: 1, plusN: 3, hasDot: false), form: .topBar,
                                                    windowClass: nil, modeCount: 2, sizeCategory: .large,
                                                    allowsPicker: true))
         XCTAssertEqual(top.fit(GameControlChipMetrics(form: .topBar, sizeCategory: .large),
                                clock: GameControlClock(timeLeft: 42), mark: .glyph).parts,
-                       [.board, .hourglass, .clock], "The top bar's chip keeps its hourglass for 00:42.")
+                       [.opponent, .hourglass, .clock], "The top bar's chip keeps its hourglass for 00:42.")
     }
 
     // MARK: The measurement
@@ -221,18 +221,19 @@ final class GameControlChipFitTests: XCTestCase {
         return [false, true]
     }
 
-    /// What the chip's design never drops: in the bottom bar the board, the
-    /// mark and the clock; in a top bar the clock and the glyph; otherwise
-    /// the board, the tile or the icon, and the hourglass that stands in for
-    /// a missing countdown. A live game's last byo-yomi period lasts at most
-    /// an hour, so a sudden-death clock reads an hour or more only in such a
-    /// period's first second, and then the bottom bar's board may give way.
+    /// What the chip's design never drops: in the bottom bar the opponent,
+    /// the mark and the clock; in a top bar the clock and the glyph;
+    /// otherwise the opponent, the tile or the icon, and the hourglass that
+    /// stands in for a missing countdown. A live game's last byo-yomi period
+    /// lasts at most an hour, so a sudden-death clock reads an hour or more
+    /// only in such a period's first second, and then the bottom bar's
+    /// opponent may give way.
     private static func partsThatStay(_ drawing: GameControlDrawing, slot: GameControlSlot, form: GameControlForm,
                                       clock: GameControlClock?, suddenDeath: Bool) -> [GameControlPart] {
         guard case .chip = slot, let clock else { return drawing.parts.filter { $0 != .plusN } }
         var mayDrop: [GameControlPart] = [.hourglass, .plusN]
         if form == .topBar || (suddenDeath && clock.seconds >= 3600) {
-            mayDrop.append(.board)
+            mayDrop.append(.opponent)
         }
         return drawing.parts.filter { !mayDrop.contains($0) }
     }
@@ -251,7 +252,7 @@ final class GameControlChipFitTests: XCTestCase {
 
     private static func short(_ part: GameControlPart) -> String {
         switch part {
-        case .board: "board"
+        case .opponent: "opponent"
         case .tile: "tile"
         case .icon(let icon): "\(icon)"
         case .hourglass: "hourglass"

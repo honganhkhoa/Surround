@@ -3,7 +3,7 @@
 //  Surround
 //
 //  The in-game control in Game Detail's bars. The bottom bar and top bars
-//  draw a custom view: another live game's mini board and clock, a game
+//  draw a custom view: another live game's opponent and clock, a game
 //  that started elsewhere, at game over the challenger's tile, or an icon
 //  with what waits. The Duo's rail and the Mac show the system's icon with
 //  its red badge. A tap on the chip shows its game; a touch and hold, or
@@ -257,7 +257,10 @@ private struct GameControlFace {
     let mark: GameControlSuddenDeathMark
     /// The other game is low on time: a red outline and red digits.
     let warns: Bool
-    let board: BoardPosition?
+    /// The chip's or a started game's opponent, and the color they play:
+    /// nil without a game, as at game over.
+    let opponent: OGSUser?
+    let opponentColor: StoneColor?
     /// The game-over card's challenger, drawn as the tile.
     let challenger: OGSUser?
     let interaction: GameControlInteraction
@@ -290,13 +293,17 @@ extension GameControlFace {
         var timeLeft: TimeInterval?
         var isSuddenDeath = false
         var lowTime = false
+        var opponent: OGSUser?
+        var opponentColor: StoneColor?
         // The chip's or a started game's opponent, or the card's challenger.
         var name = model.challenger?.username ?? ""
         if let game, let color = game.userStoneColor {
             // The user's time on that game's clock, as Home's chip reads it.
             timeLeft = HomeGameFacts(game: game, user: game.ogs?.user).chipTimeLeft(color)
             isSuddenDeath = GameDetailClockState(game: game, color: color).suddenDeath
-            name = game.currentPlayer(with: color.opponentColor())?.username ?? ""
+            opponentColor = color.opponentColor()
+            opponent = game.currentPlayer(with: color.opponentColor())
+            name = opponent?.username ?? ""
             if let userID = game.ogs?.user?.id, let live = ActivityModel.LiveGame(game: game, userID: userID) {
                 lowTime = ActivityModel.isLowOnTime(live)
             }
@@ -316,7 +323,8 @@ extension GameControlFace {
         self.clock = clock
         self.mark = mark
         warns = lowTime || drawing.isSuddenDeath
-        board = game?.currentPosition
+        self.opponent = opponent
+        self.opponentColor = opponentColor
         challenger = model.challenger
         interaction = GameControlInteraction(model.slot, form: form, windowClass: model.windowClass,
                                              isZen: model.role.isTapOnly)
@@ -369,10 +377,10 @@ private struct GameControlFaceView: View {
 
     @ViewBuilder private func partView(_ part: GameControlPart) -> some View {
         switch part {
-        case .board:
-            board
+        case .opponent:
+            GameControlOpponent(user: face.opponent, color: face.opponentColor).equatable()
         case .tile:
-            tile
+            GameControlAvatar(user: face.challenger)
         case .icon(let icon):
             Image(systemName: icon.systemName)
                 .font(.system(size: 20))
@@ -409,35 +417,6 @@ private struct GameControlFaceView: View {
         }
     }
 
-    /// The other game's flat mini board, at a size where every board is
-    /// drawn in solid colors.
-    @ViewBuilder private var board: some View {
-        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
-        Group {
-            if let position = face.board {
-                PositionBoardView(boardPosition: position).equatable()
-            } else {
-                shape.fill(Color(uiColor: .secondarySystemFill))
-            }
-        }
-        .frame(width: GameControlChipMetrics.boardWidth, height: GameControlChipMetrics.boardWidth)
-        .clipShape(shape)
-    }
-
-    /// The challenger's avatar, as Activity's rows draw it, at the board's
-    /// size. A neutral tile stands in for a challenger the control no
-    /// longer knows.
-    @ViewBuilder private var tile: some View {
-        if let challenger = face.challenger {
-            MessageAvatar(user: challenger, size: GameControlChipMetrics.boardWidth)
-        } else {
-            RoundedRectangle(cornerRadius: 7)
-                .fill(Color(uiColor: .secondarySystemFill))
-                .overlay { Image(systemName: "person.fill").font(.system(size: 14)).foregroundStyle(.secondary) }
-                .frame(width: GameControlChipMetrics.boardWidth, height: GameControlChipMetrics.boardWidth)
-        }
-    }
-
     @ViewBuilder private var surface: some View {
         if #available(iOS 26.0, *) {
             EmptyView()
@@ -458,6 +437,49 @@ private struct GameControlFaceView: View {
             .background(Circle().fill(Color(uiColor: .systemBackground)))
             .padding(1)
             .accessibilityHidden(true)
+    }
+}
+
+/// The other game's opponent, as Activity's rows draw them, with their own
+/// stone at the bottom trailing corner, as Game Detail's player rows draw a
+/// player's: the stone reads as the opponent's color, which it is. A ring
+/// sets the stone off from the avatar and from a bar of either appearance.
+/// A face with a stone is a game; the game-over card's challenger has none.
+private struct GameControlOpponent: View, Equatable {
+    let user: OGSUser?
+    let color: StoneColor?
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            GameControlAvatar(user: user)
+            if let color {
+                // The ring stays clear of the next part, so the parts keep
+                // their spacing.
+                Stone(color: color, shadowRadius: 0)
+                    .frame(width: GameControlChipMetrics.stoneWidth, height: GameControlChipMetrics.stoneWidth)
+                    .padding(GameControlChipMetrics.stoneRingWidth)
+                    .background(Circle().fill(Color(uiColor: GameControlChipMetrics.stoneRing)))
+                    .offset(x: GameControlChipMetrics.stoneReach.width, y: GameControlChipMetrics.stoneReach.height)
+            }
+        }
+        .frame(width: GameControlChipMetrics.avatarWidth, height: GameControlChipMetrics.avatarWidth)
+    }
+}
+
+/// A player's avatar as Activity's rows draw it, at the control's size. A
+/// neutral tile stands in for a player the control doesn't know.
+private struct GameControlAvatar: View {
+    let user: OGSUser?
+
+    var body: some View {
+        if let user {
+            MessageAvatar(user: user, size: GameControlChipMetrics.avatarWidth)
+        } else {
+            RoundedRectangle(cornerRadius: 7)
+                .fill(Color(uiColor: .secondarySystemFill))
+                .overlay { Image(systemName: "person.fill").font(.system(size: 14)).foregroundStyle(.secondary) }
+                .frame(width: GameControlChipMetrics.avatarWidth, height: GameControlChipMetrics.avatarWidth)
+        }
     }
 }
 
@@ -643,7 +665,7 @@ extension EnvironmentValues {
 }
 
 /// Zen's control where Exit is drawn in the game's content: another live
-/// game on your move, as a 44 pt glass circle with its mini board and a 22 pt
+/// game on your move, as a 44 pt glass circle with its opponent and a 22 pt
 /// countdown capsule, in a 76 pt button beside Exit and on Exit's surface, or
 /// the circle alone where the capsule would reach the clocks. A tap shows
 /// that game; a touch and hold does nothing. Draws nothing without the
@@ -774,20 +796,11 @@ private struct GameControlZenCircleLabel: View {
         .contentShape(Rectangle())
     }
 
-    /// The other game's flat mini board in a 44 pt glass circle.
+    /// The other game's opponent, with their stone, in a 44 pt glass circle.
     private var circle: some View {
-        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
-        return Group {
-            if let position = face.board {
-                PositionBoardView(boardPosition: position).equatable()
-            } else {
-                shape.fill(Color(uiColor: .secondarySystemFill))
-            }
-        }
-        .frame(width: GameControlChipMetrics.boardWidth, height: GameControlChipMetrics.boardWidth)
-        .clipShape(shape)
-        .frame(width: GameControlZenMetrics.circle, height: GameControlZenMetrics.circle)
-        .modifier(GameChromeButtonSurface())
+        GameControlOpponent(user: face.opponent, color: face.opponentColor).equatable()
+            .frame(width: GameControlZenMetrics.circle, height: GameControlZenMetrics.circle)
+            .modifier(GameChromeButtonSurface())
     }
 
     /// The countdown in a 22 pt glass capsule, with a red outline and red

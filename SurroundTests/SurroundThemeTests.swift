@@ -10227,6 +10227,26 @@ final class SurroundThemeTests: XCTestCase {
         }
     }
 
+    /// The in-game control draws another game's opponent with their flat
+    /// stone in a ring (`GameControlChipMetrics.stoneRing`). Each theme's
+    /// stones read on that ring in either appearance, by their fill or by
+    /// their edge, as they read on a small board.
+    func testTheControlsOpponentStoneReadsOnItsRing() {
+        let ring = Color(uiColor: GameControlChipMetrics.stoneRing)
+        for theme in SurroundTheme.allCases {
+            for style: UIUserInterfaceStyle in [.light, .dark] {
+                let board = theme.board(for: style == .dark ? .dark : .light)
+                func ratio(_ a: Color, _ b: Color) -> Double { contrast(over(a, b, style), b, style: style) }
+                for (color, stone) in [("black", board.black), ("white", board.white)] {
+                    let fill = ratio(stone.flat, ring)
+                    let edge = stone.outline.map { max(ratio($0, ring), ratio($0, stone.flat)) } ?? 0
+                    XCTAssertGreaterThanOrEqual(max(fill, edge), 3,
+                                                "\(theme.rawValue) \(style == .dark ? "dark" : "light"): \(color) stone on the ring")
+                }
+            }
+        }
+    }
+
     /// Crosshairs run over the board between stones. Resolve both system
     /// appearances explicitly: UIKit's bright semantic colors can disappear
     /// against the Standard board even when they read on a black stone.

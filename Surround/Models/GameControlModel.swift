@@ -402,8 +402,8 @@ enum GameControlSuddenDeathMark: Equatable {
 
 /// A part of the control's custom view, from leading to trailing.
 enum GameControlPart: Equatable {
-    /// The other game's flat mini board, or a started game's.
-    case board
+    /// The other game's opponent, with their stone, or a started game's.
+    case opponent
     /// The challenger's tile, at game over.
     case tile
     case icon(GameControlIcon)
@@ -424,26 +424,26 @@ enum GameControlPart: Equatable {
 /// the parts; and those that drop when the rest doesn't fit, the first to
 /// drop first. Text never truncates.
 ///
-/// - Bottom bar: the chip's board, hourglass, clock and +N, with a dot at
-///   the top trailing corner while a challenge or a message waits as you
+/// - Bottom bar: the chip's opponent, hourglass, clock and +N, with a dot
+///   at the top trailing corner while a challenge or a message waits as you
 ///   play live. In sudden death the mark takes the hourglass's place and +N
 ///   always drops. The hourglass drops first, then +N, whose count stays in
-///   VoiceOver and the popover. A started game's mini board, or the
+///   VoiceOver and the popover. A started game's opponent, or the
 ///   challenger's tile at game over, with +N.
-/// - Top bars: the chip's board, hourglass and clock, with the glyph as the
-///   mark. The hourglass drops first, then the board. A started game's mini
-///   board, or the tile, alone.
+/// - Top bars: the chip's opponent, hourglass and clock, with the glyph as
+///   the mark. The hourglass drops first, then the opponent. A started
+///   game's opponent, or the tile, alone.
 /// - Both: the base's grid icon, and the inbox glyph, with +N; the dot's
 ///   icon with the dot.
 /// - The floor, below 375 pt in the bottom bar: the base icon alone, with
 ///   the dot where one applies. The popover carries the rest.
 /// - The name never shows in a bar: VoiceOver and the popover say who.
 ///
-/// The clock and the mark never drop. Nor does the bottom bar's board, in
-/// any language up to the cap, for a clock under a hundred hours, or under
-/// an hour in sudden death, as a live game's last period always is but for
-/// the first second of an hour-long one. The board drops last only so that
-/// a clock wider than those still can't overflow.
+/// The clock and the mark never drop. Nor does the bottom bar's opponent,
+/// in any language up to the cap, for a clock under a hundred hours, or
+/// under an hour in sudden death, as a live game's last period always is
+/// but for the first second of an hour-long one. The opponent drops last
+/// only so that a clock wider than those still can't overflow.
 struct GameControlDrawing: Equatable {
     /// The bottom bar's chip, started game and card: from 402 pt; from
     /// 390 pt below `narrowsFromTextSize`; and from 375 pt beside fewer
@@ -504,19 +504,19 @@ struct GameControlDrawing: Equatable {
             switch slot {
             case .chip where !hasCountdown:
                 // The hourglass stands in for the clock, so it stays.
-                parts = [.board, .hourglass] + (inBottomBar ? count : [])
+                parts = [.opponent, .hourglass] + (inBottomBar ? count : [])
                 dropOrder = inBottomBar ? count : []
             case .chip where isSuddenDeath:
                 // +N always drops; in a top bar the glyph may push the
-                // board out.
+                // opponent out.
                 self.isSuddenDeath = true
-                parts = [.board, .suddenDeathMark, .clock]
-                dropOrder = [.board]
+                parts = [.opponent, .suddenDeathMark, .clock]
+                dropOrder = [.opponent]
             case .chip:
-                parts = [.board, .hourglass, .clock] + (inBottomBar ? count : [])
-                dropOrder = [.hourglass] + (inBottomBar ? count : []) + [.board]
+                parts = [.opponent, .hourglass, .clock] + (inBottomBar ? count : [])
+                dropOrder = [.hourglass] + (inBottomBar ? count : []) + [.opponent]
             case .gameStarted:
-                parts = [.board] + (inBottomBar ? count : [])
+                parts = [.opponent] + (inBottomBar ? count : [])
                 dropOrder = inBottomBar ? count : []
             case .gameOverCard:
                 parts = [.tile] + (inBottomBar ? count : [])
@@ -615,7 +615,7 @@ struct GameControlChipSpacing: Equatable {
     /// Between the hourglass or the mark and the clock, which read as one.
     var beforeClock: CGFloat
 
-    /// The narrow frame holds the board, the widest mark the text form
+    /// The narrow frame holds the opponent, the widest mark the text form
     /// allows, and the clock at the cap, with 1 pt to spare.
     static let bottomBar = Self(leading: 5, trailing: 5, between: 4, beforeClock: 2)
     static let topBar = Self(leading: 2, trailing: 2, between: 4, beforeClock: 2)
@@ -642,8 +642,24 @@ struct GameControlChipSpacing: Equatable {
 /// At accessibility sizes a bar caps a custom item's text at XXL, above
 /// both, so these caps decide.
 struct GameControlChipMetrics {
-    /// The mini board, and the challenger's tile.
-    static let boardWidth: CGFloat = 28
+    /// The opponent's avatar, and the challenger's tile.
+    static let avatarWidth: CGFloat = 28
+    /// The opponent's stone at their avatar's bottom trailing corner, the
+    /// size Game Detail's player rows draw a player's, in a ring that sets
+    /// it off from the avatar and from the surface around the control.
+    static let stoneWidth: CGFloat = 10
+    static let stoneRingWidth: CGFloat = 1.5
+    /// How far the ring reaches past the avatar's trailing and bottom
+    /// edges: as far as the player rows' stone does, which leaves 1 pt
+    /// before the next part.
+    static let stoneReach = CGSize(width: 3, height: 2)
+    /// The ring: white in light mode, where every theme's stones show (the
+    /// white ones by their dark edge), and a mid gray in dark mode, where
+    /// most themes' black stones have no light edge and would sink into
+    /// the dark surface.
+    static let stoneRing = UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 0.47, alpha: 1) : .white
+    }
     /// The base, dot and inbox icons, which don't grow with the text.
     static let iconWidth: CGFloat = 24
     /// The padding on each side of +N's text in its capsule.
@@ -685,7 +701,7 @@ struct GameControlChipMetrics {
     func width(of part: GameControlPart, clock: GameControlClock?, plusN: Int,
                mark: GameControlSuddenDeathMark) -> CGFloat {
         switch part {
-        case .board, .tile: Self.boardWidth
+        case .opponent, .tile: Self.avatarWidth
         case .icon: Self.iconWidth
         case .hourglass: symbolWidth("hourglass")
         case .suddenDeathMark:
