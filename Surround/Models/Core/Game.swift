@@ -1286,9 +1286,15 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     /// White; zero is even. It is separate from authoritative scoring.
     var estimatedScoreDifference: Double? {
         guard let estimatedScores = currentPosition.estimatedScores else { return nil }
-        return currentPosition.estimatedScoreDifference(
-            estimatedScores, scoring: gameData?.estimateScoring ?? EstimateScoring()
-        )
+        return estimatedScoreDifference(estimatedScores, of: currentPosition)
+    }
+
+    /// The lead of `estimate`, an estimate of `position`, counted with this
+    /// game's rules as they stand now. The game's own estimate and Analyze's
+    /// both count here, when they show, so a lead follows the rules when the
+    /// game's data arrives after the estimate.
+    func estimatedScoreDifference(_ estimate: [[PointState]], of position: BoardPosition) -> Double {
+        position.estimatedScoreDifference(estimate, scoring: gameData?.estimateScoring ?? EstimateScoring())
     }
 
     var status: String {

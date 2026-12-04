@@ -484,14 +484,28 @@ class BoardPosition: ObservableObject {
         se_estimate(CInt(width), CInt(height), &data, whiteToMove ? -1 : 1, 1000, Float(0.3))
     }
 
+    /// One estimate at a time across games. `se_estimate` keeps a lock of its
+    /// own for every caller; this one is taken before it, so that work given
+    /// up while another game's estimate held the estimator is skipped once
+    /// its turn comes instead of running.
+    static let estimatorLock = NSLock()
+
     /// Call on the main thread to capture live state before dispatching work.
     ///
     /// The work waits its turn on `queue`, and the estimator cannot be stopped
     /// once it runs: a 19×19 estimate takes a few tenths of a second. So work
-    /// whose subscriber has gone by the time its turn comes is skipped. A
-    /// queue of estimates nobody waits for would otherwise hold up the one
-    /// that is wanted, and the scoring that shares the queue. The publisher
-    /// is for one subscriber: when it cancels, nobody waits.
+    /// whose subscriber has gone by the time its turn comes is skipped, on
+    /// the queue and again once it holds the estimator, which another game
+    /// may have held meanwhile. A queue of estimates nobody waits for would
+    /// otherwise hold up the one that is wanted, and the scoring that shares
+    /// the queue. The publisher is for one subscriber: when it cancels,
+    /// nobody waits.
+    ///
+    /// A board without stones of both colours is not estimated. Whoever is
+    /// to move, the estimator gives every point of an empty board to Black,
+    /// and every point of a board with stones of one colour to that colour.
+    /// Each stone stays its own side's and the rest is left open, as the
+    /// estimator leaves it once both colours have played.
     func estimateTerritory(
         on queue: DispatchQueue?, estimator: @escaping TerritoryEstimator = BoardPosition.scoreEstimator
     ) -> AnyPublisher<[[PointState]], Never> {
@@ -514,8 +528,15 @@ class BoardPosition: ObservableObject {
                         return color == .white ? -1 : 1
                     }
                 })
-                estimator(width, height, &data, nextToMove == .white)
-                
+                if data.contains(1) && data.contains(-1) {
+                    let ran = BoardPosition.estimatorLock.withLock { () -> Bool in
+                        guard interest.isWaiting else { return false }
+                        estimator(width, height, &data, nextToMove == .white)
+                        return true
+                    }
+                    guard ran else { return }
+                }
+
                 var estimatedTerritory = Array(repeating: Array(repeating: PointState.empty, count: width), count: height)
                 for i in 0..<height * width {
                     let row = i / width

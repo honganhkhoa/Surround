@@ -547,7 +547,7 @@ struct SingleGameView: View {
     private var analysisEstimateChip: AnalyzeControlBar.Estimate? {
         guard analysisEstimate.isActive else { return nil }
         guard let analyticsPosition,
-              let difference = analysisEstimate.difference(for: analyticsPosition) else { return .estimating }
+              let difference = analysisEstimate.difference(for: analyticsPosition, in: game) else { return .estimating }
         return .difference(difference)
     }
 
@@ -558,10 +558,7 @@ struct SingleGameView: View {
         }
         analyticsPendingMove = nil
         analyticsPendingPosition = nil
-        analysisEstimate.estimate(
-            analyticsPosition, scoring: game.gameData?.estimateScoring ?? EstimateScoring(),
-            on: game.computeQueue
-        )
+        analysisEstimate.estimate(analyticsPosition, on: game.computeQueue)
     }
 
     func analyzeControlBar(verticalTree: Bool) -> some View {

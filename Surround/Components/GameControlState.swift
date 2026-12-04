@@ -628,10 +628,6 @@ final class AnalysisEstimate: ObservableObject {
         let position: BoardPosition
         /// A copy of it that carries the estimate, for the board to draw.
         let board: BoardPosition
-        /// Positive values favor White; zero is even. Counted as the game's
-        /// rules count the final score, from the estimated position's own
-        /// stones and prisoners.
-        let difference: Double
     }
 
     /// An estimate was asked for and not cleared; its result may still be
@@ -647,7 +643,7 @@ final class AnalysisEstimate: ObservableObject {
     /// skipped if it has not begun: stepping through moves leaves one
     /// estimate to wait for, not one for every position passed.
     func estimate(
-        _ position: BoardPosition, scoring: EstimateScoring, on queue: DispatchQueue?,
+        _ position: BoardPosition, on queue: DispatchQueue?,
         estimator: @escaping BoardPosition.TerritoryEstimator = BoardPosition.scoreEstimator
     ) {
         requestID += 1
@@ -659,11 +655,7 @@ final class AnalysisEstimate: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] estimate in
                 guard let self, self.requestID == requestID, self.isActive else { return }
-                self.result = Result(
-                    position: position,
-                    board: position.copy(showingEstimate: estimate),
-                    difference: position.estimatedScoreDifference(estimate, scoring: scoring)
-                )
+                self.result = Result(position: position, board: position.copy(showingEstimate: estimate))
             }
     }
 
@@ -680,9 +672,12 @@ final class AnalysisEstimate: ObservableObject {
         return result.board
     }
 
-    /// The lead to show for `position`; nil until its estimate has come.
-    func difference(for position: BoardPosition) -> Double? {
-        guard isActive, let result, result.position === position else { return nil }
-        return result.difference
+    /// The lead to show for `position`, nil until its estimate has come.
+    /// Positive values favor White; zero is even. It is counted as the game's
+    /// own estimate is (`Game.estimatedScoreDifference(_:of:)`), with the
+    /// rules as they stand now and the position's own stones and prisoners.
+    func difference(for position: BoardPosition, in game: Game) -> Double? {
+        guard let estimate = board(for: position)?.estimatedScores else { return nil }
+        return game.estimatedScoreDifference(estimate, of: position)
     }
 }

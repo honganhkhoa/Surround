@@ -448,7 +448,9 @@ class BoardPositionTests: XCTestCase {
         }
         let runs = Runs()
         let counting: BoardPosition.TerritoryEstimator = { _, _, _, _ in runs.add() }
+        // Stones of both colours, so the estimator would run.
         let position = try BoardPosition(width: 5, height: 5).makeMove(move: .placeStone(1, 1))
+            .makeMove(move: .placeStone(3, 3))
         let queue = DispatchQueue(label: "BoardPositionTests.estimates")
         queue.suspend()
         var suspended = true
@@ -476,6 +478,97 @@ class BoardPositionTests: XCTestCase {
         XCTAssertEqual(runs.value, 1, "Only the estimate somebody still waits for runs")
         XCTAssertEqual(answer?.count, 5)
         XCTAssertEqual(answer?[1][1], .hasStone(.black), "The estimator marked nothing, so the stone stays as it was")
+    }
+
+    /// Whoever is to move, the estimator gives every point of an empty board
+    /// to Black, Black by 354.5 at move zero of a 19×19 game, and every point
+    /// of a board with stones of one colour to that colour. Such a board is
+    /// not estimated. Each stone stays its own side's and the rest is left
+    /// open, as the estimator leaves it once both colours have played.
+    func testABoardWithoutStonesOfBothColoursIsNotEstimated() throws {
+        let empty = BoardPosition(width: 9, height: 9)
+        let blackOnly = try empty.makeMove(move: .placeStone(4, 4))
+        let whiteOnly = BoardPosition(width: 9, height: 9)
+        whiteOnly.board[2][2] = .hasStone(.white)
+        whiteOnly.board[6][6] = .hasStone(.white)
+        for (name, position) in [("empty", empty), ("Black only", blackOnly), ("White only", whiteOnly)] {
+            let estimate = try XCTUnwrap(estimateTerritory(of: position), name)
+            for row in 0..<9 {
+                for column in 0..<9 {
+                    XCTAssertEqual(estimate[row][column], position[row, column],
+                                   "\(name): only the stones have an owner, at \(row), \(column)")
+                }
+            }
+        }
+        // Komi alone at move zero, and one point for Black's first stone.
+        let area = EstimateScoring(komi: 6.5)
+        XCTAssertEqual(empty.estimatedScoreDifference(try XCTUnwrap(estimateTerritory(of: empty)), scoring: area), 6.5)
+        XCTAssertEqual(blackOnly.estimatedScoreDifference(try XCTUnwrap(estimateTerritory(of: blackOnly)),
+                                                          scoring: area), 5.5)
+
+        // Once both colours have played, the estimator runs.
+        let runs = EstimatorRuns()
+        let counting: BoardPosition.TerritoryEstimator = { _, _, _, _ in runs.add() }
+        _ = estimateTerritory(of: blackOnly, estimator: counting)
+        XCTAssertEqual(runs.value, 0)
+        _ = estimateTerritory(of: try blackOnly.makeMove(move: .placeStone(2, 6)), estimator: counting)
+        XCTAssertEqual(runs.value, 1)
+    }
+
+    /// Another game's estimate holds the estimator while this game's work
+    /// waits for it. Work given up meanwhile, as the selection moved on, is
+    /// skipped once it holds the estimator instead of running ahead of the
+    /// estimate that is wanted.
+    func testAnEstimateGivenUpWhileAnotherGameHeldTheEstimatorIsSkipped() throws {
+        let runs = EstimatorRuns()
+        let counting: BoardPosition.TerritoryEstimator = { _, _, _, _ in runs.add() }
+        let held = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let holding: BoardPosition.TerritoryEstimator = { _, _, _, _ in
+            held.signal()
+            release.wait()
+        }
+        // Stones of both colours, so the estimator would run.
+        let position = try BoardPosition(width: 5, height: 5).makeMove(move: .placeStone(1, 1))
+            .makeMove(move: .placeStone(3, 3))
+        let otherGame = DispatchQueue(label: "BoardPositionTests.otherGame")
+        let thisGame = DispatchQueue(label: "BoardPositionTests.thisGame")
+
+        let other = position.estimateTerritory(on: otherGame, estimator: holding).sink { _ in }
+        defer { other.cancel() }
+        XCTAssertEqual(held.wait(timeout: .now() + 10), .success)
+        var released = false
+        defer { if !released { release.signal() } }
+
+        let givenUp = position.estimateTerritory(on: thisGame, estimator: counting).sink { _ in }
+        // This game's work starts and waits for the estimator, so a block
+        // queued behind it does not run while the other game holds it.
+        let behind = DispatchSemaphore(value: 0)
+        thisGame.async { behind.signal() }
+        XCTAssertEqual(behind.wait(timeout: .now() + 0.5), .timedOut)
+        givenUp.cancel()
+
+        release.signal()
+        released = true
+        XCTAssertEqual(behind.wait(timeout: .now() + 10), .success)
+        XCTAssertEqual(runs.value, 0, "The estimate given up while it waited does not run")
+    }
+
+    /// The territory `position.estimateTerritory` publishes, waited for here.
+    private func estimateTerritory(
+        of position: BoardPosition, estimator: @escaping BoardPosition.TerritoryEstimator = BoardPosition.scoreEstimator
+    ) -> [[PointState]]? {
+        let arrived = expectation(description: "The estimate arrives")
+        var answer: [[PointState]]?
+        let request = position.estimateTerritory(on: nil, estimator: estimator)
+            .receive(on: DispatchQueue.main)
+            .sink { estimate in
+                answer = estimate
+                arrived.fulfill()
+            }
+        defer { request.cancel() }
+        wait(for: [arrived], timeout: 60)
+        return answer
     }
 
     /// Two games estimate on their own queues at once. The estimator sizes
@@ -781,3 +874,11 @@ private func fillStackBelowCaller(with value: CInt, blocks: Int) {
 
 @inline(never)
 private func keepFilledBlock(_ bytes: UnsafeMutableRawBufferPointer) {}
+
+/// Counts the runs of an estimator that tests pass in its place.
+private final class EstimatorRuns: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func add() { lock.withLock { count += 1 } }
+}

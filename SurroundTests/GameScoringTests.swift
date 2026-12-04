@@ -427,6 +427,83 @@ final class GameScoringTests: XCTestCase {
         XCTAssertEqual(game.currentPosition.gameScores?.white.total, 12.5)
     }
 
+    /// Under territory rules the Analyze chip's lead counts the selected
+    /// position's own stones and prisoners, not the game's.
+    @MainActor
+    func testAnalysisLeadCountsTheSelectedPositionsStonesAndPrisoners() throws {
+        let game = try makeGame(visualStrings: Array(repeating: "-----", count: 5), rules: .territory, komi: 6.5)
+        let position = BoardPosition(width: 5, height: 5)
+        // Eight black stones and five white ones, as a handicap of three leaves.
+        for row in 0..<5 {
+            position.board[row][2] = .hasStone(.black)
+            position.board[row][3] = .hasStone(.white)
+        }
+        for row in 0..<3 { position.board[row][0] = .hasStone(.black) }
+        position.captures = [.black: 2, .white: 1]
+        let estimate = AnalysisEstimate()
+        let arrived = expectation(description: "The estimate arrives")
+        let observation = estimate.$result.compactMap { $0 }.prefix(1).sink { _ in arrived.fulfill() }
+        defer { observation.cancel() }
+        estimate.estimate(position, on: nil, estimator: Self.leftThreeColumnsBlack)
+        wait(for: [arrived], timeout: 10)
+        // Komi 6.5, owners 10 against 15, three more black stones on the
+        // board, and Black's one more prisoner: White by 3.5. Counted as
+        // area, it would be White by 1.5.
+        XCTAssertEqual(estimate.difference(for: position, in: game), 3.5)
+    }
+
+    /// A game opened from a list can enter Analyze before its rules arrive,
+    /// and an estimate asked for then is counted without komi. The rules
+    /// arriving at move zero keep the position the estimate was made of, so
+    /// nothing asks again. The lead used to keep the rules it was counted
+    /// with; it now counts with the rules as they stand, as the game's own
+    /// estimate does.
+    @MainActor
+    func testAnAnalyzeLeadFollowsRulesThatArriveAfterTheEstimate() throws {
+        let board = [
+            "b-bw-",
+            "b-bw-",
+            "b-bw-",
+            "--bw-",
+            "--bw-"
+        ]
+        let short = Game(width: 5, height: 5, blackName: "black", whiteName: "white", gameId: .OGS(1))
+        let position = short.currentPosition
+        for row in 0..<5 {
+            position.board[row][2] = .hasStone(.black)
+            position.board[row][3] = .hasStone(.white)
+        }
+        for row in 0..<3 { position.board[row][0] = .hasStone(.black) }
+        XCTAssertNil(short.gameData)
+
+        let estimate = AnalysisEstimate()
+        let arrived = expectation(description: "The estimate arrives")
+        let observation = estimate.$result.compactMap { $0 }.prefix(1).sink { _ in arrived.fulfill() }
+        defer { observation.cancel() }
+        estimate.estimate(position, on: nil, estimator: Self.leftThreeColumnsBlack)
+        wait(for: [arrived], timeout: 10)
+        // No rules yet: owners 15 against 10, counted as area without komi.
+        XCTAssertEqual(estimate.difference(for: position, in: short), -5)
+
+        let rules = try makeGame(visualStrings: board, rules: .territory, komi: 6.5)
+        short.gameData = rules.gameData
+        drainScoring(for: short)
+        XCTAssertTrue(short.currentPosition === position, "The rules keep the position that was estimated")
+        XCTAssertNotNil(estimate.board(for: position))
+        // Komi 6.5, owners 10 against 15, and three more black stones on the
+        // board: White by 4.5.
+        XCTAssertEqual(estimate.difference(for: position, in: short), 4.5)
+
+        // The game's own estimate of the same ownership counts the same way.
+        position.estimatedScores = try XCTUnwrap(estimate.board(for: position)?.estimatedScores)
+        XCTAssertEqual(short.estimatedScoreDifference, 4.5)
+    }
+
+    /// Black owns the three columns on the left, White the rest.
+    private static let leftThreeColumnsBlack: BoardPosition.TerritoryEstimator = { width, height, data, _ in
+        for index in 0..<width * height { data[index] = index % width < 3 ? 1 : -1 }
+    }
+
     private func drainScoring(for game: Game) {
         // All workers have enqueued their main-thread completions before this
         // sentinel. No sleeps or assumptions about the worker's speed.

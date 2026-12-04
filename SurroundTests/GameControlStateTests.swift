@@ -226,8 +226,7 @@ final class GameControlStateTests: XCTestCase {
         var suspended = true
         defer { if suspended { queue.resume() } }
         for position in positions {
-            estimate.estimate(position, scoring: EstimateScoring(komi: 0.5, handicapCompensation: 2), on: queue,
-                              estimator: counting)
+            estimate.estimate(position, on: queue, estimator: counting)
         }
 
         let arrived = expectation(description: "The estimate of the selected position arrives")
@@ -241,15 +240,15 @@ final class GameControlStateTests: XCTestCase {
         let last = try XCTUnwrap(positions.last)
         XCTAssertTrue(estimate.result?.position === last)
         // The counting estimator marks nothing, so the stones stand as their
-        // own: five moves, Black three and White two. Black leads by one on
-        // the board; komi and the handicap's two points make it White by 1.5.
-        XCTAssertEqual(estimate.difference(for: last), 1.5)
+        // own: five moves, Black three and White two. The game has no rules
+        // loaded, so no komi: Black by one.
+        XCTAssertEqual(estimate.difference(for: last, in: game), -1)
 
-        // Closing the chip gives up an estimate that waits its turn.
+        // Closing the chip gives up an estimate that waits its turn. The
+        // position has stones of both colours, so the estimator would run.
         queue.suspend()
         suspended = true
-        estimate.estimate(positions[0], scoring: EstimateScoring(komi: 0.5, handicapCompensation: 2), on: queue,
-                          estimator: counting)
+        estimate.estimate(positions[2], on: queue, estimator: counting)
         estimate.clear()
         queue.resume()
         suspended = false
@@ -264,7 +263,8 @@ final class GameControlStateTests: XCTestCase {
     func testAnalysisEstimateFollowsTheSelectionWithoutMarkingThePosition() throws {
         let game = Game(width: 9, height: 9, blackName: "black", whiteName: "white", gameId: firstGame)
         let first = game.currentPosition
-        let second = try first.makeMove(move: .placeStone(2, 2))
+        // Stones of both colours, so the real estimator runs.
+        let second = try first.makeMove(move: .placeStone(2, 2)).makeMove(move: .placeStone(6, 6))
         let estimate = AnalysisEstimate()
         XCTAssertFalse(estimate.isActive)
         XCTAssertNil(estimate.board(for: first))
@@ -274,12 +274,12 @@ final class GameControlStateTests: XCTestCase {
         queue.suspend()
         var suspended = true
         defer { if suspended { queue.resume() } }
-        estimate.estimate(first, scoring: EstimateScoring(komi: 6.5), on: queue)
+        estimate.estimate(first, on: queue)
         XCTAssertTrue(estimate.isActive, "The chip shows while the estimate is on its way")
         XCTAssertNil(estimate.board(for: first))
-        XCTAssertNil(estimate.difference(for: first))
+        XCTAssertNil(estimate.difference(for: first, in: game))
         // The selection moves on before the first answer comes.
-        estimate.estimate(second, scoring: EstimateScoring(komi: 6.5), on: queue)
+        estimate.estimate(second, on: queue)
 
         let arrived = expectation(description: "The estimate of the selected position arrives")
         let observation = estimate.$result.compactMap { $0 }.prefix(1).sink { _ in arrived.fulfill() }
@@ -294,14 +294,13 @@ final class GameControlStateTests: XCTestCase {
         XCTAssertFalse(drawn === second)
         XCTAssertNotNil(drawn.estimatedScores)
         XCTAssertEqual(drawn.board, second.board)
-        XCTAssertEqual(estimate.difference(for: second),
-                       second.estimatedScoreDifference(try XCTUnwrap(drawn.estimatedScores),
-                                                       scoring: EstimateScoring(komi: 6.5)))
+        XCTAssertEqual(estimate.difference(for: second, in: game),
+                       game.estimatedScoreDifference(try XCTUnwrap(drawn.estimatedScores), of: second))
         XCTAssertNil(first.estimatedScores, "Analyze never marks the game's own positions")
         XCTAssertNil(second.estimatedScores)
 
         // Selecting another position takes the old estimate off the board at once.
-        estimate.estimate(first, scoring: EstimateScoring(komi: 6.5), on: queue)
+        estimate.estimate(first, on: queue)
         XCTAssertTrue(estimate.isActive)
         XCTAssertNil(estimate.result)
         XCTAssertNil(estimate.board(for: second))
@@ -315,35 +314,6 @@ final class GameControlStateTests: XCTestCase {
         XCTAssertNil(estimate.result)
         XCTAssertNil(estimate.board(for: first))
         XCTAssertNil(first.estimatedScores)
-    }
-
-    /// Under territory rules the Analyze chip's lead counts the selected
-    /// position's own stones and prisoners, not the game's.
-    @MainActor
-    func testAnalysisLeadCountsTheSelectedPositionsStonesAndPrisoners() throws {
-        // Black owns the three columns on the left, White the two on the right.
-        let halves: BoardPosition.TerritoryEstimator = { width, height, data, _ in
-            for index in 0..<width * height { data[index] = index % width < 3 ? 1 : -1 }
-        }
-        let position = BoardPosition(width: 5, height: 5)
-        // Eight black stones and five white ones, as a handicap of three leaves.
-        for row in 0..<5 {
-            position.board[row][2] = .hasStone(.black)
-            position.board[row][3] = .hasStone(.white)
-        }
-        for row in 0..<3 { position.board[row][0] = .hasStone(.black) }
-        position.captures = [.black: 2, .white: 1]
-        let estimate = AnalysisEstimate()
-        let arrived = expectation(description: "The estimate arrives")
-        let observation = estimate.$result.compactMap { $0 }.prefix(1).sink { _ in arrived.fulfill() }
-        defer { observation.cancel() }
-        estimate.estimate(position, scoring: EstimateScoring(komi: 6.5, countsTerritory: true), on: nil,
-                          estimator: halves)
-        wait(for: [arrived], timeout: 10)
-        // Komi 6.5, owners 10 against 15, three more black stones on the
-        // board, and Black's one more prisoner: White by 3.5. Counted as
-        // area, it would be White by 1.5.
-        XCTAssertEqual(estimate.difference(for: position), 3.5)
     }
 
     /// The Estimate chip's tap clears the estimate the board shows and drops
