@@ -1956,14 +1956,33 @@ final class SurroundThemeTests: XCTestCase {
         }
     }
 
-    func testFrostPineSmallStoneInsetAddsCenteredRoomWithoutChangingCompactBoards() throws {
+    func testFrostPineUsesTheStandardBoardAndPreviewStoneDiameters() throws {
+        for scheme: ColorScheme in [.light, .dark] {
+            let board = SurroundTheme.frostPine.board(for: scheme)
+            let ice = try XCTUnwrap(board.stoneImages)
+            // Both draw paths divide by the footprint to compensate for the transparent image margin.
+            XCTAssertEqual(ice.footprint, 0.94, accuracy: 0.001)
+            for cell: CGFloat in [7, 13, 14, 15, 16, 20, 24, 30, 32, 48] {
+                let slot = CGRect(x: 3 * cell, y: 5 * cell, width: cell, height: cell)
+                let padding = BoardAppearance.standard.stonePadding(at: cell)
+                let expected = slot.insetBy(dx: padding, dy: padding)
+                let icePadding = board.stonePadding(at: cell)
+                XCTAssertEqual(ice.displayRect(in: slot.insetBy(dx: icePadding, dy: icePadding), cellSize: cell),
+                               expected, "On the board, ice fills the standard stone rectangle")
+                XCTAssertEqual(ice.displayRect(in: slot, cellSize: cell), slot,
+                               "A standalone ice stone fills its requested diameter")
+            }
+        }
+    }
+
+    func testChristmasKeepsakesSmallStoneInsetAddsCenteredRoomWithoutChangingCompactBoards() throws {
         let defaults = StoneImages(black: [], white: [])
         for scheme: ColorScheme in [.light, .dark] {
-            let images = try XCTUnwrap(SurroundTheme.frostPine.board(for: scheme).stoneImages)
+            let images = try XCTUnwrap(SurroundTheme.christmasKeepsakes.board(for: scheme).stoneImages)
             XCTAssertGreaterThan(images.smallStoneInset, 0)
-            for theme in SurroundTheme.allCases where theme != .frostPine && theme != .christmasKeepsakes {
+            for theme in SurroundTheme.allCases where theme != .christmasKeepsakes {
                 XCTAssertEqual(theme.board(for: scheme).stoneImages?.smallStoneInset ?? 0, 0,
-                               "Only Frost & Pine and Christmas Keepsakes opt into phone stone spacing")
+                               "Only Christmas Keepsakes opts into phone stone spacing")
             }
             for cell: CGFloat in [7, 13.99, 14, 14.001, 15, 16, 20, 22, 27, 31.999, 32, 48] {
                 let padding: CGFloat = cell < 10 ? 0 : 1

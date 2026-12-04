@@ -1202,7 +1202,7 @@ private final class FrostPineAssets {
                 "inputBlueCoefficients": paleIce
             ])
         }
-        return StoneImages(black: black, white: pale ?? white, smallStoneInset: 0.35)
+        return StoneImages(black: black, white: pale ?? white)
     }()
 
     /// Both appearances share the pale ice. Daylight also lifts the midnight stones.
