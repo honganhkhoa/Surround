@@ -1505,6 +1505,9 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     
     private var lastSeenChatId: String? = nil
     private var lastSeenChatIndex: Int? = nil
+    /// After a chat reset, the time of the line last read, until the replay
+    /// brings that line back: lines up to it count as read meanwhile.
+    private var chatReadThroughTimestamp: Date? = nil
     /// The lines among the unread ones that are hidden, and so not counted.
     private var hiddenUnreadChatLineCount = 0
     /// The visible lines that arrived after the last one read.
@@ -1578,12 +1581,26 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
                 hiddenUnreadChatLineCount += 1
             }
         }
+        if let readThrough = chatReadThroughTimestamp {
+            if line.id == lastSeenChatId {
+                chatReadThroughTimestamp = nil
+            } else {
+                lastSeenChatIndex = chatLog.lastIndex { $0.timestamp <= readThrough }
+                hiddenUnreadChatLineCount = hiddenChatLineCount(after: lastSeenChatIndex)
+            }
+        }
 
         // A hidden line is in the log and is never counted as unread.
         chatUnreadCount = unreadChatLineCount
     }
     
     func resetChats() {
+        // The read position is an index into the log, which empties. The
+        // replay brings the line last read back, and with it the index.
+        if let index = lastSeenChatIndex, chatLog.indices.contains(index) {
+            chatReadThroughTimestamp = chatLog[index].timestamp
+        }
+        lastSeenChatIndex = nil
         self.chatLog.removeAll()
         hiddenUnreadChatLineCount = 0
         if let ogsId = self.ogsID {
@@ -1602,6 +1619,7 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
             chatUnreadCount = 0
         }
         lastSeenChatIndex = chatLog.count - 1
+        chatReadThroughTimestamp = nil
         hiddenUnreadChatLineCount = 0
         if lastSeenChatId != lastChat.id {
             var lastSeenChatIdByOGSGameId = preferences[.lastSeenChatIdByOGSGameId] ?? [Int: String]()

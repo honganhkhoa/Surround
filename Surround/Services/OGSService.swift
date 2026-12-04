@@ -1415,6 +1415,10 @@ class OGSService: ObservableObject {
     @Published private(set) var chatBlockedPlayerIDs = Set<Int>()
     private var blockedPlayersRequestID: UUID?
     private var blockedPlayersRequest: DataRequest?
+    /// The account the read in flight was sent for.
+    private var blockedPlayersRequestAccountID: Int?
+    /// The account whose list `blockedPlayersByID` holds, or nil.
+    private var blockedPlayersListAccountID: Int?
     /// The moderators whose superchat this window's connection has heard
     /// start and not end. While one is on, its conversation is shown
     /// whatever the block list says. A connection that closes forgets them:
@@ -1470,6 +1474,12 @@ class OGSService: ObservableObject {
         let account = superchatCoverAccountID
         let cover = account.flatMap { (covers ?? superchatStore?.covers)?[$0] }
         if superchatCover != cover {
+            // A superchat the cover no longer holds as on has ended, though
+            // this window's connection may not have heard it end itself.
+            let stillOn = Set(cover?.moderators.filter(\.isOn).map(\.id) ?? [])
+            for moderator in superchatCover?.moderators ?? [] where moderator.isOn && !stillOn.contains(moderator.id) {
+                superchatModeratorIDs.remove(moderator.id)
+            }
             superchatCover = cover
             // Done, or a cover lifted without it: an ignored moderator's
             // conversation, kept while the cover showed it, goes with it.
@@ -1613,7 +1623,7 @@ class OGSService: ObservableObject {
         #endif
 
         // Before the games and messages below, which are filtered by it.
-        applyBlockedPlayers(state.blockedPlayers, persists: false)
+        applyBlockedPlayers(state.blockedPlayers, for: blockedPlayersAccountID, persists: false)
 
         for game in activeGames.values {
             game.ogs = self
@@ -1760,7 +1770,7 @@ class OGSService: ObservableObject {
             )
             // The stored sign-in's last block list, so nothing a blocked
             // player wrote shows before `me/blocks` has been read again.
-            loadStoredBlockedPlayers(for: preferences[.ogsUIConfig]?.user.id)
+            followBlockedPlayersAccount()
             privateMessageReadMarkersCancellable = NotificationCenter.default.publisher(
                 for: Self.privateMessageReadMarkersChanged,
                 object: preferences
@@ -1782,6 +1792,10 @@ class OGSService: ObservableObject {
                       let sourceID = notification.userInfo?["source"] as? UUID,
                       sourceID != self.privateMessageInstanceID else { return }
                 self.resetPrivateMessageState()
+                // So does its block list: the earlier account's goes, on a
+                // sign-out too, though the window still shows that account
+                // until it reads the sign-in again (`updateUIConfig`).
+                self.followBlockedPlayersAccount()
                 #if MAIN_APP || TESTING
                 // The stored sign-in changed: this window's cover follows it.
                 self.refreshSuperchatMirror()
@@ -2414,6 +2428,7 @@ class OGSService: ObservableObject {
         set {
             let previousConfig = preferences[.ogsUIConfig]
             let accountIdentityChanged = newValue?.user.id != previousConfig?.user.id
+            let previousUserID = user?.id
             if accountIdentityChanged {
                 migrateLegacyPrivateMessageReadMarkers(for: previousConfig?.user.id)
                 resetPrivateMessageState()
@@ -2473,8 +2488,10 @@ class OGSService: ObservableObject {
             preferences[.ogsUIConfig] = newValue
             self.updateSessionId()
             checkLoginStatus()
+            // A window catching up with another window's sign-in reads the
+            // list that window may have stored since this one followed it.
+            followBlockedPlayersAccount(reloadsStoredList: user?.id != previousUserID)
             if accountIdentityChanged {
-                loadStoredBlockedPlayers(for: newValue?.user.id)
                 NotificationCenter.default.post(
                     name: Self.privateMessageAccountChanged,
                     object: preferences,
@@ -5818,11 +5835,14 @@ class OGSService: ObservableObject {
 
     // MARK: - Blocked players
 
-    /// The account whose block list this window reads and stores: its own
-    /// sign-in, while that is still the stored one.
+    /// The account whose block list this window holds, reads and stores:
+    /// the sign-in every window shares, whose cookies a read goes out with.
+    /// Another window can change it before this window reads it again, and
+    /// the list follows it then (`followBlockedPlayersAccount`). A
+    /// deterministic client, with no stored sign-in, holds its user's.
     private var blockedPlayersAccountID: Int? {
-        guard let accountID = ogsUIConfig?.user.id, accountID > 0,
-              user?.id == accountID else { return nil }
+        let accountID = persistsRecentPrivateMessagePeers ? ogsUIConfig?.user.id : user?.id
+        guard let accountID, accountID > 0 else { return nil }
         return accountID
     }
 
@@ -5831,14 +5851,12 @@ class OGSService: ObservableObject {
     /// much for a while is the smaller error. A deterministic client with
     /// its own profiles keeps the list its state gave it.
     func fetchBlockedPlayers() {
-        guard isLoggedIn, user?.anonymous != true, playerProfilesById == nil else { return }
+        guard isLoggedIn, user?.anonymous != true, playerProfilesById == nil,
+              let accountID = blockedPlayersAccountID else { return }
         let authentication = authenticationGeneration
-        // The sign-in every window shares, whose cookies this read goes out
-        // with. Another window can change it without this window's own
-        // generation moving.
-        let signedInAccountID = ogsUIConfig?.user.id
         let requestID = UUID()
         blockedPlayersRequestID = requestID
+        blockedPlayersRequestAccountID = accountID
         blockedPlayersRequest?.cancel()
         // A socket event starts this read, so a test's or a preview's service
         // can be released with it in flight. The answer's handler holds the
@@ -5853,30 +5871,34 @@ class OGSService: ObservableObject {
                 guard let self, self.blockedPlayersRequestID == requestID else { return }
                 self.blockedPlayersRequestID = nil
                 self.blockedPlayersRequest = nil
+                self.blockedPlayersRequestAccountID = nil
                 do {
                     let players = try OGSBlockedPlayer.list(from: response.result.get())
-                    // Another account's sign-in supersedes it too.
+                    // Another account's sign-in supersedes it too. Another
+                    // window can change it without this window's own
+                    // generation moving.
                     guard self.authenticationGeneration == authentication,
-                          self.ogsUIConfig?.user.id == signedInAccountID else { return }
-                    self.applyBlockedPlayers(players, persists: true)
+                          self.blockedPlayersAccountID == accountID else { return }
+                    self.applyBlockedPlayers(players, for: accountID, persists: true)
                 } catch {
                     print("Could not read the block list: \(error)")
                 }
             }
     }
 
-    /// Makes `players` the account's block list, and takes out of the
-    /// service what the list now hides: conversations with ignored players,
-    /// with what was stored of them, and blocked players' open challenges.
-    /// Game chat and friend requests are filtered where they are read, so
-    /// they come back when a player is no longer blocked.
-    private func applyBlockedPlayers(_ players: [OGSBlockedPlayer], persists: Bool) {
-        let ownID = user?.id
-        let blocked = Dictionary(
-            players.filter { $0.playerID > 0 && $0.playerID != ownID }.map { ($0.playerID, $0) },
+    /// Makes `players` the block list of `accountID`, the account that read
+    /// it, and takes out of the service what the list now hides:
+    /// conversations with ignored players, with what was stored of them, and
+    /// blocked players' open challenges. Game chat and friend requests are
+    /// filtered where they are read, so they come back when a player is no
+    /// longer blocked. A list for an account this window no longer follows
+    /// is only stored.
+    private func applyBlockedPlayers(_ players: [OGSBlockedPlayer], for accountID: Int?, persists: Bool) {
+        var blocked = Dictionary(
+            players.filter { $0.playerID > 0 && $0.playerID != accountID }.map { ($0.playerID, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        if persists, persistsRecentPrivateMessagePeers, let accountID = blockedPlayersAccountID {
+        if persists, persistsRecentPrivateMessagePeers, let accountID {
             let list = blocked.values.sorted { $0.playerID < $1.playerID }
             var stored = preferences[.blockedPlayersByOGSAccountID] ?? [:]
             if (stored[accountID] ?? []) != list {
@@ -5884,28 +5906,53 @@ class OGSService: ObservableObject {
                 preferences[.blockedPlayersByOGSAccountID] = stored
             }
         }
+        guard accountID == blockedPlayersAccountID else { return }
+        blockedPlayersListAccountID = accountID
+        // Until this window reads the sign-in again it still shows the
+        // account it had, which hides nothing of its own.
+        if let shownID = user?.id, shownID != accountID { blocked.removeValue(forKey: shownID) }
         if blockedPlayersByID != blocked { blockedPlayersByID = blocked }
         let chatBlocked = Set(blocked.values.lazy.filter(\.blockChat).map(\.playerID))
         if chatBlockedPlayerIDs != chatBlocked { chatBlockedPlayerIDs = chatBlocked }
+        // A player no longer ignored loses the exemption of what was sent to
+        // them meanwhile, so blocking them again empties their thread as any
+        // new block does.
+        _privateMessagePeersWrittenToWhileIgnored.formIntersection(chatBlocked)
         removeHiddenPrivateMessageConversations()
         applyBlockedPlayersToOpenChallenges()
     }
 
-    /// The list stored at `accountID`'s last read, until the next one. Only
-    /// a service that keeps its account's state in `preferences` has one.
-    private func loadStoredBlockedPlayers(for accountID: Int?) {
-        guard persistsRecentPrivateMessagePeers, let accountID, accountID > 0,
-              let stored = preferences[.blockedPlayersByOGSAccountID]?[accountID] else { return }
-        applyBlockedPlayers(stored, persists: false)
+    /// Makes the list in memory that of the account this window follows,
+    /// as stored at that account's last read, until the next one. Another
+    /// account's sign-in, here or in another window, and a sign-out, leave
+    /// nothing of the earlier account's list. Only a service that keeps its
+    /// account's state in `preferences` has a stored list.
+    /// - Parameter reloadsStoredList: Reads the stored list again for the
+    ///   same account, which another window may have read since.
+    private func followBlockedPlayersAccount(reloadsStoredList: Bool = false) {
+        guard persistsRecentPrivateMessagePeers else { return }
+        let accountID = blockedPlayersAccountID
+        let accountChanged = accountID != blockedPlayersListAccountID
+        guard accountChanged || reloadsStoredList else { return }
+        // A read this window sent with the new account's cookies before it
+        // heard of the change is that account's list: it is kept.
+        if accountChanged { resetBlockedPlayers(keepingReadFor: accountID) }
+        let stored = accountID.flatMap { preferences[.blockedPlayersByOGSAccountID]?[$0] } ?? []
+        applyBlockedPlayers(stored, for: accountID, persists: false)
     }
 
     /// Forgets the list a sign-out or another account's sign-in leaves
     /// behind, and any read still under way. What was stored stays, by
     /// account, for that account's next sign-in.
-    private func resetBlockedPlayers() {
-        blockedPlayersRequestID = nil
-        blockedPlayersRequest?.cancel()
-        blockedPlayersRequest = nil
+    /// - Parameter accountID: An account whose read in flight is kept.
+    private func resetBlockedPlayers(keepingReadFor accountID: Int? = nil) {
+        if accountID == nil || blockedPlayersRequestAccountID != accountID {
+            blockedPlayersRequestID = nil
+            blockedPlayersRequest?.cancel()
+            blockedPlayersRequest = nil
+            blockedPlayersRequestAccountID = nil
+        }
+        blockedPlayersListAccountID = nil
         superchatModeratorIDs.removeAll()
         if !blockedPlayersByID.isEmpty { blockedPlayersByID.removeAll() }
         if !chatBlockedPlayerIDs.isEmpty { chatBlockedPlayerIDs.removeAll() }
@@ -5946,6 +5993,20 @@ class OGSService: ObservableObject {
         #endif
     }
 
+    /// Whether the end card of the superchat with `peerID` shows `message`:
+    /// one written before the superchat ended, as a replay of the
+    /// conversation brings it. Each window's card shows the conversation as
+    /// it stood at the end, a window opened after the end included.
+    private func superchatCoverShowsMessage(_ message: OGSPrivateMessage, withPeer peerID: Int) -> Bool {
+        #if MAIN_APP || TESTING
+        guard superchatCoverShowsConversation(withPeer: peerID),
+              let ending = superchatEndings[peerID] else { return false }
+        return message.content.timestamp <= ending.at
+        #else
+        return false
+        #endif
+    }
+
     /// Drops every hidden conversation the service holds, and its place
     /// among the stored recent peers, so the next launch does not ask OGS
     /// for it again. Read markers stay: a player who is no longer blocked
@@ -5953,11 +6014,13 @@ class OGSService: ObservableObject {
     private func removeHiddenPrivateMessageConversations() {
         let hidden = chatBlockedPlayerIDs.filter {
             hidesPrivateMessages(withPeer: $0) && !superchatCoverShowsConversation(withPeer: $0)
+                && !_privateMessagePeersWrittenToWhileIgnored.contains($0)
         }
         guard !hidden.isEmpty else { return }
         for peerID in hidden {
             _receivedMessagesKeysByPeerId.removeValue(forKey: peerID)
             _privateMessagesUIDByPeerId.removeValue(forKey: peerID)
+            _privateMessagePeersMissingMessages.remove(peerID)
         }
         if privateMessagesByPeerId.keys.contains(where: hidden.contains) {
             privateMessagesByPeerId = privateMessagesByPeerId.filter { !hidden.contains($0.key) }
@@ -6000,9 +6063,17 @@ class OGSService: ObservableObject {
         if let user {
             for (id, challenge) in openChallengeById
             where eligible[id] == nil && challenge.isUserEligible(user: user) && !hidesOpenChallenge(challenge) {
+                var challenge = challenge
+                // As when the seek graph lists it: its row needs its player,
+                // who may have been cached while the challenge was hidden.
+                if let challengerID = challenge.challenger?.id {
+                    if let cachedUser = cachedUsersById[challengerID] {
+                        challenge.challenger = OGSUser.mergeUserInfoFromCache(user: challenge.challenger,
+                                                                             cachedUser: cachedUser)
+                    }
+                    cachedUserIds.insert(challengerID)
+                }
                 eligible[id] = challenge
-                // As when the seek graph lists it: its row needs its player.
-                if let challengerID = challenge.challenger?.id { cachedUserIds.insert(challengerID) }
             }
         }
         if eligible.count != eligibleOpenChallengeById.count
@@ -6546,6 +6617,8 @@ class OGSService: ObservableObject {
     private func resetPrivateMessageState() {
         _receivedMessagesKeysByPeerId.removeAll()
         _privateMessagesUIDByPeerId.removeAll()
+        _privateMessagePeersMissingMessages.removeAll()
+        _privateMessagePeersWrittenToWhileIgnored.removeAll()
         privateMessagesByPeerId.removeAll()
         privateMessagesActivePeerIds.removeAll()
         privateMessagesUnreadPeerIds.removeAll()
@@ -6620,7 +6693,18 @@ class OGSService: ObservableObject {
 
     private var _receivedMessagesKeysByPeerId = [Int: Set<String>]()
     private var _privateMessagesUIDByPeerId = [Int: [Int]]()
-    func handlePrivateMessage(_ message: OGSPrivateMessage) {
+    /// Peers whose conversation was set up here when the block list dropped
+    /// a message of it: what a superchat's start asks OGS for again.
+    private var _privateMessagePeersMissingMessages = Set<Int>()
+    /// Ignored players the user sent a message to from this window: their
+    /// conversation keeps the user's own messages, as the web client's chat
+    /// window shows what was typed in it, while the player stays ignored and
+    /// the account stays the same.
+    private var _privateMessagePeersWrittenToWhileIgnored = Set<Int>()
+
+    /// - Parameter sentHere: The message is the user's own, sent from this
+    ///   window (`sendPrivateMessage`).
+    func handlePrivateMessage(_ message: OGSPrivateMessage, sentHere: Bool = false) {
         guard let accountID = currentPrivateMessageAccountID, accountID > 0,
               message.from.id == accountID || message.to.id == accountID else { return }
         let otherPlayerId = message.from.id == accountID ? message.to.id : message.from.id
@@ -6629,11 +6713,25 @@ class OGSService: ObservableObject {
         // kept, the user's own messages included, before a peer is set up or
         // remembered. So it has no row, no unread count and no Activity line.
         if hidesPrivateMessages(withPeer: otherPlayerId) {
-            // The one message kept: the user's own reply on the end card of
-            // an ignored moderator's superchat, whose reply field is still
-            // there. It leaves with the conversation at Done.
-            guard message.from.id == accountID,
-                  superchatCoverShowsConversation(withPeer: otherPlayerId) else { return }
+            let isOwn = message.from.id == accountID
+            if sentHere && isOwn {
+                // The web client sends to an ignored player and shows what
+                // was sent in the chat window it was typed in.
+                _privateMessagePeersWrittenToWhileIgnored.insert(otherPlayerId)
+            } else if isOwn && _privateMessagePeersWrittenToWhileIgnored.contains(otherPlayerId) {
+                // The copy of a message sent here, from the socket.
+            } else if superchatCoverShowsMessage(message, withPeer: otherPlayerId) {
+                // The end card of an ignored moderator's superchat shows the
+                // conversation as it stood at the end.
+            } else if isOwn, superchatCoverShowsConversation(withPeer: otherPlayerId) {
+                // And the user's own reply after it, whose reply field is
+                // still there. Both leave with the conversation at Done.
+            } else {
+                if _receivedMessagesKeysByPeerId[otherPlayerId] != nil {
+                    _privateMessagePeersMissingMessages.insert(otherPlayerId)
+                }
+                return
+            }
         }
 
         setUpNewPeerIfNecessary(peerId: otherPlayerId)
@@ -6685,6 +6783,11 @@ class OGSService: ObservableObject {
         // of the moderator.
         let wasHidden = hidesPrivateMessages(withPeer: moderatorID)
         let wasSetUp = _receivedMessagesKeysByPeerId[moderatorID] != nil
+        // Another window's copy can reach the shared cover first, so the
+        // moderator need not be hidden any more for this window to have
+        // dropped what its replay sent.
+        let missedMessages = wasSetUp
+            && (wasHidden || _privateMessagePeersMissingMessages.contains(moderatorID))
         if enable {
             superchatModeratorIDs.insert(moderatorID)
         } else {
@@ -6692,10 +6795,11 @@ class OGSService: ObservableObject {
         }
         if !hidesPrivateMessages(withPeer: moderatorID) {
             setUpNewPeerIfNecessary(peerId: moderatorID)
-            if wasHidden, wasSetUp {
+            if missedMessages {
                 // The conversation was set up while the moderator was still
                 // ignored, so what its replay sent was dropped. Ask again:
                 // the superchat is the replay's last frame.
+                _privateMessagePeersMissingMessages.remove(moderatorID)
                 ogsWebsocket.emit(command: "chat/pm/load", data: ["player_id": moderatorID])
             }
         }
@@ -6811,7 +6915,7 @@ class OGSService: ObservableObject {
                     if let message = try? self.dictionaryDecoder.decode(OGSPrivateMessage.self, from: messageData),
                        self.currentPrivateMessageAccountID == accountID,
                        message.from.id == accountID, message.to.id == peer.id {
-                        self.handlePrivateMessage(message)
+                        self.handlePrivateMessage(message, sentHere: true)
                         promise(.success(message))
                         return
                     }

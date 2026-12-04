@@ -119,6 +119,21 @@ struct ChatLog: View {
         selection.wrappedValue = nil
     }
 
+    /// The lines shown changed: `shown`, which the model publishes before
+    /// it stores them.
+    private func transcriptChanged(shown: [OGSChatLine]) {
+        if !selectionStillExists(in: shown) { clearSelection() }
+        if followsLatestMessages {
+            // Lazy rows may join layout after this model emission.
+            DispatchQueue.main.async {
+                scrollToLatestMessageIfFollowing()
+                if isVisible && session.isAtEndOfChat {
+                    game.markAllChatAsRead()
+                }
+            }
+        }
+    }
+
     private func clearSelectionAndDismissInput() {
         clearSelection()
         session.dismissInput()
@@ -374,22 +389,13 @@ struct ChatLog: View {
                     if isVisible { game.markAllChatAsRead() }
                 }
                 .onReceive(game.$chatHiddenPlayerIDs.dropFirst()) { hiddenPlayerIDs in
-                    // A selected line can be one a new block hides.
-                    let shown = Game.chatLines(game.chatLog, hidingPlayers: hiddenPlayerIDs)
-                    if !selectionStillExists(in: shown) { clearSelection() }
+                    // A selected line can be one a new block hides. Lines a
+                    // change to the list hides or brings back move the
+                    // latest one, as a new line does.
+                    transcriptChanged(shown: Game.chatLines(game.chatLog, hidingPlayers: hiddenPlayerIDs))
                 }
                 .onReceive(game.$chatLog) { newChatLog in
-                    let shown = Game.chatLines(newChatLog, hidingPlayers: game.chatHiddenPlayerIDs)
-                    if !selectionStillExists(in: shown) { clearSelection() }
-                    if followsLatestMessages {
-                        // Lazy rows may join layout after this model emission.
-                        DispatchQueue.main.async {
-                            scrollToLatestMessageIfFollowing()
-                            if isVisible && session.isAtEndOfChat {
-                                game.markAllChatAsRead()
-                            }
-                        }
-                    }
+                    transcriptChanged(shown: Game.chatLines(newChatLog, hidingPlayers: game.chatHiddenPlayerIDs))
                 }
             }
             if showsComposer && ogs.user != nil {
