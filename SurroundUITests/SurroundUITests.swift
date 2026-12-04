@@ -3022,13 +3022,28 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
         /// The in-game control's chip, or Zen's control beside Exit, shows
         /// the live game on your move. Pressed at its centre, as the other
-        /// journeys press the control.
+        /// journeys press the control. The Duo's rail, down the window's
+        /// edge when closed and in the wide poses, holds the native item,
+        /// which can't show the chip: its tap opens the popover, which
+        /// leads with the chip's game, and that row makes the chip's switch.
         func openLiveGameFromControl(_ identifier: String, _ description: String) {
             let control = app.buttons.matching(identifier: identifier).firstMatch
             XCTAssertTrue(control.exists(within: 10), description)
             XCTAssertTrue(waitUntilHittable(control, timeout: 10), description)
             XCTAssertTrue(pollUntil(timeout: 10) { !bar.exists }, "A game shows no Activity bar.")
+            let window = windowFrame(in: app)
+            let onTheDuosRail = isDuo
+                && identifier == SurroundUITestContract.AccessibilityID.gameActiveGamesButton
+                && (min(window.width, window.height) < 600 || window.width > window.height)
             activate(control, at: CGVector(dx: 0.5, dy: 0.5))
+            if onTheDuosRail {
+                let popover = element(SurroundUITestContract.AccessibilityID.gameActiveGamesPopover, in: app)
+                let row = popover.descendants(matching: .any)
+                    .matching(identifier: SurroundUITestContract.AccessibilityID.activityRow(liveGameRow))
+                    .firstMatch
+                XCTAssertTrue(row.exists(within: 10), "The rail's popover leads with the chip's game")
+                tap(row, description: "the chip's game in the rail's popover", in: app)
+            }
             assertLiveGameOpened()
         }
 
@@ -3036,10 +3051,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             // iOS 18 exposes the destination title; newer UIKit uses BackButton.
             // Trailing toolbar controls can overflow, so match Back directly,
             // never the in-game control's base form, which shares the label.
-            let back = app.navigationBars.buttons.matching(NSPredicate(
-                format: "identifier == %@ OR (identifier != %@ AND label == %@)",
-                "BackButton", SurroundUITestContract.AccessibilityID.gameActiveGamesButton, "Active games"
-            )).firstMatch
+            // The Duo holds Back outside a navigation bar: UIKit's on the
+            // closed screen's rail, and in the wide poses the game's own.
+            let back = visibleBack(NSPredicate(
+                format: "identifier IN %@ OR (identifier != %@ AND label == %@)",
+                ["BackButton", SurroundUITestContract.AccessibilityID.gameBack],
+                SurroundUITestContract.AccessibilityID.gameActiveGamesButton, "Active games"
+            ), in: app, description: "the game's Back")
+            guard let back else { return }
             tap(back, description: "Back to active games", in: app)
             // Identify Home by its navigation bar and screen, even when its
             // New game button is scrolled offscreen after returning from history.
@@ -3115,10 +3134,13 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
         // The same finished game opened from Home's own history section is
         // Home's active game. It must still offer the live game (and a
-        // rematch offer).
+        // rematch offer). Home's own scroll view takes the swipes: the
+        // app's go to the Duo's first display, its outer screen, which is
+        // dark while the Duo is open.
         let homeHistoryGame = elementAfterScrolling(
             SurroundUITestContract.AccessibilityID.homeHistoryGame(historyGameID),
-            in: app
+            in: app,
+            within: element(SurroundUITestContract.AccessibilityID.screenHome, in: app, matching: .scrollView)
         )
         scrollIntoTappableArea(homeHistoryGame, in: app)
         tap(homeHistoryGame, description: "Open your finished realtime game from Home", in: app)

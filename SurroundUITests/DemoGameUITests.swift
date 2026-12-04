@@ -21,6 +21,18 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    /// The Duo's open screen, wide or tall (951 × 669 or 669 × 951 pt), is a
+    /// phone at regular width: Settings is in its sidebar, and Home has no
+    /// avatar menu. Device Hub sets the pose, so the window tells.
+    private func skipOnTheDuosOpenScreen(_ app: XCUIApplication) throws {
+        #if !targetEnvironment(macCatalyst)
+        element(ID.screenHome, in: app)
+        let window = windowFrame(in: app)
+        try XCTSkipIf(isDuo && min(window.width, window.height) >= 600,
+                      "Settings opens from the sidebar on the Duo's open screen, which has no avatar menu.")
+        #endif
+    }
+
     private func skipUnlessIPad() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("The iPad journey measures the panel beside the board on iPad.")
@@ -96,12 +108,22 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
     func testSettingsOpensTheDemoGameOnItsGameplaySettings() throws {
         try skipUnlessCompactPhone()
         let app = launchApp(orientation: .portrait)
+        try skipOnTheDuosOpenScreen(app)
         openSettings(in: app)
         tap(scrolledTo(element(ID.settingsTryDemo, in: app, matching: .button), in: app),
             description: "Try it out", in: app)
         element(ID.screenDemoGame, in: app)
-        XCTAssertTrue(app.staticTexts["These are your real settings. The demo plays as a live game."].exists(within: 5),
-                      "From Settings the tray opens on Gameplay.")
+        let gameplay = app.segmentedControls[ID.demoTabs].buttons["Gameplay"]
+        XCTAssertTrue(gameplay.exists(within: 5), "The tray has its tabs.")
+        XCTAssertTrue(gameplay.isSelected, "From Settings the tray opens on Gameplay.")
+        // A tall phone's tray has room for a note under the cards. The
+        // Duo's cover screen is short, and so is the tray under its board:
+        // the cards go without their note. DemoGameTests holds which
+        // windows get the short tray.
+        if !isDuo {
+            XCTAssertTrue(app.staticTexts["These are your real settings. The demo plays as a live game."].exists(within: 5),
+                          "The full tray has its note under the cards.")
+        }
         XCTAssertTrue(app.staticTexts["Tap and drag to place a stone. Drag outside of the board to cancel."].exists)
         XCTAssertFalse(app.buttons[ID.demoUnlock].exists, "Their own theme needs no Unlock.")
 
@@ -156,6 +178,7 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         try skipUnlessCompactPhone()
         let app = launchApp(additionalLaunchArguments: [SurroundUITestContract.themeAccessLaunchArgument, "free"],
                             orientation: .portrait)
+        try skipOnTheDuosOpenScreen(app)
         openSettings(in: app)
         let frost = element(ID.themeOption("frostPine"), in: app, matching: .button)
         for _ in 0..<8 where !frost.isHittable {
@@ -196,7 +219,14 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         XCTAssertEqual(app.buttons.matching(identifier: ID.themeTryDemo).count, 1,
                        "Opened from the demo, the page does not lead back into it.")
         keepScreenshot("Demo game – the tried theme's page", in: app)
-        tap(pageBar.buttons.firstMatch, description: "Back to the demo", in: app)
+        // iOS 18 names Back after the demo. Where the toolbar is a rail (the
+        // closed Duo), Back is on the rail and the page's bar keeps only its
+        // title.
+        let back = visibleBack(NSPredicate(
+            format: "identifier == %@ OR label == %@ OR label == %@", "BackButton", "Demo game", "Back"
+        ), in: app, description: "the page's Back")
+        guard let back else { return }
+        tap(back, description: "Back to the demo", in: app)
         XCTAssertTrue(pollUntil(timeout: 5) {
             self.caption(in: app).label == "Trying Felt Meadow. Your theme stays Raked Garden until you unlock it."
         }, "Coming back, the demo still wears what was being tried.")
