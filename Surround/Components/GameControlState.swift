@@ -620,13 +620,35 @@ final class GameControlState: ObservableObject {
 /// screen that asked for it: the position itself is shared with the game,
 /// its clocks and every other window, so the estimate is drawn on a copy and
 /// nothing is stored on the position. While it shows, it follows the
-/// selection: the screen asks again for each position selected.
+/// selection (`Selection`): the screen asks again for each position selected,
+/// and again when the one selected changes in place.
 @MainActor
 final class AnalysisEstimate: ObservableObject {
+    /// What an estimate is made from: a position, its stones and the side to
+    /// move. The game's data puts the starting stones of a handicap or a set-up
+    /// board on the game's first position in place, and it can arrive after
+    /// Analyze has selected that position, so the stones can change while the
+    /// position stays the same.
+    struct Selection: Equatable {
+        let position: ObjectIdentifier
+        let board: [[PointState]]
+        let nextToMove: StoneColor
+
+        init(_ position: BoardPosition) {
+            self.position = ObjectIdentifier(position)
+            board = position.board
+            nextToMove = position.nextToMove
+        }
+    }
+
     struct Result {
-        /// The position that was estimated.
+        /// The position that was estimated. Held, so that no other position
+        /// takes its identity while the result stands.
         let position: BoardPosition
-        /// A copy of it that carries the estimate, for the board to draw.
+        /// What was estimated.
+        let selection: Selection
+        /// A copy of the position that carries the estimate, for the board to
+        /// draw.
         let board: BoardPosition
     }
 
@@ -638,24 +660,30 @@ final class AnalysisEstimate: ObservableObject {
     private var request: AnyCancellable?
     private var requestID = 0
 
-    /// Estimates `position`. A result for another position leaves at once.
-    /// An answer still on its way for one is dropped, and its work is
-    /// skipped if it has not begun: stepping through moves leaves one
-    /// estimate to wait for, not one for every position passed.
+    /// Estimates `position`. A result for another position, or for this one
+    /// before its stones changed, leaves at once. An answer still on its way
+    /// for one is dropped, and its work is skipped if it has not begun:
+    /// stepping through moves leaves one estimate to wait for, not one for
+    /// every position passed. An answer that comes after the position's
+    /// stones changed is dropped too; the screen asks again on the change.
     func estimate(
         _ position: BoardPosition, on queue: DispatchQueue?,
         estimator: @escaping BoardPosition.TerritoryEstimator = BoardPosition.scoreEstimator
     ) {
         requestID += 1
         let requestID = requestID
+        let selection = Selection(position)
         if !isActive { isActive = true }
-        if let result, result.position !== position { self.result = nil }
+        if let result, result.selection != selection { self.result = nil }
         // Replacing the request cancels the one before it.
         request = position.estimateTerritory(on: queue, estimator: estimator)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] estimate in
-                guard let self, self.requestID == requestID, self.isActive else { return }
-                self.result = Result(position: position, board: position.copy(showingEstimate: estimate))
+                guard let self, self.requestID == requestID, self.isActive,
+                      Selection(position) == selection else { return }
+                self.result = Result(
+                    position: position, selection: selection, board: position.copy(showingEstimate: estimate)
+                )
             }
     }
 
@@ -666,9 +694,10 @@ final class AnalysisEstimate: ObservableObject {
         if result != nil { result = nil }
     }
 
-    /// The board to draw in place of `position` while its estimate shows.
+    /// The board to draw in place of `position` while its estimate shows:
+    /// nil once its stones have changed since it was estimated.
     func board(for position: BoardPosition) -> BoardPosition? {
-        guard isActive, let result, result.position === position else { return nil }
+        guard isActive, let result, result.selection == Selection(position) else { return nil }
         return result.board
     }
 

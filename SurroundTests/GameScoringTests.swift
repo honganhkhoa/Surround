@@ -499,6 +499,70 @@ final class GameScoringTests: XCTestCase {
         XCTAssertEqual(short.estimatedScoreDifference, 4.5)
     }
 
+    /// A settled board with stones of one colour: one living Black group
+    /// with two eyes, and White never played. Stone removal proposes nothing,
+    /// so the eyes stay Black's: Black by 1.5 under Japanese rules with 0.5
+    /// komi, not White by 0.5 with the eyes left to nobody.
+    func testStoneRemovalKeepsTheTerritoryOfABoardWithStonesOfOneColour() throws {
+        let game = try makeGame(visualStrings: ["b-b", "bbb", "b-b"], rules: .territory, komi: 0.5)
+        let proposed = expectation(description: "The proposal arrives")
+        var removed: Set<[Int]>?
+        let request = game.estimatedRemovedStones(of: game.currentPosition)
+            .receive(on: DispatchQueue.main)
+            .sink { removed = $0; proposed.fulfill() }
+        defer { request.cancel() }
+        wait(for: [proposed], timeout: 60)
+        XCTAssertEqual(removed, [])
+
+        game.gamePhase = .stoneRemoval
+        game.setRemovedStones(removedString: BoardPosition.positionString(fromPoints: try XCTUnwrap(removed)))
+        drainScoring(for: game)
+        let scores = try XCTUnwrap(game.currentPosition.gameScores)
+        XCTAssertEqual(scores.black.total - scores.white.total, 1.5)
+    }
+
+    /// Analyze estimates a handicap game's first position before the game's
+    /// data arrives. The data puts the two handicap stones on that position in
+    /// place. The estimate made without them is not drawn, the screen's key
+    /// for the selection changes so it asks again, and the new estimate has
+    /// the stones: White by 0.5 under area rules with 0.5 komi and two points
+    /// of compensation, not White by 2.5 on an empty board.
+    @MainActor
+    func testAnAnalyzeEstimateIsMadeAgainWhenTheHandicapStonesArrive() throws {
+        var rows = Array(repeating: "---------", count: 9)
+        rows[2] = "------b--"
+        rows[6] = "--b------"
+        let game = Game(width: 9, height: 9, blackName: "black", whiteName: "white", gameId: .OGS(1))
+        let position = game.currentPosition
+        func stones(_ position: BoardPosition) -> Int {
+            position.board.joined().filter { if case .hasStone = $0 { return true } else { return false } }.count
+        }
+        let estimate = AnalysisEstimate()
+        let first = expectation(description: "The first estimate arrives")
+        let firstObservation = estimate.$result.compactMap { $0 }.prefix(1).sink { _ in first.fulfill() }
+        defer { firstObservation.cancel() }
+        estimate.estimate(position, on: game.computeQueue)
+        wait(for: [first], timeout: 60)
+        let selected = AnalysisEstimate.Selection(position)
+
+        let rules = try makeGame(visualStrings: rows, rules: .area, komi: 0.5, handicap: 2)
+        game.gameData = rules.gameData
+        drainScoring(for: game)
+        XCTAssertTrue(game.initialPosition === position, "The stones are put on the same position")
+        XCTAssertEqual(stones(position), 2)
+        XCTAssertNotEqual(AnalysisEstimate.Selection(position), selected, "The screen asks again")
+        XCTAssertNil(estimate.board(for: position), "The empty board's estimate is not drawn")
+        XCTAssertNil(estimate.difference(for: position, in: game))
+
+        let again = expectation(description: "The new estimate arrives")
+        let againObservation = estimate.$result.dropFirst().compactMap { $0 }.prefix(1).sink { _ in again.fulfill() }
+        defer { againObservation.cancel() }
+        estimate.estimate(position, on: game.computeQueue)
+        wait(for: [again], timeout: 60)
+        XCTAssertEqual(estimate.board(for: position).map(stones), 2)
+        XCTAssertEqual(estimate.difference(for: position, in: game), 0.5)
+    }
+
     /// Black owns the three columns on the left, White the rest.
     private static let leftThreeColumnsBlack: BoardPosition.TerritoryEstimator = { width, height, data, _ in
         for index in 0..<width * height { data[index] = index % width < 3 ? 1 : -1 }

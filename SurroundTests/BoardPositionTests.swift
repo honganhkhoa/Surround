@@ -482,10 +482,11 @@ class BoardPositionTests: XCTestCase {
 
     /// Whoever is to move, the estimator gives every point of an empty board
     /// to Black, Black by 354.5 at move zero of a 19×19 game, and every point
-    /// of a board with stones of one colour to that colour. Such a board is
-    /// not estimated. Each stone stays its own side's and the rest is left
-    /// open, as the estimator leaves it once both colours have played.
-    func testABoardWithoutStonesOfBothColoursIsNotEstimated() throws {
+    /// of a board with stones of one colour to that colour. A board where a
+    /// side has yet to put a stone is not estimated. Each stone stays its own
+    /// side's and the rest is left open, as the estimator leaves it once both
+    /// sides have played.
+    func testABoardInItsOpeningIsNotEstimated() throws {
         let empty = BoardPosition(width: 9, height: 9)
         let blackOnly = try empty.makeMove(move: .placeStone(4, 4))
         let whiteOnly = BoardPosition(width: 9, height: 9)
@@ -513,6 +514,36 @@ class BoardPositionTests: XCTestCase {
         XCTAssertEqual(runs.value, 0)
         _ = estimateTerritory(of: try blackOnly.makeMove(move: .placeStone(2, 6)), estimator: counting)
         XCTAssertEqual(runs.value, 1)
+    }
+
+    /// A side whose stones were all captured has played, and a board counted
+    /// for scoring is settled: the estimator runs on a board with stones of
+    /// one colour in both cases. On a settled board it gives the empty points
+    /// that colour encloses to it.
+    func testABoardOfOneColourIsEstimatedOnceTheOtherSideHasPlayedOrForScoring() throws {
+        // Black takes White's only stone in the corner.
+        let captured = try BoardPosition(width: 9, height: 9).makeMove(move: .placeStone(0, 1))
+            .makeMove(move: .placeStone(0, 0)).makeMove(move: .placeStone(1, 0))
+        XCTAssertEqual(captured[0, 0], .empty)
+        XCTAssertEqual(captured.captures[.black], 1)
+        let runs = EstimatorRuns()
+        let counting: BoardPosition.TerritoryEstimator = { _, _, _, _ in runs.add() }
+        _ = estimateTerritory(of: captured, estimator: counting)
+        XCTAssertEqual(runs.value, 1, "White has played: its stone was captured")
+
+        // One living Black group with two eyes, and White never played.
+        let settled = BoardPosition(width: 3, height: 3)
+        for (row, column) in [(0, 0), (0, 2), (1, 0), (1, 1), (1, 2), (2, 0), (2, 2)] {
+            settled.board[row][column] = .hasStone(.black)
+        }
+        let opening = try XCTUnwrap(estimateTerritory(of: settled))
+        XCTAssertEqual(opening[0][1], .empty, "Estimated for the reader, the board is in its opening")
+        let scored = try XCTUnwrap(estimateTerritory(of: settled, forScoring: true))
+        for row in 0..<3 {
+            for column in 0..<3 {
+                XCTAssertEqual(scored[row][column], .hasStone(.black), "Counted for scoring, Black's at \(row), \(column)")
+            }
+        }
     }
 
     /// Another game's estimate holds the estimator while this game's work
@@ -556,11 +587,12 @@ class BoardPositionTests: XCTestCase {
 
     /// The territory `position.estimateTerritory` publishes, waited for here.
     private func estimateTerritory(
-        of position: BoardPosition, estimator: @escaping BoardPosition.TerritoryEstimator = BoardPosition.scoreEstimator
+        of position: BoardPosition, forScoring: Bool = false,
+        estimator: @escaping BoardPosition.TerritoryEstimator = BoardPosition.scoreEstimator
     ) -> [[PointState]]? {
         let arrived = expectation(description: "The estimate arrives")
         var answer: [[PointState]]?
-        let request = position.estimateTerritory(on: nil, estimator: estimator)
+        let request = position.estimateTerritory(on: nil, forScoring: forScoring, estimator: estimator)
             .receive(on: DispatchQueue.main)
             .sink { estimate in
                 answer = estimate

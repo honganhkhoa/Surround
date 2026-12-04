@@ -1370,8 +1370,10 @@ struct SingleGameView: View {
             // an estimate meanwhile.
             if shows { gameControlState.endOwnEstimate(of: game) }
         }
-        .onChange(of: analyticsPosition.map { ObjectIdentifier($0) }) { _, _ in
-            // The estimate follows the selected position.
+        .onChange(of: analyticsPosition.map { AnalysisEstimate.Selection($0) }) { _, _ in
+            // The estimate follows the selected position, and its stones: the
+            // game's data can put a handicap on the first position after
+            // Analyze selected it.
             if analysisEstimate.isActive { estimateSelectedPosition() }
         }
         .onChange(of: game.currentPosition.estimatedScores != nil) { _, estimated in
