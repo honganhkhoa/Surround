@@ -9921,6 +9921,95 @@ final class SurroundThemeTests: XCTestCase {
         }
     }
 
+    /// 3.0 crashed drawing the straight grid of a board one column wide: its
+    /// inner lines looped over a range that ended before it began. Every
+    /// board down to a single point draws, its lines stay on the playing
+    /// intersections, and a board of one line shows that line.
+    @MainActor
+    func testTheStraightGridDrawsBoardsOfOneAndTwoLines() throws {
+        let cell: CGFloat = 20
+        for (width, height) in [(1, 1), (1, 2), (2, 1), (1, 9), (9, 1), (1, 25), (25, 1),
+                                (2, 2), (2, 3), (3, 2), (9, 9), (13, 19), (19, 19), (25, 25)] {
+            let name = "\(width)×\(height)"
+            let grid = StraightGridGeometry(width: width, height: height, cellSize: cell)
+            let outline = CGRect(x: cell / 2, y: cell / 2,
+                                 width: CGFloat(width - 1) * cell, height: CGFloat(height - 1) * cell)
+            XCTAssertEqual(grid.outlinePath.boundingRect, outline, name)
+            var rows = [Int](), columns = [Int](), start = CGPoint.zero
+            grid.innerPath.forEach { element in
+                switch element {
+                case .move(to: let point): start = point
+                case .line(to: let end):
+                    if start.y == end.y {
+                        XCTAssertEqual([start.x, end.x], [outline.minX, outline.maxX], "\(name): a row spans the board")
+                        rows.append(Int((start.y / cell - 0.5).rounded()))
+                        XCTAssertEqual(start.y, (CGFloat(rows.last!) + 0.5) * cell, "\(name): a row is on an intersection")
+                    } else {
+                        XCTAssertEqual(start.x, end.x, "\(name): a line is a row or a column")
+                        XCTAssertEqual([start.y, end.y], [outline.minY, outline.maxY], "\(name): a column spans the board")
+                        columns.append(Int((start.x / cell - 0.5).rounded()))
+                        XCTAssertEqual(start.x, (CGFloat(columns.last!) + 0.5) * cell, "\(name): a column is on an intersection")
+                    }
+                default: XCTFail("\(name): the straight grid has only straight lines")
+                }
+            }
+            // A board one line wide or tall has no lines inside its outline.
+            let hasInside = width >= 2 && height >= 2
+            XCTAssertEqual(rows, hasInside ? Array(1..<(height - 1)) : [], "\(name): each row inside the outline")
+            XCTAssertEqual(columns, hasInside ? Array(1..<(width - 1)) : [], "\(name): each column inside the outline")
+        }
+        // The outline of a board of one line is that line.
+        for (width, height) in [(9, 1), (1, 9)] {
+            let grid = StraightGridGeometry(width: width, height: height, cellSize: cell)
+            let rendered = try nativeMaterialPixels(
+                Color.white.overlay(grid.outlinePath.stroke(Color.black, lineWidth: 2))
+                    .frame(width: CGFloat(width) * cell, height: CGFloat(height) * cell), scale: 1)
+            for along in Int(cell / 2)..<Int((CGFloat(max(width, height)) - 0.5) * cell) {
+                let (x, y) = width == 1 ? (Int(cell / 2), along) : (along, Int(cell / 2))
+                XCTAssertLessThan(rendered.pixels[(y * rendered.width + x) * 4], 64,
+                                  "\(width)×\(height): the line runs from the first point to the last")
+            }
+        }
+        for (width, height) in [(0, 0), (0, 9), (9, 0), (-1, 9)] {
+            let grid = StraightGridGeometry(width: width, height: height, cellSize: cell)
+            XCTAssertTrue(grid.innerPath.isEmpty && grid.outlinePath.isEmpty, "\(width)×\(height) has no lines")
+        }
+        for size: CGFloat in [0, -1, .infinity, .nan] {
+            let grid = StraightGridGeometry(width: 19, height: 19, cellSize: size)
+            XCTAssertTrue(grid.innerPath.isEmpty && grid.outlinePath.isEmpty, "A cell of \(size) draws nothing")
+        }
+    }
+
+    /// Every theme's own grid layers need two lines each way. On a board of
+    /// one line the plain grid is the only grid, at full strength, on every
+    /// theme. Elsewhere the ragged and engraved grids still replace it at
+    /// detailed sizes, and the other styles keep their own core.
+    func testThePlainGridIsTheOnlyGridOnBoardsOfOneLine() {
+        var replacedSomewhere = false, lighterSomewhere = false
+        for theme in SurroundTheme.allCases {
+            for dark in [false, true] {
+                let style = theme.board(for: dark ? .dark : .light).gridStyle
+                for cell: CGFloat in [7, 13, 14, 20, 40] {
+                    for (width, height) in [(1, 1), (1, 9), (9, 1), (1, 25), (25, 1), (2, 2), (9, 9), (9, 19)] {
+                        let name = "\(theme.rawValue) \(dark ? "dark" : "light") \(width)×\(height) at \(cell) pt"
+                        let grid = StraightGridGeometry(width: width, height: height, cellSize: cell)
+                        if width < 2 || height < 2 {
+                            XCTAssertFalse(grid.isReplaced(by: style), "\(name): the plain grid is the only grid")
+                            XCTAssertEqual(grid.opacity(in: style), 1, "\(name): its line keeps full strength")
+                        } else {
+                            let replaced = usesDetailedStoneRendering(at: cell) && (style == .ragged || style == .engraved)
+                            XCTAssertEqual(grid.isReplaced(by: style), replaced, name)
+                            XCTAssertEqual(grid.opacity(in: style), style.coreOpacity(at: cell), name)
+                            replacedSomewhere = replacedSomewhere || replaced
+                            lighterSomewhere = lighterSomewhere || style.coreOpacity(at: cell) < 1
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertTrue(replacedSomewhere && lighterSomewhere, "The themes still use the styles this test is about")
+    }
+
     private func normalizedPathCoordinates(_ path: Path, cellSize: CGFloat) -> [CGFloat] {
         var coordinates = [CGFloat]()
         func append(_ point: CGPoint) { coordinates += [point.x / cellSize, point.y / cellSize] }

@@ -869,6 +869,66 @@ struct SoilSeamGrid: View, Equatable {
     }
 }
 
+/// The plain grid: the lines inside the board, and its outline. A board can
+/// be a single line wide or tall. It has no lines inside its outline, and
+/// the outline, a rectangle without height or width, draws as that line.
+struct StraightGridGeometry: Equatable {
+    var width: Int
+    var height: Int
+    var cellSize: CGFloat
+
+    private var isValid: Bool {
+        width >= 1 && height >= 1 && cellSize.isFinite && cellSize > 0
+    }
+
+    /// Every theme's own grid layers need two lines each way. Without them,
+    /// this grid is the board's only grid.
+    var hasTwoLinesEachWay: Bool { width >= 2 && height >= 2 }
+
+    /// Whether the style's own grid hides this one: the ragged and engraved
+    /// grids do at detailed sizes, on boards they can draw.
+    func isReplaced(by style: BoardGridStyle) -> Bool {
+        hasTwoLinesEachWay && (style.usesRaggedEdges(at: cellSize) || style.usesEngraving(at: cellSize))
+    }
+
+    /// Padded cells, stitches and scored walls sit on a lighter core. On a
+    /// board of one line they cannot draw, so its line keeps full strength.
+    func opacity(in style: BoardGridStyle) -> Double {
+        hasTwoLinesEachWay ? style.coreOpacity(at: cellSize) : 1
+    }
+
+    var innerPath: Path {
+        // With fewer than two lines either way, `1..<(height - 1)` would trap.
+        guard isValid, hasTwoLinesEachWay else { return Path() }
+        var path = Path()
+        for row in 1..<(height - 1) {
+            let y = (CGFloat(row) + 0.5) * cellSize
+            path.move(to: CGPoint(x: cellSize / 2, y: y))
+            path.addLine(to: CGPoint(x: (CGFloat(width) - 0.5) * cellSize, y: y))
+        }
+        for column in 1..<(width - 1) {
+            let x = (CGFloat(column) + 0.5) * cellSize
+            path.move(to: CGPoint(x: x, y: cellSize / 2))
+            path.addLine(to: CGPoint(x: x, y: (CGFloat(height) - 0.5) * cellSize))
+        }
+        return path
+    }
+
+    var outlinePath: Path {
+        guard isValid else { return Path() }
+        let near = cellSize / 2
+        let right = (CGFloat(width) - 0.5) * cellSize
+        let bottom = (CGFloat(height) - 0.5) * cellSize
+        var path = Path()
+        path.move(to: CGPoint(x: near, y: near))
+        path.addLine(to: CGPoint(x: right, y: near))
+        path.addLine(to: CGPoint(x: right, y: bottom))
+        path.addLine(to: CGPoint(x: near, y: bottom))
+        path.closeSubpath()
+        return path
+    }
+}
+
 /// The engraved core uses the same half-cell intersections as the plain
 /// grid. Relief never changes the playing area, including rectangular boards.
 struct EngravedGridGeometry: Equatable {
