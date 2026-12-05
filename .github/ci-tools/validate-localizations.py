@@ -48,10 +48,11 @@ EXCLUDED_COMPILER_KEYS = {
     "Game layout geometry": ("Views/GameDetail/SingleGameView.swift", 1137, "DEBUG offline layout probe"),
     "Chat panel layout sizes": ("Views/GameDetail/SingleGameView.swift", 1143, "DEBUG offline chat layout probe"),
     "Clock model": ("Views/GameDetail/SingleGameView.swift", 1151, "DEBUG offline clock probe"),
-    "%@-%@ · %@ pt · device %lld×": ("UITesting/BoardMarkerAuditHarness.swift", 578, "DEBUG marker audit dimensions"),
-    "Unknown audit panel or sample: %@": ("UITesting/BoardMarkerAuditHarness.swift", 582, "DEBUG marker audit diagnostic"),
-    "This panel exceeds the screen at native size. Select one sample or use a larger device.": ("UITesting/BoardMarkerAuditHarness.swift", 584, "DEBUG marker audit diagnostic"),
-    "%@ · %@ pt · %lld× · %@": ("UITesting/BoardMarkerAuditHarness.swift", 628, "DEBUG marker export dimensions"),
+    "%@-%@ · %@ pt · device %lld×": ("UITesting/BoardMarkerAuditHarness.swift", 653, "DEBUG marker audit dimensions"),
+    "Unknown audit panel or sample: %@": ("UITesting/BoardMarkerAuditHarness.swift", 657, "DEBUG marker audit diagnostic"),
+    "This panel exceeds the screen at native size. Select one sample or use a larger device.": ("UITesting/BoardMarkerAuditHarness.swift", 659, "DEBUG marker audit diagnostic"),
+    "%@ · %@ pt · %lld× · %@": ("UITesting/BoardMarkerAuditHarness.swift", 703, "DEBUG marker export dimensions"),
+    "Standalone · %@ pt": ("UITesting/BoardMarkerAuditHarness.swift", 707, "DEBUG marker export standalone stones"),
 }
 
 

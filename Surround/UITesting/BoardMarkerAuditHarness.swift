@@ -445,6 +445,34 @@ private enum MarkerAuditFixtures {
         }
     }()
 
+    /// Boards one or two lines across, which OGS allows. The straight grid has
+    /// no inner lines there, and a one-line board's outline is that line.
+    static let narrowBoardSamples: [MarkerAuditSample] = {
+        [(9, 1), (1, 9), (2, 2), (1, 1)].flatMap { width, height in
+            [false, true].map { coordinates in
+                // The middle point; on 2×2, the corner opposite the first point.
+                let middle = [height / 2, width / 2]
+                let position = BoardPosition(width: width, height: height)
+                position[middle] = .hasStone(.black)
+                if middle != [0, 0] { position[[0, 0]] = .hasStone(.white) }
+                position.lastMove = .placeStone(middle[0], middle[1])
+                position.lastMoveColor = .black
+                let notes = switch (width, height) {
+                case (1, 1): "A single point: one last-move stone and no line."
+                case (2, 2): "Two lines each way: a last-move stone and a white stone at opposite corners of the outline, with no lines inside it."
+                default: "One line: a centered last-move stone and a white stone at the first point sit on that line, which is the grid's outline."
+                }
+                return MarkerAuditSample(
+                    id: "board-\(width)x\(height)\(coordinates ? "-coordinates" : "")",
+                    group: "board-sizes",
+                    title: "\(width)×\(height) · coordinates \(coordinates ? "on" : "off")",
+                    position: position, coordinates: coordinates,
+                    targets: middle == [0, 0] ? [middle] : [middle, [0, 0]],
+                    notes: notes)
+            }
+        }
+    }()
+
     /// A draw-only material stress sample, deliberately near full. This is
     /// not a legal game or an input to move validation: it checks adjacent
     /// stone silhouettes, open intersections and labels at native cell sizes.
@@ -508,7 +536,7 @@ private enum MarkerAuditFixtures {
     }()
 
     static var selectableSamples: [MarkerAuditSample] {
-        samples + boardSizeSamples + densePositionSamples + stoneGroupSamples
+        samples + boardSizeSamples + narrowBoardSamples + densePositionSamples + stoneGroupSamples
     }
 }
 

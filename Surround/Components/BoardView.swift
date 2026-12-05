@@ -174,8 +174,12 @@ struct Goban: View {
         let engraved = appearance.gridStyle.usesEngraving(at: size)
         let engravedInk = engraved ? appearance.engravedInk : nil
         let coordinateColor = engravedInk?.coordinates ?? appearance.coordinateColor
-        let coreOpacity = appearance.gridStyle.coreOpacity(at: size)
-        let lineColor = appearance.gridColor.opacity(coreOpacity)
+        let grid = StraightGridGeometry(width: width, height: height, cellSize: size)
+        let coreOpacity = grid.opacity(in: appearance.gridStyle)
+        // Engraved ink reaches the plain grid only where it stands in for
+        // the engraved grid, on a board of one line.
+        let lineColor = (engravedInk?.grid ?? appearance.gridColor).opacity(coreOpacity)
+        let replacesPlainGrid = grid.isReplaced(by: appearance.gridStyle)
         #if DEBUG
         let drawnRow = markerAuditState?.highlightedRow ?? highlightedRow
         let drawnColumn = markerAuditState?.highlightedColumn ?? highlightedColumn
@@ -275,26 +279,12 @@ struct Goban: View {
                     .accessibilityHidden(true)
                 }
                 Group {
-                    Path { path in
-                        for i in 1..<height-1 {
-                            path.move(to: CGPoint(x: size / 2, y: (CGFloat(i) + 0.5) * size))
-                            path.addLine(to: CGPoint(x: (CGFloat(width) - 0.5) * size, y:(CGFloat(i) + 0.5) * size))
-                        }
-                        for i in 1..<width-1 {
-                            path.move(to: CGPoint(x: (CGFloat(i) + 0.5) * size, y: size / 2))
-                            path.addLine(to: CGPoint(x: (CGFloat(i) + 0.5) * size, y: (CGFloat(height) - 0.5) * size))
-                        }
-                    }
-                    .stroke(lineColor, lineWidth: size < 10 ? 1 / displayScale : 0.5 * appearance.gridLineScale)
-                    Path { path in
-                        path.move(to: CGPoint(x: size / 2, y: size / 2))
-                        path.addLine(to: CGPoint(x: (CGFloat(width) - 0.5) * size, y: size / 2))
-                        path.addLine(to: CGPoint(x: (CGFloat(width) - 0.5) * size, y: (CGFloat(height) - 0.5) * size))
-                        path.addLine(to: CGPoint(x: size / 2, y: (CGFloat(height) - 0.5) * size))
-                        path.closeSubpath()
-                    }.stroke(lineColor, lineWidth: size < 10 ? 0.5 : appearance.gridLineScale)
+                    grid.innerPath
+                        .stroke(lineColor, lineWidth: size < 10 ? 1 / displayScale : 0.5 * appearance.gridLineScale)
+                    grid.outlinePath
+                        .stroke(lineColor, lineWidth: size < 10 ? 0.5 : appearance.gridLineScale)
                 }
-                .opacity(appearance.gridStyle.usesRaggedEdges(at: size) || engraved ? 0 : 1)
+                .opacity(replacesPlainGrid ? 0 : 1)
                 .animation(nil, value: appearance.gridStyle.usesRaggedEdges(at: size))
                 .animation(nil, value: engraved)
                 .animation(nil, value: coreOpacity)
