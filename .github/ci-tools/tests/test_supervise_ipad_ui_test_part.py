@@ -461,6 +461,8 @@ FAKE_XCRUN = textwrap.dedent("""\
     elif arguments[:3] == ["simctl", "io", arguments[2]] and arguments[3] == "screenshot":
         Path(arguments[4]).write_bytes(b"fake screenshot")
     elif arguments[:2] == ["simctl", "spawn"] and arguments[3:5] == ["launchctl", "list"]:
+        import time
+        time.sleep(float(os.environ.get("FAKE_LAUNCHCTL_SECONDS", "0")))
         listing = Path(os.environ["FAKE_LAUNCHCTL"])
         print(listing.read_text() if listing.exists() else {listing!r}, end="", flush=True)
         sys.exit(int(os.environ.get("FAKE_LAUNCHCTL_EXIT", "0")))
@@ -2570,6 +2572,20 @@ class SupervisorProcessTests(unittest.TestCase):
                          [(0, False)] * 3)
         self.assertFalse(any("backgroundAfterSeconds" in taken["sample"] for taken in capture["rounds"]))
         self.assertEqual(self.calls("taskpolicy.jsonl"), [])
+
+    def test_a_slow_job_list_delays_the_rounds_and_never_bunches_them(self):
+        # The simulator's job list may take up to 15 s. Scaled by 0.05, the rounds are 0.25 s apart and the list
+        # takes 1 s, four rounds' worth: the rounds still start 0.25 s apart, counted from the first.
+        self.env["FAKE_LAUNCHCTL_SECONDS"] = "1"
+        result = self.run_supervisor({"first": self.quiet_activity("    t =    19.97s     Synthesize event", 4)},
+                                     stall_scale=0.05)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        capture, = self.status()["stacks"]["captures"]
+        starts = [datetime.strptime(taken["atUTC"], "%Y-%m-%dT%H:%M:%S.%fZ").timestamp() for taken in capture["rounds"]]
+        self.assertEqual(len(starts), 3)
+        # Each round waits for its own time from the first. Counted from the request, all three started within 11 ms.
+        self.assertGreaterEqual(starts[1] - starts[0], 0.2, starts)
+        self.assertGreaterEqual(starts[2] - starts[0], 0.45, starts)
 
     def test_stack_captures_have_a_limit_and_never_overlap(self):
         def events(count, apart=1.5):

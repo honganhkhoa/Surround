@@ -816,8 +816,11 @@ CAPTURE_ROLES = {"appIdleWait": ("app",), "touchConfirmation": ("backboardd", "S
                  "droppedEvents": ("SpringBoard", "app")}
 # Each round samples for SAMPLE_SECONDS, and the rounds start
 # SAMPLE_PERIOD_SECONDS apart, each on its own time: a round never waits for
-# the one before it to read its symbols. A quiet synthesized event is so
-# sampled at 4, 9 and 14 s, whether or not XCTest has moved on: it confirms
+# the one before it to read its symbols. They count from the first, which
+# starts once the simulator's job list is read (it may take
+# LAUNCHCTL_LIMIT_SECONDS), so a slow list delays them all and never starts
+# them together. A quiet synthesized event is so sampled at 4, 9 and 14 s,
+# plus the list's time, whether or not XCTest has moved on: it confirms
 # an event itself after 5 s, while backboardd held the preflight's touches
 # 11.4 to 15.5 s and SpringBoard stayed busy up to 48 s. In one of them a
 # sample at 4 s came before the touch had even attached, and in another
@@ -1336,7 +1339,6 @@ class StackCaptures:
         return record
 
     def capture(self, kind, directory, record, still):
-        started = time.monotonic()  # The rounds keep time from the request, whatever the job list takes.
         try:
             directory.mkdir(parents=True)
             pids = record["pids"] = self.jobs(directory, record)
@@ -1346,7 +1348,9 @@ class StackCaptures:
                                    if kind == "appIdleWait" else
                                    "the simulator's launchctl list named none of " + ", ".join(CAPTURE_ROLES[kind]))
                 return
-            rounds, record["rounds"] = CAPTURE_ROUNDS[kind], []
+            # The rounds count from the first, which starts once the job list is
+            # read: a slow list delays them all and never bunches them.
+            rounds, record["rounds"], started = CAPTURE_ROUNDS[kind], [], time.monotonic()
             with concurrent.futures.ThreadPoolExecutor(max_workers=len(roles) * rounds) as pool:
                 submitted = []
                 for number in range(1, rounds + 1):
