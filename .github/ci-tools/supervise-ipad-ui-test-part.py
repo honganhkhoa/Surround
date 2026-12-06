@@ -916,14 +916,18 @@ REPORT_MINIMUM_SECONDS = 10
 # drag-offs did not. iOS 18.6 logs no such line; there "time is unchanged,
 # still enabled" came within 0.05 s of each minute (one log read). iOS 26.5
 # logs that line only when SpringBoard starts, so it counts only in a read
-# with no callback at all. A tick's lateness is read against the nearest
-# minute, and one in a minute's last second is early. So a tick a minute or
-# more late reads as on time or a little late, and the minute it skipped
-# shows it instead: the timer is set again for the next minute when it fires,
-# so a tick held across a whole minute stands for both. A SpringBoard that
-# restarts skips a minute too (CONT1, December 1, 2026: 120.6 s between
-# ticks), and the log's entries do not say which process logged them, so
-# neither tick is read as late.
+# with no callback at all. A tick's lateness is its time past the minute
+# before it, and one in a minute's last second is early. The timer is set
+# again for the next minute when it fires, so a tick held across a whole
+# minute stands for both: one that comes 60 + L s after its minute reads as
+# L s late, on time when L is under a second, and the minute it skipped
+# shows the rest. A SpringBoard that is down across a minute skips it too
+# (CONT1, December 1, 2026: 120.6 s between ticks), while one that restarted
+# within a minute in the next step, CONT2, left no missed minute and no late
+# tick. The ticks are read without the process that logged them, so a
+# restart shows, if at all, as a missed minute like a held tick, and the
+# restarted SpringBoard's first tick is read like any other: 1.04 s late in
+# CONT1.
 MINUTE_CALLBACK = "Handle mach timer callback"
 MINUTE_TICK_WITHOUT_CALLBACK = "time is unchanged, still enabled"
 MINUTE_TICK_PREDICATE = ('process == "SpringBoard" AND subsystem == "com.apple.SpringBoard" '
@@ -2578,10 +2582,11 @@ def run(args):
                 status["host"] = host.summary(failed_test_windows(status["attempts"]))
             except Exception as error:
                 status["errors"].append("host: {}: {}".format(type(error).__name__, error))
-            if code is not None and supervisor.external_signals:
-                status["exitCode"] = code = 128 + supervisor.external_signals[0]
             status["vmUptimeAtEndSeconds"] = vm_uptime_seconds()
             status["finishedAtUTC"] = utc_now()
+            # Read last, so that only the write itself can miss a signal.
+            if code is not None and supervisor.external_signals:
+                status["exitCode"] = code = 128 + supervisor.external_signals[0]
             (output / "status.json").write_text(json.dumps(status, indent=2) + "\n")
         finally:
             for signum, handler in handlers.items():

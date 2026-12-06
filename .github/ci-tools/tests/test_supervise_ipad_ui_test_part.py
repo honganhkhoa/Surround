@@ -559,6 +559,20 @@ FAKE_PS = textwrap.dedent("""\
     import sys
     print("%5s   0:12.34  98.0 R    123456" % sys.argv[-1])
 """).format(python=sys.executable)
+# The Mac's uptime takes 3 s to read at the step's end, its second read.
+FAKE_SLOW_SYSCTL = textwrap.dedent("""\
+    #!{python}
+    import os, sys, time
+    if sys.argv[-1] != "kern.boottime":
+        print("24000000")
+        sys.exit(0)
+    with open(os.environ["FAKE_SYSCTL_CALLS"], "a") as calls:
+        calls.write("kern.boottime\\n")
+    with open(os.environ["FAKE_SYSCTL_CALLS"]) as calls:
+        if len(calls.read().splitlines()) > 1:
+            time.sleep(3)
+    print("{{ sec = 1765000000, usec = 0 }} Sat Dec  6 00:00:00 2025")
+""").format(python=sys.executable)
 
 
 def alive(pid):
@@ -2534,8 +2548,8 @@ class SupervisorProcessTests(unittest.TestCase):
 
     def test_a_quiet_synthesized_event_keeps_sampling_after_xctest_moves_on(self):
         # XCTest confirms an event itself after 5 s; the stall it waited on can last longer.
-        # Scaled by 0.2, the capture starts 0.8 s after the event began, after the simulator's job list, and
-        # its rounds come a second apart; XCTest moves on at 1.4 s.
+        # Scaled by 0.2, the capture is requested 0.8 s after the event began, and once the simulator's job list
+        # is read its rounds come a second apart; XCTest moves on at 1.4 s.
         result = self.run_supervisor({"first": self.quiet_activity("    t =    19.97s     Synthesize event", 4,
                                                                    after=1.4)}, stall_scale=0.2)
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -2583,13 +2597,15 @@ class SupervisorProcessTests(unittest.TestCase):
         capture, = self.status()["stacks"]["captures"]
         starts = [datetime.strptime(taken["atUTC"], "%Y-%m-%dT%H:%M:%S.%fZ").timestamp() for taken in capture["rounds"]]
         self.assertEqual(len(starts), 3)
-        # Each round waits for its own time from the first. Counted from the request, all three started within 11 ms.
+        # Each round waits for its own time from the first. Counted from the request, all three started within 20 ms
+        # of each other in 16 runs.
         self.assertGreaterEqual(starts[1] - starts[0], 0.2, starts)
         self.assertGreaterEqual(starts[2] - starts[0], 0.45, starts)
 
     def test_stack_captures_have_a_limit_and_never_overlap(self):
         def events(count, apart=1.5):
-            # Scaled by 0.05, each event is sampled from 0.2 s to 0.7 s after it begins.
+            # Scaled by 0.05, each event's capture is requested 0.2 s after it begins, and its rounds start
+            # 0.25 s apart once the simulator's job list is read.
             return ([CANCELLED_TOUCH_STARTED, CANCELLED_TOUCH_START_PRINTED]
                     + [[apart, "    t =    {}.00s     Synthesize event".format(20 + number)] for number in range(count)]
                     + [[apart, CANCELLED_TOUCH_FAILED.replace("failed", "passed")]])
@@ -2810,6 +2826,28 @@ class SupervisorProcessTests(unittest.TestCase):
                 capture, = status["stacks"]["captures"]
                 self.assertEqual(capture["rounds"][0]["sample"]["error"], "stopped with the step")
                 self.assertEqual([name for name, pid in self.host_tools() if alive(pid)], [])
+
+    def test_a_signal_while_the_end_is_recorded_still_ends_the_step(self):
+        # The step's end reads the Mac's uptime before it checks for a signal, so a signal during that read
+        # still ends the step as the signal asks.
+        sysctl = self.root / "bin" / "sysctl"
+        sysctl.write_text(FAKE_SLOW_SYSCTL)
+        sysctl.chmod(0o755)
+        calls = self.root / "sysctl.txt"
+        self.env["FAKE_SYSCTL_CALLS"] = str(calls)
+        reads = lambda: len(calls.read_text().splitlines()) if calls.exists() else 0
+        process = self.start_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY}})
+        deadline = time.monotonic() + 30
+        while reads() < 2 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(reads(), 2)
+        time.sleep(0.5)
+        process.send_signal(signal.SIGINT)
+        output = self.finish_supervisor(process)
+        self.assertEqual(process.returncode, 128 + signal.SIGINT, output)
+        status = self.status()
+        self.assertEqual(status["exitCode"], 128 + signal.SIGINT)
+        self.assertIsNotNone(status["vmUptimeAtEndSeconds"])
 
     def test_cli_rejects_reused_diagnostics_and_unbounded_commands(self):
         self.diagnostics.mkdir()
