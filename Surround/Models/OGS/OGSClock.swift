@@ -204,12 +204,32 @@ extension OGSClock: Decodable {
         
         // logic from goban -> OGSConnectivity.ts -> computeNewPlayerClock
         let paused = pauseControl?.isPaused() ?? false
+
+        if case .Simple(let perMove) = system {
+            // Simple scalar payloads can be deadlines, so normalize both sides
+            // even at zero elapsed time (including a move made during a pause).
+            // Pause and move timestamps share the server clock; client drift
+            // only applies when comparing a running clock with local `now`.
+            let elapsedMilliseconds: Double
+            if paused, let pausedTime = pausedTime {
+                elapsedMilliseconds = pausedTime - lastMoveTime
+            } else {
+                elapsedMilliseconds = now - (lastMoveTime + serverTimeOffset)
+            }
+            let secondsElapsed = floor(max(0, elapsedMilliseconds) / 1000)
+            let perMoveTimeLeft = Double(perMove) - secondsElapsed
+            let currentTimeLeft = max(0, paused ? perMoveTimeLeft : timeUntilExpiration ?? perMoveTimeLeft)
+            blackTime.thinkingTimeLeft = currentPlayerColor == .black ? currentTimeLeft : Double(perMove)
+            whiteTime.thinkingTimeLeft = currentPlayerColor == .white ? currentTimeLeft : Double(perMove)
+            return
+        }
+
         let since = (paused && pausedTime != nil) ? max(pausedTime!, lastMoveTime) : now
         let secondsElapsed = floor((since - (lastMoveTime + serverTimeOffset)) / 1000)
 
         if secondsElapsed > 0 {
             var currentPlayerThinkingTime = currentPlayerColor == .black ? blackTime : whiteTime
-            var otherPlayerThinkingTime = currentPlayerColor == .black ? whiteTime : blackTime
+            let otherPlayerThinkingTime = currentPlayerColor == .black ? whiteTime : blackTime
             switch system {
             case .ByoYomi(_, _, let periodTime):
                 let periodTime = Double(periodTime)
@@ -251,13 +271,6 @@ extension OGSClock: Decodable {
                     blockTimeLeft += timeLeft
                 }
                 currentPlayerThinkingTime.blockTimeLeft = max(0, blockTimeLeft)
-            case .Simple(let perMove):
-                if paused {
-                    currentPlayerThinkingTime.thinkingTimeLeft = max(0, Double(perMove) - secondsElapsed)
-                } else {
-                    currentPlayerThinkingTime.thinkingTimeLeft = max(0, timeUntilExpiration ?? Double(perMove) - secondsElapsed)
-                }
-                otherPlayerThinkingTime.thinkingTimeLeft = Double(perMove)
             case .Absolute, .Fischer(_, _, _):
                 if paused {
                     currentPlayerThinkingTime.thinkingTimeLeft = max(0, (currentPlayerThinkingTime.thinkingTime ?? 0) - secondsElapsed)
