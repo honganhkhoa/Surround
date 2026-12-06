@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Supervisor regression tests use fake xcodebuild and xcrun only, never a real simulator."""
 
+import argparse
 from datetime import datetime, timedelta, timezone
 import importlib.util
 import io
@@ -8,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -112,9 +114,108 @@ DIGITIZER_GONE = {
                     "senderID: 0x1029186E00167; contacts: contacts: [pathIndex: 2; touchIdentifier: 303; touching; "
                     "locked; destinations: ((touchStream|filterDetachedTouches); contextID: 0xCF0C5698; "
                     "clientPort: 0x670F)]; destinations: []; latentSystemGestureDestinations: ()>"}
+# A passing step's console: a test XCTest timed, and one it skipped before printing a start time.
+PASSING_CONSOLE = [CANCELLED_TOUCH_STARTED, CANCELLED_TOUCH_START_PRINTED, "    t =    19.97s     Synthesize event",
+                   CANCELLED_TOUCH_FAILED.replace("failed", "passed"),
+                   "Test Case '-[SurroundUITests.ActivityBarUITests testSkipped]' started.",
+                   "Test Case '-[SurroundUITests.ActivityBarUITests testSkipped]' skipped (0.001 seconds)."]
+# What the popover's failure of CI run 47358133223 logged on iOS 26.5, moved into that test's window:
+# one of backboardd's 49 drops, the cancel that kept the app as a latent destination (shortened), and
+# the cancel that ends every synthesized event.
+DROPPED = {"timestamp": "2026-11-28 10:24:24.750000+0000", "messageType": "Default",
+           "eventMessage": "#BKSendHIDEvent: IOHIDEventSystemConnectionDispatchEvent error:0xE00002E8 -- "
+                           "Digitizer event dropped"}
+LATENT_CANCEL = {
+    "timestamp": "2026-11-28 10:24:25.613000+0000", "messageType": "Default",
+    "eventMessage": "cancel -- digitizer did disappear:<BKDirectTouchState: 0x113ae00e0; touchScreen; builtin; "
+                    "senderID: 0x105F690000011; contacts: contacts: []; destinations: []; "
+                    "latentSystemGestureDestinations: (<BKTouchDestination: 0x113842940; (hitTest); "
+                    "contextID: 0x2EC418ED; clientPort: 0x25873; inheritedSceneHostSettings: <identifier: "
+                    "sceneID:com.honganhkhoa.Surround-8CA1EE3C; touchBehavior: foreground>>)>"}
+TEARDOWN_CANCEL = {
+    "timestamp": "2026-11-28 10:24:10.000000+0000", "messageType": "Default",
+    "eventMessage": "cancel -- digitizer did disappear:<BKDirectTouchState: 0x600003b0e220; touchScreen; builtin; "
+                    "senderID: 0x1029186E00168; contacts: contacts: []; destinations: []; "
+                    "latentSystemGestureDestinations: ()>"}
+# The drag-off's touch as backboardd began it, shortened and moved like the lines above: its
+# touchscreen's attach and its contact going down and lifting. LATENT_CANCEL ends it; its drops
+# came from 1.57 s after the touch-down to the lift.
+DRAG_ATTACHED = {"timestamp": "2026-11-28 10:24:23.180000+0000", "messageType": "Default",
+                 "eventMessage": "digitizer attached (sender 105F690000011) service:<BKIOHIDService: 0x113b6a080; "
+                                 "serviceStatus: <unknown>; IOHIDService: IOHIDService name: id:0x105f690000011>"}
+DRAG_DOWN = {"timestamp": "2026-11-28 10:24:23.182000+0000", "messageType": "Default",
+             "eventMessage": "contact 2 presence: touching"}
+DRAG_LIFTED = {"timestamp": "2026-11-28 10:24:25.505000+0000", "messageType": "Default",
+               "eventMessage": "contact 2 presence: none"}
+DRAG_OFF = [DRAG_ATTACHED, DRAG_DOWN, DROPPED, {**DROPPED, "timestamp": "2026-11-28 10:24:24.770000+0000"},
+            DRAG_LIFTED, LATENT_CANCEL]
 TOUCH_LOG_NOTE = "getpwuid_r did not find a match for uid 501"
 TOUCH_LOG_END = '{"count":2,"finished":1}'
 CANCELLED_AT = datetime(2026, 11, 28, 10, 24, 24, 708878, tzinfo=timezone.utc).timestamp()
+
+# The simulator's mach clock in the pace lines below: the host's, as on CI.
+TICKS_PER_SECOND = supervise.host_ticks_per_second() or supervise.FALLBACK_TICKS_PER_SECOND
+TICKS_AT_EPOCH = 1795000000  # When the clock read zero: before every line below.
+MINUTE_UNCHANGED = "time is unchanged, still enabled"
+
+
+def ndjson_time(epoch):
+    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f+0000")
+
+
+def stall(kind, end, seconds, pid=4555, bare=False):
+    """One stall signpost as `log show --signpost --style ndjson` gives it, ending at epoch `end`."""
+    subsystem, category, name = {"updateSequence": ("com.apple.UIKit", "UpdateCycle.Stalls", "UpdateSequence"),
+                                 "commit": ("com.apple.coreanimation", "Transaction.Stalls", "Commit")}[kind]
+    ticks = int(round((end - TICKS_AT_EPOCH) * TICKS_PER_SECOND))
+    begin = ticks - int(round(seconds * TICKS_PER_SECOND))
+    message = str(begin) if bare else "__##__signpost.description#____#begin_time#_##_#{}##__##".format(begin)
+    if kind == "commit":
+        message += " seed=0x4"
+    return {"timestamp": ndjson_time(end), "eventType": "signpostEvent", "signpostType": "event",
+            "signpostScope": "process", "signpostName": name, "subsystem": subsystem, "category": category,
+            "processImagePath": "Surround", "processID": pid, "machTimestamp": ticks, "eventMessage": message}
+
+
+def renderbox_error(end, message="RBDrawable: no surface, dropping frame", pid=4555):
+    return {"timestamp": ndjson_time(end), "eventType": "logEvent", "messageType": "Default",
+            "subsystem": "com.apple.renderbox", "category": "error", "processImagePath": "Surround",
+            "processID": pid, "eventMessage": message}
+
+
+def springboard_line(end, message="Handle mach timer callback", category="StatusBarish"):
+    """One of SpringBoard's own lines, by default its minute tick."""
+    return {"timestamp": ndjson_time(end), "eventType": "logEvent", "messageType": "Default",
+            "subsystem": "com.apple.SpringBoard", "category": category, "processImagePath": "SpringBoard",
+            "processID": 4102, "eventMessage": message}
+
+
+def touch_lines(sender, attached, down=None, lifted=None, cancelled=None, drops=(), latent=False, touching=False):
+    """backboardd's lines for one synthesized touch, at epoch times; no `down` is a typing touch.
+    `touching` cancels it with its contact still touching."""
+    line = lambda when, message: {"timestamp": ndjson_time(when), "eventType": "logEvent", "messageType": "Default",
+                                  "subsystem": "com.apple.BackBoard", "category": "TouchEvents",
+                                  "processImagePath": "backboardd", "eventMessage": message}
+    lines = [line(attached, "digitizer attached (sender {}) service:<BKIOHIDService: 0x1>".format(sender))]
+    if down is not None:
+        lines.append(line(down, "contact 2 presence: touching"))
+    lines += [dict(line(when, DROPPED["eventMessage"]), category="Common") for when in drops]
+    if lifted is not None:
+        lines.append(line(lifted, "contact 2 presence: none"))
+    if cancelled is not None:
+        kept = "(<BKTouchDestination: 0x2; (hitTest); contextID: 0x2EC418ED; clientPort: 0x3>)" if latent else "()"
+        contacts = ("[pathIndex: 2; touchIdentifier: 303; touching; locked; destinations: ((touchStream); "
+                    "contextID: 0xCF0C5698; clientPort: 0x670F)]" if touching else "[]")
+        lines.append(line(cancelled, "cancel -- digitizer did disappear:<BKDirectTouchState: 0x4; touchScreen; "
+                                     "builtin; senderID: 0x{}; contacts: contacts: {}; destinations: []; "
+                                     "latentSystemGestureDestinations: {}>".format(sender, contacts, kept)))
+    return lines
+
+
+def pace_log(*entries):
+    """What `log show` printed for the pace query: its note, the entries and its closing count."""
+    return "\n".join(['Filtering the log data using "..."'] + [json.dumps(entry) for entry in entries]
+                     + ['{"count":%d,"finished":1}' % len(entries)]) + "\n"
 # A step in which the simulator crashed under one test and cancelled a touch in another.
 CRASH_AND_TOUCH_SUMMARY = {
     "result": "Failed", "failedTests": 2, "passedTests": 8, "skippedTests": 0,
@@ -177,6 +278,54 @@ APP_FRAME = ("Surround.debug.dylib", "GameRow.accessibilityLabel.getter", 52)
 UNDEFINED_KEY_FRAMES = (XCTEST_ENDED_FRAMES[:2]
                         + [("Foundation", "-[NSObject(NSKeyValueCoding) valueForUndefinedKey:]", 252)]
                         + XCTEST_ENDED_FRAMES[7:])
+
+
+# A simulator's `launchctl list`, with the app's and its runner's jobs as iOS 26.5 names them.
+APP_PID, BACKBOARDD_PID, SPRINGBOARD_PID, TESTMANAGERD_PID = 4555, 4101, 4102, 4103
+LAUNCHCTL_LISTING = ("PID\tStatus\tLabel\n{}\t0\tcom.apple.backboardd\n{}\t0\tcom.apple.SpringBoard\n"
+                     "-\t0\tcom.apple.ReportCrash\n{}\t0\tcom.apple.testmanagerd\n"
+                     "{}\t0\tUIKitApplication:com.honganhkhoa.Surround[8a1c][rb-legacy]\n"
+                     "4556\t0\tUIKitApplication:com.honganhkhoa.SurroundUITests.xctrunner[1f2e][rb-legacy]\n"
+                     ).format(BACKBOARDD_PID, SPRINGBOARD_PID, TESTMANAGERD_PID, APP_PID)
+# Two samples as `top -l 0 -s 5 -n 12 -o cpu -stats pid,command,cpu,time,state,mem` printed them on
+# macOS 27.2, shortened: a time can hold a space, a command a space, and the columns widen.
+TOP_OUTPUT = """Processes: 612 total, 4 running, 608 sleeping, 3051 threads 
+2026/12/06 08:55:52
+Load Avg: 3.00, 3.67, 3.40 
+CPU usage: 18.49% user, 13.21% sys, 68.29% idle 
+SharedLibs: 272M resident, 67M data, 67M linkedit.
+PhysMem: 6900M used (1200M wired, 900M compressor), 190M unused.
+VM: 881T vsize, 57G framework vsize, 100(0) swapins, 200(0) swapouts.
+
+PID    COMMAND          %CPU TIME     STATE    MEM  
+99387  dataaccessd      0.0  00:00.27 sleeping 11M  
+Processes: 612 total, 5 running, 1 stuck, 606 sleeping, 3051 threads 
+2026/12/06 08:55:57
+Load Avg: 4.50, 3.70, 3.41 
+CPU usage: 50.00% user, 30.00% sys, 20.00% idle 
+PhysMem: 6900M used (1200M wired, 900M compressor), 1.5G unused.
+VM: 881T vsize, 57G framework vsize, 103(3) swapins, 207(7) swapouts.
+
+PID    COMMAND          %CPU TIME     STATE    MEM   
+623    Surround         95.5 173 hrs  running  821M  
+0      kernel_task      25.5 72:51:06 running  113M+ 
+20315  Google Chrome He 11.5 00:00.83 running  9056K+
+Processes: 612 total, 3 running, 609 sleeping, 3051 threads 
+2026/12/06 08:56:02
+Load Avg: 2.25, 3.50, 3.40 
+CPU usage: 10.00% user, 10.00% sys, 80.00% idle 
+PhysMem: 6900M used (1200M wired, 900M compressor), 700M unused.
+VM: 881T vsize, 57G framework vsize, 103(0) swapins, 207(0) swapouts.
+
+PID    COMMAND          %CPU TIME     STATE    MEM  
+623    Surround         4.5  173 hrs  sleeping 821M  
+"""
+# What `vm_stat -c 2 1` printed on macOS 27.2, its last columns left out: totals since boot, then an interval.
+VM_STAT_OUTPUT = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
+    free   active   specul inactive throttle    wired  prgable   faults     copy    0fill reactive   purged file-backed anonymous cmprssed cmprssor  dcomprs   comprs  pageins  pageout  swapins swapouts
+   10421   375904     2365   385450        0   418644       28   46190M 7257195K   29323M 1541979K  198059K      228276    535443  1964390   854053 1072127K 2210617K 1023853K  1437327 29987642 58470762
+   10215   375637     2375   385450        0   419158       38     6641       38     1439        0        0      228302    535160  1964290   854002      101        0       26        3        0        2
+"""
 
 
 def touch_log(*entries):
@@ -259,6 +408,9 @@ FAKE_XCODEBUILD = textwrap.dedent("""\
         Path(os.environ["FAKE_SLEEPER_PID"]).write_text(str(sleeper.pid))
     print("Test Suite 'Selected tests' started", flush=True)
     for line in scenario.get("console", []):
+        if isinstance(line, list):  # [seconds to wait, line]
+            time.sleep(line[0])
+            line = line[1]
         print(line, flush=True)
     for report in scenario.get("reports", []):
         path = Path(os.environ["FAKE_REPORTS"]) / report["name"]
@@ -308,6 +460,30 @@ FAKE_XCRUN = textwrap.dedent("""\
         print(json.dumps({{"devices": {{"com.apple.CoreSimulator.SimRuntime.iOS-26-5": [device]}}}}))
     elif arguments[:3] == ["simctl", "io", arguments[2]] and arguments[3] == "screenshot":
         Path(arguments[4]).write_bytes(b"fake screenshot")
+    elif arguments[:2] == ["simctl", "spawn"] and arguments[3:5] == ["launchctl", "list"]:
+        listing = Path(os.environ["FAKE_LAUNCHCTL"])
+        print(listing.read_text() if listing.exists() else {listing!r}, end="", flush=True)
+        sys.exit(int(os.environ.get("FAKE_LAUNCHCTL_EXIT", "0")))
+    elif arguments[:2] == ["simctl", "spawn"] and arguments[3:5] == ["log", "stream"]:
+        import time
+        with open(os.environ["FAKE_STREAM_CALLS"], "a") as calls:
+            calls.write(json.dumps(arguments) + "\\n")
+        if os.environ.get("FAKE_STREAM_HOLDER"):
+            # Something that holds the pipe after simctl ends; simctl passes its stop on to a real stream.
+            holder = os.fork()
+            if holder == 0:
+                os.setsid()
+                time.sleep(float(os.environ.get("FAKE_STREAM_SECONDS", "30")))
+                os._exit(0)
+            Path(os.environ["FAKE_STREAM_HOLDER"]).write_text(str(holder))
+        print('Filtering the log data using "' + arguments[-1] + '"', flush=True)
+        time.sleep(float(os.environ.get("FAKE_STREAM_DELAY", "0")))
+        stream = Path(os.environ["FAKE_STREAM"])
+        if stream.exists():
+            print(stream.read_text(), end="", flush=True)
+        if os.environ.get("FAKE_STREAM_EXIT", "0") != "0":
+            sys.exit(int(os.environ["FAKE_STREAM_EXIT"]))
+        time.sleep(float(os.environ.get("FAKE_STREAM_SECONDS", "30")))
     elif arguments[:2] == ["simctl", "spawn"] and arguments[3:5] == ["log", "show"]:
         import time
         if Path(os.environ["FAKE_SIM_STATE"]).read_text().split(",")[0] != "Booted":
@@ -315,13 +491,71 @@ FAKE_XCRUN = textwrap.dedent("""\
             print("An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, "
                   "code=405):\\nProcess spawn via launchd failed because device is not booted.", flush=True)
             sys.exit(149)
-        time.sleep(float(os.environ.get("FAKE_TOUCH_LOG_SECONDS", "0")))
-        log = Path(os.environ["FAKE_TOUCH_LOG"])
+        # The step's log asks for signposts, SpringBoard's reads for its process; the touch log for neither.
+        if "--signpost" in arguments:
+            source = "STEP_LOG"
+        elif arguments[-1] == 'process == "SpringBoard"':
+            source = "SPRINGBOARD_LOG"
+        else:
+            source = "TOUCH_LOG"
+        time.sleep(float(os.environ.get("FAKE_" + source + "_SECONDS", "0")))
+        log = Path(os.environ["FAKE_" + source])
         if log.exists():
             print(log.read_text(), end="", flush=True)
-        sys.exit(int(os.environ.get("FAKE_TOUCH_LOG_EXIT", "0")))
+        sys.exit(int(os.environ.get("FAKE_" + source + "_EXIT", "0")))
     else:
         sys.exit("unexpected xcrun " + " ".join(arguments))
+""").format(python=sys.executable, listing=LAUNCHCTL_LISTING)
+
+# Host tools that print what the real ones print, then wait to be stopped, as
+# `top -l` and `vm_stat -c` do between samples. Each records its pid.
+FAKE_HOST_TOOL = textwrap.dedent("""\
+    #!{python}
+    import os, sys, time
+    from pathlib import Path
+    name = Path(sys.argv[0]).name
+    with open(os.environ["FAKE_HOST_PIDS"], "a") as pids:
+        pids.write("%s %d %s\\n" % (name, os.getpid(), " ".join(sys.argv[1:])))
+    canned = Path(os.environ["FAKE_HOST_OUTPUT"]) / name
+    print(canned.read_text() if canned.exists() else "", end="", flush=True)
+    time.sleep(float(os.environ.get("FAKE_HOST_SECONDS", "60")))
+""").format(python=sys.executable)
+
+# `sample` writes its call graph to -file; `ps` prints one process's times.
+FAKE_SAMPLE = textwrap.dedent("""\
+    #!{python}
+    import json, os, sys, time
+    from pathlib import Path
+    arguments = sys.argv[1:]
+    with open(os.environ["FAKE_SAMPLE_CALLS"], "a") as calls:
+        calls.write(json.dumps(arguments) + "\\n")
+    # FAKE_SAMPLE_SECONDS_<duration> slows only the samples of that duration: the probe's last one second.
+    time.sleep(float(os.environ.get("FAKE_SAMPLE_SECONDS_" + arguments[1], os.environ.get("FAKE_SAMPLE_SECONDS", "0"))))
+    # Like `sample`, it says when it has sampled, then reads symbols before it writes.
+    # FAKE_SAMPLE_EMPTY says nothing and takes no stack, as a starved sampler's heading-only call graph.
+    empty = os.environ.get("FAKE_SAMPLE_EMPTY") == "1"
+    if not empty:
+        print("Sampling completed, processing symbols...", flush=True)
+    time.sleep(float(os.environ.get("FAKE_SAMPLE_SYMBOL_SECONDS", "0")))
+    code = int(os.environ.get("FAKE_SAMPLE_EXIT", "0"))
+    if code == 0:
+        Path(arguments[arguments.index("-file") + 1]).write_text(
+            "Call graph:\\n\\nTotal number in stack (recursive counted multiple, when >=5):\\n" if empty else
+            "Call graph:\\n    2000 Thread_1   DispatchQueue_1\\n")
+    else:
+        print("sample cannot examine process %s for unknown reasons" % arguments[0], file=sys.stderr)
+    sys.exit(code)
+""").format(python=sys.executable)
+FAKE_TASKPOLICY = textwrap.dedent("""\
+    #!{python}
+    import json, os, sys
+    with open(os.environ["FAKE_TASKPOLICY_CALLS"], "a") as calls:
+        calls.write(json.dumps(sys.argv[1:]) + "\\n")
+""").format(python=sys.executable)
+FAKE_PS = textwrap.dedent("""\
+    #!{python}
+    import sys
+    print("%5s   0:12.34  98.0 R    123456" % sys.argv[-1])
 """).format(python=sys.executable)
 
 
@@ -850,7 +1084,10 @@ class EvidenceTests(unittest.TestCase):
         a_minute_later = datetime(2026, 11, 28, 10, 25, 24, 708878, tzinfo=timezone.utc).timestamp()
         self.assertEqual(supervise.cancelled_touches(lines), [CANCELLED_AT, a_minute_later])
         self.assertIn("unknown digitizer", supervise.TOUCH_LOG_PREDICATE)
-        self.assertIn("touching;", supervise.TOUCH_LOG_PREDICATE)
+        # The query keeps every disappearance, since a latent cancel has no contact
+        # left; only the parser asks for a contact still touching.
+        self.assertIn("digitizer did disappear", supervise.TOUCH_LOG_PREDICATE)
+        self.assertNotIn("touching;", supervise.TOUCH_LOG_PREDICATE)
 
     def test_a_cancelled_touch_belongs_to_the_failed_test_that_was_running(self):
         start = CANCELLED_AT - 20.022
@@ -914,6 +1151,350 @@ class EvidenceTests(unittest.TestCase):
             self.assertFalse(supervise.scan_core_simulator_log(str(log) + ".missing", None)[0])
 
 
+class DiagnosticsTests(unittest.TestCase):
+    """What the supervisor records beside a step: host samples, test windows and the stall watch."""
+
+    def test_top_samples_keep_spaces_in_times_and_commands_and_widening_columns(self):
+        samples = supervise.parse_top(TOP_OUTPUT.splitlines(True))
+        self.assertEqual(len(samples), 3)
+        busy = samples[1]
+        self.assertEqual(busy["at"], datetime(2026, 12, 6, 8, 55, 57).timestamp())
+        self.assertEqual((busy["load"], busy["idle"], busy["unusedMB"], busy["swapins"], busy["swapouts"]),
+                         (4.5, 20.0, 1536.0, 3, 7))
+        self.assertEqual(busy["processes"], [("Surround", 95.5), ("kernel_task", 25.5), ("Google Chrome He", 11.5)])
+        self.assertEqual(supervise.megabytes("2816K"), 2.75)
+        self.assertIsNone(supervise.megabytes("lots"))
+
+    def test_top_summary_leaves_out_the_first_sample_and_reads_a_window(self):
+        samples = supervise.parse_top(TOP_OUTPUT.splitlines(True))
+        summary = supervise.summarize_top(samples)
+        self.assertEqual(summary["samples"], 2)
+        self.assertEqual(summary["idleCPUPercent"], {"min": 20.0, "p10": 20.0, "median": 20.0})
+        self.assertEqual(summary["loadAverage1Minute"], {"median": 2.25, "max": 4.5})
+        self.assertEqual(summary["unusedMemoryMB"], {"min": 700, "median": 700})
+        self.assertEqual((summary["swapins"], summary["swapouts"]), (3, 7))
+        self.assertEqual(summary["busiest"][0], {"command": "Surround", "meanCPUPercent": 50.0, "maxCPUPercent": 95.5})
+        self.assertEqual([entry["command"] for entry in summary["busiest"]], ["Surround", "kernel_task", "Google Chrome He"])
+        window = supervise.summarize_top(samples, datetime(2026, 12, 6, 8, 56).timestamp(),
+                                         datetime(2026, 12, 6, 8, 56, 5).timestamp(), busiest=0)
+        self.assertEqual((window["samples"], window["idleCPUPercent"]["min"]), (1, 80.0))
+        self.assertNotIn("busiest", window)
+        self.assertEqual(supervise.summarize_top(samples[:1]), {"samples": 0})
+
+    def stamped_vm_stat(self, start=1765011350):
+        return ["{} {}\n".format(supervise.utc_stamp(start + 5 * index), line)
+                for index, line in enumerate(VM_STAT_OUTPUT.splitlines())]
+
+    def test_vm_stat_rows_keep_suffixed_totals_and_the_time_each_arrived(self):
+        page, rows = supervise.parse_vm_stat(self.stamped_vm_stat())
+        self.assertEqual(page, 16384)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual((rows[0][1]["faults"], rows[0][1]["copy"]), (46190 * 10 ** 6, 7257195 * 10 ** 3))
+        self.assertEqual(rows[1][0], 1765011350 + 15)
+        summary = supervise.summarize_vm_stat(page, rows)
+        self.assertEqual(summary["intervals"], 1)
+        self.assertEqual(summary["freeMB"], {"min": 160, "median": 160})
+        self.assertEqual(summary["pageins"], {"total": 26, "maxInInterval": 26})
+        self.assertEqual(summary["swapouts"], {"total": 2, "maxInInterval": 2})
+        self.assertEqual(summary["compressorMB"], {"max": 13344})
+        self.assertEqual(supervise.summarize_vm_stat(page, rows, 0, 1), {"intervals": 0})
+
+    def test_host_summary_reads_each_failed_test_window(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder)
+            (output / "host-top.txt").write_text(TOP_OUTPUT)
+            (output / "host-vm_stat.txt").write_text("".join(self.stamped_vm_stat()))
+            attempts = [{"failedTestStarts": {SELECTOR: datetime(2026, 12, 6, 8, 55, 54).timestamp()},
+                         "failedTestSeconds": {SELECTOR: 4.0, QUERY_SELECTOR: 9.0}},
+                        {"failedTestStarts": {SELECTOR: 1765011360.0}, "failedTestSeconds": {SELECTOR: 10.0}}]
+            windows = supervise.failed_test_windows(attempts)
+            self.assertEqual([label for label, _, _ in windows], [SELECTOR, "rerun " + SELECTOR])
+            summary = supervise.HostSampler(output, 60).summary(windows)
+        first, rerun = summary["failedTests"]
+        self.assertEqual((first["test"], first["top"]["samples"], first["top"]["idleCPUPercent"]["min"]),
+                         (SELECTOR, 1, 20.0))
+        self.assertEqual([entry["command"] for entry in first["top"]["busiest"]], ["Surround", "kernel_task", "Google Chrome He"])
+        self.assertEqual((rerun["vm_stat"]["intervals"], rerun["top"]["samples"]), (1, 0))
+        self.assertEqual(summary["top"]["samples"], 2)
+        missing = supervise.HostSampler(Path("/nonexistent"), 60).summary([])
+        self.assertIn("error", missing["top"])
+        self.assertIn("error", missing["vm_stat"])
+
+    def test_simulator_jobs_name_exact_jobs_and_one_app_only(self):
+        self.assertEqual(supervise.simulator_jobs(LAUNCHCTL_LISTING),
+                         {"app": APP_PID, "backboardd": BACKBOARDD_PID, "SpringBoard": SPRINGBOARD_PID,
+                          "testmanagerd": TESTMANAGERD_PID})
+        twice = LAUNCHCTL_LISTING + "4600\t0\tUIKitApplication:com.honganhkhoa.Surround[9b2d][rb-legacy]\n"
+        self.assertNotIn("app", supervise.simulator_jobs(twice))
+        others = "PID\tStatus\tLabel\n-\t0\tcom.apple.backboardd\n77\t0\tcom.apple.SpringBoard.Extra\n"
+        self.assertEqual(supervise.simulator_jobs(others), {})
+
+    def test_the_touch_log_keeps_drops_and_every_cancel_but_counts_the_same_touches(self):
+        for wanted in ('category == "Common" AND eventMessage CONTAINS "Digitizer event dropped"',
+                       'eventMessage CONTAINS "digitizer did disappear")', 'eventMessage CONTAINS "unknown digitizer"',
+                       'eventMessage BEGINSWITH "digitizer attached"', 'eventMessage BEGINSWITH "contact "'):
+            self.assertIn(wanted, supervise.TOUCH_LOG_PREDICATE)
+        self.assertNotIn("touching;", supervise.TOUCH_LOG_PREDICATE)
+        lines = touch_log(TEARDOWN_CANCEL, UNKNOWN_DIGITIZER, DROPPED, moved(LATENT_CANCEL, sender="0x1029186E00167"),
+                          DIGITIZER_GONE).splitlines()
+        # A touch's attach and its contact's lines are no cancelled touch either.
+        self.assertEqual(supervise.cancelled_touches(touch_log(
+            moved(DRAG_ATTACHED, 1.5), moved(DRAG_DOWN, 1.5), UNKNOWN_DIGITIZER, DIGITIZER_GONE).splitlines()),
+            [CANCELLED_AT])
+        # A contact-less cancel of the same touchscreen, and a drop, are no cancelled touch.
+        self.assertEqual(supervise.cancelled_touches(lines), [CANCELLED_AT])
+        self.assertEqual(supervise.cancelled_touches([line for line in lines if "touching;" not in line]), [])
+        entries = supervise.touch_log_entries(lines)
+        self.assertEqual(len(entries), 5)
+        self.assertEqual(entries[0][0], datetime(2026, 11, 28, 10, 24, 10, tzinfo=timezone.utc).timestamp())
+
+    def test_only_drops_and_a_latent_cancel_in_one_touch_label_the_popovers_fault(self):
+        start = datetime(2026, 11, 28, 10, 24, 4, 686000, tzinfo=timezone.utc).timestamp()
+        starts, seconds = {CANCELLED_SELECTOR: start}, {CANCELLED_SELECTOR: 32.738}
+
+        def label(*entries):
+            return supervise.dropped_touch_events(supervise.touch_log_entries(touch_log(*entries).splitlines()),
+                                                  starts, seconds)
+        both = label(TEARDOWN_CANCEL, *DRAG_OFF)
+        self.assertEqual(both, {CANCELLED_SELECTOR: {
+            "droppedEvents": 2, "latentCancels": 1, "firstDropAtUTC": "2026-11-28T10:24:24.750Z", "popoverFault": True,
+            "touches": [{"sender": "0x105f690000011", "attachedAtUTC": "2026-11-28T10:24:23.180Z",
+                         "downAtUTC": "2026-11-28T10:24:23.182Z", "liftedAtUTC": "2026-11-28T10:24:25.505Z",
+                         "cancelledAtUTC": "2026-11-28T10:24:25.613Z", "droppedEvents": 2,
+                         "firstDropAtUTC": "2026-11-28T10:24:24.750Z", "lastDropAtUTC": "2026-11-28T10:24:24.770Z",
+                         "latentContexts": ["0x2EC418ED"], "stillTouching": False}]}})
+        # Drops in one touch and a latent destination kept by the next are not the fault.
+        apart = label(*touch_lines("105F690000012", start + 10, start + 10.01, start + 10.5, start + 10.6,
+                                   drops=[start + 10.2]),
+                      *touch_lines("105F690000013", start + 14, start + 14.01, start + 14.2, start + 14.3, latent=True))
+        self.assertEqual((apart[CANCELLED_SELECTOR]["droppedEvents"], apart[CANCELLED_SELECTOR]["latentCancels"],
+                          apart[CANCELLED_SELECTOR]["popoverFault"], len(apart[CANCELLED_SELECTOR]["touches"])),
+                         (1, 1, False, 2))
+        self.assertFalse(label(DROPPED)[CANCELLED_SELECTOR]["popoverFault"])
+        self.assertEqual(label(LATENT_CANCEL)[CANCELLED_SELECTOR],
+                         {"droppedEvents": 0, "latentCancels": 1, "firstDropAtUTC": None, "popoverFault": False,
+                          "touches": []})
+        self.assertEqual(label(TEARDOWN_CANCEL, DIGITIZER_GONE), {})
+        self.assertEqual(label(*[moved(entry, 60) for entry in DRAG_OFF]), {})
+
+    def test_touches_run_from_their_attach_to_the_cancel_that_names_their_sender(self):
+        base = datetime(2026, 11, 28, 10, 24, 4, tzinfo=timezone.utc).timestamp()
+        lines = (touch_lines("105F690000020", base + 1)  # Typing: no contact goes down, and no cancel yet.
+                 + touch_lines("105F690000021", base + 2, base + 2.01, base + 2.2, base + 2.3)
+                 + touch_lines("105F690000022", base + 5, base + 5.01, None, None, drops=[base + 6]))
+        # After an unknown digitizer both of a sender's states are cancelled, in either order: the touch ends
+        # at the first, and the second adds its contact still touching and its latent destination. The typing
+        # touch ends late.
+        lines += [touch_lines("105F690000022", 0, cancelled=base + 7)[-1],
+                  touch_lines("105F690000022", 0, cancelled=base + 7.001, latent=True, touching=True)[-1],
+                  touch_lines("105F690000020", 0, cancelled=base + 8)[-1]]
+        sessions = supervise.touch_sessions(supervise.touch_log_entries(touch_log(*lines).splitlines()))
+        self.assertEqual([(s["sender"], s["down"] is not None, round(s["cancelled"] - base, 3), len(s["drops"]),
+                           s["latentContexts"], s["stillTouching"]) for s in sessions],
+                         [("0x105f690000020", False, 8, 0, [], False), ("0x105f690000021", True, 2.3, 0, [], False),
+                          ("0x105f690000022", True, 7, 1, ["0x2EC418ED"], True)])
+        # The other order: the state with the contact is cancelled first, and the empty one adds nothing.
+        other = (touch_lines("105F690000024", base + 10, base + 10.01, None, base + 10.5, touching=True)
+                 + [touch_lines("105F690000024", 0, cancelled=base + 10.5)[-1]])
+        session, = supervise.touch_sessions(supervise.touch_log_entries(touch_log(*other).splitlines()))
+        self.assertEqual((round(session["cancelled"] - base, 3), session["latentContexts"], session["stillTouching"]),
+                         (10.5, [], True))
+        # The drop came while the latest touch was live; one between touches belongs to none.
+        lonely = touch_lines("105F690000023", base + 9, base + 9.01, base + 9.2, base + 9.3)
+        lonely.append(dict(lonely[0], timestamp=ndjson_time(base + 9.5), eventMessage=DROPPED["eventMessage"]))
+        sessions = supervise.touch_sessions(supervise.touch_log_entries(touch_log(*lonely).splitlines()))
+        self.assertEqual(sessions[0]["drops"], [])
+
+    def test_minute_ticks_name_each_late_one_with_its_test(self):
+        minute = datetime(2026, 11, 28, 10, 25, tzinfo=timezone.utc).timestamp()
+        windows = [{"test": "A", "outcome": "passed", "start": minute - 50, "end": minute + 30},
+                   {"test": "B", "outcome": "failed", "start": minute + 40, "end": minute + 100}]
+        ticks = lambda *lines: supervise.minute_ticks(
+            supervise.touch_log_entries(touch_log(*lines).splitlines()), windows)
+        # On time is 33 ms before the minute; 21.5 s late in B; 2 s late between tests.
+        record = ticks(springboard_line(minute - 0.033), springboard_line(minute + 60 + 21.5),
+                       springboard_line(minute + 120 + 2), springboard_line(minute + 170.5, MINUTE_UNCHANGED))
+        self.assertEqual(record, {
+            "line": "Handle mach timer callback", "ticks": 3, "firstAtUTC": "2026-11-28T10:24:59.967Z",
+            "lastAtUTC": "2026-11-28T10:27:02.000Z", "maxLateSeconds": 21.5,
+            "late": [{"atUTC": "2026-11-28T10:26:21.500Z", "lateSeconds": 21.5, "test": "B", "outcome": "failed"},
+                     {"atUTC": "2026-11-28T10:27:02.000Z", "lateSeconds": 2.0, "test": None, "outcome": None}],
+            "longestGapSeconds": 81.533, "missedMinutes": []})
+        # A tick held across a whole minute stands for both and reads as on time; the minute no tick stood for
+        # is listed with the test running then.
+        record = ticks(springboard_line(minute - 0.033), springboard_line(minute + 120.4),
+                       springboard_line(minute + 180 - 0.033))
+        self.assertEqual((record["late"], record["longestGapSeconds"]), ([], 120.433))
+        self.assertEqual(record["missedMinutes"], [{
+            "firstMissedUTC": "2026-11-28T10:26:00.000Z", "minutes": 1, "tickBeforeUTC": "2026-11-28T10:24:59.967Z",
+            "tickAfterUTC": "2026-11-28T10:27:00.400Z", "test": "B", "outcome": "failed"}])
+        # iOS 18.6 logs no callback; its time-unchanged line stands in.
+        record = ticks(springboard_line(minute + 0.04, MINUTE_UNCHANGED), springboard_line(minute + 60 - 0.044, MINUTE_UNCHANGED))
+        self.assertEqual((record["line"], record["ticks"], record["late"], record["maxLateSeconds"]),
+                         (MINUTE_UNCHANGED, 2, [], 0.04))
+        self.assertEqual(ticks(), {"line": None, "ticks": 0})
+
+    def test_the_step_counts_every_touch_and_lists_those_that_dropped_or_kept_a_gesture(self):
+        base = datetime(2026, 11, 28, 10, 24, 4, tzinfo=timezone.utc).timestamp()
+        windows = [{"test": "A", "outcome": "passed", "start": base, "end": base + 20}]
+        lines = (touch_lines("105F690000030", base + 1)
+                 + touch_lines("105F690000031", base + 2, base + 2.01, base + 2.2, base + 2.3)
+                 + touch_lines("105F690000032", base + 5, base + 5.01, base + 7, base + 7.1, drops=[base + 6.6],
+                               latent=True)
+                 + touch_lines("105F690000033", base + 25, base + 25.01, base + 25.2, base + 25.3, latent=True))
+        sessions = supervise.touch_sessions(supervise.touch_log_entries(touch_log(*lines).splitlines()))
+        record = supervise.step_touches(sessions, windows)
+        self.assertEqual({key: value for key, value in record.items() if key != "listed"},
+                         {"touches": 4, "wentDown": 3, "withDrops": 1, "withLatentDestination": 2,
+                          "dropsAndLatentInOneTouch": 1, "notListed": 0})
+        self.assertEqual([(touch["sender"], touch["test"], touch["droppedEvents"]) for touch in record["listed"]],
+                         [("0x105f690000032", "A", 1), ("0x105f690000033", None, 0)])
+
+    def test_springboards_longest_silence_is_measured_inside_each_touch_that_went_down(self):
+        base = datetime(2026, 11, 28, 10, 24, 4, tzinfo=timezone.utc).timestamp()
+        lines = (touch_lines("105F690000040", base + 1)
+                 + touch_lines("105F690000041", base + 2, base + 2.01, base + 4.3, base + 4.4, drops=[base + 3.6],
+                               latent=True)
+                 + touch_lines("105F690000042", base + 6, base + 6.01, base + 6.2, base + 6.3))
+        sessions = supervise.touch_sessions(supervise.touch_log_entries(touch_log(*lines).splitlines()))
+        times = [base + 1.5, base + 2.1, base + 2.4, base + 3.8, base + 4.35, base + 6.1, base + 6.15]
+        found = supervise.touch_silences(times, sessions, base, base + 10)
+        self.assertEqual([(touch["attachedAtUTC"], touch["longestSilenceSeconds"], touch["springBoardLines"])
+                          for touch in found],
+                         [("2026-11-28T10:24:06.000Z", 1.4, 4), ("2026-11-28T10:24:10.000Z", 0.15, 2)])
+        self.assertEqual(supervise.touch_silences(times, sessions, base + 5, base + 10)[0]["attachedAtUTC"],
+                         "2026-11-28T10:24:10.000Z")
+
+    def test_percentile_takes_the_nearest_rank(self):
+        self.assertIsNone(supervise.percentile([], 0.5))
+        self.assertEqual(supervise.percentile([4, 1, 3, 2], 0.5), 2)
+        self.assertEqual(supervise.percentile(range(1, 11), 0.9), 9)
+        self.assertEqual(supervise.percentile([7], 0.1), 7)
+
+    def test_the_stall_watch_asks_once_for_an_activity_that_stays_quiet(self):
+        asked = []
+        watch = supervise.StallWatch(lambda *request: asked.append(request))
+        watch.feed(CANCELLED_TOUCH_STARTED, 0)
+        watch.feed(APP_IDLE_WAIT, 1)
+        watch.check(20.9)
+        # xcodebuild's own notes are not news from the test.
+        watch.feed("2026-12-05 07:12:34.567 xcodebuild[1234:5678] [MT] IDETestOperationsObserverDebug: note", 15)
+        watch.check(21)
+        self.assertEqual([request[:4] for request in asked],
+                         [("appIdleWait", CANCELLED_SELECTOR, "Wait for com.honganhkhoa.Surround to idle", 20)])
+        still = asked[0][4]
+        self.assertTrue(still())
+        watch.check(60)
+        self.assertEqual(len(asked), 1)
+        watch.feed('    t =    25.00s     Find the "activity.list" Other', 25)
+        self.assertFalse(still())
+        watch.feed("    t =    25.50s     Synthesize event", 30)
+        watch.check(33.9)
+        watch.check(34)
+        self.assertEqual([request[0] for request in asked], ["appIdleWait", "touchConfirmation"])
+        # Another process's idle wait, and an activity after its test ended, ask for nothing.
+        watch.feed(SPRINGBOARD_IDLE_WAIT, 40)
+        watch.check(100)
+        watch.feed(CANCELLED_TOUCH_FAILED, 101)
+        watch.feed(APP_IDLE_WAIT, 102)
+        watch.check(200)
+        self.assertEqual(len(asked), 2)
+        # A scaled watch asks sooner.
+        scaled = supervise.StallWatch(lambda *request: asked.append(request), 0.05)
+        scaled.feed(CANCELLED_TOUCH_STARTED, 0)
+        scaled.feed(APP_IDLE_WAIT, 0)
+        scaled.check(1)
+        self.assertEqual(len(asked), 3)
+
+
+    def test_pace_lines_give_each_stall_its_length_from_its_begin_time(self):
+        end = datetime(2026, 11, 28, 10, 24, 10, tzinfo=timezone.utc).timestamp()
+        no_begin = dict(stall("updateSequence", end, 0.1), eventMessage="__##__signpost.description##__##")
+        late_begin = stall("commit", end, 0.1)
+        late_begin["machTimestamp"] -= TICKS_PER_SECOND  # It would begin after it ended.
+        plain = dict(stall("updateSequence", end, 0.3), category="UpdateCycle")  # Kept only in memory.
+        lines = pace_log(stall("updateSequence", end, 0.5), stall("commit", end + 1, 0.25),
+                         stall("updateSequence", end + 2, 1.5, bare=True), no_begin, late_begin, plain,
+                         renderbox_error(end + 3), renderbox_error(end + 4, "RBLayer: stale image queue, 0x1"),
+                         renderbox_error(end + 5, "RBDevice: something new")).splitlines()
+        lines.append("not json")
+        stalls, renderbox, counts = supervise.pace_entries(lines)
+        self.assertEqual([(found["kind"], found["pid"], found["end"], round(found["ticks"] / TICKS_PER_SECOND, 3))
+                          for found in stalls],
+                         [("updateSequence", 4555, end, 0.5), ("commit", 4555, end + 1, 0.25),
+                          ("updateSequence", 4555, end + 2, 1.5)])
+        self.assertEqual([line["kind"] for line in renderbox], ["noSurface", "staleImageQueue", "other"])
+        self.assertEqual(counts, {"lines": 12, "unparsed": 2, "noBeginTime": 2})
+
+    def test_each_test_and_each_rerun_gets_a_window_even_without_an_end_line(self):
+        attempts = [{"endedAt": 1000.0, "tests": [
+            {"test": "A/B/testOne", "outcome": "passed", "seconds": 10.0, "startedAt": 100.0},
+            {"test": "A/B/testCrashed", "outcome": None, "seconds": None, "startedAt": 120.0},
+            {"test": "A/B/testSkipped", "outcome": "skipped", "seconds": 0.001, "startedAt": 200.0},
+            {"test": "A/B/testNoStart", "outcome": "passed", "seconds": 5.0, "startedAt": None},
+            {"test": "A/B/testLast", "outcome": None, "seconds": None, "startedAt": 300.0}]},
+            {"endedAt": 1500.0, "tests": [{"test": "A/B/testCrashed", "outcome": "passed", "seconds": 20.0,
+                                           "startedAt": 1200.0}]}]
+        self.assertEqual([(window["test"], window["outcome"], window["start"], window["end"])
+                          for window in supervise.report_windows(attempts)],
+                         [("A/B/testOne", "passed", 100.0, 110.0), ("A/B/testCrashed", None, 120.0, 200.0),
+                          ("A/B/testSkipped", "skipped", 200.0, 200.001), ("A/B/testLast", None, 300.0, 1000.0),
+                          ("rerun A/B/testCrashed", "passed", 1200.0, 1220.0)])
+
+    def test_the_pace_report_sums_up_each_kind_apart_for_each_test(self):
+        start = datetime(2026, 11, 28, 10, 24, 0, tzinfo=timezone.utc).timestamp()
+        windows = [{"test": "A/B/testOne", "outcome": "failed", "start": start, "end": start + 30},
+                   {"test": "A/B/testQuiet", "outcome": "passed", "start": start + 40, "end": start + 60},
+                   {"test": "A/B/testSkipped", "outcome": "skipped", "start": start + 60, "end": start + 60.001}]
+        lines = pace_log(
+            stall("commit", start + 5, 4.5),  # The launch's first commit, however long.
+            stall("commit", start + 8, 0.2), stall("commit", start + 9, 0.3),
+            stall("updateSequence", start + 8, 0.1), stall("updateSequence", start + 9, 0.5),
+            stall("updateSequence", start + 20, 1.0),
+            stall("updateSequence", start + 30.5, 0.05),  # Just after the test, so still its own.
+            stall("commit", start - 30, 0.4, pid=4000),  # The step before's last launch.
+            stall("updateSequence", start - 29, 0.4, pid=4000),
+            renderbox_error(start + 10), renderbox_error(start + 10.1), renderbox_error(start + 50, "x"))
+        stalls, renderbox, _ = supervise.pace_entries(lines.splitlines())
+        report = supervise.pace_report(stalls, renderbox, windows, TICKS_PER_SECOND)
+        one, quiet, skipped = report["tests"]
+        self.assertEqual(one["updateSequence"], {"n": 4, "p50": 0.1, "p90": 1.0, "max": 1.0, "atLeast250ms": 2,
+                                                 "totalSeconds": 1.65})
+        self.assertEqual(one["commit"], {"n": 2, "p50": 0.2, "p90": 0.3, "max": 0.3, "atLeast250ms": 1,
+                                         "totalSeconds": 0.5})
+        self.assertEqual(one["launchCommits"], [4.5])
+        self.assertEqual(one["longest"], {"kind": "launchCommit", "seconds": 4.5,
+                                          "endUTC": "2026-11-28T10:24:05.000Z"})
+        self.assertEqual(one["lastStallBeforeEndSeconds"], -0.5)
+        self.assertEqual(one["renderboxErrors"], {"noSurface": 2})
+        self.assertNotIn("noStallSignposts", one)
+        # A test with no stall lost its signposts or had no app running; a skipped one says nothing.
+        self.assertTrue(quiet["noStallSignposts"])
+        self.assertEqual(quiet["updateSequence"]["n"], 0)
+        self.assertIsNone(quiet["updateSequence"]["p50"])
+        self.assertEqual(quiet["renderboxErrors"], {"other": 1})
+        self.assertNotIn("noStallSignposts", skipped)
+        self.assertEqual(report["outsideTests"], {"4000": {"stalls": 2, "firstUTC": "2026-11-28T10:23:30.000Z",
+                                                           "lastUTC": "2026-11-28T10:23:31.000Z"}})
+        self.assertEqual(report["step"]["launchCommit"]["n"], 1)
+        self.assertEqual(report["step"]["updateSequence"]["n"], 4)
+        self.assertEqual((report["stallSignposts"], report["renderboxErrors"]), (9, 3))
+
+    def test_reports_stay_inside_the_steps_margin(self):
+        class Late:
+            external_signals = []
+
+            def remaining(self):
+                return -supervise.REPORT_MARGIN_SECONDS + 5
+
+        status = {"attempts": [{"startedAt": 100.0, "tests": []}]}
+        supervise.step_reports(Late(), argparse.Namespace(simulator=UDID), status, Path("/nonexistent"), True)
+        self.assertEqual(status["stepLog"], {"notRead": "only 5 s remained of the step's margin"})
+        status = {"attempts": []}
+        supervise.step_reports(Late(), argparse.Namespace(simulator=UDID), status, Path("/nonexistent"), True)
+        self.assertEqual(status["stepLog"], {"notRead": "no attempt ran"})
+
+
 class SupervisorProcessTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -926,6 +1507,13 @@ class SupervisorProcessTests(unittest.TestCase):
         xcrun = self.root / "bin" / "xcrun"
         xcrun.write_text(FAKE_XCRUN)
         xcrun.chmod(0o755)
+        for name, script in (("top", FAKE_HOST_TOOL), ("vm_stat", FAKE_HOST_TOOL), ("sample", FAKE_SAMPLE),
+                             ("ps", FAKE_PS), ("taskpolicy", FAKE_TASKPOLICY)):
+            (self.root / "bin" / name).write_text(script)
+            (self.root / "bin" / name).chmod(0o755)
+        (self.root / "host-output").mkdir()
+        (self.root / "host-output" / "top").write_text(TOP_OUTPUT)
+        (self.root / "host-output" / "vm_stat").write_text(VM_STAT_OUTPUT)
         (self.root / "xcodebuild.py").write_text(FAKE_XCODEBUILD)
         self.bundle = str(self.root / "TestResults" / "SurroundUITests-iPad-Messages-1.xcresult")
         self.diagnostics = self.root / "TestResults" / "SurroundUITests-iPad-Messages-1-Diagnostics"
@@ -938,7 +1526,16 @@ class SupervisorProcessTests(unittest.TestCase):
                         FAKE_READY=str(self.ready), FAKE_SLEEPER_PID=str(self.root / "sleeper.pid"),
                         FAKE_PIDS=str(self.root / "fake.pids"), FAKE_SIM_STATE=str(self.root / "sim-state"),
                         FAKE_TOUCH_LOG=str(self.root / "touch-log.ndjson"),
+                        FAKE_STEP_LOG=str(self.root / "step-log.ndjson"),
+                        FAKE_SPRINGBOARD_LOG=str(self.root / "springboard-log.ndjson"),
+                        FAKE_LAUNCHCTL=str(self.root / "launchctl.txt"),
+                        FAKE_STREAM=str(self.root / "stream.ndjson"), FAKE_STREAM_CALLS=str(self.root / "stream.jsonl"),
+                        FAKE_HOST_PIDS=str(self.root / "host.pids"), FAKE_HOST_OUTPUT=str(self.root / "host-output"),
+                        FAKE_SAMPLE_CALLS=str(self.root / "sample.jsonl"),
+                        FAKE_TASKPOLICY_CALLS=str(self.root / "taskpolicy.jsonl"),
                         FAKE_UDID=UDID, PYTHONDONTWRITEBYTECODE="1")
+        for name in ("GITHUB_ACTIONS", "RUNNER_TEMP"):
+            self.env.pop(name, None)
         (self.root / "sim-state").write_text("Booted")
 
     def tearDown(self):
@@ -949,15 +1546,25 @@ class SupervisorProcessTests(unittest.TestCase):
                 os.killpg(int(pid), signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
+        for _, pid in self.host_tools():
+            if alive(pid):
+                os.kill(pid, signal.SIGKILL)
         sleeper = self.root / "sleeper.pid"
         if sleeper.exists() and alive(int(sleeper.read_text())):
             os.kill(int(sleeper.read_text()), signal.SIGKILL)
         self.temporary.cleanup()
 
-    def command(self, deadline=600, min_rerun=0, interrupt_grace=5, touch_log_limit=20):
-        return [sys.executable, str(SCRIPT), "--simulator", UDID, "--deadline-seconds", str(deadline),
+    def host_tools(self):
+        """(name, pid) of each host tool the supervisor started."""
+        path = self.root / "host.pids"
+        return [(line.split()[0], int(line.split()[1])) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def command(self, deadline=600, min_rerun=0, interrupt_grace=5, touch_log_limit=20, stall_scale=1,
+                watch_drops=False):
+        return [sys.executable, str(SCRIPT), "--simulator", UDID, "--deadline-seconds", str(deadline)] + (
+                ["--watch-dropped-events"] if watch_drops else []) + [
                 "--diagnostics", str(self.diagnostics), "--min-rerun-seconds", str(min_rerun),
-                "--touch-log-seconds", str(touch_log_limit),
+                "--touch-log-seconds", str(touch_log_limit), "--stall-scale", str(stall_scale),
                 "--interrupt-grace-seconds", str(interrupt_grace), "--terminate-grace-seconds", "0.5",
                 "--report-directory", str(self.root / "reports"),
                 "--core-simulator-log", str(self.core_log), "--",
@@ -986,20 +1593,51 @@ class SupervisorProcessTests(unittest.TestCase):
         first.update(changes)
         return first
 
-    def test_passing_part_leaves_no_diagnostics(self):
-        result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY}})
+    def test_passing_part_keeps_its_status_console_and_host_samples(self):
+        # A second gives the host tools time to start, as every real step does.
+        result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY, "console": PASSING_CONSOLE,
+                                                "sleep": 1}})
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn(b"Test Suite 'Selected tests' started", result.stdout)
-        self.assertFalse(self.diagnostics.exists())
         self.assertEqual(len(self.calls()), 1)
         self.assertEqual(list((self.root / "TestResults").glob(".console-*")), [])
+        self.assertIn(b"Test Suite 'Selected tests' started", (self.diagnostics / "console.log").read_bytes())
+        status = self.status()
+        self.assertEqual(status["exitCode"], 0)
+        self.assertNotIn("rerun", status)
+        self.assertIsNone(status["stackProbe"])
+        self.assertEqual(status["stacks"], {"captures": [], "skipped": {}, "watchError": None})
+        timed, skipped = status["attempts"][0]["tests"]
+        # The console's own start time, read in the host's time zone, as XCTest printed it.
+        self.assertEqual(timed, {"test": CANCELLED_SELECTOR, "outcome": "passed", "seconds": 32.738,
+                                 "startedAt": datetime(2026, 11, 28, 10, 24, 4, 686000).timestamp()})
+        self.assertEqual((skipped["test"], skipped["outcome"], skipped["seconds"]),
+                         ("SurroundUITests/ActivityBarUITests/testSkipped", "skipped", 0.001))
+        self.assertAlmostEqual(skipped["startedAt"], time.time(), delta=60)
+        # Both host tools ran for no longer than the step's longest possible run, and stopped with it.
+        tools = dict(self.host_tools())
+        self.assertEqual(sorted(tools), ["top", "vm_stat"])
+        self.assertFalse(any(alive(pid) for pid in tools.values()))
+        launched = {line.split()[0]: line.split()[2:] for line in (self.root / "host.pids").read_text().splitlines()}
+        # (600 s deadline + 5 + 0.5 s of signal grace + 600 s) / 5 s, and two more.
+        self.assertEqual(launched["top"][:4], ["-l", "243", "-s", "5"])
+        self.assertEqual(launched["vm_stat"], ["-c", launched["top"][1], "5"])
+        self.assertEqual((self.diagnostics / "host-top.txt").read_text(), TOP_OUTPUT)
+        stamped = (self.diagnostics / "host-vm_stat.txt").read_text().splitlines()
+        self.assertEqual([line.split(" ", 1)[1] for line in stamped], VM_STAT_OUTPUT.splitlines())
+        host = status["host"]
+        self.assertEqual(host["top"]["samples"], 2)
+        self.assertEqual(host["top"]["idleCPUPercent"], {"min": 20.0, "p10": 20.0, "median": 20.0})
+        self.assertEqual(host["vm_stat"]["intervals"], 1)
+        self.assertEqual(host["vm_stat"]["pageout"], {"total": 3, "maxInInterval": 3})
+        self.assertEqual(host["failedTests"], [])
 
     def test_held_stdout_is_drained_for_a_bounded_time_and_its_holder_killed(self):
         started = time.monotonic()
         result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY, "inheritStdout": True}})
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertLess(time.monotonic() - started, 15)
-        self.assertFalse(self.diagnostics.exists())
+        self.assertEqual(self.status()["exitCode"], 0)
         pid = int((self.root / "sleeper.pid").read_text())
         for _ in range(50):
             if not alive(pid):
@@ -1511,7 +2149,8 @@ class SupervisorProcessTests(unittest.TestCase):
         return first
 
     def touch_log_calls(self):
-        return [call for call in self.calls("xcrun.jsonl") if call[:2] == ["simctl", "spawn"]]
+        return [call for call in self.calls("xcrun.jsonl")
+                if call[:2] == ["simctl", "spawn"] and supervise.TOUCH_LOG_PREDICATE in call]
 
     def test_a_cancelled_touch_reruns_the_failed_test_and_recovers(self):
         result = self.run_supervisor({"first": self.cancelled_touch(),
@@ -1736,6 +2375,425 @@ class SupervisorProcessTests(unittest.TestCase):
         self.assertEqual(status["rerun"]["reasonNotRerun"], "the step was interrupted")
         self.assertEqual(self.touch_log_calls(), [])
         self.assertEqual(len(self.calls()), 1)
+
+    def test_a_step_that_asks_watches_for_dropped_events_and_samples_springboard_and_the_app(self):
+        # Two drops of one burst a second into the test, while it runs.
+        (self.root / "stream.ndjson").write_text(touch_log(DROPPED, moved(DROPPED, 0.02)))
+        self.env["FAKE_STREAM_DELAY"] = "1"
+        result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY, "console": [
+            CANCELLED_TOUCH_STARTED, CANCELLED_TOUCH_START_PRINTED,
+            [3, CANCELLED_TOUCH_FAILED.replace("failed", "passed")]]}}, watch_drops=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn(b"[SurroundCI] backboardd dropped touch events in " + CANCELLED_SELECTOR.encode() +
+                      b"; sampling stacks into ", result.stdout)
+        status = self.status()
+        watch = status["droppedEventWatch"]
+        self.assertEqual((watch["streams"], watch["droppedEventLines"], watch["bursts"], watch["failedStreams"]),
+                         (1, 2, 1, []))
+        stream, = self.calls("stream.jsonl")
+        self.assertEqual(stream, ["simctl", "spawn", UDID, "log", "stream", "--style", "ndjson", "--timeout", "60",
+                                  "--predicate", supervise.DROP_WATCH_PREDICATE])
+        capture, = status["stacks"]["captures"]
+        self.assertEqual((capture["kind"], capture["test"], capture["quietSeconds"]),
+                         ("droppedEvents", CANCELLED_SELECTOR, None))
+        taken, = capture["rounds"]
+        self.assertEqual(sorted(taken["samples"]), ["SpringBoard", "app"])
+        self.assertNotIn("activityStillLatest", taken)
+        self.assertIn(b"Digitizer event dropped", (self.diagnostics / "dropped-events-stream.ndjson").read_bytes())
+        # When the step ends the watch stops at once, even while something holds the stream's pipe after
+        # simctl has ended, and every line it read is on disk.
+        self.tearDown()
+        self.setUp()
+        (self.root / "stream.ndjson").write_text(touch_log(DROPPED, moved(DROPPED, 0.02)))
+        holder = self.root / "stream-holder.pid"
+        self.env.update(FAKE_STREAM_HOLDER=str(holder), FAKE_STREAM_SECONDS="20")
+        try:
+            started = time.monotonic()
+            result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY, "sleep": 2}},
+                                         watch_drops=True)
+            self.assertLess(time.monotonic() - started, 15)
+        finally:
+            try:
+                os.kill(int(holder.read_text()), signal.SIGKILL)
+            except (OSError, ValueError):
+                pass
+        self.assertEqual(result.returncode, 0, result.stdout)
+        watch = self.status()["droppedEventWatch"]
+        self.assertEqual((watch["droppedEventLines"], watch.get("stillRunningAtFinish")), (2, None))
+        self.assertEqual((self.diagnostics / "dropped-events-stream.ndjson").read_bytes().count(
+            b"Digitizer event dropped"), 2)
+        # A stream that fails is recorded and tried again later; it decides nothing.
+        self.tearDown()
+        self.setUp()
+        self.env["FAKE_STREAM_EXIT"] = "149"
+        result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY, "sleep": 2}}, watch_drops=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        watch = self.status()["droppedEventWatch"]
+        self.assertEqual((watch["streams"], [failed["exitCode"] for failed in watch["failedStreams"]]), (1, [149]))
+        # Other steps run no stream.
+        self.tearDown()
+        self.setUp()
+        result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY, "sleep": 1}})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIsNone(self.status()["droppedEventWatch"])
+        self.assertEqual(self.calls("stream.jsonl"), [])
+
+    def test_drops_and_a_latent_cancel_in_a_failed_test_are_named_without_a_rerun(self):
+        result = self.run_supervisor({"first": self.cancelled_touch(log=touch_log(TEARDOWN_CANCEL, *DRAG_OFF))})
+        self.assertEqual(result.returncode, 65, result.stdout)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertIn(b"::warning title=Dropped touch events::backboardd dropped 2 touch events during " +
+                      CANCELLED_SELECTOR.encode() + b", and the cancel of a touch that dropped them kept a system "
+                      b"gesture open", result.stdout)
+        self.assertIn(b"[SurroundCI] No rerun: " + CANCELLED.encode() + b" failed with:", result.stdout)
+        touches = self.status()["cancelledTouches"]
+        self.assertEqual(touches["cancelledAtUTC"], {})
+        self.assertEqual(touches["droppedEvents"][CANCELLED_SELECTOR]["popoverFault"], True)
+        # The query began two seconds before the test; its first line, a teardown cancel, shows the log reached back.
+        self.assertEqual((touches["queryStartUTC"], touches["firstLineUTC"], touches["lastLineUTC"], touches["lines"]),
+                         ("2026-11-28T10:24:02.000Z", "2026-11-28T10:24:10.000Z", "2026-11-28T10:24:25.613Z", 7))
+        self.assertEqual(touches["droppedEvents"][CANCELLED_SELECTOR]["touches"][0]["latentContexts"], ["0x2EC418ED"])
+        # A cancelled touch beside them is still rerun, and still named.
+        self.tearDown()
+        self.setUp()
+        result = self.run_supervisor({"first": self.cancelled_touch(
+            log=touch_log(UNKNOWN_DIGITIZER, DIGITIZER_GONE, *DRAG_OFF)),
+            "rerun": {"exit": 0, "summary": PASSED_SUMMARY}})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn(b"::warning title=Dropped touch events::", result.stdout)
+        self.assertEqual(self.status()["rerun"]["causes"], ["cancelledTouch"])
+
+    def quiet_activity(self, line, quiet, after=None, failed=False):
+        """A test whose activity `line` stays quiet for `quiet` seconds before the test ends; with
+        `after`, another activity comes that many seconds in."""
+        console = [CANCELLED_TOUCH_STARTED, CANCELLED_TOUCH_START_PRINTED, line]
+        if after is not None:
+            console.append([after, '    t =    30.00s     Find the "activity.list" Other'])
+            quiet -= after
+        console.append([quiet, CANCELLED_TOUCH_FAILED if failed else CANCELLED_TOUCH_FAILED.replace("failed", "passed")])
+        if failed:
+            return {"exit": 65, "summary": CANCELLED_TOUCH_SUMMARY, "console": console}
+        return {"exit": 0, "summary": PASSED_SUMMARY, "console": console}
+
+    def samples(self):
+        return self.calls("sample.jsonl")
+
+    def test_a_quiet_idle_wait_samples_the_app_three_times_and_decides_nothing(self):
+        # Scaled by 0.05, the app is sampled after 1 s of quiet, its rounds starting 0.25 s apart.
+        result = self.run_supervisor({"first": self.quiet_activity(APP_IDLE_WAIT, 4)}, stall_scale=0.05)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn(b"[SurroundCI] Wait for com.honganhkhoa.Surround to idle stayed quiet for 1 s in " +
+                      CANCELLED_SELECTOR.encode() + b"; sampling stacks into ", result.stdout)
+        status = self.status()
+        self.assertEqual(status["exitCode"], 0)
+        capture, = status["stacks"]["captures"]
+        self.assertEqual((capture["kind"], capture["test"], capture["directory"]),
+                         ("appIdleWait", CANCELLED_SELECTOR, "stacks/01-appIdleWait-testNothingLeadsOpensActivity"))
+        self.assertEqual(capture["pids"], {"app": APP_PID, "backboardd": BACKBOARDD_PID, "SpringBoard": SPRINGBOARD_PID,
+                                           "testmanagerd": TESTMANAGERD_PID})
+        self.assertEqual(len(capture["rounds"]), 3)
+        self.assertNotIn("activityEndedBeforeRound", capture)
+        for number, sampled in enumerate(capture["rounds"], 1):
+            self.assertEqual(sampled["ps"].split()[0], str(APP_PID))
+            self.assertEqual((sampled["sample"]["exitCode"], sampled["sample"]["callGraph"]), (0, True))
+            self.assertTrue((self.diagnostics / capture["directory"] / "app-{}.txt".format(number)).exists())
+        # Without -mayDie, which would read every symbol before the first stack. Each round's sample starts on
+        # its own thread, so on a busy Mac they may start out of order.
+        self.assertEqual(sorted(self.samples()), [[str(APP_PID), "2", "10", "-file", str(
+            self.diagnostics / capture["directory"] / "app-{}.txt".format(number))] for number in (1, 2, 3)])
+        self.assertIn(["simctl", "spawn", UDID, "launchctl", "list"], self.calls("xcrun.jsonl"))
+
+    def test_an_idle_wait_that_ends_stops_the_app_samples(self):
+        # Scaled by 0.2, the app is sampled after 4 s of quiet and its rounds start a second apart; the next
+        # activity comes 4.5 s in, while the first round is sampled.
+        self.env["FAKE_SAMPLE_SECONDS"] = "0.6"
+        result = self.run_supervisor({"first": self.quiet_activity(APP_IDLE_WAIT, 7, after=4.5)}, stall_scale=0.2)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        capture, = self.status()["stacks"]["captures"]
+        self.assertEqual(len(capture["rounds"]), 1)
+        self.assertEqual(capture["activityEndedBeforeRound"], 2)
+
+    def test_a_quiet_synthesized_event_samples_backboardd_springboard_and_testmanagerd(self):
+        # Scaled by 0.05, after 0.2 s of quiet.
+        result = self.run_supervisor({"first": self.quiet_activity("    t =    19.97s     Synthesize event", 2)},
+                                     stall_scale=0.05)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        capture, = self.status()["stacks"]["captures"]
+        self.assertEqual(capture["kind"], "touchConfirmation")
+        # Three rounds, a period apart (5 s, scaled to 0.25 s), each of all three processes.
+        self.assertEqual(len(capture["rounds"]), 3)
+        for taken in capture["rounds"]:
+            self.assertEqual(sorted(taken["samples"]), ["SpringBoard", "backboardd", "testmanagerd"])
+            self.assertTrue(all(sampled["callGraph"] for sampled in taken["samples"].values()))
+            self.assertTrue(taken["activityStillLatest"])
+        self.assertEqual(sorted(call[0] for call in self.samples()),
+                         sorted([str(BACKBOARDD_PID), str(SPRINGBOARD_PID), str(TESTMANAGERD_PID)] * 3))
+        self.assertTrue((self.diagnostics / capture["directory"] / "testmanagerd-3.txt").exists())
+
+    def test_a_quiet_synthesized_event_keeps_sampling_after_xctest_moves_on(self):
+        # XCTest confirms an event itself after 5 s; the stall it waited on can last longer.
+        # Scaled by 0.2, the capture starts 0.8 s after the event began, after the simulator's job list, and
+        # its rounds come a second apart; XCTest moves on at 1.4 s.
+        result = self.run_supervisor({"first": self.quiet_activity("    t =    19.97s     Synthesize event", 4,
+                                                                   after=1.4)}, stall_scale=0.2)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        capture, = self.status()["stacks"]["captures"]
+        self.assertEqual([taken["activityStillLatest"] for taken in capture["rounds"]], [True, False, False])
+
+    def test_samples_read_symbols_in_the_background_and_rounds_keep_their_time(self):
+        # Each sample takes 0.1 s to sample, then 1.5 s for symbols. Scaled by 0.05, the rounds start
+        # 0.25 s apart, while the first round still reads its symbols.
+        self.env.update(FAKE_SAMPLE_SECONDS="0.1", FAKE_SAMPLE_SYMBOL_SECONDS="1.5")
+        result = self.run_supervisor({"first": self.quiet_activity("    t =    19.97s     Synthesize event", 4)},
+                                     stall_scale=0.05)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        capture, = self.status()["stacks"]["captures"]
+        starts = [datetime.strptime(taken["atUTC"], "%Y-%m-%dT%H:%M:%S.%fZ").timestamp() for taken in capture["rounds"]]
+        self.assertEqual(len(starts), 3)
+        self.assertLess(starts[2] - starts[0], 1.2)
+        sampled = [record for taken in capture["rounds"] for record in taken["samples"].values()]
+        self.assertTrue(all(record["callGraph"] for record in sampled))
+        # Each moved to background priority once it said it had sampled, well before its symbols were read.
+        self.assertTrue(all(record["backgroundAfterSeconds"] < 1.4 for record in sampled), sampled)
+        moved = self.calls("taskpolicy.jsonl")
+        self.assertEqual(len(moved), 9)
+        self.assertTrue(all(call[:2] == ["-b", "-p"] for call in moved))
+
+    def test_a_call_graph_without_a_thread_is_no_stacks_and_a_silent_sample_keeps_its_priority(self):
+        # A sample that never says it has sampled stays at normal priority, and its empty call graph
+        # counts as no stacks, as it would in the job's probe.
+        self.env["FAKE_SAMPLE_EMPTY"] = "1"
+        result = self.run_supervisor({"first": self.quiet_activity(APP_IDLE_WAIT, 4)}, stall_scale=0.05)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        capture, = self.status()["stacks"]["captures"]
+        self.assertEqual([(taken["sample"]["exitCode"], taken["sample"]["callGraph"]) for taken in capture["rounds"]],
+                         [(0, False)] * 3)
+        self.assertFalse(any("backgroundAfterSeconds" in taken["sample"] for taken in capture["rounds"]))
+        self.assertEqual(self.calls("taskpolicy.jsonl"), [])
+
+    def test_stack_captures_have_a_limit_and_never_overlap(self):
+        def events(count, apart=1.5):
+            # Scaled by 0.05, each event is sampled from 0.2 s to 0.7 s after it begins.
+            return ([CANCELLED_TOUCH_STARTED, CANCELLED_TOUCH_START_PRINTED]
+                    + [[apart, "    t =    {}.00s     Synthesize event".format(20 + number)] for number in range(count)]
+                    + [[apart, CANCELLED_TOUCH_FAILED.replace("failed", "passed")]])
+        result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY, "console": events(8)}},
+                                     stall_scale=0.05)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        stacks = self.status()["stacks"]
+        self.assertEqual(len(stacks["captures"]), 6)
+        self.assertEqual(stacks["skipped"], {"touchConfirmation": 2})
+        # While one capture runs, later quiet events are skipped; the step's end lets it finish.
+        self.tearDown()
+        self.setUp()
+        self.env["FAKE_SAMPLE_SECONDS"] = "1"
+        result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY, "console": events(3, 0.5)}},
+                                     stall_scale=0.05)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        stacks = self.status()["stacks"]
+        self.assertEqual(len(stacks["captures"]), 1)
+        self.assertEqual(stacks["skipped"], {"touchConfirmation": 2})
+        self.assertEqual(len(stacks["captures"][0]["rounds"]), 3)
+        for taken in stacks["captures"][0]["rounds"]:
+            self.assertEqual(sorted(taken["samples"]), ["SpringBoard", "backboardd", "testmanagerd"])
+            self.assertTrue(all(sampled["exitCode"] == 0 for sampled in taken["samples"].values()))
+
+    def test_a_failed_capture_leaves_the_outcome_alone(self):
+        scenarios = {
+            "sample fails": ({"FAKE_SAMPLE_EXIT": "1"}, False),
+            "launchctl fails": ({"FAKE_LAUNCHCTL_EXIT": "1"}, False),
+            "the test fails too": ({"FAKE_SAMPLE_EXIT": "1"}, True),
+        }
+        for name, (env, failed) in scenarios.items():
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                self.env.update(env)
+                # Quiet for 4 s, so the three rounds end well before the test does on a busy Mac.
+                result = self.run_supervisor({"first": self.quiet_activity(APP_IDLE_WAIT, 4, failed=failed)},
+                                             stall_scale=0.05)
+                self.assertEqual(result.returncode, 65 if failed else 0, result.stdout)
+                status = self.status()
+                capture, = status["stacks"]["captures"]
+                if "FAKE_LAUNCHCTL_EXIT" in env:
+                    self.assertEqual(capture["launchctl"]["exitCode"], 1)
+                    self.assertEqual(capture["error"], "the simulator's launchctl list named no single job of the app")
+                    self.assertEqual(self.samples(), [])
+                else:
+                    self.assertNotIn("activityEndedBeforeRound", capture)
+                    self.assertEqual([(sampled["sample"]["exitCode"], sampled["sample"]["callGraph"])
+                                      for sampled in capture["rounds"]], [(1, False)] * 3)
+                if failed:
+                    self.assertIsNone(status["rerun"]["tests"])
+
+    def test_a_ci_job_probes_sample_once(self):
+        runner_temp = self.root / "runner-temp"
+        runner_temp.mkdir()
+        self.env.update(GITHUB_ACTIONS="true", RUNNER_TEMP=str(runner_temp))
+        result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY, "sleep": 1}})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        probe = self.status()["stackProbe"]
+        self.assertEqual(probe["directory"], "stacks/probe")
+        # backboardd only, as the step starts.
+        self.assertEqual(list(probe["samples"]), ["backboardd"])
+        self.assertTrue(probe["samples"]["backboardd"]["callGraph"])
+        self.assertEqual([call[:2] for call in self.samples()], [[str(BACKBOARDD_PID), "1"]])
+        marked = json.loads((runner_temp / supervise.STACK_PROBE_MARKER).read_text())
+        self.assertEqual(marked["samples"], probe["samples"])
+        # The job's next step copies the record and samples nothing.
+        self.diagnostics = self.root / "TestResults" / "SurroundUITests-iPad-Messages-2-Diagnostics"
+        self.bundle = str(self.root / "TestResults" / "SurroundUITests-iPad-Messages-2.xcresult")
+        result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY}})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.status()["stackProbe"], {"earlierInThisJob": marked})
+        self.assertEqual(len(self.samples()), 1)
+
+    def test_a_capture_does_not_wait_for_the_jobs_probe(self):
+        # On a fresh Mac the probe reads the runtime's symbols for a minute or more.
+        runner_temp = self.root / "runner-temp"
+        runner_temp.mkdir()
+        self.env.update(GITHUB_ACTIONS="true", RUNNER_TEMP=str(runner_temp), FAKE_SAMPLE_SECONDS_1="2")
+        result = self.run_supervisor({"first": self.quiet_activity("    t =    19.97s     Synthesize event", 2)},
+                                     stall_scale=0.05)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        status = self.status()
+        capture, = status["stacks"]["captures"]
+        self.assertEqual(status["stacks"]["skipped"], {})
+        self.assertTrue(all(sampled["callGraph"] for taken in capture["rounds"] for sampled in taken["samples"].values()))
+        # The step's end gave the probe the captures' grace, and it finished in it.
+        self.assertTrue(all(sampled["callGraph"] for sampled in status["stackProbe"]["samples"].values()))
+        self.assertEqual(len(status["stackProbe"]["samples"]), 1)
+
+    def step_log_calls(self):
+        return [call for call in self.calls("xcrun.jsonl") if "--signpost" in call]
+
+    def springboard_calls(self):
+        return [call for call in self.calls("xcrun.jsonl") if call[-1] == supervise.SPRINGBOARD_LOG_PREDICATE]
+
+    def test_a_step_reads_its_log_once_and_keeps_the_lines_only_when_it_fails(self):
+        self.env["TZ"] = "UTC"  # The console's start times are the runner's, UTC on CI.
+        start = datetime(2026, 11, 28, 10, 24, 4, 686000, tzinfo=timezone.utc).timestamp()
+        (self.root / "step-log.ndjson").write_text(pace_log(
+            stall("commit", start + 6, 4.0), stall("updateSequence", start + 10, 0.3),
+            stall("commit", start + 11, 0.1), springboard_line(start - 4.686 + 15.5),
+            *touch_lines("105F690000050", start + 12, start + 12.01, start + 12.2, start + 12.3)))
+        result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY, "console": PASSING_CONSOLE}})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        status = self.status()
+        step_log = status["stepLog"]
+        # One query, from two seconds before the attempt began, after the tests.
+        self.assertEqual(self.step_log_calls(), [[
+            "simctl", "spawn", UDID, "log", "show", "--start", "@{}".format(int(status["attempts"][0]["startedAt"] - 2)),
+            "--signpost", "--style", "ndjson", "--predicate", supervise.STEP_LOG_PREDICATE]])
+        self.assertEqual((step_log["query"]["exitCode"], step_log["counts"]),
+                         (0, {"lines": 10, "unparsed": 1, "noBeginTime": 0}))
+        timed, skipped = step_log["pace"]["tests"]
+        self.assertEqual((timed["test"], timed["outcome"], timed["launchCommits"]), (CANCELLED_SELECTOR, "passed", [4.0]))
+        self.assertEqual((timed["updateSequence"]["n"], timed["commit"]["n"], timed["commit"]["max"]), (1, 1, 0.1))
+        self.assertEqual((skipped["outcome"], "noStallSignposts" in skipped), ("skipped", False))
+        # SpringBoard's tick 15.5 s late fell in the test; the touch went down and dropped nothing.
+        ticks = step_log["springBoardMinuteTicks"]
+        self.assertEqual((ticks["ticks"], ticks["late"]), (1, [{"atUTC": "2026-11-28T10:24:15.500Z",
+                                                                "lateSeconds": 15.5, "test": CANCELLED_SELECTOR,
+                                                                "outcome": "passed"}]))
+        self.assertEqual((step_log["touches"]["touches"], step_log["touches"]["wentDown"],
+                          step_log["touches"]["listed"]), (1, 1, []))
+        # A passing step reads no SpringBoard lines, and keeps none of the log's.
+        self.assertNotIn("springBoardSilences", step_log)
+        self.assertEqual(self.springboard_calls(), [])
+        self.assertFalse((self.diagnostics / "simulator-step-log.ndjson").exists())
+        # A failed step keeps what the log gave.
+        self.tearDown()
+        self.setUp()
+        (self.root / "step-log.ndjson").write_text(pace_log(stall("updateSequence", start + 10, 0.3)))
+        result = self.run_supervisor({"first": self.cancelled_touch(log=touch_log())})
+        self.assertEqual(result.returncode, 65, result.stdout)
+        step_log = self.status()["stepLog"]
+        self.assertEqual(step_log["pace"]["tests"][0]["outcome"], "failed")
+        self.assertEqual(step_log["pace"]["tests"][0]["updateSequence"]["n"], 1)
+        self.assertEqual(step_log["springBoardSilences"], {})  # No touch went down in the failed test.
+        self.assertEqual((self.diagnostics / "simulator-step-log.ndjson").read_text(),
+                         (self.root / "step-log.ndjson").read_text())
+
+    def test_a_failed_step_reads_springboard_inside_its_failed_tests_touches(self):
+        self.env["TZ"] = "UTC"
+        start = datetime(2026, 11, 28, 10, 24, 4, 686000, tzinfo=timezone.utc).timestamp()
+        (self.root / "step-log.ndjson").write_text(pace_log(*touch_lines(
+            "105F690000060", start + 20, start + 20.01, start + 22.3, start + 22.4, drops=[start + 21.6], latent=True)))
+        lines = [springboard_line(start + offset, "event", "Common") for offset in (20.1, 20.3, 21.8, 22.35)]
+        (self.root / "springboard-log.ndjson").write_text(touch_log(*lines))
+        result = self.run_supervisor({"first": self.cancelled_touch(log=touch_log())})
+        self.assertEqual(result.returncode, 65, result.stdout)
+        silences = self.status()["stepLog"]["springBoardSilences"]
+        read = silences[CANCELLED_SELECTOR]
+        # One read of the failed test's window, from two seconds before it to two after.
+        self.assertEqual(self.springboard_calls(), [[
+            "simctl", "spawn", UDID, "log", "show", "--start", "@{}".format(int(start - 2)),
+            "--end", "@{}".format(int(start + 32.738 + 2) + 1), "--style", "ndjson",
+            "--predicate", supervise.SPRINGBOARD_LOG_PREDICATE]])
+        self.assertEqual((read["lines"], read["touches"], read["longest"][0]["longestSilenceSeconds"],
+                          read["longest"][0]["droppedEvents"], read["log"]), (4, 1, 1.5, 1, "springboard-log-1.ndjson"))
+        self.assertEqual((self.diagnostics / read["log"]).read_text(), (self.root / "springboard-log.ndjson").read_text())
+        # A silence under a second keeps no lines.
+        self.tearDown()
+        self.setUp()
+        (self.root / "step-log.ndjson").write_text(pace_log(*touch_lines(
+            "105F690000061", start + 20, start + 20.01, start + 20.2, start + 20.3)))
+        (self.root / "springboard-log.ndjson").write_text(touch_log(springboard_line(start + 20.1, "event", "Common")))
+        result = self.run_supervisor({"first": self.cancelled_touch(log=touch_log())})
+        self.assertEqual(result.returncode, 65, result.stdout)
+        read = self.status()["stepLog"]["springBoardSilences"][CANCELLED_SELECTOR]
+        self.assertEqual((read["longest"][0]["longestSilenceSeconds"], "log" in read), (0.2, False))
+        self.assertFalse(list(self.diagnostics.glob("springboard-log-*")))
+
+    def test_the_log_of_a_simulator_that_is_not_booted_is_not_read(self):
+        (self.root / "sim-state").write_text("Shutdown")
+        result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY, "console": PASSING_CONSOLE}})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        step_log = self.status()["stepLog"]
+        self.assertEqual(step_log["notRead"], "simctl spawn exited 149")
+        self.assertNotIn("pace", step_log)
+        self.assertEqual([call for call in self.calls("xcrun.jsonl") if call[:2] == ["simctl", "boot"]], [])
+
+    def test_a_signal_during_the_reports_ends_the_step(self):
+        self.env["FAKE_STEP_LOG_SECONDS"] = "20"
+        process = self.start_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY, "console": PASSING_CONSOLE}})
+        deadline = time.monotonic() + 20
+        while not self.step_log_calls() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(self.step_log_calls())
+        process.send_signal(signal.SIGTERM)
+        output = self.finish_supervisor(process)
+        self.assertEqual(process.returncode, 128 + signal.SIGTERM, output)
+        status = self.status()
+        self.assertEqual(status["exitCode"], 128 + signal.SIGTERM)
+        self.assertEqual(status["stepLog"]["notRead"], "stopped with the step")
+
+    def test_a_signal_while_the_diagnostics_wind_down_still_writes_their_status(self):
+        # A capture's samples take 20 s, so it still runs when the test ends, and the step's end gives it the
+        # captures' grace. A signal then cuts the grace short, the host tools stop, status.json is written
+        # and the step ends as the signal asks.
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=signum):
+                self.tearDown()
+                self.setUp()
+                self.env["FAKE_SAMPLE_SECONDS"] = "20"
+                process = self.start_supervisor({"first": self.quiet_activity(APP_IDLE_WAIT, 3)}, stall_scale=0.05)
+                deadline = time.monotonic() + 30
+                while not self.step_log_calls() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(self.step_log_calls())
+                time.sleep(1)
+                process.send_signal(signum)
+                signalled = time.monotonic()
+                output = self.finish_supervisor(process)
+                self.assertLess(time.monotonic() - signalled, 10, output)
+                self.assertEqual(process.returncode, 128 + signum, output)
+                status = self.status()
+                self.assertEqual(status["exitCode"], 128 + signum)
+                capture, = status["stacks"]["captures"]
+                self.assertEqual(capture["rounds"][0]["sample"]["error"], "stopped with the step")
+                self.assertEqual([name for name, pid in self.host_tools() if alive(pid)], [])
 
     def test_cli_rejects_reused_diagnostics_and_unbounded_commands(self):
         self.diagnostics.mkdir()

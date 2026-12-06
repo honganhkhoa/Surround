@@ -301,7 +301,7 @@ readonly ui_test_allowance_seconds=900
 readonly ui_test_maximum_allowance_seconds=1200
 
 # Runs the selected tests under the supervisor into one result bundle; its
-# failure evidence goes beside the bundle.
+# evidence goes beside the bundle.
 run_supervised_tests() {
   local deadline_seconds="$1" result_bundle="$2"
   shift 2

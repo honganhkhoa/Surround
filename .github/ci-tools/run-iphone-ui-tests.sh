@@ -190,17 +190,24 @@ boot_simulator() {
 }
 
 # Runs the selected tests under the supervisor into one result bundle; its
-# failure evidence goes beside the bundle. The supervisor counts its deadline
+# evidence goes beside the bundle. The supervisor counts its deadline
 # from its own start, so it gets what the wait for the boot left: the deadline
 # stays where it was in the step.
 run_supervised_tests() {
   local deadline_seconds="$1" allowance_seconds="$2" result_name="$3"
   shift 3
   local result_bundle="TestResults/SurroundUITests-${result_label}-${result_name}.xcresult"
+  local supervisor_arguments=(--simulator "$simulator_id")
+  # backboardd dropped the popover's touch events in this step only, on
+  # December 4 and 5, 2026: the supervisor watches for drops here and samples
+  # SpringBoard and the app when they come (TESTING.md).
+  if [[ "$result_name" == GameControl ]]; then
+    supervisor_arguments+=(--watch-dropped-events)
+  fi
   mkdir -p TestResults
   boot_simulator
   python3 .github/ci-tools/supervise-ipad-ui-test-part.py \
-    --simulator "$simulator_id" \
+    "${supervisor_arguments[@]}" \
     --deadline-seconds "$((deadline_seconds - SECONDS))" \
     --diagnostics "${result_bundle%.xcresult}-Diagnostics" \
     -- \
