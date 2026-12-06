@@ -195,6 +195,143 @@ final class OGSClockTests: XCTestCase {
         XCTAssertEqual(paused.whiteTime.thinkingTimeLeft, 30)
     }
 
+    func testPausedSimpleClockNormalizesEpochScalarsBeforeAtAndAfterLastMove() throws {
+        let perMove = 172_800
+        let deadline = lastMove + Double(perMove * 1000)
+        let vacationPause = try makePauseControl(#"{"vacation-2": true}"#)
+
+        for currentPlayer in [1, 2] {
+            for pauseOffset in [-10_000.0, 0, 10_000, 172_801_000] {
+                for serverOffset in [-5_000.0, 0, 5_000] {
+                    var clock = try makeClock(
+                        blackTime: String(deadline),
+                        currentPlayer: currentPlayer,
+                        extraFields: #""expiration": \#(deadline), "paused_since": \#(lastMove + pauseOffset),"#
+                    )
+                    let expectedCurrent = max(0, Double(perMove) - max(0, pauseOffset) / 1000)
+                    let scenario = "player=\(currentPlayer), pause=\(pauseOffset), drift=\(serverOffset)"
+
+                    // Later refreshes must leave the paused budget unchanged,
+                    // even though the wall-clock expiration has passed.
+                    for now in [lastMove + 400_000_000, lastMove + 500_000_000] {
+                        clock.calculateTimeLeft(
+                            with: .Simple(perMove: perMove), serverTimeOffset: serverOffset,
+                            pauseControl: vacationPause, now: now
+                        )
+                        XCTAssertEqual(clock.blackTime.timeLeft, currentPlayer == 1 ? expectedCurrent : Double(perMove), scenario)
+                        XCTAssertEqual(clock.whiteTime.timeLeft, currentPlayer == 2 ? expectedCurrent : Double(perMove), scenario)
+                    }
+                }
+            }
+        }
+    }
+
+    func testPausedSimpleClockResetsBothBudgetsWhenTheTurnChanges() throws {
+        let perMove = 172_800
+        let vacationPause = try makePauseControl(#"{"vacation-2": true}"#)
+
+        // Each move replaces the clock payload while the original pause remains.
+        // The epoch-sized scalar must never follow the newly inactive player.
+        for (move, currentPlayer) in [1, 2, 1].enumerated() {
+            let moveTime = lastMove + Double(move * 10_000)
+            let deadline = moveTime + Double(perMove * 1000)
+            var clock = try makeClock(
+                blackTime: String(deadline), currentPlayer: currentPlayer,
+                lastMoveTime: moveTime,
+                extraFields: #""expiration": \#(deadline), "paused_since": \#(lastMove),"#
+            )
+            clock.calculateTimeLeft(
+                with: .Simple(perMove: perMove), pauseControl: vacationPause,
+                now: moveTime + 500_000
+            )
+
+            XCTAssertEqual(clock.currentPlayerColor, currentPlayer == 1 ? .black : .white)
+            XCTAssertEqual(clock.blackTime.timeLeft, Double(perMove), "move=\(move)")
+            XCTAssertEqual(clock.whiteTime.timeLeft, Double(perMove), "move=\(move)")
+        }
+    }
+
+    func testRunningSimpleClockWithoutExpirationClampsNonpositiveElapsedTime() throws {
+        for currentPlayer in [1, 2] {
+            for serverOffset in [-5_000.0, 0, 5_000] {
+                for elapsed in [-1_000.0, 0, 5_000] {
+                    var clock = try makeClock(blackTime: String(lastMove + 30_000), currentPlayer: currentPlayer)
+                    clock.calculateTimeLeft(
+                        with: .Simple(perMove: 30), serverTimeOffset: serverOffset,
+                        pauseControl: nil, now: lastMove + serverOffset + elapsed
+                    )
+
+                    let expectedCurrent = 30 - max(0, elapsed) / 1000
+                    let scenario = "player=\(currentPlayer), elapsed=\(elapsed), drift=\(serverOffset)"
+                    XCTAssertEqual(clock.blackTime.timeLeft, currentPlayer == 1 ? expectedCurrent : 30, scenario)
+                    XCTAssertEqual(clock.whiteTime.timeLeft, currentPlayer == 2 ? expectedCurrent : 30, scenario)
+                }
+            }
+        }
+    }
+
+    func testRunningSimpleClockUsesExpirationAndOffsetAtTheStartOfEitherTurn() throws {
+        for currentPlayer in [1, 2] {
+            for serverOffset in [-5_000.0, 0, 5_000] {
+                for elapsed in [0.0, 5_000, 40_000] {
+                    var clock = try makeClock(
+                        blackTime: String(lastMove + 30_000), currentPlayer: currentPlayer,
+                        extraFields: #""expiration": \#(lastMove + 30_000),"#
+                    )
+                    clock.calculateTimeLeft(
+                        with: .Simple(perMove: 30), serverTimeOffset: serverOffset,
+                        pauseControl: nil, now: lastMove + serverOffset + elapsed
+                    )
+
+                    let expectedCurrent = max(0, 30 - elapsed / 1000)
+                    let scenario = "player=\(currentPlayer), elapsed=\(elapsed), drift=\(serverOffset)"
+                    XCTAssertEqual(clock.blackTime.timeLeft, currentPlayer == 1 ? expectedCurrent : 30, scenario)
+                    XCTAssertEqual(clock.whiteTime.timeLeft, currentPlayer == 2 ? expectedCurrent : 30, scenario)
+                }
+            }
+        }
+    }
+
+    func testSimpleStartModeOnlyUpdatesExpiration() throws {
+        var clock = try makeClock(
+            blackTime: String(lastMove + 30_000),
+            extraFields: #""start_mode": true, "expiration": \#(lastMove + 30_000),"#
+        )
+        let blackTimeBefore = clock.blackTime.timeLeft
+        let whiteTimeBefore = clock.whiteTime.timeLeft
+
+        clock.calculateTimeLeft(with: .Simple(perMove: 30), pauseControl: nil, now: lastMove + 5_000)
+
+        XCTAssertFalse(clock.started)
+        XCTAssertEqual(clock.timeUntilExpiration, 25)
+        XCTAssertEqual(clock.blackTime.timeLeft, blackTimeBefore)
+        XCTAssertEqual(clock.whiteTime.timeLeft, whiteTimeBefore)
+    }
+
+    func testOtherClockSystemsKeepTheirValuesAtNonpositiveElapsedTime() throws {
+        let systems: [TimeControlSystem] = [
+            .ByoYomi(mainTime: 600, periods: 5, periodTime: 30),
+            .Canadian(mainTime: 600, periodTime: 100, stonesPerPeriod: 10),
+            .Fischer(initialTime: 600, timeIncrement: 10, maxTime: 600),
+            .Absolute(totalTime: 600)
+        ]
+        for system in systems {
+            for elapsed in [-1_000.0, 0] {
+                var clock = try makeClock(
+                    blackTime: #"{"thinking_time": 600, "periods": 5, "period_time": 30, "block_time": 100}"#,
+                    extraFields: #""expiration": \#(lastMove + 600_000),"#
+                )
+                clock.calculateTimeLeft(with: system, pauseControl: nil, now: lastMove + elapsed)
+
+                XCTAssertEqual(clock.blackTime.thinkingTimeLeft, 600)
+                XCTAssertEqual(clock.whiteTime.thinkingTimeLeft, 600)
+                XCTAssertEqual(clock.blackTime.periodsLeft, 5)
+                XCTAssertEqual(clock.blackTime.periodTimeLeft, 30)
+                XCTAssertEqual(clock.blackTime.blockTimeLeft, 100)
+            }
+        }
+    }
+
     func testAutoResignCountdownUsesInjectedNow() throws {
         var clock = try makeClock(
             blackTime: #"{"thinking_time": 300}"#,
@@ -281,14 +418,17 @@ final class OGSClockTests: XCTestCase {
         #"{"thinking_time": \#(thinkingTime), "periods": \#(periods), "period_time": \#(periodTime)}"#
     }
 
-    private func makeClock(blackTime: String, whiteTime: String? = nil, extraFields: String = "") throws -> OGSClock {
+    private func makeClock(
+        blackTime: String, whiteTime: String? = nil, currentPlayer: Int = 1,
+        lastMoveTime: Double? = nil, extraFields: String = ""
+    ) throws -> OGSClock {
         let json = #"""
         {
             "black_player_id": 1,
             "white_player_id": 2,
-            "current_player": 1,
+            "current_player": \#(currentPlayer),
             \#(extraFields)
-            "last_move": \#(lastMove),
+            "last_move": \#(lastMoveTime ?? lastMove),
             "black_time": \#(blackTime),
             "white_time": \#(whiteTime ?? blackTime)
         }
