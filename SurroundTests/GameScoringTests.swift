@@ -257,6 +257,79 @@ final class GameScoringTests: XCTestCase {
         XCTAssertEqual(score.white.total, 11.5)
     }
 
+    func testTerritoryCountsAndBoardMarkersMatchOGSFalseEyeAndSekiFixtures() throws {
+        for fixture in TerritoryScoringFixtures.all {
+            let game = try makeGame(
+                visualStrings: nativeRows(fixture.stones), rules: .territory, komi: 0,
+                removed: BoardPosition.positionString(fromPoints: fixture.removed)
+            )
+            let score = try XCTUnwrap(game.computeScore(), fixture.name)
+            let black = territoryPoints(fixture.territory, color: "X")
+            let white = territoryPoints(fixture.territory, color: "O")
+            XCTAssertEqual(score.black.scoringPositions, black, fixture.name)
+            XCTAssertEqual(score.white.scoringPositions, white, fixture.name)
+            XCTAssertEqual(score.black.territory, black.count, fixture.name)
+            XCTAssertEqual(score.white.territory, white.count, fixture.name)
+            game.currentPosition.gameScores = score
+            for row in 0..<game.height {
+                for column in 0..<game.width {
+                    XCTAssertEqual(game.currentPosition.hasOwnershipMark(atRow: row, column: column),
+                                   black.contains([row, column]) || white.contains([row, column]), fixture.name)
+                }
+            }
+        }
+    }
+
+    func testRecordedJapaneseScoreAfterDeadStoneRevivalAndRestoration() throws {
+        let original = try XCTUnwrap(TerritoryScoringFixtures.all.first { $0.name == "game22735Original" })
+        let revived = try XCTUnwrap(TerritoryScoringFixtures.all.first { $0.name == "game22735H1Revived" })
+        let game = try makeGame(visualStrings: nativeRows(original.stones), rules: .territory, komi: 6.5)
+        game.currentPosition.captures = [.black: 2, .white: 3]
+        for (fixture, whiteTotal) in [(original, 51.5), (revived, 15.5), (original, 51.5)] {
+            game.currentPosition.removedStones = fixture.removed
+            let score = try XCTUnwrap(game.computeScore())
+            XCTAssertEqual(score.black.total, 4)
+            XCTAssertEqual(score.white.total, whiteTotal)
+            XCTAssertEqual(score.black.scoringPositions, territoryPoints(fixture.territory, color: "X"))
+            XCTAssertEqual(score.white.scoringPositions, territoryPoints(fixture.territory, color: "O"))
+            XCTAssertFalse(score.black.scoringPositions.contains([3, 5]), "F6 is an unscorable false eye")
+        }
+    }
+
+    func testFalseEyeCorrectionDoesNotChangeChineseOrAGAAreaScoring() throws {
+        // Frozen from goscorer.areaScoring, independently of the native path.
+        // F6 still counts as Black area, and F3 as White area after revival.
+        let cases: [(String, [String], Double, Double)] = [
+            ("game22735Original", [
+                "OOOOXXXXX", "OOOOOOOXX", "OOOXOXXXX", "OOOXXXXXX", "OOO.XXOOO",
+                "OOOOOOOOO", "OOOOOOOOO", "OOOOOOOOO", "OOOOOOOOO"
+            ], 20, 69.5),
+            ("game22735H1Revived", [
+                "OOOOXXXXX", "OOOOOOOXX", "O.OXOXXXX", ".XOXXXXXX", ".XO.XXOOO",
+                ".XOOOOOO.", ".XOOOOOXX", ".OOOXOX.O", "...X...X."
+            ], 30, 44.5)
+        ]
+        for (name, ownership, blackTotal, chineseWhiteTotal) in cases {
+            let fixture = try XCTUnwrap(TerritoryScoringFixtures.all.first { $0.name == name })
+            for aga in [false, true] {
+                var rules = ScoringRules.area
+                rules.agaHandicapScoring = aga
+                let game = try makeGame(
+                    visualStrings: nativeRows(fixture.stones), rules: rules, komi: 6.5, handicap: 3,
+                    removed: BoardPosition.positionString(fromPoints: fixture.removed)
+                )
+                game.currentPosition.captures = [.black: 2, .white: 3]
+                let score = try XCTUnwrap(game.computeScore())
+                XCTAssertEqual(score.black.total, blackTotal)
+                XCTAssertEqual(score.white.total, chineseWhiteTotal - (aga ? 1 : 0))
+                XCTAssertEqual(score.black.prisoners, 0)
+                XCTAssertEqual(score.white.prisoners, 0)
+                XCTAssertEqual(score.black.scoringPositions, territoryPoints(ownership, color: "X"))
+                XCTAssertEqual(score.white.scoringPositions, territoryPoints(ownership, color: "O"))
+            }
+        }
+    }
+
     func testComputeScoreRequiresGameData() {
         let game = Game(width: 5, height: 5, blackName: "black", whiteName: "white", gameId: .OGS(123))
         XCTAssertNil(game.computeScore())
@@ -624,6 +697,20 @@ final class GameScoringTests: XCTestCase {
         let drained = expectation(description: "Scoring completions drained")
         DispatchQueue.main.async { drained.fulfill() }
         wait(for: [drained], timeout: 2)
+    }
+
+    private func nativeRows(_ rows: [String]) -> [String] {
+        rows.map { $0.replacingOccurrences(of: "X", with: "b").replacingOccurrences(of: "O", with: "w") }
+    }
+
+    private func territoryPoints(_ rows: [String], color: Character) -> Set<[Int]> {
+        var points = Set<[Int]>()
+        for (row, text) in rows.enumerated() {
+            for (column, value) in text.enumerated() where value == color {
+                points.insert([row, column])
+            }
+        }
+        return points
     }
 
     private func makeGame(

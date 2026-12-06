@@ -1058,10 +1058,10 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     /// Capture live state on the main thread; background work uses ScoringInput.
     func computeScore() -> GameScores? {
         precondition(Thread.isMainThread)
-        return scoringInput().map(Self.computeScore(from:))
+        return scoringInput().flatMap(Self.computeScore(from:))
     }
 
-    private static func computeScore(from input: ScoringInput) -> GameScores {
+    private static func computeScore(from input: ScoringInput) -> GameScores? {
         // Territory construction mutates scratch state. This position and all
         // of its published storage belong exclusively to this computation.
         let position = input.position.makePosition()
@@ -1085,14 +1085,34 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
                 total: 0
             )
         )
-        let territoryGroups = position.constructTerritoryGroups()
-        
         if input.agaHandicapScoring && score.white.handicap > 0 {
             score.white.handicap -= 1
         }
         
-        if input.scoreTerritory {
-            for group in territoryGroups {
+        if input.scoreTerritory && !input.scoreStones {
+            // Japanese/Korean territory is not simply every empty region
+            // enclosed by one color: seki and unscorable false eyes matter.
+            // Keep area rules on their existing path below; excluding such
+            // points there would change Chinese/AGA scoring incorrectly.
+            guard let ownership = TerritoryScorer.bundled.territoryOwnership(
+                board: position.board, removedStones: position.removedStones ?? []
+            ) else { return nil }
+            for row in 0..<position.height {
+                for column in 0..<position.width {
+                    switch ownership[row][column] {
+                    case .black:
+                        score.black.scoringPositions.insert([row, column])
+                        score.black.territory += 1
+                    case .white:
+                        score.white.scoringPositions.insert([row, column])
+                        score.white.territory += 1
+                    case nil:
+                        break
+                    }
+                }
+            }
+        } else if input.scoreTerritory {
+            for group in position.constructTerritoryGroups() {
                 group.computeTerritory()
                 if group.isTerritory {
                     if group.territoryColor == .black {
