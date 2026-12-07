@@ -98,7 +98,7 @@ class SurroundUITestCase: XCTestCase {
         line: UInt = #line
     ) {
         setGameToolbarToggle(
-            gameAnalyzeControl(in: app), selected: analyzing,
+            gameAnalyzeControl(in: app), named: "analyze", selected: analyzing,
             labels: ["Analyze mode", "Playback mode"],
             isPresented: {
                 app.descendants(matching: .any).matching(identifier:
@@ -123,7 +123,7 @@ class SurroundUITestCase: XCTestCase {
         line: UInt = #line
     ) {
         setGameToolbarToggle(
-            gameChatControl(in: app), selected: visible,
+            gameChatControl(in: app), named: "chat", selected: visible,
             labels: ["Chat"],
             isPresented: {
                 app.descendants(matching: .any).matching(identifier:
@@ -133,8 +133,103 @@ class SurroundUITestCase: XCTestCase {
         )
     }
 
+    /// The line each call of `setGameToolbarToggle` writes to the console,
+    /// passing or failing, so that CI logs time every toggle. When the
+    /// keyboard preflight failed in December 2026, Chat showed 31 to 48 s
+    /// after its tap returned, long past the 10 s poll, and nothing said how
+    /// long the toggles that passed had taken. For example:
+    ///
+    ///     [GameToolbarToggleTiming] toggle=chat want=on result=seen during=- via=toolbar check=0.214 reach=1.022 tap=1.533 poll=0.262 looks=1 site=SurroundUITests.swift:3637 uptime=1274.244
+    ///
+    /// `result` is `already` (the destination was already as wanted, so no
+    /// tap), `seen`, `unseen` (the poll ended first), `noToggle` (neither
+    /// the toggle nor an overflow became reachable), `noAction` (the toggle
+    /// or its menu action never became hittable), or `issue`: another
+    /// failure was recorded during the call, such as XCTest's own in a tap
+    /// or a query, and `during` names the part it came in. The parts follow
+    /// one another, in seconds of `ProcessInfo.systemUptime`, a monotonic
+    /// clock: `check`, the first look at the destination; `reach`, until the
+    /// tap began, with the overflow's own tap (`via=overflow`); `tap`, the
+    /// tap call, a click on the Mac; `poll`, from the tap's return to the
+    /// look that saw the wanted state, or to the poll's last look, and
+    /// `looks`, how many looks it took. A part that a failure cut short runs
+    /// to the line; a field that does not apply reads `-`. `site` is the
+    /// call's file and line, and `uptime` its start on the same clock: the
+    /// host's uptime, which a simulator shares, so a simulator log entry's
+    /// `machTimestamp` can be set beside it. Writing the line changes no
+    /// wait, tap or outcome.
+    private struct ToggleTiming {
+        let toggle: String
+        let selected: Bool
+        let site: String
+        let started = ProcessInfo.processInfo.systemUptime
+        var via: String?
+        var checked: TimeInterval?
+        var tapStarted: TimeInterval?
+        var tapEnded: TimeInterval?
+        var polled: TimeInterval?
+        var looks = 0
+
+        init(toggle: String, selected: Bool, file: StaticString, line: UInt) {
+            self.toggle = toggle
+            self.selected = selected
+            site = ("\(file)" as NSString).lastPathComponent + ":\(line)"
+        }
+
+        static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+        func line(result: String) -> String {
+            let now = Self.now
+            func seconds(from start: TimeInterval?, to end: TimeInterval?) -> String {
+                guard let start else { return "-" }
+                return String(format: "%.3f", (end ?? now) - start)
+            }
+            let during: String
+            if result != "issue" {
+                during = "-"
+            } else if checked == nil {
+                during = "check"
+            } else if tapStarted == nil {
+                during = "reach"
+            } else if tapEnded == nil {
+                during = "tap"
+            } else {
+                during = "poll"
+            }
+            let fields: [String] = [
+                "[GameToolbarToggleTiming]",
+                "toggle=\(toggle)",
+                "want=\(selected ? "on" : "off")",
+                "result=\(result)",
+                "during=\(during)",
+                "via=\(via ?? "-")",
+                "check=\(seconds(from: started, to: checked))",
+                "reach=\(result == "already" ? "-" : seconds(from: checked, to: tapStarted))",
+                "tap=\(seconds(from: tapStarted, to: tapEnded))",
+                "poll=\(seconds(from: tapEnded, to: polled))",
+                "looks=\(tapEnded == nil ? "-" : String(looks))",
+                "site=\(site)",
+                "uptime=\(String(format: "%.3f", started))",
+            ]
+            return fields.joined(separator: " ")
+        }
+    }
+
+    /// The toggle call under way, until its line is written.
+    private var toggleTiming: ToggleTiming?
+
+    /// Writes the line of the toggle call under way, once. One write to
+    /// standard output, as the own-game journey's checkpoints do, so the line
+    /// arrives whole and between its test's start and end.
+    private func writeToggleTiming(result: String) {
+        guard let timing = toggleTiming else { return }
+        toggleTiming = nil
+        try? FileHandle.standardOutput.write(contentsOf: Data((timing.line(result: result) + "\n").utf8))
+    }
+
     private func setGameToolbarToggle(
         _ control: XCUIElement,
+        named toggle: String,
         selected: Bool,
         labels: [String],
         isPresented: () -> Bool,
@@ -142,7 +237,13 @@ class SurroundUITestCase: XCTestCase {
         file: StaticString,
         line: UInt
     ) {
-        if isPresented() == selected { return }
+        toggleTiming = ToggleTiming(toggle: toggle, selected: selected, file: file, line: line)
+        let alreadyPresented = isPresented() == selected
+        toggleTiming?.checked = ToggleTiming.now
+        if alreadyPresented {
+            writeToggleTiming(result: "already")
+            return
+        }
         var target = control
         let overflows = app.buttons.matching(NSPredicate(
             format: "identifier IN %@ OR label == %@",
@@ -158,6 +259,7 @@ class SurroundUITestCase: XCTestCase {
             overflow = overflows.allElementsBoundByIndex.first { $0.isHittable }
             return overflow != nil
         }
+        toggleTiming?.via = overflow != nil ? "overflow" : reachable ? "toolbar" : nil
         if let overflow {
             overflow.tap()
             if !target.exists || !target.isHittable {
@@ -166,12 +268,14 @@ class SurroundUITestCase: XCTestCase {
                     ?? menuActions.firstMatch
             }
         } else if !reachable {
+            writeToggleTiming(result: "noToggle")
             keepHierarchy(of: app, name: "missing game toolbar overflow")
             XCTFail("Expected the game mode or native toolbar overflow", file: file, line: line)
             return
         }
         let actionReachable = pollUntil(timeout: 5) { target.exists && target.isHittable }
         if !actionReachable {
+            writeToggleTiming(result: "noAction")
             keepHierarchy(of: app, name: "Missing native game mode action")
             let screenshot = XCTAttachment(screenshot: app.screenshot())
             screenshot.name = "Missing native game mode action"
@@ -180,16 +284,21 @@ class SurroundUITestCase: XCTestCase {
         }
         XCTAssertTrue(actionReachable,
                       "Expected the native game mode action", file: file, line: line)
+        toggleTiming?.tapStarted = ToggleTiming.now
         #if targetEnvironment(macCatalyst)
         target.click()
         #else
         target.tap()
         #endif
+        toggleTiming?.tapEnded = ToggleTiming.now
         // Native overflow can remove or replace its toggle node after tapping.
         // The destination is the stable indication of the selected panel.
         let changed = pollUntil(timeout: 10) {
-            isPresented() == selected
+            toggleTiming?.looks += 1
+            return isPresented() == selected
         }
+        toggleTiming?.polled = ToggleTiming.now
+        writeToggleTiming(result: changed ? "seen" : "unseen")
         if !changed {
             print("[GameToolbarToggle] expected=\(selected) control=\(target.debugDescription)\n\(app.debugDescription)")
             keepHierarchy(of: app, name: "game toolbar toggle did not change")
@@ -844,6 +953,12 @@ class SurroundUITestCase: XCTestCase {
            failure.contains("Activation point invalid and no suggested hit points") {
             Self.unknownHittability.append(failure)
             return
+        }
+        // A failure during a toggle call, XCTest's own in a tap or a query
+        // among them, comes after the call's line: XCTest ends the test where
+        // the failure is recorded, past every `defer`.
+        if Thread.isMainThread {
+            writeToggleTiming(result: "issue")
         }
         super.record(issue)
     }

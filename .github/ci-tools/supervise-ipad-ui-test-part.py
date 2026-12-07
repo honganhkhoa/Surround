@@ -6,9 +6,15 @@ Usage: supervise-ipad-ui-test-part.py --simulator UUID --deadline-seconds 2760 \
 
 At the deadline xcodebuild's process group receives SIGINT, then SIGTERM and
 SIGKILL, so xcodebuild can still finish its result bundle inside the CI step
-limit. When the first run fails, DIR keeps its console, the crash reports and
-CoreSimulator.log lines written during it, and status.json with the rerun
-decision; a failed rerun adds its own under a rerun- prefix. Tests are rerun
+limit. DIR keeps every step's console, status.json, the host's `top` and
+`vm_stat` samples, and the stacks sampled while an XCTest activity stalled;
+once the outcome is final, status.json also gets what the simulator's log
+says of the step: the app's pace, SpringBoard's minute ticks and the touches.
+When the first run fails, DIR also keeps the crash reports and
+CoreSimulator.log lines written during it, and status.json the rerun
+decision; a failed rerun adds its own under a rerun- prefix, and a failed
+step keeps the log lines read at its end. None of that decides anything but
+the rerun. Tests are rerun
 once, into NAME-Rerun.xcresult, only when every failure is a test crashed by
 SIGTERM or SIGKILL, XCTest timing out while it evaluated a UI query, XCTest
 losing its connection to the app under a UI query, or a failure of a test
@@ -28,8 +34,11 @@ Python 3.9+; macOS xcrun.
 
 import argparse
 from collections import deque
+import bisect
+import concurrent.futures
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -38,7 +47,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
@@ -123,10 +131,34 @@ UNKNOWN_DIGITIZER = "*** unknown digitizer"
 DIGITIZER_DISAPPEARED = "digitizer did disappear"
 STILL_TOUCHING = "touching;"
 SENDER_ID = re.compile(r"senderID: (0x[0-9A-Fa-f]+)")
+# The log also keeps every other cancel when a touchscreen detaches, which
+# ends each synthesized event, so the first line shows that the log reached
+# back at least to the first touch after the query's start; each
+# touchscreen's attach and its contact's presence lines, which cut
+# the log into touches; and backboardd's drops of touch events (category
+# Common), which only label a failure (DROPPED_EVENTS, below). None of them
+# changes which touches count. All are Default or Error lines, which the
+# simulator's log kept for the whole of each CI step read, so no --info.
 TOUCH_LOG_PREDICATE = ('process == "backboardd" AND subsystem == "com.apple.BackBoard" '
-                       'AND category == "TouchEvents" AND (eventMessage CONTAINS "unknown digitizer" '
-                       'OR (eventMessage CONTAINS "digitizer did disappear" '
-                       'AND eventMessage CONTAINS "touching;"))')
+                       'AND ((category == "TouchEvents" AND (eventMessage BEGINSWITH "digitizer attached" '
+                       'OR eventMessage BEGINSWITH "contact " OR eventMessage CONTAINS "unknown digitizer" '
+                       'OR eventMessage CONTAINS "digitizer did disappear")) '
+                       'OR (category == "Common" AND eventMessage CONTAINS "Digitizer event dropped"))')
+# A cancel that leaves a system gesture open names the app among its latent
+# destinations; "()" names none.
+LATENT_DESTINATIONS = "latentSystemGestureDestinations: ("
+NO_LATENT_DESTINATION = "latentSystemGestureDestinations: ()"
+# A synthesized touch runs from its touchscreen's attach to the first cancel
+# that names its sender. "contact 2 presence: touching" when the contact goes
+# down and "none" when it lifts name no touchscreen: they belong to the latest
+# one attached. A touchscreen whose contact never goes down is XCTest typing:
+# 29 of the 30 such touches in five steps' logs matched a Type event. After an
+# unknown digitizer backboardd keeps two states for one sender and cancels
+# both, in either order; the contact and any latent destination can be on
+# either cancel, so a touch takes them from every cancel of its sender.
+TOUCH_ATTACHED = re.compile(r"^digitizer attached \(sender ([0-9A-Fa-f]+)\)")
+CONTACT_PRESENCE = re.compile(r"^contact \d+ presence: (touching|none)$")
+CONTEXT_ID = re.compile(r"contextID: (0x[0-9A-Fa-f]+)")
 # The touchscreen detaches when its gesture has played: a tap's goes after
 # 0.2 s, a drag's or a long press's later.
 DISAPPEARS_WITHIN_SECONDS = 30
@@ -553,6 +585,111 @@ def tests_with_cancelled_touch(touches, starts, seconds):
     return found
 
 
+def touch_log_entries(lines):
+    """(epoch seconds, message) of each entry in `log show --style ndjson` lines, in order."""
+    entries = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+            entries.append((datetime.strptime(entry["timestamp"], "%Y-%m-%d %H:%M:%S.%f%z").timestamp(),
+                            entry["eventMessage"]))
+        except (ValueError, KeyError, TypeError):
+            continue  # log's own notes, its closing count, or an entry without these fields
+    return entries
+
+
+def touch_sessions(entries):
+    """Each synthesized touch in `touch_log_entries`, in order: when its
+    touchscreen attached, its contact went down and lifted, and it was
+    cancelled; the drops that came meanwhile; the contexts its cancels kept
+    as latent destinations; and whether one of them still listed a contact
+    touching.
+
+    A drop names no touchscreen, so it belongs to the latest touch not yet
+    cancelled, as all 49 of each popover failure's drops did (from 1.57 s
+    after the drag-off's touch-down to its lift). A touch ends at the first
+    cancel of its sender, and a second one, which follows an unknown
+    digitizer, adds its latent destinations and a contact still touching: in
+    7 of 14 cancelled-touch faults in 25 CI steps' logs, the cancel without
+    the contact came first.
+    """
+    sessions, attached, latest = [], {}, None
+    for when, message in entries:
+        match = TOUCH_ATTACHED.match(message)
+        if match:
+            latest = {"sender": "0x" + match.group(1).lower(), "attached": when, "down": None, "lifted": None,
+                      "cancelled": None, "drops": [], "latentContexts": [], "stillTouching": False}
+            attached[latest["sender"]] = latest
+            sessions.append(latest)
+            continue
+        live = latest if latest is not None and latest["cancelled"] is None else None
+        presence = CONTACT_PRESENCE.match(message)
+        if presence:
+            if live is not None and presence.group(1) == "touching":
+                live["down"] = live["down"] or when
+            elif live is not None:
+                live["lifted"] = when
+        elif DROPPED_EVENTS in message:
+            if live is not None:
+                live["drops"].append(when)
+        elif DIGITIZER_DISAPPEARED in message:
+            sender = SENDER_ID.search(message)
+            session = attached.get(sender.group(1).lower()) if sender else None
+            if session is not None:
+                kept = message.split(LATENT_DESTINATIONS, 1)[1] if LATENT_DESTINATIONS in message else ""
+                session.update(cancelled=when if session["cancelled"] is None else session["cancelled"],
+                               latentContexts=sorted(set(session["latentContexts"]) | set(CONTEXT_ID.findall(kept))),
+                               stillTouching=session["stillTouching"] or STILL_TOUCHING in message)
+    return sessions
+
+
+def session_record(session):
+    """status.json's record of one touch from `touch_sessions`."""
+    stamp = lambda when: None if when is None else utc_stamp(when)
+    drops = session["drops"]
+    return {"sender": session["sender"], "attachedAtUTC": stamp(session["attached"]),
+            "downAtUTC": stamp(session["down"]), "liftedAtUTC": stamp(session["lifted"]),
+            "cancelledAtUTC": stamp(session["cancelled"]), "droppedEvents": len(drops),
+            "firstDropAtUTC": stamp(drops[0] if drops else None),
+            "lastDropAtUTC": stamp(drops[-1] if drops else None),
+            "latentContexts": session["latentContexts"], "stillTouching": session["stillTouching"]}
+
+
+def dropped_touch_events(entries, starts, seconds):
+    """{selector: record} for the failed tests during which backboardd dropped
+    touch events or a cancel kept a latent system-gesture destination, with
+    each touch that did either.
+
+    The popover's fault is both in one touch: in the failures of December 4
+    and 5, 2026, the drag-off's 49 drops and its cancel, which kept the app as
+    a latent destination. Drops came in no other touch of those artifacts. A
+    latent cancel alone is no fault: such cancels also ended passing touches
+    that SpringBoard handled late, every preflight's held touch, and the touch
+    after each drag-off.
+    """
+    drops = [when for when, message in entries if DROPPED_EVENTS in message]
+    latent = [when for when, message in entries
+              if DIGITIZER_DISAPPEARED in message and LATENT_DESTINATIONS in message
+              and NO_LATENT_DESTINATION not in message]
+    sessions = touch_sessions(entries)
+    found = {}
+    for test, start in starts.items():
+        if test not in seconds:
+            continue
+        end = start + seconds[test]
+        inside = lambda times: [when for when in times if start - 1 <= when <= end + 1]
+        dropped, kept = inside(drops), inside(latent)
+        if dropped or kept:
+            touches = [session for session in sessions if start - 1 <= session["attached"] <= end + 1
+                       and (session["drops"] or session["latentContexts"])]
+            found[test] = {"droppedEvents": len(dropped), "latentCancels": len(kept),
+                           "firstDropAtUTC": utc_stamp(dropped[0]) if dropped else None,
+                           "popoverFault": any(session["drops"] and session["latentContexts"]
+                                               for session in touches),
+                           "touches": [session_record(session) for session in touches]}
+    return found
+
+
 def read_cancelled_touches(simulator, since, output, limit=TOUCH_LOG_LIMIT_SECONDS):
     """Ask the simulator's own log for the touches it cancelled since `since`; never raises.
 
@@ -562,11 +699,13 @@ def read_cancelled_touches(simulator, since, output, limit=TOUCH_LOG_LIMIT_SECON
     record = bounded_tool(["xcrun", "simctl", "spawn", simulator, "log", "show",
                            "--start", "@{}".format(int(since)), "--style", "ndjson",
                            "--predicate", TOUCH_LOG_PREDICATE], output, limit)
-    touches = []
+    touches, record["entries"] = [], []
     if record.get("exitCode") == 0:
         try:
             with open(output, errors="replace") as stream:
-                touches = cancelled_touches(stream)
+                lines = stream.readlines()
+            touches = cancelled_touches(lines)
+            record["entries"] = touch_log_entries(lines)
         except OSError as error:
             record["error"] = str(error)
     return touches, record
@@ -629,12 +768,1160 @@ def rerun_decision(attempt, summary, summary_error, reports, recovered, remainin
     return sorted(tests), None
 
 
+# Everything from here to the Supervisor class only records what a step was
+# doing. None of it changes a pass, a fail or a rerun, and it runs beside
+# every step, passing ones too, so that a failure's numbers can be read
+# against a baseline.
+#
+# The host: `top` and `vm_stat` every HOST_SAMPLE_SECONDS for the whole step.
+HOST_SAMPLE_SECONDS = 5
+HOST_TOP_PROCESSES = 12
+VM_STAT_COUNTERS = ("pageins", "pageout", "swapins", "swapouts", "comprs", "dcomprs")
+# Each test's start, result and length, for the pace of every test.
+TEST_CASE_RESULT = re.compile(
+    r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' (passed|failed|skipped) \((\d+(?:\.\d+)?) seconds\)")
+# XCTest prints each activity as it starts, so a console that stays quiet
+# after one means the activity is still running. The main-thread hang of
+# December 5, 2026 (Zen's continuity test) was a wait for the app to go idle
+# that nothing explained. In the preflight's failures that day and on
+# December 1, backboardd held a tap's first touch for 11.4 to 15.5 s, while
+# XCTest confirmed the event itself at 5 s and moved on. So the app is sampled
+# when its idle wait stays quiet for 20 s, and backboardd, SpringBoard and
+# testmanagerd when a synthesized event does for 4 s. Only an activity line or
+# a test's start or end counts as news; xcodebuild's own notes do not.
+ACTIVITY = re.compile(r"^\s*t\s*=\s*[0-9.]+s\s+(.+?)\s*$")
+APP_IDLE_WAIT = "Wait for {} to idle".format(TESTED_BUNDLES[0])
+SYNTHESIZE_EVENT = "Synthesize event"
+QUIET_SECONDS = {"appIdleWait": 20, "touchConfirmation": 4}
+# In the popover's failures (December 4 and 5, 2026) SpringBoard went silent
+# for 2.5 to 3.7 s at a drag's first move, its event queue overflowed, and
+# backboardd dropped 49 touch events. No confirmation was late, so the quiet
+# triggers miss it; the stall had 1.9 to 3.2 s left after the first drop. In
+# that whole step backboardd's category Common held nothing but the 49 drops,
+# so a live stream of it stays quiet until they come. Each stream ends by
+# itself after a minute and the next one starts, so none outlives the step
+# by more than that: a stream in the simulator can outlive the host `simctl`
+# that started it. Only the steps that ask for it run one.
+DROPPED_EVENTS = "Digitizer event dropped"
+DROP_WATCH_PREDICATE = 'process == "backboardd" AND subsystem == "com.apple.BackBoard" AND category == "Common"'
+DROP_WATCH_STREAM_SECONDS = 60
+# Drops this close together are one burst, and ask for one capture.
+DROP_BURST_SECONDS = 10
+DROP_WATCH_FAILURE_LIMIT = 5
+STACK_CAPTURE_LIMITS = {"appIdleWait": 3, "touchConfirmation": 6, "droppedEvents": 3}
+# A quiet synthesized event samples testmanagerd too, which hands XCTest's
+# events on to backboardd: in the preflight's failure of PR run 47371086726
+# (December 5, 2026) it logged the event 7.3 s after XCTest began it.
+CAPTURE_ROLES = {"appIdleWait": ("app",), "touchConfirmation": ("backboardd", "SpringBoard", "testmanagerd"),
+                 "droppedEvents": ("SpringBoard", "app")}
+# Each round samples for SAMPLE_SECONDS, and the rounds start
+# SAMPLE_PERIOD_SECONDS apart, each on its own time: a round never waits for
+# the one before it to read its symbols. They count from the first, which
+# starts once the simulator's job list is read (it may take
+# LAUNCHCTL_LIMIT_SECONDS), so a slow list delays them all and never starts
+# them together. A quiet synthesized event is so sampled at 4, 9 and 14 s,
+# plus the list's time, whether or not XCTest has moved on: it confirms
+# an event itself after 5 s, while backboardd held the preflight's touches
+# 11.4 to 15.5 s and SpringBoard stayed busy up to 48 s. In one of them a
+# sample at 4 s came before the touch had even attached, and in another
+# testmanagerd had not yet logged it. A quiet idle wait samples the app for
+# 2 s three times, 3 s apart, until the wait ends.
+CAPTURE_ROUNDS = {"appIdleWait": 3, "touchConfirmation": 3, "droppedEvents": 1}
+SAMPLE_PERIOD_SECONDS = 5
+SAMPLE_SECONDS = 2
+# `sample` suspends the process at each of its samples, 10 ms apart, takes
+# every thread's stack and resumes it. So it samples at normal priority: at
+# background priority (`taskpolicy -b`) one held a process up to 0.5 s at a
+# time on a loaded Mac, against 24 ms at normal priority. Then it reads the
+# symbols for what it took, and writes nothing until it has: the first
+# sample of a simulator's process on a Mac read that runtime's symbols for
+# 73 s (iOS 26.5, December 6, 2026), against 1 to 3 s for every later sample.
+# So once it says it has sampled, it is moved to background priority for
+# that (`taskpolicy -b -p`), a sample may take SAMPLE_LIMIT_SECONDS, and one
+# cut at its limit or at the step's end keeps no stacks. -mayDie is not
+# passed: with it `sample` reads every symbol before it takes a stack.
+SAMPLE_LIMIT_SECONDS = 150
+PROBE_SAMPLE_LIMIT_SECONDS = 300
+SAMPLED = b"Sampling completed"
+# A call graph with a thread in it: a sample at background priority on a
+# loaded Mac took no stack at all and still wrote the heading.
+CALL_GRAPH = re.compile(r"^Call graph:\n +\d+ Thread_", re.MULTILINE)
+LAUNCHCTL_LIMIT_SECONDS = 15
+# A capture still running when the step ends may take this long to finish.
+CAPTURE_FINISH_SECONDS = 15
+APP_JOB = re.compile(r"UIKitApplication:" + re.escape(TESTED_BUNDLES[0]) + r"(?:\[[^\]\s]+\])+")
+# Labels as the iOS 18.6 and 26.5 runtimes name them; testmanagerd runs only
+# while XCTest is connected.
+SIMULATOR_JOBS = {"backboardd": "com.apple.backboardd", "SpringBoard": "com.apple.SpringBoard",
+                  "testmanagerd": "com.apple.testmanagerd"}
+# `sample` reads other processes' stacks through an entitlement of its own,
+# without root, which hosted runners have not shown yet. The first supervised
+# step of each CI job samples backboardd for a second as it starts, before
+# any test touches the screen, to find out; the symbols it reads may also
+# serve the job's later samples. This marker in RUNNER_TEMP keeps the job's
+# later steps from repeating it.
+PROBE_ROLE = "backboardd"
+STACK_PROBE_MARKER = "surround-stack-probe.json"
+# The app's pace: its main-thread stalls, as UIKit and Core Animation log
+# them. UIKit logs each update sequence it counts as a stall to
+# UpdateCycle.Stalls, and Core Animation each commit it counts as a stall to
+# Transaction.Stalls: one signpost event, logged when the work ends, whose
+# message carries its start in mach ticks ("begin_time"). In the 12 CI steps
+# read in December 2026 these categories lasted the whole step in the
+# simulator's log, on iOS 26.5 and 18.6 alike; the plain UpdateCycle and
+# Transaction ones lasted only its last minute. 87-98% of commit stalls lie
+# inside an update-sequence stall, so the two kinds are summed up apart, and
+# each launch's first commit on its own: it was the longest commit of each
+# of the 103 launches that started in a test, 2.2-10.4 s on iOS 26.5 and
+# 1.2-5.3 s on 18.6. RenderBox's errors are counted beside them. None of it
+# decides anything: a passing test had a 51-s update, a test's p90 varied up
+# to threefold between passing runs, and RenderBox's bursts of "no surface"
+# came in passing tests too. `log show` prints signposts only with --signpost.
+PACE_SIGNPOSTS = {
+    ("com.apple.UIKit", "UpdateCycle.Stalls", "UpdateSequence"): "updateSequence",
+    ("com.apple.coreanimation", "Transaction.Stalls", "Commit"): "commit",
+}
+PACE_PREDICATE = "({}) OR ({})".format(
+    'process == "Surround" AND type == signpostEvent AND signpostType == event AND ('
+    '(subsystem == "com.apple.UIKit" AND category == "UpdateCycle.Stalls" AND signpostName == "UpdateSequence") OR '
+    '(subsystem == "com.apple.coreanimation" AND category == "Transaction.Stalls" AND signpostName == "Commit"))',
+    'process == "Surround" AND subsystem == "com.apple.renderbox" AND category == "error"')
+RENDERBOX_KINDS = (("noSurface", "RBDrawable: no surface, dropping frame"),
+                   ("fullImageQueue", "RBLayer: full image queue"),
+                   ("staleImageQueue", "RBLayer: stale image queue"),
+                   ("pipelineBuild", "building pipeline "))
+# The host's log renders the message as
+# "__##__signpost.description#____#begin_time#_##_#67268822771##__##"; the
+# pattern also takes a message that starts with the bare number.
+BEGIN_TIME = re.compile(r"(?:begin_time\D{0,16}?|^\s*)(\d{1,20})")
+FALLBACK_TICKS_PER_SECOND = 24000000
+# A stall that ends this close outside a test belongs to the nearer test:
+# stalls began at least 1.85 s after a test's start and ended at least 1.08 s
+# before its end in the 12 steps read, and XCTest's clock ran 0.24 s off the log's.
+WINDOW_MARGIN_SECONDS = 1.0
+# The reports read the simulator's log once a step's outcome is final, and
+# end by REPORT_MARGIN_SECONDS past the deadline: a step keeps four minutes
+# after its deadline, for at most 1:45 of signal grace and under a minute of
+# bounded collection. A query of a whole step took under half a second on a
+# local Mac; hosted runners are slower.
+REPORT_MARGIN_SECONDS = 120
+REPORT_QUERY_LIMIT_SECONDS = 45
+REPORT_MINIMUM_SECONDS = 10
+# SpringBoard's status-bar timer fires about 33 ms before each minute and
+# logs this on iOS 26 (category StatusBarish, Default). It runs late when
+# SpringBoard is busy across a minute: 21.5 and 24.2 s in the preflight's
+# failures of December 5, 2026, and up to 10.5 s in passing Composer steps,
+# so a late tick is reported, never used to decide or label anything. A
+# stall that crosses no minute leaves no late tick, as both popover
+# drag-offs did not. iOS 18.6 logs no such line; there "time is unchanged,
+# still enabled" came within 0.05 s of each minute (one log read). iOS 26.5
+# logs that line only when SpringBoard starts, so it counts only in a read
+# with no callback at all. A tick's lateness is its time past the minute
+# before it, and one in a minute's last second is early. The timer is set
+# again for the next minute when it fires, so a tick held across a whole
+# minute stands for both: one that comes 60 + L s after its minute reads as
+# L s late, on time when L is under a second, and the minute it skipped
+# shows the rest. A SpringBoard that is down across a minute skips it too
+# (CONT1, December 1, 2026: 120.6 s between ticks), while one that restarted
+# within a minute in the next step, CONT2, left no missed minute and no late
+# tick. The ticks are read without the process that logged them, so a
+# restart shows, if at all, as a missed minute like a held tick, and the
+# restarted SpringBoard's first tick is read like any other: 1.04 s late in
+# CONT1.
+MINUTE_CALLBACK = "Handle mach timer callback"
+MINUTE_TICK_WITHOUT_CALLBACK = "time is unchanged, still enabled"
+MINUTE_TICK_PREDICATE = ('process == "SpringBoard" AND subsystem == "com.apple.SpringBoard" '
+                         'AND category == "StatusBarish" AND (eventMessage == "{}" OR eventMessage == "{}")'
+                         ).format(MINUTE_CALLBACK, MINUTE_TICK_WITHOUT_CALLBACK)
+LATE_MINUTE_SECONDS = 1.0
+# The step's log is read once at its end, pass or fail: the app's pace,
+# SpringBoard's minute ticks and every touch, so that a failure's numbers
+# have a baseline. A step with no failure keeps no lines.
+STEP_LOG_PREDICATE = "({}) OR ({}) OR ({})".format(PACE_PREDICATE, MINUTE_TICK_PREDICATE, TOUCH_LOG_PREDICATE)
+TOUCHES_LISTED = 20
+# SpringBoard's own lines, read once a step has failed, for each failed test
+# in which a touch went down, to find SpringBoard's longest silence inside
+# each touch (any thread): at most 0.49 s in 334 passing touches of three
+# Composer steps and 1.04 s in a passing window-resize drag, against 1.40 s
+# in each popover failure's drag-off. So the figure is reported, never used
+# to label a failure. Typing touches reached 0.9 s and are left out. Two
+# minutes of these lines are 2.1 to 3.3 MB; a longer test keeps only its last
+# SPRINGBOARD_LOG_SECONDS, and the lines stay on disk only beside a silence of
+# SPRINGBOARD_SILENCE_KEPT_SECONDS or more.
+SPRINGBOARD_LOG_PREDICATE = 'process == "SpringBoard"'
+SPRINGBOARD_LOG_SECONDS = 600
+SPRINGBOARD_SILENCE_KEPT_SECONDS = 1.0
+SPRINGBOARD_READS = 5
+TOUCH_SILENCES_LISTED = 5
+
+
+def percentile(values, fraction):
+    """The nearest-rank value at `fraction` of `values`, or None when there are none."""
+    ordered = sorted(values)
+    if not ordered:
+        return None
+    return ordered[min(len(ordered) - 1, max(0, math.ceil(fraction * len(ordered)) - 1))]
+
+
+def utc_stamp(seconds=None):
+    """A UTC time to the millisecond, such as 2026-12-06T08:57:44.123Z."""
+    when = datetime.now(timezone.utc) if seconds is None else datetime.fromtimestamp(seconds, timezone.utc)
+    return when.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def megabytes(text):
+    """Megabytes in a size `top` printed, such as 190M, 31G or 2816K, or None."""
+    match = re.fullmatch(r"([\d.]+)([BKMGT]?)[+-]?", text.strip())
+    if not match:
+        return None
+    scale = {"": 2 ** -20, "B": 2 ** -20, "K": 2 ** -10, "M": 1, "G": 2 ** 10, "T": 2 ** 20}[match.group(2)]
+    return float(match.group(1)) * scale
+
+
+def parse_top(lines):
+    """The samples `top -l` printed: each one's time, 1-minute load average,
+    idle CPU, unused memory, swaps since the sample before, and its busiest
+    processes as (command, %CPU)."""
+    samples, sample, columns = [], None, None
+    for line in lines:
+        line = line.rstrip("\n")
+        if line.startswith("Processes:"):
+            sample, columns = {"processes": []}, None
+            samples.append(sample)
+        elif sample is None:
+            continue
+        elif "at" not in sample and re.fullmatch(r"\d{4}/\d\d/\d\d \d\d:\d\d:\d\d", line.strip()):
+            sample["at"] = datetime.strptime(line.strip(), "%Y/%m/%d %H:%M:%S").timestamp()
+        elif line.startswith("Load Avg:"):
+            match = re.match(r"Load Avg: ([\d.]+)", line)
+            if match:
+                sample["load"] = float(match.group(1))
+        elif line.startswith("CPU usage:"):
+            match = re.search(r"([\d.]+)% idle", line)
+            if match:
+                sample["idle"] = float(match.group(1))
+        elif line.startswith("PhysMem:"):
+            match = re.search(r"(\S+) unused", line)
+            if match:
+                sample["unusedMB"] = megabytes(match.group(1))
+        elif line.startswith("VM:"):
+            for name in ("swapins", "swapouts"):
+                match = re.search(r"\((\d+)\) " + name, line)
+                if match:
+                    sample[name] = int(match.group(1))
+        elif line.startswith("PID"):
+            # Columns are as wide as the header says; a command can hold spaces.
+            columns = [match.start() for match in re.finditer(r"\S+", line)]
+        elif columns and len(columns) >= 4 and line.strip():
+            try:
+                sample["processes"].append((line[columns[1]:columns[2]].strip(),
+                                            float(line[columns[2]:columns[3]])))
+            except ValueError:
+                pass
+    return samples
+
+
+def summarize_top(samples, start=None, end=None, busiest=6):
+    """Idle CPU, load, unused memory, swaps and the busiest processes over
+    the samples taken from `start` to `end`. top's first sample has no
+    interval to measure CPU over, so it is left out."""
+    chosen = [sample for sample in samples[1:]
+              if "at" in sample and (start is None or start <= sample["at"] <= end)]
+    if not chosen:
+        return {"samples": 0}
+    idle = [sample["idle"] for sample in chosen if "idle" in sample]
+    load = [sample["load"] for sample in chosen if "load" in sample]
+    unused = [sample["unusedMB"] for sample in chosen if sample.get("unusedMB") is not None]
+    shares = {}
+    for sample in chosen:
+        for command, cpu in sample["processes"]:
+            shares.setdefault(command, []).append(cpu)
+    summary = {
+        "samples": len(chosen),
+        "idleCPUPercent": {"min": min(idle), "p10": percentile(idle, 0.1),
+                           "median": percentile(idle, 0.5)} if idle else None,
+        "loadAverage1Minute": {"median": percentile(load, 0.5), "max": max(load)} if load else None,
+        "unusedMemoryMB": {"min": round(min(unused)), "median": round(percentile(unused, 0.5))} if unused else None,
+        "swapins": sum(sample.get("swapins", 0) for sample in chosen),
+        "swapouts": sum(sample.get("swapouts", 0) for sample in chosen),
+    }
+    if busiest:
+        summary["busiest"] = [
+            {"command": command, "meanCPUPercent": round(sum(values) / len(chosen), 1), "maxCPUPercent": max(values)}
+            for command, values in sorted(shares.items(), key=lambda item: -sum(item[1]))[:busiest]]
+    return summary
+
+
+def vm_count(text):
+    match = re.fullmatch(r"(\d+)([KMG]?)", text)
+    if not match:
+        raise ValueError(text)
+    return int(match.group(1)) * {"": 1, "K": 10 ** 3, "M": 10 ** 6, "G": 10 ** 9}[match.group(2)]
+
+
+def parse_vm_stat(lines):
+    """(page size, [(epoch seconds, {column: value})]) from the vm_stat lines
+    the host sampler stamped. The first row counts since boot; the later rows
+    count each interval, and give the page counts as they stood."""
+    page, columns, rows = 16384, None, []
+    for line in lines:
+        stamp, _, text = line.rstrip("\n").partition(" ")
+        size = re.search(r"page size of (\d+) bytes", text)
+        fields = text.split()
+        if size:
+            page = int(size.group(1))
+        elif fields and fields[0] == "free":
+            columns = fields
+        elif columns and len(fields) == len(columns):
+            try:
+                when = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc)
+                rows.append((when.timestamp(), dict(zip(columns, (vm_count(field) for field in fields)))))
+            except ValueError:
+                continue
+    return page, rows
+
+
+def summarize_vm_stat(page, rows, start=None, end=None):
+    """Free memory, paging, swapping and compression over the intervals that ended from `start` to `end`."""
+    chosen = [values for when, values in rows[1:] if start is None or start <= when <= end]
+    if not chosen:
+        return {"intervals": 0}
+    scale = page / 2 ** 20
+    free = [values["free"] * scale for values in chosen if "free" in values]
+    summary = {"intervals": len(chosen),
+               "freeMB": {"min": round(min(free)), "median": round(percentile(free, 0.5))} if free else None}
+    for name in VM_STAT_COUNTERS:
+        counts = [values[name] for values in chosen if name in values]
+        if counts:
+            summary[name] = {"total": sum(counts), "maxInInterval": max(counts)}
+    compressor = [values["cmprssor"] * scale for values in chosen if "cmprssor" in values]
+    if compressor:
+        summary["compressorMB"] = {"max": round(max(compressor))}
+    return summary
+
+
+def stop_owned(child, grace=1):
+    """End a diagnostic tool started in its own session, and whatever it started there."""
+    for signum, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, 2)):
+        if child.poll() is not None:
+            return
+        try:
+            os.killpg(child.pid, signum)
+        except (ProcessLookupError, PermissionError):
+            pass
+        try:
+            child.wait(timeout=wait)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def said(path, marker):
+    """Whether the start of a tool's output at `path` holds `marker`; never raises."""
+    try:
+        with open(path, "rb") as stream:
+            return marker in stream.read(4096)
+    except OSError:
+        return False
+
+
+def to_background(pid):
+    """Move a running process to background priority; the record of the attempt, never raises."""
+    try:
+        done = subprocess.run(["taskpolicy", "-b", "-p", str(pid)], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=5)
+        return {"exitCode": done.returncode} if done.returncode else {}
+    except (OSError, subprocess.SubprocessError) as error:
+        return {"error": str(error)}
+
+
+def collect(command, output, limit, stopped, demote=None):
+    """Run one diagnostic tool into `output` for at most `limit` seconds, or until `stopped()`; never raises.
+
+    The tool moves to background priority once its output holds `demote`, and
+    never before: a tool that never says it stays at its own priority."""
+    started = time.monotonic()
+    record = {"command": command}
+    try:
+        with open(output, "wb") as stream:
+            child = subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                     start_new_session=True)
+    except OSError as error:
+        record["error"] = str(error)
+        return record
+    while child.poll() is None:
+        if stopped():
+            record["error"] = "stopped with the step"
+        elif time.monotonic() - started >= limit:
+            record["error"] = "timed out after {:.0f} s".format(limit)
+        else:
+            if demote and said(output, demote):
+                demote, moved = None, to_background(child.pid)
+                record["backgroundAfterSeconds"] = round(time.monotonic() - started, 1)
+                if moved:
+                    record["background"] = moved
+            time.sleep(0.1)
+            continue
+        break
+    stop_owned(child)
+    record["exitCode"] = child.returncode
+    record["seconds"] = round(time.monotonic() - started, 1)
+    return record
+
+
+def stamp_lines(source, path):
+    """Copy a tool's output to `path` line by line, each after the UTC time it arrived."""
+    try:
+        with open(path, "w") as stream:
+            for raw in iter(source.readline, b""):
+                stream.write(utc_stamp() + " " + raw.decode("utf-8", "replace"))
+                stream.flush()
+    except (OSError, ValueError):
+        pass  # The tool was stopped and its pipe closed.
+
+
+class HostSampler:
+    """`top` and `vm_stat` every HOST_SAMPLE_SECONDS while a step runs.
+
+    Each tool also stops by itself after the step's longest possible run, in
+    case the supervisor is killed before it can stop them.
+    """
+
+    def __init__(self, output, seconds):
+        self.output = output
+        self.count = int(seconds // HOST_SAMPLE_SECONDS) + 2
+        self.children, self.threads, self.record = {}, [], {}
+
+    def start(self):
+        top = ["top", "-l", str(self.count), "-s", str(HOST_SAMPLE_SECONDS), "-n", str(HOST_TOP_PROCESSES),
+               "-o", "cpu", "-stats", "pid,command,cpu,time,state,mem"]
+        vm_stat = ["vm_stat", "-c", str(self.count), str(HOST_SAMPLE_SECONDS)]
+        try:
+            with open(self.output / "host-top.txt", "wb") as stream:
+                self.children["top"] = subprocess.Popen(top, stdout=stream, stderr=subprocess.STDOUT,
+                                                        stdin=subprocess.DEVNULL, start_new_session=True)
+        except OSError as error:
+            self.record["top"] = {"command": top, "error": str(error)}
+        try:
+            child = subprocess.Popen(vm_stat, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     stdin=subprocess.DEVNULL, start_new_session=True)
+        except OSError as error:
+            self.record["vm_stat"] = {"command": vm_stat, "error": str(error)}
+        else:
+            self.children["vm_stat"] = child
+            thread = threading.Thread(target=stamp_lines, args=(child.stdout, self.output / "host-vm_stat.txt"),
+                                      daemon=True)
+            thread.start()
+            self.threads.append(thread)
+
+    def stop(self):
+        for name, child in self.children.items():
+            stop_owned(child)
+            self.record[name] = {"command": child.args, "exitCode": child.returncode}
+        for thread in self.threads:
+            thread.join(timeout=2)
+        for child in self.children.values():
+            if child.stdout:
+                child.stdout.close()
+
+    def summary(self, windows):
+        """status.json's record of the host over the whole step and over each of
+        `windows`, a list of (label, start, end) in epoch seconds."""
+        summary = {"intervalSeconds": HOST_SAMPLE_SECONDS, "tools": self.record}
+        try:
+            with open(self.output / "host-top.txt", errors="replace") as stream:
+                samples = parse_top(stream)
+            summary["top"] = summarize_top(samples)
+        except OSError as error:
+            samples, summary["top"] = [], {"error": str(error)}
+        try:
+            with open(self.output / "host-vm_stat.txt", errors="replace") as stream:
+                page, rows = parse_vm_stat(stream)
+            summary["vm_stat"] = summarize_vm_stat(page, rows)
+        except OSError as error:
+            page, rows, summary["vm_stat"] = 16384, [], {"error": str(error)}
+        summary["failedTests"] = [
+            {"test": label, "top": summarize_top(samples, start, end, busiest=3),
+             "vm_stat": summarize_vm_stat(page, rows, start, end)}
+            for label, start, end in windows]
+        return summary
+
+
+def simulator_jobs(text):
+    """{role: pid} for the app and SIMULATOR_JOBS in what a simulator's
+    `launchctl list` printed. Simulator processes are host processes, so the
+    pids are the host's. More than one job of the app names none."""
+    found, apps = {}, []
+    for line in text.splitlines():
+        fields = line.split(None, 2)
+        if len(fields) != 3 or not fields[0].isdigit() or int(fields[0]) <= 0:
+            continue
+        pid, label = int(fields[0]), fields[2].strip()
+        if APP_JOB.fullmatch(label):
+            apps.append(pid)
+        for role, job in SIMULATOR_JOBS.items():
+            if label == job:
+                found[role] = pid
+    if len(apps) == 1:
+        found["app"] = apps[0]
+    return found
+
+
+def process_times(pid):
+    """What host `ps` says of a process: its CPU time, recent CPU share, state and resident memory; never raises."""
+    try:
+        completed = subprocess.run(["ps", "-o", "pid=,time=,%cpu=,stat=,rss=", "-p", str(pid)],
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                   timeout=5)
+        return completed.stdout.decode("utf-8", "replace").strip()[:200] or "ps exited {}".format(
+            completed.returncode)
+    except (OSError, subprocess.SubprocessError) as error:
+        return str(error)
+
+
+class StackCaptures:
+    """Samples the processes a stalled activity waits on, one capture at a
+    time, on a thread of its own; the console is never held up by one."""
+
+    def __init__(self, simulator, output, stop, period=SAMPLE_PERIOD_SECONDS):
+        self.simulator, self.output, self.stop, self.period = simulator, output, stop, period
+        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        self.future = None
+        self.records, self.skipped = [], {}
+        self.counts = dict.fromkeys(STACK_CAPTURE_LIMITS, 0)
+        # The probe runs on its own thread: on a fresh Mac it reads symbols
+        # for a minute or more, and a capture must not wait behind it.
+        self.probe_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        self.probe_future = None
+        self.probe_record = None
+        self.lock = threading.Lock()  # The dropped-event watch asks from a thread of its own.
+
+    def busy(self):
+        return self.future is not None and not self.future.done()
+
+    def request(self, kind, test, activity, quiet, still):
+        """Sample for `kind` unless its limit is reached or another capture is running.
+
+        `still()` says whether the activity is still the console's latest.
+        """
+        with self.lock:
+            self.request_locked(kind, test, activity, quiet, still)
+
+    def request_locked(self, kind, test, activity, quiet, still):
+        if self.stop.is_set():
+            return
+        if self.counts[kind] >= STACK_CAPTURE_LIMITS[kind] or self.busy():
+            self.skipped[kind] = self.skipped.get(kind, 0) + 1
+            return
+        self.counts[kind] += 1
+        name = "{:02d}-{}-{}".format(len(self.records) + 1, kind, (test or "between-tests").rsplit("/", 1)[-1])
+        record = {"kind": kind, "test": test, "activity": activity,
+                  "quietSeconds": None if quiet is None else round(quiet, 1),
+                  "atUTC": utc_stamp(), "directory": "stacks/" + name}
+        self.records.append(record)
+        what = ("{} stayed quiet for {:.0f} s".format(activity, quiet) if quiet is not None
+                else "backboardd dropped touch events")
+        print("[SurroundCI] {} in {}; sampling stacks into {}.".format(
+            what, test or "no test", self.output / "stacks" / name), file=sys.stderr, flush=True)
+        self.future = self.pool.submit(self.capture, kind, self.output / "stacks" / name, record, still)
+
+    def jobs(self, directory, record):
+        path = directory / "launchctl.txt"
+        record["launchctl"] = collect(["xcrun", "simctl", "spawn", self.simulator, "launchctl", "list"],
+                                      path, LAUNCHCTL_LIMIT_SECONDS, self.stop.is_set)
+        if record["launchctl"].get("exitCode") != 0 or "error" in record["launchctl"]:
+            return {}
+        with open(path, errors="replace") as stream:
+            return simulator_jobs(stream.read())
+
+    def sample(self, pid, path, seconds=SAMPLE_SECONDS, limit=SAMPLE_LIMIT_SECONDS):
+        record = collect(["sample", str(pid), str(seconds), "10", "-file", str(path)], path.with_suffix(".log"),
+                         limit, self.stop.is_set, SAMPLED)
+        try:
+            record["callGraph"] = bool(CALL_GRAPH.search(path.read_text(errors="replace")))
+        except OSError:
+            record["callGraph"] = False
+        return record
+
+    def capture(self, kind, directory, record, still):
+        try:
+            directory.mkdir(parents=True)
+            pids = record["pids"] = self.jobs(directory, record)
+            roles = [role for role in CAPTURE_ROLES[kind] if role in pids]
+            if not roles:
+                record["error"] = ("the simulator's launchctl list named no single job of the app"
+                                   if kind == "appIdleWait" else
+                                   "the simulator's launchctl list named none of " + ", ".join(CAPTURE_ROLES[kind]))
+                return
+            # The rounds count from the first, which starts once the job list is
+            # read: a slow list delays them all and never bunches them.
+            rounds, record["rounds"], started = CAPTURE_ROUNDS[kind], [], time.monotonic()
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(roles) * rounds) as pool:
+                submitted = []
+                for number in range(1, rounds + 1):
+                    if number > 1:
+                        if self.stop.wait(max(0, started + (number - 1) * self.period - time.monotonic())):
+                            break
+                        if kind == "appIdleWait" and not still():
+                            record["activityEndedBeforeRound"] = number
+                            break
+                    taken = {"atUTC": utc_stamp()}
+                    if kind == "appIdleWait":
+                        taken["ps"] = process_times(pids["app"])
+                    elif kind == "touchConfirmation":
+                        taken["activityStillLatest"] = still()
+                    record["rounds"].append(taken)
+                    submitted.append((taken, {role: pool.submit(self.sample, pids[role], directory / "{}-{}.txt".format(
+                        role, number)) for role in roles}))
+                for taken, futures in submitted:
+                    samples = {role: future.result() for role, future in futures.items()}
+                    if kind == "appIdleWait":
+                        taken["sample"] = samples["app"]
+                    else:
+                        taken["samples"] = samples
+        except Exception as error:  # A capture never ends the step.
+            record["error"] = "{}: {}".format(type(error).__name__, error)
+
+    def probe(self, marker):
+        """Sample backboardd for a second, once per CI job, to learn whether `sample` can."""
+        self.probe_record = record = {"atUTC": utc_stamp(), "directory": "stacks/probe"}
+        try:
+            marker.write_text(json.dumps({"startedAtUTC": record["atUTC"]}) + "\n")
+        except OSError as error:
+            record["markerError"] = str(error)
+        self.probe_future = self.probe_pool.submit(self.run_probe, marker, record)
+        return record
+
+    def run_probe(self, marker, record):
+        try:
+            directory = self.output / "stacks" / "probe"
+            directory.mkdir(parents=True)
+            pids = record["pids"] = self.jobs(directory, record)
+            record["samples"] = {role: self.sample(pids[role], directory / (role + ".txt"), 1,
+                                                   PROBE_SAMPLE_LIMIT_SECONDS)
+                                 for role in (PROBE_ROLE,) if role in pids}
+            marker.write_text(json.dumps(record, indent=2) + "\n")
+        except Exception as error:  # A probe never ends the step.
+            record["error"] = "{}: {}".format(type(error).__name__, error)
+
+    def finish(self, grace, stopped=lambda: False):
+        """Give a capture still running up to `grace` seconds, or until
+        `stopped()`, stop it, and return status.json's record of the captures."""
+        until = time.monotonic() + grace
+        for future in (self.future, self.probe_future):
+            while future is not None and not future.done() and not stopped():
+                left = until - time.monotonic()
+                if left <= 0:
+                    break  # The stop below ends it.
+                try:
+                    future.result(timeout=min(0.2, left))
+                except concurrent.futures.TimeoutError:
+                    continue
+                except Exception:
+                    break
+        with self.lock:
+            self.stop.set()
+        self.pool.shutdown(wait=True)
+        self.probe_pool.shutdown(wait=True)
+        return {"captures": self.records, "skipped": self.skipped}
+
+
+class StallWatch:
+    """Follows XCTest's activity lines and asks for stacks when one stays quiet too long."""
+
+    def __init__(self, request, scale=1):
+        self.request = request
+        self.quiet = {kind: seconds * scale for kind, seconds in QUIET_SECONDS.items()}
+        self.reset()
+
+    def reset(self):
+        self.test = self.activity = None
+        self.news = 0  # Counts activity lines and test starts and ends.
+
+    def feed(self, text, now):
+        started = STARTED_TEST_CASE.search(text)
+        activity = ACTIVITY.match(text)
+        if started or ENDED_TEST_CASE.search(text):
+            self.news += 1
+            self.test = "/".join(started.group(1, 2, 3)) if started else None
+            self.activity = None
+        elif activity:
+            self.news += 1
+            self.activity = {"description": activity.group(1), "since": now, "news": self.news, "asked": False}
+
+    def check(self, now):
+        activity = self.activity
+        if self.test is None or activity is None or activity["asked"]:
+            return
+        kind = {APP_IDLE_WAIT: "appIdleWait", SYNTHESIZE_EVENT: "touchConfirmation"}.get(activity["description"])
+        if kind and now - activity["since"] >= self.quiet[kind]:
+            activity["asked"] = True
+            news = activity["news"]
+            self.request(kind, self.test, activity["description"], now - activity["since"],
+                         lambda: self.news == news)
+
+
+class DropWatch:
+    """Streams backboardd's category Common from the simulator and asks for
+    stacks at the first drop of each burst; decides nothing."""
+
+    def __init__(self, simulator, output, request, current_test):
+        self.simulator, self.output, self.request, self.current_test = simulator, output, request, current_test
+        self.stop, self.child, self.thread = threading.Event(), None, None
+        self.lock = threading.Lock()  # finish() never misses a stream that starts as it stops the watch.
+        self.record = {"predicate": DROP_WATCH_PREDICATE, "streams": 0, "droppedEventLines": 0, "bursts": 0,
+                       "failedStreams": []}
+
+    def start(self):
+        self.thread = threading.Thread(target=self.watch, daemon=True)
+        self.thread.start()
+
+    def lines(self, child):
+        """The stream's lines as they come, until it ends or the watch stops,
+        so a pipe that stays open never holds the watch past finish()."""
+        source, pending = child.stdout.fileno(), b""
+        with selectors.DefaultSelector() as selector:
+            selector.register(source, selectors.EVENT_READ)
+            while not self.stop.is_set():
+                if not selector.select(0.2):
+                    continue
+                chunk = os.read(source, 65536)
+                if not chunk:
+                    break
+                *complete, pending = (pending + chunk).split(b"\n")
+                for line in complete:
+                    yield line + b"\n"
+        if pending:
+            yield pending
+
+    def watch(self):
+        last_drop, failures = None, 0
+        try:
+            # Unbuffered, so the lines are on disk however the step ends.
+            with open(self.output / "dropped-events-stream.ndjson", "ab", buffering=0) as log:
+                while failures < DROP_WATCH_FAILURE_LIMIT:
+                    with self.lock:
+                        if self.stop.is_set():
+                            break
+                        started = time.monotonic()
+                        self.child = child = subprocess.Popen(
+                            ["xcrun", "simctl", "spawn", self.simulator, "log", "stream", "--style", "ndjson",
+                             "--timeout", str(DROP_WATCH_STREAM_SECONDS), "--predicate", DROP_WATCH_PREDICATE],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                            start_new_session=True)
+                    self.record["streams"] += 1
+                    for raw in self.lines(child):
+                        log.write(raw)
+                        if DROPPED_EVENTS.encode() not in raw:
+                            continue
+                        self.record["droppedEventLines"] += 1
+                        now = time.monotonic()
+                        if last_drop is None or now - last_drop > DROP_BURST_SECONDS:
+                            self.record["bursts"] += 1
+                            self.request("droppedEvents", self.current_test(), DROPPED_EVENTS, None, lambda: True)
+                        last_drop = now
+                    stop_owned(child)
+                    child.stdout.close()
+                    if (child.returncode or time.monotonic() - started < 5) and not self.stop.is_set():
+                        # A stream that fails, or ends at once, is tried again a little later, a few times.
+                        failures += 1
+                        self.record["failedStreams"].append({"exitCode": child.returncode,
+                                                             "seconds": round(time.monotonic() - started, 1)})
+                        self.stop.wait(min(30, 5 * failures))
+        except Exception as error:  # The watch never ends the step.
+            self.record["error"] = "{}: {}".format(type(error).__name__, error)
+
+    def finish(self):
+        """Stop the stream, and return status.json's record of the watch."""
+        with self.lock:
+            self.stop.set()
+            child = self.child
+        if child is not None:
+            stop_owned(child)
+        if self.thread is not None:
+            self.thread.join(timeout=5)
+            if self.thread.is_alive():
+                self.record["stillRunningAtFinish"] = True
+        return self.record
+
+
+
+def host_ticks_per_second():
+    """The host's mach timebase in ticks per second, which its simulators share, or None."""
+    try:
+        value = int(subprocess.run(["sysctl", "-n", "hw.tbfrequency"], stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL, timeout=5).stdout.decode().strip())
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def log_timestamp(text):
+    """Epoch seconds of a `log --style ndjson` timestamp, such as 2026-12-05 07:39:32.483194+0000."""
+    return datetime.strptime(text, "%Y-%m-%d %H:%M:%S.%f%z").timestamp()
+
+
+def pace_entries(lines):
+    """(stall signposts, RenderBox errors, counts) from `log show --signpost --style ndjson` lines.
+
+    A stall is {"kind", "pid", "end" (epoch seconds), "ticks"}: its length in
+    mach ticks, from its begin_time to its machTimestamp. log's own notes and
+    its closing count are skipped; a stall without a usable begin_time is
+    counted as noBeginTime.
+    """
+    stalls, renderbox = [], []
+    counts = {"lines": 0, "unparsed": 0, "noBeginTime": 0}
+    for line in lines:
+        counts["lines"] += 1
+        try:
+            entry = json.loads(line)
+            if not isinstance(entry, dict) or "eventType" not in entry:
+                continue
+            end = log_timestamp(entry["timestamp"])
+        except (ValueError, KeyError, TypeError):
+            counts["unparsed"] += 1
+            continue
+        pid = entry.get("processID")
+        if entry["eventType"] == "signpostEvent":
+            kind = PACE_SIGNPOSTS.get((entry.get("subsystem"), entry.get("category"), entry.get("signpostName")))
+            if kind is None or entry.get("signpostType") != "event":
+                continue
+            begin = BEGIN_TIME.search(entry.get("eventMessage") or "")
+            ticks = entry.get("machTimestamp")
+            if begin is None or not isinstance(ticks, int) or int(begin.group(1)) > ticks:
+                counts["noBeginTime"] += 1
+                continue
+            stalls.append({"kind": kind, "pid": pid, "end": end, "ticks": ticks - int(begin.group(1))})
+        elif entry.get("subsystem") == "com.apple.renderbox":
+            message = entry.get("eventMessage") or ""
+            kind = next((name for name, prefix in RENDERBOX_KINDS if message.startswith(prefix)), "other")
+            renderbox.append({"kind": kind, "pid": pid, "end": end})
+    return stalls, renderbox, counts
+
+
+def report_windows(attempts):
+    """[{"test", "outcome", "start", "end"}], in epoch seconds and in order, for
+    every test the attempts ran; a rerun's tests are labelled so. A test with
+    no end line, as after a crash, runs to the next test's start or to the end
+    of its attempt."""
+    windows = []
+    for number, attempt in enumerate(attempts):
+        tests = [test for test in attempt.get("tests") or [] if test.get("startedAt") is not None]
+        for index, test in enumerate(tests):
+            if test.get("seconds") is not None:
+                end = test["startedAt"] + test["seconds"]
+            elif index + 1 < len(tests):
+                end = tests[index + 1]["startedAt"]
+            else:
+                end = max(test["startedAt"], attempt.get("endedAt") or test["startedAt"])
+            windows.append({"test": ("rerun " if number else "") + test["test"], "outcome": test.get("outcome"),
+                            "start": test["startedAt"], "end": end})
+    return sorted(windows, key=lambda window: window["start"])
+
+
+def assign_to_windows(events, windows, margin=WINDOW_MARGIN_SECONDS):
+    """({window index: [events]}, [events in no window]), each event placed by
+    its end: in the window that holds it, else in the nearer window within
+    `margin` seconds, else in none."""
+    starts = [window["start"] for window in windows]
+    found, outside = {}, []
+    for event in events:
+        moment = event["end"]
+        index = bisect.bisect_right(starts, moment) - 1
+        if index >= 0 and moment <= windows[index]["end"]:
+            found.setdefault(index, []).append(event)
+            continue
+        near = []
+        if index >= 0 and moment - windows[index]["end"] <= margin:
+            near.append((moment - windows[index]["end"], index))
+        if index + 1 < len(windows) and starts[index + 1] - moment <= margin:
+            near.append((starts[index + 1] - moment, index + 1))
+        if near:
+            found.setdefault(min(near)[1], []).append(event)
+        else:
+            outside.append(event)
+    return found, outside
+
+
+def stall_summary(seconds):
+    rounded = lambda value: None if value is None else round(value, 3)
+    return {"n": len(seconds), "p50": rounded(percentile(seconds, 0.5)), "p90": rounded(percentile(seconds, 0.9)),
+            "max": rounded(max(seconds)) if seconds else None,
+            "atLeast250ms": sum(value >= 0.25 for value in seconds), "totalSeconds": round(sum(seconds), 3)}
+
+
+def pace_report(stalls, renderbox, windows, ticks_per_second):
+    """status.json's pace: for each test and for the step, the n, p50, p90 and
+    max of its update-sequence stalls, of its commit stalls and of its
+    launches' first commits, and its RenderBox errors."""
+    first_commits = {}
+    for stall in stalls:
+        stall["seconds"] = stall["ticks"] / ticks_per_second
+        if stall["kind"] == "commit" and (stall["pid"] not in first_commits
+                                          or stall["end"] < first_commits[stall["pid"]]["end"]):
+            first_commits[stall["pid"]] = stall
+    for stall in first_commits.values():
+        stall["kind"] = "launchCommit"
+    by_test, outside = assign_to_windows(stalls, windows)
+    errors_by_test, _ = assign_to_windows(renderbox, windows)
+    tests = []
+    for index, window in enumerate(windows):
+        mine = by_test.get(index, [])
+        record = {"test": window["test"], "outcome": window["outcome"]}
+        for kind in ("updateSequence", "commit"):
+            record[kind] = stall_summary([stall["seconds"] for stall in mine if stall["kind"] == kind])
+        record["launchCommits"] = [round(stall["seconds"], 3) for stall in sorted(mine, key=lambda s: s["end"])
+                                   if stall["kind"] == "launchCommit"]
+        if mine:
+            longest = max(mine, key=lambda stall: stall["seconds"])
+            record["longest"] = {"kind": longest["kind"], "seconds": round(longest["seconds"], 3),
+                                 "endUTC": utc_stamp(longest["end"])}
+            # At most 15.4 s in tests whose signposts were intact, 92 s in a
+            # passing test inside a 232-s loss of every process's signposts,
+            # and 154 s in the Zen test's hang.
+            record["lastStallBeforeEndSeconds"] = round(window["end"] - max(stall["end"] for stall in mine), 3)
+        elif window["outcome"] != "skipped":
+            # Lost signposts or no app running, never a smooth test: each test
+            # whose window the log covered had at least 15 stalls.
+            record["noStallSignposts"] = True
+        errors = {}
+        for line in errors_by_test.get(index, []):
+            errors[line["kind"]] = errors.get(line["kind"], 0) + 1
+        if errors:
+            record["renderboxErrors"] = errors
+        tests.append(record)
+    inside = [stall for found in by_test.values() for stall in found]
+    outside_by_pid = {}
+    for stall in outside:
+        outside_by_pid.setdefault(str(stall["pid"]), []).append(stall["end"])
+    return {"ticksPerSecond": ticks_per_second, "stallSignposts": len(stalls), "renderboxErrors": len(renderbox),
+            "outsideTests": {pid: {"stalls": len(ends), "firstUTC": utc_stamp(min(ends)), "lastUTC": utc_stamp(max(ends))}
+                             for pid, ends in sorted(outside_by_pid.items())},
+            "step": {kind: stall_summary([stall["seconds"] for stall in inside if stall["kind"] == kind])
+                     for kind in ("updateSequence", "commit", "launchCommit")},
+            "tests": tests}
+
+
+def holding_windows(events, windows):
+    """{id(event): the window that holds its "end"} for those of `events` that fall in one."""
+    by_index, _ = assign_to_windows(events, windows, margin=0)
+    return {id(event): windows[index] for index, found in by_index.items() for event in found}
+
+
+def tick_minute(when):
+    """The minute a tick at `when` stands for, in minutes since the epoch:
+    the one before it, or the next when it comes in a minute's last second."""
+    return math.floor((when + 1) / 60)
+
+
+def tick_lateness(when):
+    """Seconds past the minute; a moment in a minute's last second is early, and negative."""
+    return when - 60 * tick_minute(when)
+
+
+def minute_ticks(entries, windows):
+    """status.json's record of SpringBoard's minute ticks in `entries`: which
+    line, how many, the latest one, each one over LATE_MINUTE_SECONDS late,
+    and each run of minutes no tick stood for, with the test whose window
+    holds the late tick or the first minute missed."""
+    line = MINUTE_CALLBACK
+    ticks = [when for when, message in entries if message == MINUTE_CALLBACK]
+    if not ticks:
+        line = MINUTE_TICK_WITHOUT_CALLBACK
+        ticks = [when for when, message in entries if message == MINUTE_TICK_WITHOUT_CALLBACK]
+    if not ticks:
+        return {"line": None, "ticks": 0}
+    late = [{"end": when} for when in ticks if tick_lateness(when) > LATE_MINUTE_SECONDS]
+    missed = [{"end": 60 * (tick_minute(earlier) + 1), "after": earlier, "next": later,
+               "minutes": tick_minute(later) - tick_minute(earlier) - 1}
+              for earlier, later in zip(ticks, ticks[1:]) if tick_minute(later) - tick_minute(earlier) > 1]
+    holders = holding_windows(late + missed, windows)
+    held = lambda event, key: holders.get(id(event), {}).get(key)
+    return {"line": line, "ticks": len(ticks), "firstAtUTC": utc_stamp(ticks[0]), "lastAtUTC": utc_stamp(ticks[-1]),
+            "maxLateSeconds": round(max(tick_lateness(when) for when in ticks), 3),
+            "late": [{"atUTC": utc_stamp(tick["end"]), "lateSeconds": round(tick_lateness(tick["end"]), 3),
+                      "test": held(tick, "test"), "outcome": held(tick, "outcome")} for tick in late],
+            "longestGapSeconds": round(max(later - earlier for earlier, later in zip(ticks, ticks[1:])), 3)
+                                 if len(ticks) > 1 else None,
+            "missedMinutes": [{"firstMissedUTC": utc_stamp(run["end"]), "minutes": run["minutes"],
+                               "tickBeforeUTC": utc_stamp(run["after"]), "tickAfterUTC": utc_stamp(run["next"]),
+                               "test": held(run, "test"), "outcome": held(run, "outcome")} for run in missed]}
+
+
+def step_touches(sessions, windows):
+    """status.json's record of every touch in the step: how many attached,
+    went down, dropped events or kept a latent destination, and each touch
+    that did either, or was cancelled still touching, with the test it
+    attached in. In the logs read, no passing touch dropped an event."""
+    notable = [session for session in sessions
+               if session["drops"] or session["latentContexts"] or session["stillTouching"]]
+    events = [{"end": session["attached"]} for session in notable[:TOUCHES_LISTED]]
+    holders = holding_windows(events, windows)
+    listed = [dict(session_record(session), test=holders.get(id(event), {}).get("test"),
+                   outcome=holders.get(id(event), {}).get("outcome"))
+              for session, event in zip(notable, events)]
+    return {"touches": len(sessions), "wentDown": sum(session["down"] is not None for session in sessions),
+            "withDrops": sum(bool(session["drops"]) for session in sessions),
+            "withLatentDestination": sum(bool(session["latentContexts"]) for session in sessions),
+            "dropsAndLatentInOneTouch": sum(bool(session["drops"] and session["latentContexts"])
+                                            for session in sessions),
+            "listed": listed, "notListed": max(0, len(notable) - TOUCHES_LISTED)}
+
+
+def touch_silences(times, sessions, begin, end):
+    """SpringBoard's longest silence inside each touch that attached between
+    `begin` and `end` and went down: the longest gap among its attach, the
+    SpringBoard lines (sorted epoch `times`) until its cancel, and the cancel.
+    Longest first."""
+    found = []
+    for session in sessions:
+        if session["down"] is None or session["cancelled"] is None or not begin <= session["attached"] <= end:
+            continue
+        low = bisect.bisect_left(times, session["attached"])
+        high = bisect.bisect_right(times, session["cancelled"])
+        points = [session["attached"]] + times[low:high] + [session["cancelled"]]
+        found.append({"attachedAtUTC": utc_stamp(session["attached"]),
+                      "touchSeconds": round(session["cancelled"] - session["attached"], 3),
+                      "springBoardLines": high - low,
+                      "longestSilenceSeconds": round(max(b - a for a, b in zip(points, points[1:])), 3),
+                      "droppedEvents": len(session["drops"]), "latentContexts": session["latentContexts"]})
+    found.sort(key=lambda touch: -touch["longestSilenceSeconds"])
+    return found
+
+
+def springboard_silences(simulator, windows, sessions, output, budget, stopped):
+    """{test: record} of SpringBoard's longest silences inside the touches of
+    each failed test in which a touch went down, from one bounded read of
+    SpringBoard's own lines per test; never raises. `budget()` gives the
+    seconds left for reads. The lines stay on disk only beside a silence of
+    SPRINGBOARD_SILENCE_KEPT_SECONDS or more."""
+    found, reads = {}, 0
+    for number, window in enumerate(windows, 1):
+        if window["outcome"] not in ("failed", None):
+            continue
+        begin, until = max(window["start"] - 2, window["end"] - SPRINGBOARD_LOG_SECONDS), window["end"] + 2
+        if not touch_silences([], sessions, begin, until):
+            continue  # No touch went down in the test, so there is no silence to measure.
+        left = budget()
+        if stopped():
+            found[window["test"]] = {"notRead": "stopped with the step"}
+            continue
+        if reads >= SPRINGBOARD_READS:
+            found[window["test"]] = {"notRead": "only the first {} such tests are read".format(SPRINGBOARD_READS)}
+            continue
+        if left < REPORT_MINIMUM_SECONDS:
+            found[window["test"]] = {"notRead": "only {:.0f} s remained of the step's margin".format(max(0, left))}
+            continue
+        reads += 1
+        path = output / "springboard-log-{}.ndjson".format(number)
+        query = collect(["xcrun", "simctl", "spawn", simulator, "log", "show", "--start", "@{}".format(int(begin)),
+                         "--end", "@{}".format(int(until) + 1), "--style", "ndjson",
+                         "--predicate", SPRINGBOARD_LOG_PREDICATE], path, min(REPORT_QUERY_LIMIT_SECONDS, left), stopped)
+        record = found[window["test"]] = {"query": query}
+        if query.get("exitCode") != 0 or "error" in query:
+            record["notRead"] = query.get("error") or "simctl spawn exited {}".format(query.get("exitCode"))
+            try:
+                path.unlink()
+            except OSError:
+                pass
+            continue
+        try:
+            query["bytes"] = path.stat().st_size
+            with open(path, errors="replace") as stream:
+                times = sorted(when for when, _ in touch_log_entries(stream))
+            touches = touch_silences(times, sessions, begin, until)
+            record.update(lines=len(times), touches=len(touches), longest=touches[:TOUCH_SILENCES_LISTED])
+            if touches and touches[0]["longestSilenceSeconds"] >= SPRINGBOARD_SILENCE_KEPT_SECONDS:
+                record["log"] = path.name
+            else:
+                path.unlink()
+        except OSError as error:
+            record["notRead"] = str(error)
+    return found
+
+
+def read_step_log(simulator, since, windows, output, limit, stopped):
+    """(status.json's stepLog, the step's touches): the simulator's log since
+    `since`, read once: the app's pace, SpringBoard's minute ticks and every
+    touch; never raises."""
+    command = ["xcrun", "simctl", "spawn", simulator, "log", "show", "--start", "@{}".format(int(since)),
+               "--signpost", "--style", "ndjson", "--predicate", STEP_LOG_PREDICATE]
+    query = collect(command, output, limit, stopped)
+    record = {"query": query}
+    if query.get("exitCode") != 0 or "error" in query:
+        record["notRead"] = query.get("error") or "simctl spawn exited {}".format(query.get("exitCode"))
+        return record, []
+    try:
+        query["bytes"] = output.stat().st_size
+        with open(output, errors="replace") as stream:
+            lines = stream.readlines()
+    except OSError as error:
+        record["notRead"] = str(error)
+        return record, []
+    stalls, renderbox, record["counts"] = pace_entries(lines)
+    entries = touch_log_entries(lines)
+    sessions = touch_sessions(entries)
+    record["pace"] = pace_report(stalls, renderbox, windows, host_ticks_per_second() or FALLBACK_TICKS_PER_SECOND)
+    record["springBoardMinuteTicks"] = minute_ticks(entries, windows)
+    record["touches"] = step_touches(sessions, windows)
+    return record, sessions
+
+
+def step_reports(supervisor, args, status, output, failed):
+    """Read what the simulator's log says of the step once its outcome is
+    final: the app's pace, SpringBoard's minute ticks and the step's touches,
+    and, when the step failed, SpringBoard's silences inside its failed tests'
+    touches. It decides nothing and never raises. The queries end by
+    REPORT_MARGIN_SECONDS past the deadline and stop at a signal; the
+    simulator is not booted for them. Their lines are kept only when the step
+    failed."""
+    attempts = status["attempts"]
+    if not attempts or attempts[0].get("startedAt") is None:
+        status["stepLog"] = {"notRead": "no attempt ran"}
+        return
+    since = attempts[0]["startedAt"] - 2
+    windows = report_windows(attempts)
+    stopped = lambda: bool(supervisor.external_signals)
+    budget = lambda: supervisor.remaining() + REPORT_MARGIN_SECONDS
+    left = budget()
+    if left < REPORT_MINIMUM_SECONDS:
+        status["stepLog"] = {"notRead": "only {:.0f} s remained of the step's margin".format(max(0, left))}
+        return
+    path = output / "simulator-step-log.ndjson"
+    status["stepLog"], sessions = read_step_log(args.simulator, since, windows, path,
+                                                min(REPORT_QUERY_LIMIT_SECONDS, left), stopped)
+    if failed and "notRead" not in status["stepLog"]:
+        status["stepLog"]["springBoardSilences"] = springboard_silences(args.simulator, windows, sessions, output,
+                                                                        budget, stopped)
+    if not failed:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+
+def unfinished_test(test, start):
+    """An attempt's record of a test that printed no end line."""
+    return {"test": test, "outcome": None, "seconds": None, "startedAt": None if start is None else round(start, 3)}
+
+
 class Supervisor:
     def __init__(self, args):
         self.args = args
         self.started = time.monotonic()
         self.deadline = self.started + args.deadline_seconds
         self.external_signals = []
+        self.watch = None  # A StallWatch, which only asks for stacks.
+        self.watch_error = None
+
+    def watch_console(self, method, *arguments):
+        """Pass the console's news to the stall watch; a failure there only ends the watch."""
+        if self.watch is None:
+            return
+        try:
+            getattr(self.watch, method)(*arguments)
+        except Exception as error:
+            self.watch, self.watch_error = None, "{}: {}".format(type(error).__name__, error)
 
     def remaining(self):
         return self.deadline - time.monotonic()
@@ -659,11 +1946,12 @@ class Supervisor:
         result = {"command": command, "exitCode": None, "stoppedAtDeadline": False,
                   "signalsSent": [], "externalSignal": None,
                   "consoleMarkers": dict.fromkeys(CONSOLE_MARKERS, 0), "failedTestSeconds": {},
-                  "failedTestStarts": {}, "appNotIdle": {}}
+                  "failedTestStarts": {}, "appNotIdle": {}, "tests": [], "startedAt": round(time.time(), 3)}
         started = time.monotonic()
         if self.external_signals:
             result["externalSignal"] = self.external_signals[0]
             return result
+        self.watch_console("reset")
         pending = b""
         stage, stage_started, exited_at = 0, None, None
         handled_signals = 0
@@ -715,11 +2003,15 @@ class Supervisor:
                             while b"\n" in pending:
                                 line, pending = pending.split(b"\n", 1)
                                 text = line.decode("utf-8", errors="replace")
+                                self.watch_console("feed", text, time.monotonic())
                                 for name, marker in CONSOLE_MARKERS.items():
                                     if marker in text:
                                         result["consoleMarkers"][name] += 1
                                 test_started = STARTED_TEST_CASE.search(text)
                                 if test_started:
+                                    if current_test is not None:
+                                        # The test before it printed no end line, as after a crash.
+                                        result["tests"].append(unfinished_test(current_test, test_start))
                                     current_test, idle_wait = "/".join(test_started.group(1, 2, 3)), None
                                     # Until XCTest prints its own time, which a pipe does not delay.
                                     test_start = time.time()
@@ -740,9 +2032,17 @@ class Supervisor:
                                     result["failedTestSeconds"][name] = float(failed.group(4))
                                     if name == current_test and test_start is not None:
                                         result["failedTestStarts"][name] = round(test_start, 3)
+                                ended = TEST_CASE_RESULT.search(text)
+                                if ended:
+                                    name = "/".join(ended.group(1, 2, 3))
+                                    result["tests"].append({
+                                        "test": name, "outcome": ended.group(4), "seconds": float(ended.group(5)),
+                                        "startedAt": round(test_start, 3)
+                                        if name == current_test and test_start is not None else None})
                                 if ENDED_TEST_CASE.search(text):
                                     current_test = test_start = None
                             pending = pending[-1024 * 1024:]
+                        self.watch_console("check", time.monotonic())
             finally:
                 if child.poll() is None:  # Only an exception can leave the loop early.
                     self.stop(child, 3, result)
@@ -753,6 +2053,9 @@ class Supervisor:
                 child.stdout.close()
         if capture is not None:
             capture.join(timeout=20)
+        if current_test is not None:
+            result["tests"].append(unfinished_test(current_test, test_start))
+        result["endedAt"] = round(time.time(), 3)
         code = child.returncode
         result["exitCode"] = 128 - code if code is not None and code < 0 else code
         if self.external_signals:
@@ -784,12 +2087,15 @@ class Supervisor:
 
 
 def bounded_tool(command, output, timeout):
+    started = time.monotonic()
     try:
         with open(output, "wb") as stream:
             completed = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, timeout=timeout)
-        return {"command": command, "exitCode": completed.returncode}
+        record = {"command": command, "exitCode": completed.returncode}
     except (OSError, subprocess.SubprocessError) as error:
-        return {"command": command, "error": str(error)}
+        record = {"command": command, "error": str(error)}
+    record["seconds"] = round(time.monotonic() - started, 1)
+    return record
 
 
 def listed_state(listing, simulator):
@@ -996,10 +2302,22 @@ def touch_evidence(supervisor, args, summary, attempt, output, status, rerun_wit
             failure = "the simulator was {}, and no rerun could follow ({})".format(
                 state or "in an unknown state", reason)
     if failure is None:
-        touches, read = read_cancelled_touches(args.simulator, min(starts.values()) - 2,
+        since = min(starts.values()) - 2
+        touches, read = read_cancelled_touches(args.simulator, since,
                                                output / "simulator-touch-log.ndjson", args.touch_log_seconds)
+        entries = read.pop("entries")
         record.update(read)
         failure = touch_log_failure(read, args.touch_log_seconds)
+        if failure is None:
+            # Every synthesized event ends with a cancel, so the first line
+            # shows that the log reached back at least that far: to the
+            # first touch after the query's start, which can come a minute
+            # or more after it.
+            record["queryStartUTC"] = utc_stamp(int(since))  # `--start` takes whole seconds.
+            record["firstLineUTC"] = utc_stamp(entries[0][0]) if entries else None
+            record["lastLineUTC"] = utc_stamp(entries[-1][0]) if entries else None
+            record["lines"] = len(entries)
+            record["droppedEvents"] = dropped_touch_events(entries, starts, attempt["failedTestSeconds"])
     cancelled = tests_with_cancelled_touch(touches, starts, attempt["failedTestSeconds"])
     record["cancelledAtUTC"] = {
         test: [datetime.fromtimestamp(when, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ") for when in times]
@@ -1032,15 +2350,13 @@ def evidence_start(report_dirs, core_simulator_log):
     return report_snapshot(report_dirs), time.time(), log_position(core_simulator_log)
 
 
-def collect_failure(supervisor, args, bundle, attempt, console_temp, report_dirs, since, status):
+def collect_failure(supervisor, args, bundle, attempt, report_dirs, since, status):
     """Keep the failed first attempt's evidence.
 
     Returns (tests to rerun, their causes, the seconds the rerun needs), or
     three Nones.
     """
     output = Path(args.diagnostics)
-    output.mkdir(parents=True)
-    shutil.move(console_temp, str(output / "console.log"))
     summary, summary_error = None, None
     if Path(bundle).exists():
         try:
@@ -1084,6 +2400,40 @@ def collect_failure(supervisor, args, bundle, attempt, console_temp, report_dirs
     return tests, causes, needed
 
 
+def label_dropped_touch_events(status):
+    """Name, in a warning, each failed test with the popover's fault; this decides no rerun."""
+    found = ((status.get("cancelledTouches") or {}).get("droppedEvents") or {})
+    for test in sorted(test for test, counts in found.items() if counts["popoverFault"]):
+        annotate("warning", "Dropped touch events",
+                 "backboardd dropped {} touch events during {}, and the cancel of a touch that dropped them kept a "
+                 "system gesture open with a latent destination: the popover's fault of December 4 and 5, 2026 "
+                 "(TESTING.md). This fault decides no rerun.".format(found[test]["droppedEvents"], test))
+
+
+def failed_test_windows(attempts):
+    """(label, start, end) in epoch seconds for each failed test of each attempt; a rerun's say so."""
+    windows = []
+    for number, attempt in enumerate(attempts):
+        starts, seconds = attempt.get("failedTestStarts") or {}, attempt.get("failedTestSeconds") or {}
+        for test in sorted(set(starts) & set(seconds)):
+            windows.append(("rerun " + test if number else test, starts[test], starts[test] + seconds[test]))
+    return windows
+
+
+def stack_probe(captures):
+    """status.json's record of the CI job's stack probe: started by its first
+    supervised step, copied from the marker by its later ones; None outside CI."""
+    if os.environ.get("GITHUB_ACTIONS") != "true" or not os.environ.get("RUNNER_TEMP"):
+        return None
+    marker = Path(os.environ["RUNNER_TEMP"]) / STACK_PROBE_MARKER
+    if not marker.exists():
+        return captures.probe(marker)
+    try:
+        return {"earlierInThisJob": json.loads(marker.read_text())}
+    except (OSError, ValueError) as error:
+        return {"earlierInThisJob": None, "error": str(error)}
+
+
 def run(args):
     command = args.command
     bundle = result_bundle_of(command)
@@ -1095,13 +2445,25 @@ def run(args):
     status = {"simulator": args.simulator, "resultBundle": bundle, "startedAtUTC": utc_now(),
               "deadlineSeconds": args.deadline_seconds, "vmUptimeAtStartSeconds": vm_uptime_seconds(),
               "attempts": [], "errors": []}
+    output.mkdir()
     since = evidence_start(report_dirs, args.core_simulator_log)
     handlers = {signum: signal.signal(signum, supervisor.on_signal)
                 for signum in (signal.SIGINT, signal.SIGTERM)}
-    descriptor, console_temp = tempfile.mkstemp(prefix=".console-", suffix=".log",
-                                                dir=str(output.parent))
-    os.close(descriptor)
-    deadline_shot = output.parent / (output.name + "-deadline.png")
+    # Host samples and stacks run beside the tests and decide nothing; each
+    # host tool also stops by itself after the step's longest possible run.
+    host = HostSampler(output, args.deadline_seconds + args.interrupt_grace_seconds
+                       + args.terminate_grace_seconds + 600)
+    captures = StackCaptures(args.simulator, output, threading.Event(), SAMPLE_PERIOD_SECONDS * args.stall_scale)
+    drops = DropWatch(args.simulator, output, captures.request,
+                      lambda: getattr(supervisor.watch, "test", None)) if args.watch_dropped_events else None
+    try:
+        host.start()
+        supervisor.watch = StallWatch(captures.request, args.stall_scale)
+        status["stackProbe"] = stack_probe(captures)
+        if drops is not None:
+            drops.start()
+    except Exception as error:
+        status["errors"].append("diagnostics: {}: {}".format(type(error).__name__, error))
 
     def interrupted():
         # An outside signal wins over every other outcome, as Ctrl-C would.
@@ -1112,15 +2474,14 @@ def run(args):
             return True
         return False
 
-    try:
-        attempt = supervisor.run(command, console_temp, deadline_shot)
+    def attempts():
+        attempt = supervisor.run(command, output / "console.log", output / "deadline.png")
         status["attempts"].append(attempt)
         if attempt["exitCode"] == 0 and not attempt["stoppedAtDeadline"] and not supervisor.external_signals:
+            status["exitCode"] = 0
             return 0
-        tests, causes, needed = collect_failure(supervisor, args, bundle, attempt, console_temp,
-                                                report_dirs, since, status)
-        if deadline_shot.exists():
-            shutil.move(str(deadline_shot), str(output / "deadline.png"))
+        tests, causes, needed = collect_failure(supervisor, args, bundle, attempt, report_dirs, since, status)
+        label_dropped_touch_events(status)
         if interrupted():
             return status["exitCode"]
         if attempt["stoppedAtDeadline"]:
@@ -1189,16 +2550,48 @@ def run(args):
                 names, cause_phrase(causes), rerun_bundle))
             status["exitCode"] = rerun["exitCode"] or attempt["exitCode"] or 1
         return status["exitCode"]
+
+    code = None
+    try:
+        code = attempts()
+        if not supervisor.external_signals:
+            try:
+                step_reports(supervisor, args, status, output, failed=code != 0)
+            except Exception as error:
+                status["errors"].append("reports: {}: {}".format(type(error).__name__, error))
     finally:
-        for signum, handler in handlers.items():
-            signal.signal(signum, handler)
-        for leftover in (console_temp, str(deadline_shot)):
-            if os.path.exists(leftover):
-                os.unlink(leftover)
-        if output.exists():
+        # The supervisor's handlers stay until status.json is written: a
+        # signal while the diagnostics wind down only cuts the captures' grace
+        # short, and the step ends as the signal would have ended the tests.
+        try:
+            try:
+                status["droppedEventWatch"] = drops.finish() if drops is not None else None
+            except Exception as error:
+                status["errors"].append("dropped-event watch: {}: {}".format(type(error).__name__, error))
+            try:
+                # A capture still running may finish, unless a signal asked the step
+                # to end or the deadline passed: the step's margin is for its evidence.
+                status["stacks"] = captures.finish(
+                    0 if supervisor.external_signals or supervisor.remaining() < 0 else CAPTURE_FINISH_SECONDS,
+                    lambda: bool(supervisor.external_signals))
+                status["stacks"]["watchError"] = supervisor.watch_error
+            except Exception as error:
+                status["errors"].append("stacks: {}: {}".format(type(error).__name__, error))
+            try:
+                host.stop()
+                status["host"] = host.summary(failed_test_windows(status["attempts"]))
+            except Exception as error:
+                status["errors"].append("host: {}: {}".format(type(error).__name__, error))
             status["vmUptimeAtEndSeconds"] = vm_uptime_seconds()
             status["finishedAtUTC"] = utc_now()
+            # Read last, so that only the write itself can miss a signal.
+            if code is not None and supervisor.external_signals:
+                status["exitCode"] = code = 128 + supervisor.external_signals[0]
             (output / "status.json").write_text(json.dumps(status, indent=2) + "\n")
+        finally:
+            for signum, handler in handlers.items():
+                signal.signal(signum, handler)
+    return code
 
 
 def main():
@@ -1206,11 +2599,18 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--simulator", required=True)
     parser.add_argument("--deadline-seconds", type=float, required=True)
-    parser.add_argument("--diagnostics", required=True, help="Fresh directory, written only on failure")
+    parser.add_argument("--diagnostics", required=True,
+                        help="Fresh directory for status.json, the console and the evidence of every step")
     parser.add_argument("--min-rerun-seconds", type=float, default=300,
                         help="Seconds a crash rerun, or one without measured test durations, needs at least")
     parser.add_argument("--touch-log-seconds", type=float, default=TOUCH_LOG_LIMIT_SECONDS,
                         help="Seconds the simulator's log may take to say which touches it cancelled")
+    parser.add_argument("--stall-scale", type=float, default=1,
+                        help="Scales the quiet times after which stacks are sampled (20 s for the app's idle "
+                             "wait, 4 s for a synthesized event) and the time between their rounds")
+    parser.add_argument("--watch-dropped-events", action="store_true",
+                        help="Stream backboardd's category Common and sample SpringBoard and the app when it "
+                             "drops touch events")
     parser.add_argument("--interrupt-grace-seconds", type=float, default=90)
     parser.add_argument("--terminate-grace-seconds", type=float, default=15)
     parser.add_argument("--report-directory", action="append", default=None)
@@ -1224,7 +2624,7 @@ def main():
     if not args.command:
         parser.error("Supply the xcodebuild command after --")
     if not (0 < args.deadline_seconds <= 6 * 3600 and 0 <= args.min_rerun_seconds <= 3600
-            and 0 < args.touch_log_seconds <= 600
+            and 0 < args.touch_log_seconds <= 600 and 0 < args.stall_scale <= 10
             and 0 < args.interrupt_grace_seconds <= 600 and 0 < args.terminate_grace_seconds <= 120):
         parser.error("Time limits out of bounds")
     args.report_directory = args.report_directory or list(REPORT_DIRECTORIES)

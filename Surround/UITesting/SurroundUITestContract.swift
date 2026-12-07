@@ -1120,6 +1120,16 @@ enum SurroundUITestContract {
         }
         static let screenOpponentPicker = "screen.opponent-picker"
         static let opponentSearch = "opponent.search"
+        /// The picker's search states for the text in its field: the list of
+        /// a search that answered (it can hold no rows), the spinner of one
+        /// under way, and "No players found." when there is neither.
+        static let opponentSearchResults = "opponent.search.results"
+        static let opponentSearchLoading = "opponent.search.loading"
+        static let opponentSearchEmpty = "opponent.search.empty"
+        /// Hidden, and only in UI-test runs: the picker's query and whether a
+        /// result or a request exists for it, such as
+        /// `query="Bamboo" result=none request=no`.
+        static let opponentSearchState = "opponent.search.state"
         static let customGameName = "customGame.name"
         static let customGameSpeed = "customGame.speed"
         static let customGameOpponentMode = "customGame.opponent-mode"
