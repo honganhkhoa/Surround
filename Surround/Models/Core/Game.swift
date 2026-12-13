@@ -1122,19 +1122,19 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
             return nil
             #endif
         } else if input.scoreTerritory {
+            // A removal mark on an empty point takes nothing from the count
+            // here either. OGS's web client and the server's final score
+            // count the point with the rest of its region (Beta game 22751);
+            // the board still draws the mark there, in place of the square.
             for group in position.constructTerritoryGroups() {
                 group.computeTerritory()
                 if group.isTerritory {
                     if group.territoryColor == .black {
                         score.black.scoringPositions.formUnion(group.points)
-                        if !group.isDame {
-                            score.black.territory += group.points.count
-                        }
+                        score.black.territory += group.points.count
                     } else {
                         score.white.scoringPositions.formUnion(group.points)
-                        if !group.isDame {
-                            score.white.territory += group.points.count
-                        }
+                        score.white.territory += group.points.count
                     }
                 }
             }

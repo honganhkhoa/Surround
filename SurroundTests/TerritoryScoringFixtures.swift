@@ -330,3 +330,87 @@ enum TerritoryScoringFixtures {
         ),
     ]
 }
+
+// Frozen area ownership fixtures for the app's own area-rules path (Chinese, AGA, New Zealand, Ing).
+// Oracle: goscorer.areaScoring in the same file, read as OGS's GobanEngine.computeScore reads it:
+// a point that comes back as a colour is a stone of that colour or a point of its territory.
+// Generated with Node from that local reference, not from the implementation under test.
+// 'X' means Black's area and 'O' White's, their living stones included; '.' means nobody's.
+
+struct AreaScoringFixture {
+    let name: String
+    let stones: [String]
+    let removed: Set<[Int]>
+    let area: [String]
+}
+
+enum AreaScoringFixtures {
+    static let all: [AreaScoringFixture] = [
+        // Recorded finished 9×9 Chinese-rules game with the board and accepted removal set of game 22750 above: every empty point of Black's area and one of White's (H5) carried a removal mark. The server's final score counted them all, Black 9 stones and 36 points, White 9 and 27; this map is its scoring positions, and the oracle's.
+        AreaScoringFixture(
+            name: "game22751MarkedEmptyPoints",
+            stones: [
+                "....XO...",
+                "....XO...",
+                "....XO...",
+                "....XO...",
+                "....XO...",
+                "....XO...",
+                "....XO...",
+                "....XO...",
+                "....XO..."
+            ],
+            removed: [
+                [0, 0], [0, 1], [0, 2], [0, 3], [1, 0], [1, 1], [1, 2], [1, 3], [2, 0], [2, 1], [2, 2], [2, 3],
+                [3, 0], [3, 1], [3, 2], [3, 3], [4, 0], [4, 1], [4, 2], [4, 3], [5, 0], [5, 1], [5, 2], [5, 3],
+                [6, 0], [6, 1], [6, 2], [6, 3], [7, 0], [7, 1], [7, 2], [7, 3], [8, 0], [8, 1], [8, 2], [8, 3],
+                [4, 7]
+            ],
+            area: [
+                "XXXXXOOOO",
+                "XXXXXOOOO",
+                "XXXXXOOOO",
+                "XXXXXOOOO",
+                "XXXXXOOOO",
+                "XXXXXOOOO",
+                "XXXXXOOOO",
+                "XXXXXOOOO",
+                "XXXXXOOOO"
+            ]
+        ),
+        // A removal mark between the two colours divides nothing. The three empty points are one region that touches both colours, so they are nobody's with the mark at [1,2] as without it; the points beside the mark do not become Black's and White's.
+        AreaScoringFixture(
+            name: "markBetweenTheColours",
+            stones: [
+                "XXXOO",
+                "X...O",
+                "XXXOO"
+            ],
+            removed: [[1, 2]],
+            area: [
+                "XXXOO",
+                "X...O",
+                "XXXOO"
+            ]
+        ),
+        // Removal marks on empty points beside a dead stone. Only the mark on White's stone at [1,1] matters: the stone's point and the fourteen empty points around it are Black's, the marked ones at [0,0], [1,0] and [1,2] among them.
+        AreaScoringFixture(
+            name: "marksBesideADeadStone",
+            stones: [
+                "...XO",
+                ".O.XO",
+                "...XO",
+                "...XO",
+                "...XO"
+            ],
+            removed: [[1, 1], [0, 0], [1, 0], [1, 2]],
+            area: [
+                "XXXXO",
+                "XXXXO",
+                "XXXXO",
+                "XXXXO",
+                "XXXXO"
+            ]
+        ),
+    ]
+}
