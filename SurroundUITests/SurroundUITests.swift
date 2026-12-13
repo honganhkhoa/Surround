@@ -3428,6 +3428,38 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    /// A Home-to-Home link reuses Game Detail and its Analyze bar. The
+    /// confirmation must not follow the bar to the next game's main line.
+    func testALinkReplacingHomesGameClosesDeleteBranch() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("This journey hands a link to the running app through iOS.")
+        #else
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.widgetDeepLinkRoutingLaunchArgument,
+        ])
+        let id = SurroundUITestContract.AccessibilityID.self
+        openFixtureGameFromHome(in: app)
+        setGameAnalyzing(true, in: app)
+        let board = element(id.gameBoard, in: app)
+        // A19 is empty in the first game.
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025)).tap()
+        XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String)?.hasPrefix("variation:") == true })
+        tap(id.gameAnalyzeActionsMenu, in: app)
+        tapAnalyzeMenuItem(id.gameAnalyzeDeleteBranch, catalystTitle: "Delete branch", in: app)
+        let confirmation = element(id.gameAnalyzeConfirmDelete, in: app, matching: .button)
+
+        let linked = SurroundUITestContract.widgetRoutingSecondGameID
+        XCUIDevice.shared.system.open(URL(string: "surround://home/\(linked)")!)
+        XCTAssertTrue(pollUntil(timeout: 10) { !confirmation.exists },
+                      "Changing games closes the previous branch's confirmation.")
+        element(id.gameDetail(linked), in: app)
+        element(id.gameAnalyzeControlBar, in: app)
+        tap(id.gameAnalyzeActionsMenu, in: app)
+        XCTAssertFalse(analyzeMenuItem(id.gameAnalyzeDeleteBranch, catalystTitle: "Delete branch", in: app).isEnabled,
+                       "The new game's current move cannot be deleted.")
+        #endif
+    }
+
     func testALinkReplacesTheGameOpenedFromPublicGames() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("iOS only: it hands a link over through the iOS system; on the Mac, links are checked by hand.")
