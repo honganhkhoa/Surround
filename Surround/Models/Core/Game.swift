@@ -1094,6 +1094,7 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
             // enclosed by one color: seki and unscorable false eyes matter.
             // Keep area rules on their existing path below; excluding such
             // points there would change Chinese/AGA scoring incorrectly.
+            #if MAIN_APP || TESTING
             guard let ownership = TerritoryScorer.bundled.territoryOwnership(
                 board: position.board, removedStones: position.removedStones ?? []
             ) else { return nil }
@@ -1111,6 +1112,15 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
                     }
                 }
             }
+            #else
+            // The widget and the notification extensions build this model
+            // only to draw a board, under tight memory limits. Each goscorer
+            // call starts a JavaScript virtual machine of several megabytes,
+            // one for every game in stone removal, so those targets leave
+            // the scorer out and their boards carry no provisional
+            // territory score.
+            return nil
+            #endif
         } else if input.scoreTerritory {
             for group in position.constructTerritoryGroups() {
                 group.computeTerritory()
