@@ -284,12 +284,13 @@ struct ThemeStrip: View {
                 }
             }
         case .sheet:
-            row.sheet(item: $page) { theme in
-                ThemePageSheet(theme: theme, store: store) {
-                    page = nil
+            row
+                .sheet(item: $page) { theme in
+                    ThemePageSheet(theme: theme, store: store) {
+                        page = nil
+                    }
+                    .reportsScreenPresentation { page = nil }
                 }
-                .reportsScreenPresentation { page = nil }
-            }
         }
     }
 
