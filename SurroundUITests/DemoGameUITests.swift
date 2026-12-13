@@ -184,15 +184,7 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         element(ID.screenSettings, in: app)
     }
 
-    /// A locked theme's page opens the demo wearing it. It is only tried:
-    /// the person's theme stays, Unlock leads back to the theme's page, and
-    /// a theme they can use becomes theirs at once.
-    func testALockedThemeIsTriedWithoutBecomingTheTheme() throws {
-        try skipUnlessCompactPhone()
-        let app = launchApp(additionalLaunchArguments: [SurroundUITestContract.themeAccessLaunchArgument, "free"],
-                            orientation: .portrait)
-        try skipOnTheDuosOpenScreen(app)
-        try skipOnTheDuosCoverScreenOnItsSide(app)
+    private func openLockedThemeDemo(in app: XCUIApplication) {
         openSettings(in: app)
         let frost = element(ID.themeOption("frostPine"), in: app, matching: .button)
         for _ in 0..<8 where !frost.isHittable {
@@ -203,9 +195,56 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         }
         tap(frost, description: "Open Frost & Pine's page", in: app)
         element(ID.screenThemePage, in: app)
+        element(ID.themeSheetDone, in: app, matching: .button)
         tap(element(ID.themeTryDemo, in: app, matching: .button), description: "Try it in a demo game", in: app)
 
         element(ID.screenDemoGame, in: app)
+    }
+
+    /// The strip presents a theme sheet above Settings. Closing both sheets
+    /// with the demo still covering them left a visible game that took no
+    /// touches. Exercise the actual toolbar by holding it at its coordinates.
+    func testGameTakesTouchesAfterLinkOverLockedThemeDemo() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("This route uses the iPhone Settings sheet.")
+        #else
+        try skipUnlessCompactPhone()
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.themeAccessLaunchArgument, "free",
+            SurroundUITestContract.liveGameBannerNavigationLaunchArgument,
+        ], orientation: .portrait)
+        try skipOnTheDuosOpenScreen(app)
+        try skipOnTheDuosCoverScreenOnItsSide(app)
+        openLockedThemeDemo(in: app)
+
+        let linked = SurroundUITestContract.liveBannerCorrespondenceGameIDs[0]
+        XCUIDevice.shared.system.open(URL(string: "surround://home/\(linked)")!)
+        element(ID.gameDetail(linked), in: app)
+        for _ in 1...2 {
+            let popover = openGameControlPopover(in: app)
+            dismissPopover(in: app)
+            XCTAssertTrue(pollUntil(timeout: 10) { !popover.exists })
+        }
+        let back = visibleBack(NSPredicate(
+            format: "identifier == %@ OR (identifier != %@ AND (label == %@ OR label == %@))",
+            "BackButton", ID.gameActiveGamesButton, "Active games", "Back"
+        ), in: app, description: "Back from the linked game")
+        back?.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        element(ID.screenHome, in: app)
+        XCTAssertFalse(app.buttons[ID.demoClose].exists)
+        #endif
+    }
+
+    /// A locked theme's page opens the demo wearing it. It is only tried:
+    /// the person's theme stays, Unlock leads back to the theme's page, and
+    /// a theme they can use becomes theirs at once.
+    func testALockedThemeIsTriedWithoutBecomingTheTheme() throws {
+        try skipUnlessCompactPhone()
+        let app = launchApp(additionalLaunchArguments: [SurroundUITestContract.themeAccessLaunchArgument, "free"],
+                            orientation: .portrait)
+        try skipOnTheDuosOpenScreen(app)
+        try skipOnTheDuosCoverScreenOnItsSide(app)
+        openLockedThemeDemo(in: app)
         XCTAssertEqual(caption(in: app).label, "Trying Frost & Pine. Your theme stays Classic until you unlock it.")
         XCTAssertEqual(demoTheme("frostPine", in: app).value as? String, "Locked, Showing now")
         XCTAssertEqual(demoTheme("standard", in: app).value as? String, "Your theme")
