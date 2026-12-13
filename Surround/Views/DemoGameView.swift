@@ -654,6 +654,9 @@ private struct DemoGameContent: View {
 
     private func clocks(_ style: GameDetailClockStyle, stacked: Bool = false) -> some View {
         GameDetailClockPair(game: game, topLeftPlayerColor: .black, stacked: stacked, style: style, alwaysConnected: true)
+            // Clear replaces the game, but every demo has the same game ID.
+            // Rebind both clocks to the new instance, including its turn badge.
+            .id(ObjectIdentifier(game))
             // A clock opens a game's details; the demo has none.
             .allowsHitTesting(false)
     }
