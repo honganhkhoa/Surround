@@ -28,17 +28,23 @@ machine of several megabytes. `Game` therefore calls the adapter only under
 `MAIN_APP || TESTING`. In the extensions a territory-rules game in stone
 removal has no provisional score, and its board no territory squares.
 
-Under territory rules a removal mark on an empty point changes nothing, as on
-OGS: the web client and the server's final score count the point as they would
-without the mark. The fixture `game22750MarkedEmptyPoints` records a finished
-game that shows it. Only marks on stones are passed to goscorer, whose territory
-does not depend on the others. The board still draws the mark at such a point
-in place of a territory square, as the web client does. Prisoners, komi and
-handicap remain native. Chinese/AGA area scoring, Analyze's estimator,
-stale-result guards and authoritative final scores are unchanged. A
-missing/invalid resource or runtime failure returns no provisional score rather
-than the old incorrect approximation; the existing calculating/absent-score UI
-applies.
+A removal mark on an empty point changes nothing, as on OGS: the web client and
+the server's final score count the point as they would without the mark. The
+fixtures `game22750MarkedEmptyPoints` (Japanese rules) and
+`game22751MarkedEmptyPoints` (Chinese rules) record finished games that show
+it. Under territory rules only marks on stones are passed to goscorer, whose
+territory does not depend on the others. The board still draws the mark at such
+a point in place of a territory square, as the web client does. Prisoners, komi
+and handicap remain native. A missing/invalid resource or runtime failure
+returns no provisional score rather than the old incorrect approximation; the
+existing calculating/absent-score UI applies.
+
+Chinese/AGA area scoring stays on the app's own path, in every target, and
+does not use the script. It follows the rule of goscorer's `areaScoring`: a
+region of empty points and dead stones belongs to the colour whose living
+stones alone touch it, with or without removal marks on its empty points.
+Analyze's estimator, stale-result guards and authoritative final scores are
+unchanged.
 
 For an update, copy Goban's module and license, since OGS scores with that copy
 and not with upstream's, remove only the export statement, update the commit

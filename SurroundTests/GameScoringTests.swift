@@ -343,6 +343,61 @@ final class GameScoringTests: XCTestCase {
         }
     }
 
+    /// Under area rules too, a removal mark on an empty point takes nothing
+    /// from the count and divides no region: OGS counts the point with the
+    /// empty points around it. The maps are frozen from goscorer.areaScoring,
+    /// independently of the native path. The board still draws the mark at
+    /// such a point, in place of the square.
+    func testAreaCountsAndBoardMarkersMatchOGSFixturesWithMarkedEmptyPoints() throws {
+        for fixture in AreaScoringFixtures.all {
+            let game = try makeGame(
+                visualStrings: nativeRows(fixture.stones), rules: .area, komi: 0,
+                removed: BoardPosition.positionString(fromPoints: fixture.removed)
+            )
+            let score = try XCTUnwrap(game.computeScore(), fixture.name)
+            let black = territoryPoints(fixture.area, color: "X")
+            let white = territoryPoints(fixture.area, color: "O")
+            XCTAssertEqual(score.black.scoringPositions, black, fixture.name)
+            XCTAssertEqual(score.white.scoringPositions, white, fixture.name)
+            XCTAssertEqual(score.black.stones + score.black.territory, black.count, fixture.name)
+            XCTAssertEqual(score.white.stones + score.white.territory, white.count, fixture.name)
+            XCTAssertEqual(score.black.total, Double(black.count), fixture.name)
+            XCTAssertEqual(score.white.total, Double(white.count), fixture.name)
+            game.currentPosition.gameScores = score
+            for row in 0..<game.height {
+                for column in 0..<game.width {
+                    let isMarkedEmptyPoint = fixture.removed.contains([row, column])
+                        && game.currentPosition[row, column] == .empty
+                    let isArea = black.contains([row, column]) || white.contains([row, column])
+                    XCTAssertEqual(game.currentPosition.hasOwnershipMark(atRow: row, column: column),
+                                   isArea && !isMarkedEmptyPoint, fixture.name)
+                }
+            }
+        }
+    }
+
+    /// Beta game 22751, Chinese rules with 7.5 komi: both players accepted a
+    /// removal set that marked every empty point of Black's area and one of
+    /// White's. The server scored Black 45 (9 stones and 36 points) and White
+    /// 43.5 (9, 27 and komi), Black by 1.5. The app used to leave the marked
+    /// points out and showed Black 9, White 42.5 until the game ended.
+    func testRecordedChineseScoreWithRemovalMarksOnEmptyPoints() throws {
+        let fixture = try XCTUnwrap(AreaScoringFixtures.all.first { $0.name == "game22751MarkedEmptyPoints" })
+        let game = try makeGame(
+            visualStrings: nativeRows(fixture.stones), rules: .area, komi: 7.5,
+            removed: BoardPosition.positionString(fromPoints: fixture.removed)
+        )
+        let score = try XCTUnwrap(game.computeScore())
+        XCTAssertEqual(score.black.stones, 9)
+        XCTAssertEqual(score.black.territory, 36)
+        XCTAssertEqual(score.black.prisoners, 0)
+        XCTAssertEqual(score.black.total, 45)
+        XCTAssertEqual(score.white.stones, 9)
+        XCTAssertEqual(score.white.territory, 27)
+        XCTAssertEqual(score.white.prisoners, 0)
+        XCTAssertEqual(score.white.total, 43.5)
+    }
+
     func testComputeScoreRequiresGameData() {
         let game = Game(width: 5, height: 5, blackName: "black", whiteName: "white", gameId: .OGS(123))
         XCTAssertNil(game.computeScore())
