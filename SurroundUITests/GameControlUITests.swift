@@ -220,9 +220,8 @@ final class GameControlUITests: SurroundJourneyUITestCase {
     }
 
     /// A link can also arrive while the demo game covers the window. Opened
-    /// from Settings in a sheet, as on an iPhone and an iPad, the demo went
-    /// with that sheet while the link's game was pushed; the link now closes
-    /// the sheet first, and its game is pushed once both have gone. Where
+    /// from Settings in a sheet, as on an iPhone and an iPad, the link
+    /// closes the demo, then Settings, before pushing the game. Where
     /// Settings is a tab's own screen, as on the Duo's open screen, the
     /// window's root presented the demo again over the link's game; there
     /// the link closes the demo first.

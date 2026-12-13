@@ -1732,14 +1732,10 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(closed, 2)
     }
 
-    /// Home's Appearance can show All themes, a theme's page on that, and
-    /// the demo game on the page. An accepted challenge's game over Home's
-    /// root tells only Appearance to close, as a link does: what is inside
-    /// it goes with it, the demo too, and the game is pushed once
-    /// Appearance has gone. Home's own game, changed in place under the
-    /// same, closes nothing.
+    /// The window owns the demo, even over a stack of sheets. Close
+    /// the cover first, then the outer sheet with its other contents.
     @MainActor
-    func testAGameOpenOverHomesRootClosesOnlyTheOutermostOfWhatItPresents() throws {
+    func testAGameOpenClosesTheDemoBeforeHomesAppearance() throws {
         try skipOnTheMac()
         func window() -> (NavigationService, appearance: UUID, inside: [UUID], closed: () -> [String]) {
             let navigation = waitingWindow()
@@ -1759,14 +1755,15 @@ final class AppRouteTests: XCTestCase {
         for (name, open) in opens {
             let (navigation, appearance, inside, closed) = window()
             try open(navigation)
-            XCTAssertEqual(closed(), ["appearance"], "\(name) closes the outermost only")
+            XCTAssertEqual(closed(), ["demo"], "\(name) closes only the cover first")
             XCTAssertNil(navigation.pendingGameOpen, "\(name) waits")
-            // The inner ones report first that they have gone.
-            for id in inside { navigation.presentationDisappeared(id) }
+            navigation.presentationDisappeared(inside[0])
+            XCTAssertEqual(closed(), ["demo", "appearance"], "\(name) now closes the outer sheet")
+            for id in inside.dropFirst() { navigation.presentationDisappeared(id) }
             XCTAssertNil(navigation.pendingGameOpen, "\(name): Appearance is still closing")
             navigation.presentationDisappeared(appearance)
             XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 46, name)
-            XCTAssertEqual(closed(), ["appearance"], name)
+            XCTAssertEqual(closed(), ["demo", "appearance"], name)
         }
 
         let (inPlace, _, _, closed) = window()
@@ -1811,8 +1808,8 @@ final class AppRouteTests: XCTestCase {
     /// away while it pushed its game, and the window's root presented the
     /// demo again over that game. So an open closes it first there, as its
     /// own Close does, and runs once it has gone: a link, and an accepted
-    /// challenge's game too. Inside a sheet the demo goes with the sheet:
-    /// an open that closes the sheet waits for the sheet, and one that
+    /// challenge's game too. Inside a sheet, an open that closes the
+    /// sheet waits for the demo and then the sheet. An open that
     /// leaves the sheet leaves the demo. An open that only changes Home's
     /// game in place pushes nothing, and closes nothing.
     @MainActor
@@ -1842,16 +1839,22 @@ final class AppRouteTests: XCTestCase {
         accepted.presentationDisappeared(demo)
         XCTAssertEqual(accepted.pendingGameOpen?.ogsGameID, 44)
 
-        // Inside Home's Settings, as on an iPhone: a link closes Settings,
-        // and the demo goes with it.
+        // On an iPhone the strip presents a theme sheet over Settings.
+        // A newer link must not dismiss Settings under a closing demo.
         let inSettings = waitingWindow()
         inSettings.home.showingSettings = true
         let settings = UUID()
         inSettings.presentationAppeared(.settings, id: settings)
-        inSettings.presentationAppeared(.demoGame, id: demo, inside: settings) { closed += 1 }
+        let page = UUID()
+        inSettings.presentationAppeared(.ofAScreen, id: page, inside: settings) { XCTFail("Goes with Settings") }
+        inSettings.presentationAppeared(.demoGame, id: demo, inside: page) { closed += 1 }
+        XCTAssertTrue(inSettings.handle(appURL: try link(.home, game: 44)))
         XCTAssertTrue(inSettings.handle(appURL: try link(.home, game: 45)))
-        XCTAssertFalse(inSettings.home.showingSettings, "The link closes Settings")
-        XCTAssertEqual(closed, 2, "and leaves the demo to go with it")
+        XCTAssertTrue(inSettings.home.showingSettings)
+        XCTAssertEqual(closed, 3, "Close the cover once")
+        XCTAssertNil(inSettings.pendingGameOpen)
+        inSettings.presentationDisappeared(demo)
+        XCTAssertFalse(inSettings.home.showingSettings, "Now close Settings")
         XCTAssertNil(inSettings.pendingGameOpen)
         inSettings.presentationDisappeared(settings)
         XCTAssertEqual(inSettings.pendingGameOpen?.ogsGameID, 45)
@@ -1863,7 +1866,7 @@ final class AppRouteTests: XCTestCase {
         inSettings.requestGameOpen(try route(.home, game: 46))
         XCTAssertEqual(inSettings.pendingGameOpen?.ogsGameID, 46, "The game opens under Settings and the demo")
         XCTAssertTrue(inSettings.home.showingSettings)
-        XCTAssertEqual(closed, 2)
+        XCTAssertEqual(closed, 3)
 
         // Home's game, changed in place under the demo.
         let inPlace = waitingWindow()
@@ -1871,7 +1874,35 @@ final class AppRouteTests: XCTestCase {
         inPlace.presentationAppeared(.demoGame, id: demo) { closed += 1 }
         inPlace.requestGameOpen(try route(.home, game: 47))
         XCTAssertEqual(inPlace.pendingGameOpen?.ogsGameID, 47, "It runs at once")
-        XCTAssertEqual(closed, 2)
+        XCTAssertEqual(closed, 3)
+    }
+
+    @MainActor
+    func testLinkOverADemoStillClosesItWhenHomeAlreadyHasAGame() throws {
+        try skipOnTheMac()
+        let navigation = waitingWindow()
+        let settings = UUID(), page = UUID(), demo = UUID()
+        navigation.home.showingSettings = true
+        navigation.presentationAppeared(.settings, id: settings)
+        navigation.presentationAppeared(.ofAScreen, id: page, inside: settings)
+        var closed = 0
+        navigation.presentationAppeared(.demoGame, id: demo, inside: page) { closed += 1 }
+        // The covered theme page can disappear while its demo stays up.
+        navigation.presentationDisappeared(page)
+        navigation.requestGameOpen(try route(.home, game: 41))
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 41)
+        XCTAssertEqual(closed, 0, "An accepted game leaves the demo over Settings")
+        navigation.showHomeGame(makeGame(41))
+
+        XCTAssertTrue(navigation.handle(appURL: try link(.home, game: 42)))
+        XCTAssertEqual(closed, 1)
+        XCTAssertTrue(navigation.home.showingSettings)
+        XCTAssertNil(navigation.pendingGameOpen)
+        navigation.presentationDisappeared(demo)
+        XCTAssertFalse(navigation.home.showingSettings)
+        XCTAssertNil(navigation.pendingGameOpen)
+        navigation.presentationDisappeared(settings)
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 42)
     }
 
     /// The longest wait forgets only what the open closed and never heard
