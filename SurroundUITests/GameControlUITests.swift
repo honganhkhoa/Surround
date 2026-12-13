@@ -976,6 +976,11 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         #else
         let app = launch(.stoneRemoval)
         openFromHome(FixtureID.stoneRemovalGameID, in: app)
+        // The fixture freezes the acceptance deadline at 04:57. White's
+        // paused play clock has 03:30 left and Black already accepted.
+        let white = element(whiteClock, in: app)
+        XCTAssertTrue((white.value as? String)?.contains("04:57") == true,
+                      "The scoring card shows the acceptance countdown.")
         let capsule = query(ID.gameConnectionStatus, in: app)
         XCTAssertFalse(pollUntil(timeout: 2) { capsule.exists }, "Online, no capsule")
         let dropped = Date()

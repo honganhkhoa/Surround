@@ -148,6 +148,7 @@ final class GameDetailDesignFixtureTests: XCTestCase {
         XCTAssertFalse(GameDetailClockState(game: game, color: .white).accepted)
         XCTAssertTrue(game.requiresUserAction(forPlayerWithId: fixture.user.id))
         XCTAssertEqual(game.clock?.timeUntilExpiration, 48)
+        XCTAssertEqual(GameDetailClockState(game: game, color: .white).scoringTimeLeft, 48)
     }
 
     func testReferenceClocksUseSourceColorValuesAndResults() {

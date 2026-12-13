@@ -617,7 +617,7 @@ struct ActivityLiveGameRow: View {
         .accessibilityLabel(Text(verbatim: content.spoken))
         .accessibilityValue(Text(verbatim: clockValue(facts)))
         .accessibilityAddTraits(
-            facts.userColor.map { facts.clock($0).running } == true ? .updatesFrequently : []
+            facts.userColor.map { facts.clock($0).chipTimeTicks } == true ? .updatesFrequently : []
         )
         .accessibilityIdentifier(ID.activityRow(itemID))
     }

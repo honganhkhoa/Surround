@@ -16,6 +16,8 @@ final class GameDetailClockStateTests: XCTestCase {
         data.clock.started = true
         data.clock.expiration = nil
         data.clock.timeUntilExpiration = nil
+        data.clock.stoneRemovalExpiration = nil
+        data.clock.timeUntilStoneRemovalExpiration = nil
         data.clock.currentPlayerColor = .black
         data.clock.currentPlayerId = data.players.black.id
         data.clock.lastMoveTime = Date().timeIntervalSince1970 * 1_000
@@ -217,6 +219,8 @@ final class GameDetailClockStateTests: XCTestCase {
         let white = GameDetailClockState(game: game, color: .white)
         XCTAssertTrue(black.running)
         XCTAssertEqual(black.inlineTimeDetail, "first move")
+        XCTAssertEqual(black.chipTimeLeft, 45)
+        XCTAssertNil(white.chipTimeLeft)
         XCTAssertTrue(black.accessibilityValue.contains("first move"))
         XCTAssertFalse(white.running)
         XCTAssertEqual(white.inlineTimeDetail, "")
@@ -300,6 +304,28 @@ final class GameDetailClockStateTests: XCTestCase {
         XCTAssertEqual(white.score?.total, 56.5)
         game.currentPosition.removedStones = []
         XCTAssertFalse(GameDetailClockState(game: game, color: .black).accepted)
+    }
+
+    func testScoringDeadlineUsesLegacyFallbackOnlyUntilPlayResumesOrTheGameEnds() throws {
+        let game = try game()
+        let black = GameDetailClockState(game: game, color: .black)
+        game.autoScoringDone = true
+        game.gamePhase = .stoneRemoval
+        game.removedStonesAccepted = [:]
+        XCTAssertNil(black.chipTimeLeft, "A player clock is not a scoring deadline.")
+        game.clock?.timeUntilExpiration = 48
+        XCTAssertEqual(black.scoringTimeLeft, 48)
+        XCTAssertEqual(black.chipTimeLeft, 48)
+        XCTAssertTrue(black.accessibilityValue.contains(timeString(timeLeft: 48)))
+        game.clock?.timeUntilExpiration = -1
+        XCTAssertEqual(black.chipTimeLeft, 0)
+        XCTAssertFalse(black.chipTimeTicks)
+
+        game.gamePhase = .play
+        XCTAssertNil(black.scoringTimeLeft)
+        XCTAssertEqual(black.chipTimeLeft, 272)
+        game.gamePhase = .finished
+        XCTAssertNil(black.chipTimeLeft)
     }
 
     func testPointResultUsesServerFinalScoreRatherThanEstimate() throws {

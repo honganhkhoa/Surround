@@ -332,6 +332,28 @@ final class OGSClockTests: XCTestCase {
         }
     }
 
+    func testStoneRemovalDeadlineTicksWhilePlayIsPaused() throws {
+        let system = TimeControlSystem.ByoYomi(mainTime: 600, periods: 5, periodTime: 30)
+        let pause = try makePauseControl(#"{"stone-removal":true}"#)
+        var clock = try makeClock(
+            blackTime: byoYomiTime(thinkingTime: 326, periods: 5, periodTime: 30),
+            extraFields: #"""
+                "paused_since": \#(lastMove),
+                "expiration": \#(lastMove + 475_000),
+                "stone_removal_expiration": \#(lastMove + 300_000),
+                """#
+        )
+        XCTAssertEqual(clock.stoneRemovalExpiration, lastMove + 300_000)
+        clock.calculateTimeLeft(with: system, serverTimeOffset: 500, pauseControl: pause, now: lastMove + 3_500)
+        XCTAssertEqual(clock.timeUntilStoneRemovalExpiration, 297)
+        XCTAssertEqual(clock.timeUntilExpiration, 472)
+        XCTAssertEqual(clock.blackTime.timeLeft, 326)
+
+        clock.calculateTimeLeft(with: system, serverTimeOffset: 500, pauseControl: pause, now: lastMove + 24_500)
+        XCTAssertEqual(clock.timeUntilStoneRemovalExpiration, 276)
+        XCTAssertEqual(clock.blackTime.timeLeft, 326)
+    }
+
     func testAutoResignCountdownUsesInjectedNow() throws {
         var clock = try makeClock(
             blackTime: #"{"thinking_time": 300}"#,

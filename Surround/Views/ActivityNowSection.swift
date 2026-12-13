@@ -315,7 +315,7 @@ private struct ActivityNowGameRow: View {
             lineTwo: ActivityRowContents.liveGame(facts).detail, clock: clock,
             accessibility: .liveGame(opponent: name, rank: rank, isYourMove: isYourMove, isSuddenDeath: isSuddenDeath,
                                      state: ActivityRowContents.pauseState(of: game), timeLeft: timeLeft,
-                                     ticks: clockState.running),
+                                     ticks: clockState.chipTimeTicks),
             largeContent: name, tap: open
         )
     }

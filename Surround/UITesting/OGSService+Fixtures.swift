@@ -1418,6 +1418,8 @@ extension OGSService {
             data.clock.lastMoveTime = Date().timeIntervalSince1970 * 1_000
             data.clock.expiration = nil
             data.clock.timeUntilExpiration = nil
+            data.clock.stoneRemovalExpiration = nil
+            data.clock.timeUntilStoneRemovalExpiration = nil
             data.clock.pausedTime = nil
             data.clock.pauseControl = nil
             data.clock.autoResignTime = [:]
