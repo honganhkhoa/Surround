@@ -214,15 +214,15 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         }
         tap(frost, description: "Open Frost & Pine's page", in: app)
         element(ID.screenThemePage, in: app)
-        element(ID.themeSheetDone, in: app, matching: .button)
+        XCTAssertFalse(app.buttons[ID.themeSheetDone].exists, "The strip uses the Settings stack.")
         tap(element(ID.themeTryDemo, in: app, matching: .button), description: "Try it in a demo game", in: app)
 
         element(ID.screenDemoGame, in: app)
     }
 
-    /// The strip presents a theme sheet above Settings. Closing both sheets
-    /// with the demo still covering them left a visible game that took no
-    /// touches. Exercise the actual toolbar by holding it at its coordinates.
+    /// The strip used to add a sheet above Settings. A link back into
+    /// the app from the demo then left a visible game that took no touches.
+    /// Exercise the actual toolbar by holding it at its coordinates.
     func testGameTakesTouchesAfterLinkOverLockedThemeDemo() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("This route uses the iPhone Settings sheet.")
@@ -237,6 +237,9 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         openLockedThemeDemo(in: app)
 
         let linked = SurroundUITestContract.liveBannerCorrespondenceGameIDs[0]
+        // A link from another app also brings this window back on screen.
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
         XCUIDevice.shared.system.open(URL(string: "surround://home/\(linked)")!)
         element(ID.gameDetail(linked), in: app)
         for _ in 1...2 {
@@ -305,7 +308,10 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
 
         tap(ID.demoClose, in: app, matching: .button)
         XCTAssertTrue(pollUntil(timeout: 5) { !app.descendants(matching: .any)[ID.screenDemoGame].exists })
-        tap(ID.themeSheetDone, in: app, matching: .button)
+        guard let settings = visibleBack(NSPredicate(
+            format: "identifier == %@ OR label == %@ OR label == %@", "BackButton", "Settings", "Back"
+        ), in: app, description: "the theme page’s Back") else { return }
+        tap(settings, description: "Back to Settings", in: app)
         let raked = element(ID.themeOption("rakedGarden"), in: app, matching: .button)
         XCTAssertTrue(pollUntil(timeout: 5) { raked.isSelected }, "Raked Garden is the theme; no locked theme was saved.")
     }

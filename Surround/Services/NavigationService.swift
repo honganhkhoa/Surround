@@ -326,9 +326,13 @@ class NavigationService: ObservableObject {
         /// that, so it reports how (`reportsScreenPresentation(close:)`,
         /// `reportsScreenDialog(isPresented:close:)`).
         case ofAScreen
-        /// The window keeps the demo across host changes. Close its cover
-        /// before dismissing the sheets that host it. On a tab an open
-        /// could leave the tab or pop the host, so always close it there.
+        /// The window's demo game, a cover over everything else. Inside a
+        /// sheet it goes with the sheet, as what a screen presents does.
+        /// Where a tab's own screen presents it, it is still the window's
+        /// (`DemoGameCoordinator`): when that screen is popped or its tab is
+        /// left, the window's root presents it again, over what the open
+        /// has just shown. So there every open closes it first, a game
+        /// open too.
         case demoGame
     }
 
@@ -382,8 +386,8 @@ class NavigationService: ObservableObject {
     /// its disappearance, which comes once the sheet or the popover has gone
     /// (`reportsPresentation(_:to:)`, `reportsScreenPresentation(close:)`).
     private var presentationsOnScreen: [UUID: ReportedPresentation] = [:]
-    /// Presentations told to close and still on screen. A demo goes first,
-    /// then the outermost sheets with their remaining contents. Every open
+    /// Those of them that an open told to close and that have not gone yet:
+    /// the outermost ones, since what is inside one goes with it. Every open
     /// waits for all of them, the one that closed them and any that takes
     /// its place.
     private var closingPresentations: Set<UUID> = []
@@ -456,9 +460,6 @@ class NavigationService: ObservableObject {
 
     private func removePresentations(inside enclosing: UUID) {
         for (id, reported) in presentationsOnScreen where reported.enclosing == enclosing {
-            // A full-screen cover can hide its presenting sheet. Its
-            // window-owned demo still reports its own disappearance.
-            guard reported.presentation != .demoGame else { continue }
             presentationsOnScreen[id] = nil
             removePresentations(inside: id)
         }
@@ -520,10 +521,6 @@ class NavigationService: ObservableObject {
     /// waits like any other.
     private func changesHomesGameInPlace(_ navigation: HeldNavigation) -> Bool {
         guard main.rootView == .home, home.activeGame != nil, homesGameIsOnTop?() ?? true else { return false }
-        // An accepted game can open beneath Settings. A later link still
-        // dismisses that sheet and any demo it hosts, even on the same stack.
-        if home.showingSettings && navigation.closes.contains(.settings) { return false }
-        if main.accountSheet != nil && navigation.closes.contains(.accountSheet) { return false }
         switch navigation {
         case .gameOpen(let route, _, _), .route(let route):
             return route.rootView == .home && route.ogsGameID != nil
@@ -553,36 +550,32 @@ class NavigationService: ObservableObject {
         return route.rootView == main.rootView
     }
 
-    /// Close the demo cover first if it would go, then the outermost
-    /// sheets and popovers. A game open also closes what the current tab's
-    /// screens present when it shows its game there, leaving a retained
-    /// sheet and its contents alone. Nested sheets go with their parent:
-    /// only the outermost receives a dismissal, but clear every applicable
-    /// window flag so e.g. Activity does not reopen after the sheet goes.
+    /// Tells everything on screen of `kinds` to close that is not closing
+    /// yet, and says whether there was any. With `tabsScreens`, also what a
+    /// tab's screen presents: not what a screen inside a sheet does, which
+    /// a game open leaves in place with its sheet. What a screen presents
+    /// inside a presentation that goes is left to go with it, and has
+    /// gone once that one has: Settings' Supporter sheet with Settings,
+    /// an alert on New game with New game. Closing both would ask UIKit
+    /// to dismiss a sheet that is already going. The window's own flags
+    /// are not spared like that: every kind on screen has its flag
+    /// cleared, so the Activity list inside the iPad's account sheet is
+    /// told to close with the sheet. Its flag left set would name a list
+    /// that is no longer there. The demo game over a tab's own screen
+    /// closes for every open, a game open too: the open leaves that tab
+    /// or pops that screen, and the window's root would present the demo
+    /// again (`Presentation.demoGame`).
     private func closeWhatIsOnScreen(of kinds: Set<Presentation>, andOfTheTabsScreens tabsScreens: Bool) -> Bool {
         func isClosed(_ reported: ReportedPresentation) -> Bool {
             if kinds.contains(reported.presentation) { return true }
-            // A covered sheet can be absent from the reports without
-            // turning its demo into one presented directly from a tab.
-            if reported.presentation == .demoGame { return reported.enclosing == nil }
-            guard tabsScreens && reported.presentation == .ofAScreen else { return false }
+            guard reported.presentation == .demoGame || (tabsScreens && reported.presentation == .ofAScreen)
+            else { return false }
             return reported.enclosing.map { presentationsOnScreen[$0] == nil } ?? true
         }
         func goes(_ id: UUID) -> Bool {
             guard let reported = presentationsOnScreen[id] else { return false }
             return closingPresentations.contains(id) || isClosed(reported)
                 || reported.enclosing.map(goes) == true
-        }
-        // Dismissing Settings with both a theme sheet and its full-screen
-        // demo above it can leave the next game visible but unable to take
-        // touches. Close the window-owned demo as its own Close does.
-        // Replay after its disappearance will handle the sheets beneath.
-        if let (id, demo) = presentationsOnScreen.first(where: {
-            $0.value.presentation == .demoGame && goes($0.key) && !isInsideWhatIsClosing($0.key)
-        }) {
-            guard closingPresentations.insert(id).inserted else { return false }
-            demo.close?()
-            return true
         }
         let closes = presentationsOnScreen.filter { id, reported in
             isClosed(reported) && !closingPresentations.contains(id)

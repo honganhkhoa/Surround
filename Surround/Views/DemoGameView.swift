@@ -271,8 +271,9 @@ private struct DemoGameHost: ViewModifier {
                 set: { if $0 == nil, presents { coordinator.close() } }
             )) { presentation in
                 DemoGameView(presentation: presentation) { coordinator.close() }
-                    // An open that dismisses the host first closes this
-                    // window's cover (`NavigationService.Presentation`).
+                    // Over a tab's own screen an open closes the demo first,
+                    // and runs once it has gone; inside a sheet the demo goes
+                    // with the sheet (`NavigationService.Presentation`).
                     .reportsPresentation(.demoGame, to: nav) { coordinator.close() }
             }
             .onAppear {

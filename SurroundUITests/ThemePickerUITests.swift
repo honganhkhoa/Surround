@@ -158,7 +158,7 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
         goBack(in: app)
         element(ID.screenThemePage, in: app)
 
-        tap(ID.themeSheetDone, in: app, matching: .button)
+        goBack(in: app)
         assertSelected(themeOption("standard", in: app), true)
         keepScreenshot("Settings – the row with locked themes", in: app)
     }
