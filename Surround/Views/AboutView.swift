@@ -46,6 +46,9 @@ struct ThanksView: View {
                     Link(destination: URL(string: "https://github.com/online-go/score-estimator")!) {
                         Text("• OGS's score-estimator").leadingAlignedInScrollView()
                     }
+                    Link(destination: URL(string: "https://github.com/lightvector/goscorer")!) {
+                        Text(verbatim: "• goscorer").leadingAlignedInScrollView()
+                    }
                 }
             }
             .frame(maxWidth: 600)
