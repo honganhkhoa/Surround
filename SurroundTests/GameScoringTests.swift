@@ -234,7 +234,11 @@ final class GameScoringTests: XCTestCase {
         XCTAssertEqual(score.white.total, 11.5)
     }
 
-    func testMarkedDamePointsAddNoTerritory() throws {
+    /// A removal mark on an empty point takes nothing from the count: OGS's
+    /// web client and the server's final score count the point all the same
+    /// (Beta game 22750, in the fixtures). The board still draws the mark
+    /// there, in place of the square.
+    func testRemovalMarksOnEmptyPointsLeaveTheTerritoryCountAlone() throws {
         let game = try makeGame(
             visualStrings: [
                 "--bw-",
@@ -245,16 +249,20 @@ final class GameScoringTests: XCTestCase {
             ],
             rules: .territory,
             komi: 6.5,
-            removed: "aa" // the empty point at row 0, column 0 is marked as dame
+            removed: "aa" // the empty point at row 0, column 0 carries a removal mark
         )
 
         let score = try XCTUnwrap(game.computeScore())
 
-        XCTAssertEqual(score.black.territory, 9)
-        XCTAssertFalse(score.black.scoringPositions.contains([0, 0]))
+        XCTAssertEqual(score.black.territory, 10)
+        XCTAssertTrue(score.black.scoringPositions.contains([0, 0]))
         XCTAssertEqual(score.white.territory, 5)
-        XCTAssertEqual(score.black.total, 9)
+        XCTAssertEqual(score.black.total, 10)
         XCTAssertEqual(score.white.total, 11.5)
+
+        game.currentPosition.gameScores = score
+        XCTAssertFalse(game.currentPosition.hasOwnershipMark(atRow: 0, column: 0))
+        XCTAssertTrue(game.currentPosition.hasOwnershipMark(atRow: 1, column: 0))
     }
 
     func testTerritoryCountsAndBoardMarkersMatchOGSFalseEyeAndSekiFixtures() throws {
@@ -273,8 +281,13 @@ final class GameScoringTests: XCTestCase {
             game.currentPosition.gameScores = score
             for row in 0..<game.height {
                 for column in 0..<game.width {
+                    // An empty point with a removal mark counts, but the
+                    // board draws the mark there and no square.
+                    let isMarkedEmptyPoint = fixture.removed.contains([row, column])
+                        && game.currentPosition[row, column] == .empty
+                    let isTerritory = black.contains([row, column]) || white.contains([row, column])
                     XCTAssertEqual(game.currentPosition.hasOwnershipMark(atRow: row, column: column),
-                                   black.contains([row, column]) || white.contains([row, column]), fixture.name)
+                                   isTerritory && !isMarkedEmptyPoint, fixture.name)
                 }
             }
         }

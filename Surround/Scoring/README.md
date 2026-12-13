@@ -18,12 +18,17 @@ its defining bundle, which is important because the shared game model also
 builds in notification extensions, widgets and the unit-test bundle. Each of
 those targets includes the adapter, script, license and JavaScriptCore.
 
-Removed empty points remain explicit dame: they are not passed as dead stones,
-and their returned territory owner is suppressed. Prisoners, komi and handicap
-remain native. Chinese/AGA area scoring, Analyze's estimator, stale-result guards
-and authoritative final scores are unchanged. A missing/invalid resource or
-runtime failure returns no provisional score rather than the old incorrect
-approximation; the existing calculating/absent-score UI applies.
+Under territory rules a removal mark on an empty point changes nothing, as on
+OGS: the web client and the server's final score count the point as they would
+without the mark. The fixture `game22750MarkedEmptyPoints` records a finished
+game that shows it. Only marks on stones are passed to goscorer, whose territory
+does not depend on the others. The board still draws the mark at such a point
+in place of a territory square, as the web client does. Prisoners, komi and
+handicap remain native. Chinese/AGA area scoring, Analyze's estimator,
+stale-result guards and authoritative final scores are unchanged. A
+missing/invalid resource or runtime failure returns no provisional score rather
+than the old incorrect approximation; the existing calculating/absent-score UI
+applies.
 
 For an upstream update, copy the pinned module and license, remove only the
 export statement, update both hashes here, and run the territory ownership and
