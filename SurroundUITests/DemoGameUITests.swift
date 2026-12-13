@@ -90,6 +90,22 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         element(ID.demoCaption, in: app)
     }
 
+    /// A clock left observing the game before Clear can still say it is
+    /// running. Read the card twice while the same side is to move.
+    private func assertClockTicks(_ identifier: String, in app: XCUIApplication,
+                                  file: StaticString = #filePath, line: UInt = #line) {
+        let clock = element(identifier, in: app, file: file, line: line)
+        var first: String?
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            guard let value = clock.value as? String, value.contains("To move"), value.contains("running") else {
+                return false
+            }
+            if let first { return value != first }
+            first = value
+            return false
+        }, "Expected \(identifier) to show the turn and count down after Clear.", file: file, line: line)
+    }
+
     /// A theme's tile in the tray, with its row dragged until it shows.
     private func revealedDemoTheme(_ theme: String, in app: XCUIApplication) -> XCUIElement {
         revealedInTrayRow(demoTheme(theme, in: app), in: app)
@@ -156,19 +172,22 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         tap(undo, description: "Undo", in: app)
         XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String) == opening }, "Undo takes the move back.")
         tap(ID.demoClear, in: app, matching: .button)
-        XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String) != opening }, "Clear empties the board.")
+        XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String) == "move 0, black to play" }, "Clear empties the board.")
         XCTAssertTrue(pollUntil(timeout: 5) { !undo.isEnabled }, "An empty board has nothing to take back.")
+        assertClockTicks("game.clock.black", in: app)
 
         // Turning Auto-submit on plays a stone that was waiting: Submit is
         // gone with the setting on, so nothing may be left stranded.
-        let empty = board.value as? String
         board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         element(ID.demoSubmit, in: app, matching: .button)
         let autoSubmit = revealedInTrayRow(element(ID.demoSetting("autoSubmit"), in: app), in: app)
         tap(autoSubmit, description: "Auto-submit moves on", in: app)
-        XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String) != empty },
+        XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String) == "move 1, white to play" },
                       "The waiting stone is played when Auto-submit is turned on.")
         XCTAssertTrue(pollUntil(timeout: 5) { !app.buttons[ID.demoSubmit].exists })
+        assertClockTicks("game.clock.white", in: app)
+        let black = element("game.clock.black", in: app)
+        XCTAssertFalse((black.value as? String)?.contains("To move") == true)
         tap(autoSubmit, description: "Auto-submit moves off", in: app)
 
         // The cards are the real settings.
