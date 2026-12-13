@@ -30,6 +30,11 @@ struct TerritoryScorer {
     /// its thread. Different games may score concurrently; no JS state is shared.
     /// Only Swift values leave the autorelease pool. A missing script, exception
     /// or malformed result yields no score, never the old enclosure approximation.
+    ///
+    /// A removal mark on an empty point changes nothing here, as on OGS: the
+    /// web client and the server's final score count that point as they would
+    /// without the mark. Only marks on stones reach goscorer, whose territory
+    /// does not depend on the others.
     func territoryOwnership(board: [[PointState]], removedStones: Set<[Int]>) -> [[StoneColor?]]? {
         guard let source, let width = board.first?.count, width > 0,
               board.allSatisfy({ $0.count == width }) else { return nil }
@@ -72,10 +77,6 @@ struct TerritoryScorer {
                 for column in 0..<width {
                     let owner = rows[row][column].doubleValue
                     guard owner == 0 || owner == 1 || owner == 2 else { return nil }
-                    // OGS removals can also mark an empty point as dame. It is
-                    // not a dead stone for goscorer, and never earns a point or
-                    // a territory square in Surround.
-                    if board[row][column] == .empty && removedStones.contains([row, column]) { continue }
                     if owner == 1 { ownership[row][column] = .black }
                     if owner == 2 { ownership[row][column] = .white }
                 }

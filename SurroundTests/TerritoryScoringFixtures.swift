@@ -277,9 +277,9 @@ enum TerritoryScoringFixtures {
                 "XX..O"
             ]
         ),
-        // Native adapter contract: an explicitly removed empty point is excluded after goscorer ownership. The library itself would still count [0,0]; this expected map includes the deliberate native exclusion.
+        // A removal mark on an empty point changes nothing: [0,0] counts as it does in the fixture above.
         TerritoryScoringFixture(
-            name: "explicitMarkedEmptyDame",
+            name: "removalMarkOnAnEmptyPoint",
             stones: [
                 "..XO.",
                 "..XO.",
@@ -289,11 +289,43 @@ enum TerritoryScoringFixtures {
             ],
             removed: [[0, 0]],
             territory: [
-                ".X..O",
+                "XX..O",
                 "XX..O",
                 "XX..O",
                 "XX..O",
                 "XX..O"
+            ]
+        ),
+        // Recorded finished 9×9 board and accepted removal set: every empty point of Black's area and one of White's (H5) carried a removal mark. The server's final score counted them all, Black 36 and White 27; this map is its scoring positions, and the oracle's.
+        TerritoryScoringFixture(
+            name: "game22750MarkedEmptyPoints",
+            stones: [
+                "....XO...",
+                "....XO...",
+                "....XO...",
+                "....XO...",
+                "....XO...",
+                "....XO...",
+                "....XO...",
+                "....XO...",
+                "....XO..."
+            ],
+            removed: [
+                [0, 0], [0, 1], [0, 2], [0, 3], [1, 0], [1, 1], [1, 2], [1, 3], [2, 0], [2, 1], [2, 2], [2, 3],
+                [3, 0], [3, 1], [3, 2], [3, 3], [4, 0], [4, 1], [4, 2], [4, 3], [5, 0], [5, 1], [5, 2], [5, 3],
+                [6, 0], [6, 1], [6, 2], [6, 3], [7, 0], [7, 1], [7, 2], [7, 3], [8, 0], [8, 1], [8, 2], [8, 3],
+                [4, 7]
+            ],
+            territory: [
+                "XXXX..OOO",
+                "XXXX..OOO",
+                "XXXX..OOO",
+                "XXXX..OOO",
+                "XXXX..OOO",
+                "XXXX..OOO",
+                "XXXX..OOO",
+                "XXXX..OOO",
+                "XXXX..OOO"
             ]
         ),
     ]
