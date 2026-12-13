@@ -13,10 +13,17 @@ Bundled SHA-256: `f6f4d2a8c8b6e21f19fd8d657c55f1f3145c5df612c38528731b4098641153
 `TerritoryScorer` uses only `territoryScoring` for territory rules during stone
 removal. A fresh, local JavaScriptCore context per call prevents shared mutable
 runtime state across games or threads. Input and output are plain values; no
-web context, downloaded code, or network is involved. The adapter loads from
-its defining bundle, which is important because the shared game model also
-builds in notification extensions, widgets and the unit-test bundle. Each of
-those targets includes the adapter, script, license and JavaScriptCore.
+web context, downloaded code, or network is involved. The adapter loads the
+script from its defining bundle, so it also works in the unit-test bundle,
+which compiles the app's sources itself.
+
+Only the app and the unit tests include the adapter, script, license and
+JavaScriptCore. The shared game model also builds in the widget and the two
+notification extensions, which create a game for every active game they read,
+under tight memory limits, and each call here starts a JavaScript virtual
+machine of several megabytes. `Game` therefore calls the adapter only under
+`MAIN_APP || TESTING`. In the extensions a territory-rules game in stone
+removal has no provisional score, and its board no territory squares.
 
 Under territory rules a removal mark on an empty point changes nothing, as on
 OGS: the web client and the server's final score count the point as they would

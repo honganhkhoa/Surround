@@ -594,24 +594,12 @@
 		9AC30BB045474B6BEFEFF1C6 /* goscorer.js in Resources */ = {isa = PBXBuildFile; fileRef = 32BAA4C15ECA2AB4863BC091 /* goscorer.js */; };
 		4B62D396B54B41DBD99111A2 /* goscorer.LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = EA065EF0D6157D435C81B2C8 /* goscorer.LICENSE.txt */; };
 		B38DD8827D26E9BC12B0F006 /* JavaScriptCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9DDB4F5AC4BD17CAE69EE744 /* JavaScriptCore.framework */; };
-		DCA78708A79DE6756EA7FC6B /* TerritoryScorer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D47C715776FC36B7BE5DB53 /* TerritoryScorer.swift */; };
-		64F8A5B01C7A19ADC53AC438 /* goscorer.js in Resources */ = {isa = PBXBuildFile; fileRef = 32BAA4C15ECA2AB4863BC091 /* goscorer.js */; };
-		942BA467DB9D115725607EA5 /* goscorer.LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = EA065EF0D6157D435C81B2C8 /* goscorer.LICENSE.txt */; };
-		5A9C1CA1464E5A2479EB0E1C /* JavaScriptCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9DDB4F5AC4BD17CAE69EE744 /* JavaScriptCore.framework */; };
 		7930FE71E1AB78F578593BB3 /* TerritoryScorer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D47C715776FC36B7BE5DB53 /* TerritoryScorer.swift */; };
 		ED1B41F0541A21792A88581E /* goscorer.js in Resources */ = {isa = PBXBuildFile; fileRef = 32BAA4C15ECA2AB4863BC091 /* goscorer.js */; };
 		2C73EEB1189E8ECE3CCC13C0 /* goscorer.LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = EA065EF0D6157D435C81B2C8 /* goscorer.LICENSE.txt */; };
 		7EA665B2FCF9BA7CC3E79A68 /* JavaScriptCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9DDB4F5AC4BD17CAE69EE744 /* JavaScriptCore.framework */; };
 		5DF48897A6DAF5F39FD623BC /* TerritoryScorerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1B13220873628D04C075C7D /* TerritoryScorerTests.swift */; };
 		63228CD185FFFD3FD9BCB125 /* TerritoryScoringFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C563DAF27F625422F5EA627 /* TerritoryScoringFixtures.swift */; };
-		6B847CB7320E8080A8E8D48D /* TerritoryScorer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D47C715776FC36B7BE5DB53 /* TerritoryScorer.swift */; };
-		5F88B1DFF9F170389F546DED /* goscorer.js in Resources */ = {isa = PBXBuildFile; fileRef = 32BAA4C15ECA2AB4863BC091 /* goscorer.js */; };
-		9440795EB1195E380FD8AD95 /* goscorer.LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = EA065EF0D6157D435C81B2C8 /* goscorer.LICENSE.txt */; };
-		7399FED50BB9E058C444B6EF /* JavaScriptCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9DDB4F5AC4BD17CAE69EE744 /* JavaScriptCore.framework */; };
-		5FE254A1E233E0F4A22C53FB /* TerritoryScorer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D47C715776FC36B7BE5DB53 /* TerritoryScorer.swift */; };
-		F93F14E03901AAD7F0479F29 /* goscorer.js in Resources */ = {isa = PBXBuildFile; fileRef = 32BAA4C15ECA2AB4863BC091 /* goscorer.js */; };
-		89A065F3D0CE3510BB250C75 /* goscorer.LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = EA065EF0D6157D435C81B2C8 /* goscorer.LICENSE.txt */; };
-		24FC7119048ADBF0CD7E1BF0 /* JavaScriptCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9DDB4F5AC4BD17CAE69EE744 /* JavaScriptCore.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1069,7 +1057,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				24FC7119048ADBF0CD7E1BF0 /* JavaScriptCore.framework in Frameworks */,
 				BC285B2F2557FAEB005378F9 /* UserNotificationsUI.framework in Frameworks */,
 				BC9EE84525B6D2590044EA2C /* Alamofire in Frameworks */,
 				BC285B2D2557FAEB005378F9 /* UserNotifications.framework in Frameworks */,
@@ -1081,7 +1068,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				7399FED50BB9E058C444B6EF /* JavaScriptCore.framework in Frameworks */,
 				BC64937C25380A9F002B2200 /* SwiftUI.framework in Frameworks */,
 				BC9EE83F25B6D24C0044EA2C /* Alamofire in Frameworks */,
 				BC64937A25380A9F002B2200 /* WidgetKit.framework in Frameworks */,
@@ -1093,7 +1079,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				5A9C1CA1464E5A2479EB0E1C /* JavaScriptCore.framework in Frameworks */,
 				BC9EE86925B7ECF00044EA2C /* DictionaryCoding in Frameworks */,
 				BC9EE86725B7ECEB0044EA2C /* Alamofire in Frameworks */,
 			);
@@ -1922,8 +1907,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				F93F14E03901AAD7F0479F29 /* goscorer.js in Resources */,
-				89A065F3D0CE3510BB250C75 /* goscorer.LICENSE.txt in Resources */,
 				BCB98CDD256D15F200B1F8FD /* game-25291907.json in Resources */,
 				BCB98D14256D17D600B1F8FD /* game-25758368.json in Resources */,
 				BCB98CAD256D129F00B1F8FD /* chat-27671778.json in Resources */,
@@ -1944,8 +1927,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				5F88B1DFF9F170389F546DED /* goscorer.js in Resources */,
-				9440795EB1195E380FD8AD95 /* goscorer.LICENSE.txt in Resources */,
 				BCB98CDC256D15F200B1F8FD /* game-25291907.json in Resources */,
 				BCB98D13256D17D600B1F8FD /* game-25758368.json in Resources */,
 				BCB98CAC256D129F00B1F8FD /* chat-27671778.json in Resources */,
@@ -1966,8 +1947,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				64F8A5B01C7A19ADC53AC438 /* goscorer.js in Resources */,
-				942BA467DB9D115725607EA5 /* goscorer.LICENSE.txt in Resources */,
 				BCB98CDE256D15F200B1F8FD /* game-25291907.json in Resources */,
 				BCB98D0A256D16F600B1F8FD /* game-27053412.json in Resources */,
 				BCD0849E2B6B96E6000B15D6 /* Localizable.xcstrings in Resources */,
@@ -2401,7 +2380,6 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				5FE254A1E233E0F4A22C53FB /* TerritoryScorer.swift in Sources */,
 				AF2000033E00000000000003 /* OGSConditionalMoves.swift in Sources */,
 				BC285B322557FAEB005378F9 /* NotificationViewController.swift in Sources */,
 				BC08721725E791A8006CA8B9 /* OGSAutomatchEntry.swift in Sources */,
@@ -2447,7 +2425,6 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				6B847CB7320E8080A8E8D48D /* TerritoryScorer.swift in Sources */,
 				C0D100022026082900000002 /* CorrespondenceWidgetGridLayout.swift in Sources */,
 				AF2000043E00000000000004 /* OGSConditionalMoves.swift in Sources */,
 				AE31000A3A0000000000000A /* SurroundUITestContract.swift in Sources */,
@@ -2495,7 +2472,6 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				DCA78708A79DE6756EA7FC6B /* TerritoryScorer.swift in Sources */,
 				AF2000053E00000000000005 /* OGSConditionalMoves.swift in Sources */,
 				BCD214FE255A94A400F78E2A /* OGSService.swift in Sources */,
 				AA1500102026091500000004 /* OGSPlayerProfile.swift in Sources */,
