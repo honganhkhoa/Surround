@@ -1,8 +1,8 @@
 // Frozen territory ownership fixtures for the native scorer adapter.
 // Oracle: ogs/submodules/goban/src/third_party/goscorer/goscorer.mjs
 // Oracle SHA-256: 68ed0f29de29b16cac856195282ed492426a9678dd45f8f2ad175a2cfb898d48
-// Vendored source identifies lightvector/goscorer v1.0.0 (MIT).
-// Generated once with Node from that local reference, not from the implementation under test.
+// That file is lightvector/goscorer v1.0.0 (MIT) plus Goban's commit cbd803a6, a bounds check for boards such as 3×1.
+// Generated with Node from that local reference, not from the implementation under test.
 // Rows are top-to-bottom; coordinates are zero-based [row, column].
 // '.' means no territory, 'X' Black territory, and 'O' White territory.
 // This file contains board positions only, with no account or message data.

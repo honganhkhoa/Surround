@@ -1,13 +1,16 @@
 # Provisional territory scoring
 
-`goscorer.js` is David J Wu's MIT-licensed goscorer v1.0.0, the version vendored
-by the official OGS Goban client in `src/third_party/goscorer/goscorer.mjs`.
+`goscorer.js` is the copy of David J Wu's MIT-licensed goscorer that the
+official OGS Goban client vendors as `src/third_party/goscorer/goscorer.mjs`.
+That copy is upstream v1.0.0 plus Goban's commit `cbd803a6` (2 April 2025),
+which adds a bounds check for boards such as 3×1. It is not the upstream tag
+alone, and upstream has changed since.
 Upstream: https://github.com/lightvector/goscorer/tree/v1.0.0
 The full license is in `goscorer.LICENSE.txt` and ships beside the script.
 
-The only adaptation is removing the trailing ES-module `export { ... };`
+The only adaptation here is removing the trailing ES-module `export { ... };`
 statement so JavaScriptCore can evaluate the script. The scoring algorithm is
-unchanged. Original SHA-256: `68ed0f29de29b16cac856195282ed492426a9678dd45f8f2ad175a2cfb898d48`.
+Goban's, unchanged. Goban's file, SHA-256: `68ed0f29de29b16cac856195282ed492426a9678dd45f8f2ad175a2cfb898d48`.
 Bundled SHA-256: `f6f4d2a8c8b6e21f19fd8d657c55f1f3145c5df612c38528731b409864115328`.
 
 `TerritoryScorer` uses only `territoryScoring` for territory rules during stone
@@ -37,7 +40,8 @@ missing/invalid resource or runtime failure returns no provisional score rather
 than the old incorrect approximation; the existing calculating/absent-score UI
 applies.
 
-For an upstream update, copy the pinned module and license, remove only the
-export statement, update both hashes here, and run the territory ownership and
-GameScoringTests fixtures. Compare per-point ownership as well as totals. Do not
-replace false-eye/seki logic with a local shape heuristic.
+For an update, copy Goban's module and license, since OGS scores with that copy
+and not with upstream's, remove only the export statement, update the commit
+and both hashes here, and run the territory ownership and GameScoringTests
+fixtures. Compare per-point ownership as well as totals. Do not replace
+false-eye/seki logic with a local shape heuristic.
