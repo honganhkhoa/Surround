@@ -50,6 +50,11 @@ struct OGSClock {
     var pauseControl: OGSPauseControl?
     var expiration: Double?
     var timeUntilExpiration: TimeInterval?
+
+    /// OGS can reset the acceptance deadline without changing either player's clock.
+    /// Like expiration, the timestamp is in server milliseconds and the interval in seconds.
+    var stoneRemovalExpiration: Double?
+    var timeUntilStoneRemovalExpiration: TimeInterval?
     
     var blackTimeUntilAutoResign: TimeInterval?
     var whiteTimeUntilAutoResign: TimeInterval?
@@ -91,15 +96,17 @@ extension OGSClock: Decodable {
         case pausedSince
         case pause
         case expiration
+        case stoneRemovalExpiration
     }
         
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: OGSClock.CodingKeys.self)
 
         expiration = try container.decodeIfPresent(Double.self, forKey: .expiration)
-        if let expiration = expiration {
-            timeUntilExpiration = expiration / 1000 - Date().timeIntervalSince1970
-        }
+        stoneRemovalExpiration = try container.decodeIfPresent(Double.self, forKey: .stoneRemovalExpiration)
+        let now = Date().timeIntervalSince1970 * 1000
+        timeUntilExpiration = expiration.map { ($0 - now) / 1000 }
+        timeUntilStoneRemovalExpiration = stoneRemovalExpiration.map { ($0 - now) / 1000 }
 
         blackPlayerId = try container.decode(Int.self, forKey: .blackPlayerId)
         whitePlayerId = try container.decode(Int.self, forKey: .whitePlayerId)
@@ -176,6 +183,9 @@ extension OGSClock: Decodable {
             whiteTimeUntilAutoResign = nil
         }
         
+        // The stone-removal pause freezes play, but its deadline keeps advancing.
+        timeUntilStoneRemovalExpiration = stoneRemovalExpiration.map { ($0 + serverTimeOffset - now) / 1000 }
+
         guard system.supportsClock else {
             // The game and its moves remain usable when OGS adds a clock
             // system. Its timer values cannot be interpreted by this client.
@@ -193,10 +203,7 @@ extension OGSClock: Decodable {
             return
         }
 
-        // Expiration can be for stone removal or waiting to start (start mode)
-        if let expiration = expiration {
-            timeUntilExpiration = (expiration + serverTimeOffset - now) / 1000
-        }
+        timeUntilExpiration = expiration.map { ($0 + serverTimeOffset - now) / 1000 }
 
         if !started {
             return

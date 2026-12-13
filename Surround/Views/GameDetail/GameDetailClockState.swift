@@ -119,6 +119,27 @@ struct GameDetailClockState {
         guard let accepted = game.removedStonesAccepted[color] else { return false }
         return accepted == game.currentPosition.removedStones
     }
+    /// Goban falls back to the general expiration on older clocks. An
+    /// acceptance applies only to the current set of removed stones.
+    var scoringTimeLeft: TimeInterval? {
+        guard isScoring, !accepted, let clock,
+              let seconds = clock.timeUntilStoneRemovalExpiration ?? clock.timeUntilExpiration else { return nil }
+        return max(0, seconds)
+    }
+    /// Shared by Home, Activity and the in-game control. The player's
+    /// remaining play time has no bearing on the acceptance countdown.
+    var chipTimeLeft: TimeInterval? {
+        guard !isFinished else { return nil }
+        if isScoring { return scoringTimeLeft }
+        if firstMoveDeadline {
+            guard clock?.currentPlayerColor == color else { return nil }
+            return clock?.timeUntilExpiration
+        }
+        guard canShowTimer, let clock = displayClock else { return nil }
+        return (color == .black ? clock.blackTime : clock.whiteTime).timeLeft
+    }
+    /// VoiceOver follows an acceptance countdown, even while play is paused.
+    var chipTimeTicks: Bool { running || (scoringTimeLeft ?? 0) > 0 }
     var scores: GameScores? {
         isFinished ? game.gameData?.score : game.currentPosition.gameScores
     }
@@ -350,7 +371,7 @@ struct GameDetailClockState {
             values += [resultTitle, resultDetail]
         } else if isScoring {
             values += [scoreText, scoreBreakdown, accepted ? String(localized: "Accepted") : String(localized: "Not accepted")]
-            if !accepted, let time = clock?.timeUntilExpiration { values.append(timeString(timeLeft: time)) }
+            if let time = scoringTimeLeft { values.append(timeString(timeLeft: time)) }
         } else if let autoResign {
             values += [String(localized: "Disconnected"), timeString(timeLeft: autoResign)]
         } else if firstMoveDeadline {
