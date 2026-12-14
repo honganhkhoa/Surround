@@ -1441,11 +1441,18 @@ struct GameControlPopover: Equatable {
     /// keeps its own while the popover goes.
     private(set) var listSessionID = UUID()
 
+    /// On a wide Duo the control sits above the bottom group. The native
+    /// rail uses a 52 pt pitch within the group, an 8 pt gap to the next
+    /// group and 64 pt for the theme button in its own circle.
+    static func wideRailOffset(buttons: Int, hasThemeButton: Bool) -> CGFloat {
+        52 * CGFloat(buttons) + 8 + (hasThemeButton ? 64 : 0)
+    }
+
     /// Convert the custom control's window frame to the presenter's local
     /// space. Native controls have no SwiftUI frame. Use the end of the
     /// bar containing the item, keeping the anchor inside a resized game.
     static func anchor(at placement: GameActiveGamesPlacement, item: CGRect?, in bounds: CGRect,
-                       railOnLeadingEdge: Bool, rightToLeft: Bool) -> CGRect {
+                       railOnLeadingEdge: Bool, rightToLeft: Bool, wideRailOffset: CGFloat = 0) -> CGRect {
         if let item, !item.isEmpty {
             return ActivityRequest.anchor(item.offsetBy(dx: -bounds.minX, dy: -bounds.minY), inside: bounds.size)
         }
@@ -1454,10 +1461,10 @@ struct GameControlPopover: Equatable {
         let trailing = rightToLeft ? 48 : bounds.width - 48
         switch placement {
         case .rail, .railSeparated:
-            // The rail's center line is 48 pt from its edge. In a wide
-            // pose the item sits below Back, above the flexible spacer.
+            // The centers of the native items are 48 pt from the edge.
+            let offset = placement == .railSeparated ? wideRailOffset : 0
             center = CGPoint(x: railOnLeadingEdge ? bounds.width - trailing : trailing,
-                             y: placement == .rail ? bounds.height - 48 : 206)
+                             y: bounds.height - 48 - offset)
         case .bottomBar:
             center = CGPoint(x: bounds.width - trailing, y: bounds.height - 48)
         case .topBarAfterModes, .topBarBeforeModes:

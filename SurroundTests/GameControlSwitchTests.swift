@@ -120,10 +120,22 @@ final class GameControlPopoverTests: XCTestCase {
         XCTAssertTrue(game.contains(closed))
         XCTAssertGreaterThan(closed.midX, game.midX)
         XCTAssertGreaterThan(closed.midY, game.midY)
-        XCTAssertLessThan(anchor(.railSeparated).midY, game.midY)
         XCTAssertLessThan(anchor(.rail, leading: true).midX, game.midX)
         XCTAssertEqual(anchor(.rail, leading: true), anchor(.rail, rtl: true))
         XCTAssertTrue(game.contains(anchor(.topBarAfterModes)))
+    }
+
+    func testOpenDuoPointsToTheControlAboveTheOtherButtons() {
+        let game = CGRect(x: 0, y: 0, width: 951, height: 669)
+        func anchor(buttons: Int, ink: Bool) -> CGRect {
+            let offset = GameControlPopover.wideRailOffset(buttons: buttons, hasThemeButton: ink)
+            return GameControlPopover.anchor(at: .railSeparated, item: nil, in: game,
+                                             railOnLeadingEdge: false, rightToLeft: false, wideRailOffset: offset)
+        }
+        // Centers measured with the normal and Flowing Ink toolbars.
+        XCTAssertTrue(anchor(buttons: 4, ink: false).contains(CGPoint(x: 903, y: 405)))
+        XCTAssertTrue(anchor(buttons: 4, ink: true).contains(CGPoint(x: 903, y: 340)))
+        XCTAssertLessThan(anchor(buttons: 5, ink: false).midY, anchor(buttons: 4, ink: false).midY)
     }
 
     @MainActor

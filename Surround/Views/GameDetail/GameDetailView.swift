@@ -1906,6 +1906,16 @@ private struct GameToolbarLayout: ViewModifier {
         }
     }
 
+    /// Keep the anchor above the same items as verticalControlItems.
+    private var wideRailOffset: CGFloat {
+        // Analyze, Chat, Zen and Options, plus Conditional moves and Back
+        // when those appear in this group.
+        GameControlPopover.wideRailOffset(
+            buttons: 4 + (showsConditionalMoves ? 1 : 0) + (drawsBackInContent ? 0 : 1),
+            hasThemeButton: SurroundTheme.current(storedID: gameThemeID).isFlowingInk
+        )
+    }
+
     /// Duo's vertical toolbar: the control in its own group at the bottom in
     /// Closed, and in its own circle above the controls in the wide poses.
     @ToolbarContentBuilder private func verticalControlItems(_ slot: GameActiveGamesSlot) -> some ToolbarContent {
@@ -2192,6 +2202,7 @@ private struct GameToolbarLayout: ViewModifier {
             .overlay {
                 GameControlPopoverPresenter(
                     placement: control.slot.placement, anchors: control.anchors,
+                    wideRailOffset: control.slot.placement == .railSeparated ? wideRailOffset : 0,
                     isPresented: gameControl.presentation(control.slot.placement),
                     popover: gameControl.popover(control.cardChallengeID)
                         .onAppear { nativeGameControlIdentity.popoverAppeared() }
@@ -2406,6 +2417,7 @@ private struct GameVerticalToolbarGroup<Content: View>: ToolbarContent {
 private struct GameControlPopoverPresenter<Popover: View>: View {
     let placement: GameActiveGamesPlacement
     let anchors: GameControlAnchors?
+    let wideRailOffset: CGFloat
     @Environment(\.gameControlRailOnLeadingEdge) private var railOnLeadingEdge
     @Environment(\.layoutDirection) private var layoutDirection
     @Binding var isPresented: Bool
@@ -2415,7 +2427,8 @@ private struct GameControlPopoverPresenter<Popover: View>: View {
         GeometryReader { proxy in
             let rect = GameControlPopover.anchor(
                 at: placement, item: anchors?.frames[placement], in: proxy.frame(in: .global),
-                railOnLeadingEdge: railOnLeadingEdge, rightToLeft: layoutDirection == .rightToLeft
+                railOnLeadingEdge: railOnLeadingEdge, rightToLeft: layoutDirection == .rightToLeft,
+                wideRailOffset: wideRailOffset
             )
             Color.clear
                 .frame(width: rect.width, height: rect.height)
