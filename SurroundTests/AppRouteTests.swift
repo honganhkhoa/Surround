@@ -386,7 +386,7 @@ final class AppRouteTests: XCTestCase {
         navigation.main.activity = ActivityRequest(source: .gameControl, style: .popover, place: game)
         navigation.moveActivityAnchor(to: moved, from: .gameControl)
         XCTAssertEqual(navigation.main.activity?.anchor, .zero,
-                       "The in-game control's popover hangs from the control, so nothing moves it.")
+                       "Game Detail tracks the control's anchor locally.")
     }
 
     /// Every game Activity opens closes the iPad's account sheet, as a game
@@ -1294,9 +1294,6 @@ final class AppRouteTests: XCTestCase {
         // below zero, its presentations whose content reports in another
         // file.
         let reportsElsewhere = [
-            // The control's three popovers show Game Detail's
-            // `gameControlPopoverContent`, which reports.
-            "GameControlView.swift": -3, "GameDetailView.swift": 1,
             // One popover, whose two forms each report.
             "ConditionalMovesPopover.swift": 1,
         ]

@@ -287,8 +287,10 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         }
 
         // Exercise the actual toolbar by holding it at its coordinates.
-        for _ in 1...2 {
-            let popover = openGameControlPopover(in: app)
+        for opening in 1...2 {
+            let popover = openGameControlPopover(in: app, retryMissedHold: false)
+            XCTAssertFalse(pollUntil(timeout: 3) { !popover.exists },
+                           "Opening \(opening) after \(source) must stay open until dismissed.")
             dismissPopover(in: app)
             XCTAssertTrue(pollUntil(timeout: 10) { !popover.exists })
         }

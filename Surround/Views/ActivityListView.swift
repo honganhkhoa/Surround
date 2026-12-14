@@ -1232,8 +1232,8 @@ struct ActivityDebugOpener: ViewModifier {
     @EnvironmentObject private var nav: NavigationService
     @State private var awaitsGame = false
     private static var hasOpened = false
-    /// Long enough for the push of the game to end, so its bar's items are
-    /// in the window when the popover presents from one of them.
+    /// Wait for the push to finish so Game Detail can position the
+    /// popover at the control.
     private static let gamePopoverDelay: TimeInterval = 0.8
 
     func body(content: Content) -> some View {

@@ -53,48 +53,8 @@ struct GameControlItemModel {
     /// Game Detail's Active games slot, or Zen's or a conversation's, whose
     /// tap shows the game and nothing else.
     var role = GameControlItemRole.activeGames
-    /// The item's popover is open, as its bar item says. A hold that opened
-    /// it has ended when it closes.
+    /// A hold that opened Activity ends when Game Detail closes it.
     var isPopoverPresented = false
-}
-
-extension GameControlItemModel {
-    /// The model with its bar item's popover state.
-    func withPopoverPresented(_ isPresented: Bool) -> Self {
-        var model = self
-        model.isPopoverPresented = isPresented
-        return model
-    }
-}
-
-/// The control in the bottom bar: a custom view, 160 pt wide at most.
-struct GameControlBottomBarItem: View {
-    let model: GameControlItemModel
-    @Binding var isPresented: Bool
-    let popover: AnyView
-
-    var body: some View {
-        GameControlCustomItem(form: .bottomBar, model: model.withPopoverPresented(isPresented))
-            .popover(isPresented: $isPresented) {
-                popover.presentationCompactAdaptation(.popover)
-            }
-    }
-}
-
-/// The control in a top bar: a custom view 96 pt wide at most, drawn within
-/// 36 pt of its 44 pt height. It takes only the slot's value and what to
-/// do, so any top bar can show it.
-struct GameControlTopBarItem: View {
-    let model: GameControlItemModel
-    @Binding var isPresented: Bool
-    let popover: AnyView
-
-    var body: some View {
-        GameControlCustomItem(form: .topBar, model: model.withPopoverPresented(isPresented))
-            .popover(isPresented: $isPresented) {
-                popover.presentationCompactAdaptation(.popover)
-            }
-    }
 }
 
 /// Zen's control in a top bar, before a native Exit: the top-bar chip for
@@ -110,7 +70,7 @@ struct GameControlZenTopBarItem: View {
     }
 }
 
-private struct GameControlCustomItem: View {
+struct GameControlCustomItem: View {
     let form: GameControlForm
     let model: GameControlItemModel
 
@@ -507,11 +467,7 @@ struct GameControlNativeButton: View {
     let item: GameControlNativeItem
     let label: String
     let hint: String?
-    @Binding var isPresented: Bool
-    let popover: AnyView
     let openPopover: () -> Void
-    let popoverAppeared: () -> Void
-    let popoverDisappeared: () -> Void
 
     var body: some View {
         Button(action: openPopover) {
@@ -530,12 +486,6 @@ struct GameControlNativeButton: View {
         #endif
         .accessibilityHint(Text(verbatim: hint ?? ""))
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameActiveGamesButton)
-        .popover(isPresented: $isPresented) {
-            popover
-                .onAppear(perform: popoverAppeared)
-                .onDisappear(perform: popoverDisappeared)
-                .presentationCompactAdaptation(.popover)
-        }
     }
 }
 

@@ -156,9 +156,8 @@ struct GameDetailView: View {
         gameControlPopover.close(navigation: nav)
     }
 
-    /// The popover binding of the item at `placement`. It reads true only at
-    /// the placement the popover opened from, so the item a rotation leaves
-    /// can't hold it open and the one that replaces it starts closed.
+    /// Game Detail presents once. Keep dismissal scoped to the placement
+    /// that opened the list in case the bar moves while it closes.
     private func gameControlPresentation(at placement: GameActiveGamesPlacement) -> Binding<Bool> {
         Binding(
             get: { gameControlPopover.isPresented(at: placement) },
@@ -1529,11 +1528,9 @@ private struct GameToolbarLayout: ViewModifier {
     /// The challengers of the game-over cards the control has shown, by
     /// challenge.
     @State private var cardChallengers: [Int: OGSUser] = [:]
-    /// The rail's and the Mac's native item is made again when its badge
-    /// changes, as iOS 27 can keep a stale badge, but never while its
-    /// popover is open or still on screen, which would leave the popover
-    /// there.
+    /// Keep the native badge steady until the popover has left the screen.
     @State private var nativeGameControlIdentity = GameControlNativeIdentity()
+    @State private var gameControlAnchors = GameControlAnchors()
     #if DEBUG && MAIN_APP
     @State private var gameControlFirstState: GameControlFirstState?
     #endif
@@ -2034,8 +2031,6 @@ private struct GameToolbarLayout: ViewModifier {
         let otherGame = drawn?.gameID.flatMap { id in ogs.liveGames.first { $0.ogsID == id } }
         let challenger = cardChallenger(for: drawn)
         let name = opponentName(in: otherGame) ?? challenger?.username ?? ""
-        let isPresented = gameControl.presentation(placement)
-        let popover = gameControl.popover(drawn?.cardChallengeID)
         let view: AnyView
         let isShown: Bool
         var nativeBadge: GameControlNativeItem.Badge?
@@ -2047,9 +2042,7 @@ private struct GameToolbarLayout: ViewModifier {
                                                   name: name)
             view = AnyView(GameControlNativeButton(
                 item: item ?? GameControlNativeItem(icon: .inbox, badge: .none), label: spoken.label,
-                hint: spoken.hint, isPresented: isPresented, popover: popover, openPopover: gameControl.openPopover,
-                popoverAppeared: { nativeGameControlIdentity.popoverAppeared() },
-                popoverDisappeared: { nativeGameControlIdentity.popoverDisappeared() }
+                hint: spoken.hint, openPopover: gameControl.openPopover
             ).id(nativeGameControlIdentity.id(showing: item?.badge, isPopoverOpen: isOpen)))
         } else {
             isShown = (drawn != nil && !zenMode) || isOpen
@@ -2057,15 +2050,20 @@ private struct GameToolbarLayout: ViewModifier {
                 slot: drawn ?? .base(plusN: 0), windowClass: gameControl.windowClass,
                 modeCount: showsConditionalMoves ? 3 : 2, sizeCategory: UIContentSizeCategory(dynamicTypeSize),
                 allowsPicker: allowsPicker, game: otherGame, challenger: challenger, show: gameControl.show,
-                openPopover: gameControl.openPopover
+                openPopover: gameControl.openPopover, isPopoverPresented: isOpen
             )
-            view = form == .bottomBar
-                ? AnyView(GameControlBottomBarItem(model: model, isPresented: isPresented, popover: popover))
-                : AnyView(GameControlTopBarItem(model: model, isPresented: isPresented, popover: popover))
+            view = AnyView(
+                GameControlCustomItem(form: form, model: model)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                        gameControlAnchors.frames[placement] = frame
+                    }
+            )
         }
         let zen = gameControlZen(value, game: otherGame, name: name, allowsPicker: allowsPicker)
         return GameControlBarState(
-            value: value, slot: GameActiveGamesSlot(placement: placement, isShown: isShown, view: view),
+            value: value, cardChallengeID: drawn?.cardChallengeID,
+            anchors: form.isNative ? nil : gameControlAnchors,
+            slot: GameActiveGamesSlot(placement: placement, isShown: isShown, view: view),
             zen: zen.item, zenCircle: zen.circle,
             nativeBadge: nativeBadge, deadlines: gameControlDeadlinePlan(input, value: value), now: input.now
         )
@@ -2191,6 +2189,16 @@ private struct GameToolbarLayout: ViewModifier {
                 }
             }
             .toolbar { iPadSidebarItems }
+            .overlay {
+                GameControlPopoverPresenter(
+                    placement: control.slot.placement, anchors: control.anchors,
+                    isPresented: gameControl.presentation(control.slot.placement),
+                    popover: gameControl.popover(control.cardChallengeID)
+                        .onAppear { nativeGameControlIdentity.popoverAppeared() }
+                        .onDisappear { nativeGameControlIdentity.popoverDisappeared() }
+                )
+                .ignoresSafeArea(.container)
+            }
             .modifier(GameToolbarCompression())
             .modifier(GameControlUpdates(
                 value: control.value, nativeBadge: control.nativeBadge, deadlines: control.deadlines,
@@ -2384,13 +2392,53 @@ private struct GameVerticalToolbarGroup<Content: View>: ToolbarContent {
     }
 }
 
-/// When the in-game control's popover closes with its screen: when the
-/// slot moves to another bar, since the old item goes with its popover and
-/// SwiftUI may never report that popover closed, so the item that replaces
-/// it starts closed and opens again; when the window's request goes or
-/// another replaces it; and when the screen goes with the popover open, so
-/// no request waits on a list no one can see. Apart from Game Detail's
-/// body so Xcode 26.2 can type-check it.
+/// Only the presenter observes geometry. A moving button must never lay
+/// out the toolbar that contains it.
+/// A departing bar can still report geometry after a turn.
+@Observable private final class GameControlAnchors {
+    var frames: [GameActiveGamesPlacement: CGRect] = [:]
+}
+
+/// SwiftUI can install the same toolbar item in several bars while a
+/// presentation closes over a push. Even a detached copy can present and
+/// immediately dismiss a toolbar popover. Present once from the game and
+/// use the item only for the position of the arrow.
+private struct GameControlPopoverPresenter<Popover: View>: View {
+    let placement: GameActiveGamesPlacement
+    let anchors: GameControlAnchors?
+    @Environment(\.gameControlRailOnLeadingEdge) private var railOnLeadingEdge
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Binding var isPresented: Bool
+    let popover: Popover
+
+    var body: some View {
+        GeometryReader { proxy in
+            let rect = GameControlPopover.anchor(
+                at: placement, item: anchors?.frames[placement], in: proxy.frame(in: .global),
+                railOnLeadingEdge: railOnLeadingEdge, rightToLeft: layoutDirection == .rightToLeft
+            )
+            Color.clear
+                .frame(width: rect.width, height: rect.height)
+                .allowsHitTesting(false)
+                .popover(isPresented: $isPresented, attachmentAnchor: .rect(.bounds)) {
+                    popover.presentationCompactAdaptation(.popover)
+                }
+                .position(x: rect.midX, y: rect.midY)
+        }
+    }
+}
+
+private extension EnvironmentValues {
+    var gameControlRailOnLeadingEdge: Bool {
+        #if os(iOS) && !targetEnvironment(macCatalyst) && canImport(SwiftUI, _version: 8.0.85)
+        if #available(iOS 27.1, *) { return toolbarVerticalEdge == .leading }
+        #endif
+        return false
+    }
+}
+
+/// Close when the bar moves, the window's request changes or the screen
+/// disappears. No request should wait on a list no one can see.
 private struct GameControlPopoverLifecycle: ViewModifier {
     let placement: GameActiveGamesPlacement
     let gameID: Int?
@@ -2441,7 +2489,7 @@ private struct GameControlHost {
     /// or the circle the content draws in the board's column; nil elsewhere.
     var zenCorner: GameControlZenCorner?
     var isPopoverOpen: Bool
-    /// The popover binding of the item at a placement.
+    /// Game Detail's presentation binding for the current bar.
     var presentation: (GameActiveGamesPlacement) -> Binding<Bool>
     /// The popover's content, which leads with the game-over card of the
     /// challenge passed in.
@@ -2458,6 +2506,10 @@ private struct GameControlHost {
 private struct GameControlBarState {
     /// The model's state for the game on screen; nil where the slot hides.
     var value: GameControlSlot?
+    /// While Activity empties, keep the challenge from the last drawn card.
+    var cardChallengeID: Int?
+    /// Native items have no SwiftUI frame. Never reuse a previous chip's.
+    var anchors: GameControlAnchors?
     var slot: GameActiveGamesSlot
     /// Zen's control before a native Exit.
     var zen: GameControlZenItem
