@@ -1352,11 +1352,11 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     /// touch and hold on the bar's custom item, a click on the Mac's native
     /// item, or the item in the bar's More menu. On the Duo's rail the
     /// native item takes no hold, and the hold's release acts as its tap. A
-    /// hold that opens nothing is tried once more, and the retry is kept as
-    /// an attachment.
+    /// missed hold is retried once and recorded unless the journey checks
+    /// that the first hold works.
     @discardableResult
-    func openGameControlPopover(in app: XCUIApplication, file: StaticString = #filePath,
-                                line: UInt = #line) -> XCUIElement {
+    func openGameControlPopover(in app: XCUIApplication, retryMissedHold: Bool = true,
+                                file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let id = SurroundUITestContract.AccessibilityID.self
         let popover = app.descendants(matching: .any).matching(identifier: id.gameActiveGamesPopover).firstMatch
         let control = app.buttons.matching(identifier: id.gameActiveGamesButton).firstMatch
@@ -1381,7 +1381,7 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
                 control.exists && !control.frame.isEmpty && windowFrame(in: app).contains(control.frame)
             }, "Expected the in-game control on screen", file: file, line: line)
             holdGameControl(control)
-            if !popover.exists(within: 5) {
+            if retryMissedHold && !popover.exists(within: 5) {
                 let retry = XCTAttachment(string: "The first hold opened no popover; held again.\n"
                                           + control.debugDescription)
                 retry.name = "Game control hold retried"

@@ -1126,9 +1126,8 @@ extension NavigationService {
     }
 
     /// The opener of this window's Activity popover moved while it stays on
-    /// screen, as on rotation, so the popover follows it. The in-game
-    /// control's popover hangs from the control itself, so it has nothing
-    /// to follow.
+    /// screen, as on rotation, so the popover follows it. Game Detail
+    /// manages its own anchor inside the game.
     func moveActivityAnchor(to anchor: CGRect, from source: ActivityRequest.Source) {
         guard var request = main.activity, request.style == .popover, request.source == source,
               source != .gameControl, request.anchor != anchor else { return }
