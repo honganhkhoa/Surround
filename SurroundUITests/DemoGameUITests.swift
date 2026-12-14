@@ -111,7 +111,7 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         revealedInTrayRow(demoTheme(theme, in: app), in: app)
     }
 
-    /// Drags a row of the tray sideways until the element is inside the
+    /// Drags a horizontal row in the tray or theme picker until the tile is inside the
     /// window. It reads frames: asking an element off the side of a row
     /// whether it can be tapped fails the test.
     private func revealedInTrayRow(_ element: XCUIElement, in app: XCUIApplication) -> XCUIElement {
@@ -203,29 +203,61 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         element(ID.screenSettings, in: app)
     }
 
-    private func openLockedThemeDemo(in app: XCUIApplication) {
-        openSettings(in: app)
-        let frost = element(ID.themeOption("frostPine"), in: app, matching: .button)
-        for _ in 0..<8 where !frost.isHittable {
-            let window = app.windows.firstMatch
-            let row = (frost.frame.midY - window.frame.minY) / window.frame.height
-            window.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: row))
-                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: row)))
-        }
-        tap(frost, description: "Open Frost & Pine's page", in: app)
-        element(ID.screenThemePage, in: app)
-        XCTAssertFalse(app.buttons[ID.themeSheetDone].exists, "The strip uses the Settings stack.")
-        tap(element(ID.themeTryDemo, in: app, matching: .button), description: "Try it in a demo game", in: app)
+    private enum LockedThemeSource {
+        case settings, homeAppearance, homeAllThemes
+    }
 
+    private func openLockedThemeDemo(from source: LockedThemeSource, in app: XCUIApplication) {
+        switch source {
+        case .settings:
+            openSettings(in: app)
+        case .homeAppearance, .homeAllThemes:
+            let appearance = app.navigationBars.buttons.matching(identifier: ID.homeAppearance).firstMatch
+            tap(appearance, description: "Open Appearance", in: app)
+            element(ID.homeDisplayMode, in: app, matching: .segmentedControl)
+            XCTAssertTrue(app.popovers.firstMatch.exists, "Appearance opens as a popover.")
+        }
+
+        let tile = ID.themeOption("frostPine")
+        if source == .homeAllThemes {
+            tap(element(ID.themeAllThemes, in: app, matching: .button), description: "Open All themes", in: app)
+            let themes = element(ID.screenAllThemes, in: app)
+            element(ID.themeSheetDone, in: app, matching: .button)
+            // The popover underneath has a tile with the same identifier.
+            let frost = themes.descendants(matching: .button).matching(identifier: tile).firstMatch
+            XCTAssertTrue(frost.exists(within: 10), "All themes lists Frost & Pine.")
+            tap(draggedIntoView(frost, in: app), description: "Open Frost & Pine from All themes", in: app)
+        } else {
+            let frost = element(tile, in: app, matching: .button)
+            tap(revealedInTrayRow(frost, in: app), description: "Open Frost & Pine from the strip", in: app)
+        }
+        element(ID.screenThemePage, in: app)
+        if source == .settings {
+            XCTAssertFalse(app.buttons[ID.themeSheetDone].exists, "The strip uses the Settings stack.")
+        } else if source == .homeAppearance {
+            element(ID.themeSheetDone, in: app, matching: .button)
+        }
+        tap(element(ID.themeTryDemo, in: app, matching: .button), description: "Try it in a demo game", in: app)
         element(ID.screenDemoGame, in: app)
     }
 
     /// The strip used to add a sheet above Settings. A link back into
     /// the app from the demo then left a visible game that took no touches.
-    /// Exercise the actual toolbar by holding it at its coordinates.
     func testGameTakesTouchesAfterLinkOverLockedThemeDemo() throws {
+        try checkGameLinkOverDemo(from: .settings)
+    }
+
+    func testGameTakesTouchesAfterLinkOverHomeAppearanceDemo() throws {
+        try checkGameLinkOverDemo(from: .homeAppearance)
+    }
+
+    func testGameTakesTouchesAfterLinkOverHomeAllThemesDemo() throws {
+        try checkGameLinkOverDemo(from: .homeAllThemes)
+    }
+
+    private func checkGameLinkOverDemo(from source: LockedThemeSource) throws {
         #if targetEnvironment(macCatalyst)
-        throw XCTSkip("This route uses the iPhone Settings sheet.")
+        throw XCTSkip("These routes use the compact iPhone layout.")
         #else
         try skipUnlessCompactPhone()
         let app = launchApp(additionalLaunchArguments: [
@@ -234,14 +266,27 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         ], orientation: .portrait)
         try skipOnTheDuosOpenScreen(app)
         try skipOnTheDuosCoverScreenOnItsSide(app)
-        openLockedThemeDemo(in: app)
+        openLockedThemeDemo(from: source, in: app)
 
         let linked = SurroundUITestContract.liveBannerCorrespondenceGameIDs[0]
         // A link from another app also brings this window back on screen.
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
         XCUIDevice.shared.system.open(URL(string: "surround://home/\(linked)")!)
-        element(ID.gameDetail(linked), in: app)
+
+        // Foregrounding, closing the demo and pushing the game share one
+        // deadline. A game behind a lingering cover cannot take a hold.
+        let game = app.descendants(matching: .any).matching(identifier: ID.gameDetail(linked)).firstMatch
+        let demo = app.descendants(matching: .any).matching(identifier: ID.screenDemoGame).firstMatch
+        guard pollUntil(timeout: stateSettleTimeout, condition: {
+            app.state == .runningForeground && game.exists && !demo.exists
+        }) else {
+            keepHierarchy(of: app, name: "link to \(ID.gameDetail(linked)) from \(source)")
+            XCTFail("Expected game \(linked) in the foreground with the demo from \(source) dismissed.")
+            return
+        }
+
+        // Exercise the actual toolbar by holding it at its coordinates.
         for _ in 1...2 {
             let popover = openGameControlPopover(in: app)
             dismissPopover(in: app)
@@ -266,7 +311,7 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
                             orientation: .portrait)
         try skipOnTheDuosOpenScreen(app)
         try skipOnTheDuosCoverScreenOnItsSide(app)
-        openLockedThemeDemo(in: app)
+        openLockedThemeDemo(from: .settings, in: app)
         XCTAssertEqual(caption(in: app).label, "Trying Frost & Pine. Your theme stays Classic until you unlock it.")
         XCTAssertEqual(demoTheme("frostPine", in: app).value as? String, "Locked, Showing now")
         XCTAssertEqual(demoTheme("standard", in: app).value as? String, "Your theme")
