@@ -105,7 +105,7 @@ final class GameControlPopoverTests: XCTestCase {
     func testPopoverUsesTheChipFrameInsideItsGame() {
         let game = CGRect(x: 320, y: 80, width: 400, height: 600)
         let chip = CGRect(x: 350, y: 600, width: 160, height: 44)
-        let local = GameControlPopover.anchor(at: .bottomBar, item: chip, in: game,
+        let local = GameControlPopover.anchor(at: .bottomBar, form: .bottomBar, item: chip, in: game,
                                               railOnLeadingEdge: false, rightToLeft: false)
         XCTAssertEqual(local, CGRect(x: 30, y: 520, width: 160, height: 44))
     }
@@ -113,7 +113,7 @@ final class GameControlPopoverTests: XCTestCase {
     func testNativePopoverTracksTheRailAndStaysInsideTheGame() {
         let game = CGRect(x: 0, y: 0, width: 466, height: 678)
         func anchor(_ placement: GameActiveGamesPlacement, leading: Bool = false, rtl: Bool = false) -> CGRect {
-            GameControlPopover.anchor(at: placement, item: nil, in: game,
+            GameControlPopover.anchor(at: placement, form: .rail, item: nil, in: game,
                                       railOnLeadingEdge: leading, rightToLeft: rtl)
         }
         let closed = anchor(.rail)
@@ -122,14 +122,42 @@ final class GameControlPopoverTests: XCTestCase {
         XCTAssertGreaterThan(closed.midY, game.midY)
         XCTAssertLessThan(anchor(.rail, leading: true).midX, game.midX)
         XCTAssertEqual(anchor(.rail, leading: true), anchor(.rail, rtl: true))
-        XCTAssertTrue(game.contains(anchor(.topBarAfterModes)))
+    }
+
+    func testTallDuoPointsToActivityBeforeZenAndOptionsBesideTheClock() {
+        let game = CGRect(x: 0, y: 0, width: 669, height: 951)
+        let window = GameControlWindowClass(windowSize: game.size, isRegularWidth: true, isPhone: true)
+        let form = GameControlForm(.topBarAfterModes, isCatalyst: false, windowClass: window)
+        func center(rtl: Bool) -> CGPoint {
+            let rect = GameControlPopover.anchor(at: .topBarAfterModes, form: form, item: nil, in: game,
+                                                 railOnLeadingEdge: false, rightToLeft: rtl)
+            return CGPoint(x: rect.midX, y: rect.midY)
+        }
+        // Same measured center in tall Book and Open.
+        XCTAssertEqual(center(rtl: false), CGPoint(x: 381, y: 48))
+        XCTAssertEqual(center(rtl: true), CGPoint(x: 288, y: 48))
+    }
+
+    func testBookLeavesTheControlVisibleAboveThePopover() {
+        let anchor = CGRect(x: 359, y: 26, width: 44, height: 44)
+        let fold = CGRect(x: 0, y: 456, width: 669, height: 39)
+        let height = GameControlPopover.idealHeight(below: anchor, division: fold)
+        XCTAssertLessThanOrEqual(anchor.maxY + 16 + height, fold.minY)
+        XCTAssertEqual(GameControlPopover.idealHeight(below: anchor, division: nil), 620)
+    }
+
+    func testMacToolbarDoesNotReserveTheDuosClockSpace() {
+        let game = CGRect(x: 0, y: 0, width: 900, height: 700)
+        let rect = GameControlPopover.anchor(at: .topBarAfterModes, form: .mac, item: nil, in: game,
+                                             railOnLeadingEdge: false, rightToLeft: false)
+        XCTAssertEqual(CGPoint(x: rect.midX, y: rect.midY), CGPoint(x: 780, y: 22))
     }
 
     func testOpenDuoPointsToTheControlAboveTheOtherButtons() {
         let game = CGRect(x: 0, y: 0, width: 951, height: 669)
         func anchor(buttons: Int, ink: Bool) -> CGRect {
             let offset = GameControlPopover.wideRailOffset(buttons: buttons, hasThemeButton: ink)
-            return GameControlPopover.anchor(at: .railSeparated, item: nil, in: game,
+            return GameControlPopover.anchor(at: .railSeparated, form: .rail, item: nil, in: game,
                                              railOnLeadingEdge: false, rightToLeft: false, wideRailOffset: offset)
         }
         // Centers measured with the normal and Flowing Ink toolbars.

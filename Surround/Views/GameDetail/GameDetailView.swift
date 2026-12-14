@@ -188,7 +188,6 @@ struct GameDetailView: View {
         .id(gameControlPopover.listSessionID)
         .environmentObject(ogs)
         .environmentObject(nav)
-        .frame(idealWidth: 400, idealHeight: 620)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameActiveGamesPopover)
     }
@@ -2072,7 +2071,7 @@ private struct GameToolbarLayout: ViewModifier {
         let zen = gameControlZen(value, game: otherGame, name: name, allowsPicker: allowsPicker)
         return GameControlBarState(
             value: value, cardChallengeID: drawn?.cardChallengeID,
-            anchors: form.isNative ? nil : gameControlAnchors,
+            form: form,
             slot: GameActiveGamesSlot(placement: placement, isShown: isShown, view: view),
             zen: zen.item, zenCircle: zen.circle,
             nativeBadge: nativeBadge, deadlines: gameControlDeadlinePlan(input, value: value), now: input.now
@@ -2201,7 +2200,7 @@ private struct GameToolbarLayout: ViewModifier {
             .toolbar { iPadSidebarItems }
             .overlay {
                 GameControlPopoverPresenter(
-                    placement: control.slot.placement, anchors: control.anchors,
+                    placement: control.slot.placement, form: control.form, anchors: gameControlAnchors,
                     wideRailOffset: control.slot.placement == .railSeparated ? wideRailOffset : 0,
                     isPresented: gameControl.presentation(control.slot.placement),
                     popover: gameControl.popover(control.cardChallengeID)
@@ -2416,7 +2415,8 @@ private struct GameVerticalToolbarGroup<Content: View>: ToolbarContent {
 /// use the item only for the position of the arrow.
 private struct GameControlPopoverPresenter<Popover: View>: View {
     let placement: GameActiveGamesPlacement
-    let anchors: GameControlAnchors?
+    let form: GameControlForm
+    let anchors: GameControlAnchors
     let wideRailOffset: CGFloat
     @Environment(\.gameControlRailOnLeadingEdge) private var railOnLeadingEdge
     @Environment(\.layoutDirection) private var layoutDirection
@@ -2426,15 +2426,20 @@ private struct GameControlPopoverPresenter<Popover: View>: View {
     var body: some View {
         GeometryReader { proxy in
             let rect = GameControlPopover.anchor(
-                at: placement, item: anchors?.frames[placement], in: proxy.frame(in: .global),
+                at: placement, form: form, item: form.isNative ? nil : anchors.frames[placement],
+                in: proxy.frame(in: .global),
                 railOnLeadingEdge: railOnLeadingEdge, rightToLeft: layoutDirection == .rightToLeft,
                 wideRailOffset: wideRailOffset
             )
+            let division = form == .narrowTopBar ? SingleGameView.activeDivision(in: proxy) : nil
+            let height = GameControlPopover.idealHeight(below: rect, division: division)
             Color.clear
                 .frame(width: rect.width, height: rect.height)
                 .allowsHitTesting(false)
                 .popover(isPresented: $isPresented, attachmentAnchor: .rect(.bounds)) {
-                    popover.presentationCompactAdaptation(.popover)
+                    popover
+                        .frame(idealWidth: 400, idealHeight: height)
+                        .presentationCompactAdaptation(.popover)
                 }
                 .position(x: rect.midX, y: rect.midY)
         }
@@ -2521,8 +2526,8 @@ private struct GameControlBarState {
     var value: GameControlSlot?
     /// While Activity empties, keep the challenge from the last drawn card.
     var cardChallengeID: Int?
-    /// Native items have no SwiftUI frame. Never reuse a previous chip's.
-    var anchors: GameControlAnchors?
+    /// The native Mac and narrow top bars have different anchor positions.
+    var form: GameControlForm
     var slot: GameActiveGamesSlot
     /// Zen's control before a native Exit.
     var zen: GameControlZenItem
