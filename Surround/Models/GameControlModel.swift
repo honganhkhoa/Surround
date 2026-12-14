@@ -1448,11 +1448,22 @@ struct GameControlPopover: Equatable {
         52 * CGFloat(buttons) + 8 + (hasThemeButton ? 64 : 0)
     }
 
+    /// Book tall keeps the list in the upper pane. A full-height list
+    /// would slide up over the button. Leave room for the popover arrow.
+    static func idealHeight(below anchor: CGRect, division: CGRect?) -> CGFloat {
+        let preferred: CGFloat = 620
+        guard let division, division.width > division.height, division.minY > anchor.maxY + 16 else {
+            return preferred
+        }
+        return min(preferred, division.minY - anchor.maxY - 16)
+    }
+
     /// Convert the custom control's window frame to the presenter's local
     /// space. Native controls have no SwiftUI frame. Use the end of the
     /// bar containing the item, keeping the anchor inside a resized game.
-    static func anchor(at placement: GameActiveGamesPlacement, item: CGRect?, in bounds: CGRect,
-                       railOnLeadingEdge: Bool, rightToLeft: Bool, wideRailOffset: CGFloat = 0) -> CGRect {
+    static func anchor(at placement: GameActiveGamesPlacement, form: GameControlForm,
+                       item: CGRect?, in bounds: CGRect, railOnLeadingEdge: Bool,
+                       rightToLeft: Bool, wideRailOffset: CGFloat = 0) -> CGRect {
         if let item, !item.isEmpty {
             return ActivityRequest.anchor(item.offsetBy(dx: -bounds.minX, dy: -bounds.minY), inside: bounds.size)
         }
@@ -1467,6 +1478,13 @@ struct GameControlPopover: Equatable {
                              y: bounds.height - 48 - offset)
         case .bottomBar:
             center = CGPoint(x: bounds.width - trailing, y: bounds.height - 48)
+        case .topBarAfterModes where form == .narrowTopBar:
+            // In tall Book and Open the status bar shares the toolbar
+            // row. The group ends 144 pt from the edge. Zen and Options
+            // follow Activity at a measured 57.5 pt pitch.
+            let groupEnd = 16 + GameControlWindowClass.statusBarShareOfTopBarRow
+            let inset = (groupEnd + 2.5 * 57.5).rounded()
+            center = CGPoint(x: rightToLeft ? inset : bounds.width - inset, y: 48)
         case .topBarAfterModes, .topBarBeforeModes:
             // Leave room for the trailing utility buttons.
             center = CGPoint(x: rightToLeft ? 120 : bounds.width - 120, y: 22)
