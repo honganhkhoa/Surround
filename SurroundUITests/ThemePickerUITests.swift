@@ -150,7 +150,7 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(app.staticTexts["One-time purchase. It stays yours without a subscription."].exists)
         keepScreenshot("A locked theme's page – Frost & Pine", in: app)
 
-        // The first way to get it leads to the tiers, inside the same sheet.
+        // Supporter opens on the Settings stack above the theme page.
         tap(ID.themeBecomeSupporter, in: app, matching: .button)
         element(ID.screenSupporter, in: app)
         XCTAssertFalse(app.buttons[ID.supporterAllThemes].exists,
