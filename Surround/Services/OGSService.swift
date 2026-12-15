@@ -4609,6 +4609,15 @@ class OGSService: ObservableObject {
 
     func submitMove(move: Move, forGame game: Game) -> AnyPublisher<Void, Error> {
         return Future<Void, Error> { promise in
+            #if DEBUG && MAIN_APP
+            if Self.previewOpeningEnabled, game.ogsID == SurroundUITestContract.fixtureGameID {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                    Self.confirmPreviewMove(game, move: move)
+                    promise(.success(()))
+                }
+                return
+            }
+            #endif
             guard let gameId = game.gameData?.gameId else {
                 promise(.failure(OGSServiceError.invalidJSON))
                 return

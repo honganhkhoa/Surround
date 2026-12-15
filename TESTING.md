@@ -549,6 +549,18 @@ answer, so the journey times out rather than capture the wrong display; `--slots
 the named scenes. The widget scene runs before Messages, whose launch replaces the widget's game
 fixture.
 
+## App preview videos
+
+Use [the preview recorder](.github/ci-tools/app-previews/capture/README.md) for
+offline Home, Quick Match and game footage on iPhone, landscape iPad and
+Open iPhone Duo. The fixture requires a Debug simulator, UI testing and explicit
+preview arguments. It leaves the screenshot scene contract unchanged.
+
+The [preview publisher](.github/ci-tools/app-previews/README.md) accepts ordered
+MP4 bundles for an editable iOS version. It has its own offline validation,
+read-only preparation, approval digest, journal and verification. Screenshot
+and release-note publication does not include preview videos.
+
 ## Reviewed App Store Connect publishing
 
 `.github/ci-tools/app-store-release.sh` prepares and publishes screenshots and localized listing metadata through the App Store Connect API. The implementation, locale contract, tests, and this documentation belong in the public `Surround` repository because they are coupled to the Xcode project and deterministic screenshot fixtures. Unpublished release packages belong in the private umbrella repository's `AppStoreReleases/` directory. Keep the API private key outside both repositories.

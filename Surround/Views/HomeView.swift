@@ -990,6 +990,20 @@ struct HomeView: View {
         .onAppear {
             isVisible = true
             loadRecentFinishedGames()
+            #if DEBUG && MAIN_APP
+            if !allowsRemoteActivity && (OGSService.previewIntroEnabled || OGSService.previewOpeningEnabled) {
+                OGSService.previewHome { [nav, ogs] in
+                    if OGSService.previewIntroEnabled {
+                        OGSService.previewMark("Open")
+                        nav.home.showingNewGameView = true
+                    } else if let game = ogs.activeGames[SurroundUITestContract.fixtureGameID] {
+                        nav.showHomeGame(game, showsCarousel: true)
+                    } else {
+                        OGSService.previewMark("MissingGame")
+                    }
+                }
+            }
+            #endif
         }
         .onDisappear {
             isVisible = false

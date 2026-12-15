@@ -276,6 +276,9 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         {
             return false
         }
+        if OGSService.previewIntroEnabled || OGSService.previewOpeningEnabled {
+            OGSService.previewMark("Launch")
+        }
         MainViewWrapper.prepareOfflineUITestRoot()
         #endif
 

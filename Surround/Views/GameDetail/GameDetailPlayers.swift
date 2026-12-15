@@ -1781,7 +1781,7 @@ private struct GameDetailAvatar: View {
             #if DEBUG && MAIN_APP
             if SurroundUITestContract.gameDetailDesignArtboard != nil, let player {
                 GameDetailDesignAvatar(player: player, size: size)
-            } else if SurroundUITestContract.isCapturingAppStoreScreenshots, let player {
+            } else if (SurroundUITestContract.isCapturingAppStoreScreenshots || OGSService.previewOpeningEnabled), let player {
                 AppStoreScreenshotAvatar(player: player, size: size)
             } else {
                 remoteAvatar

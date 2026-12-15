@@ -9,6 +9,7 @@ import Foundation
 
 #if DEBUG && MAIN_APP
 import SwiftUI
+import UIKit
 import WidgetKit
 import os
 
@@ -1730,6 +1731,12 @@ extension OGSService {
     }
 
     static func offlineUITestInstance() -> OGSService {
+        if previewOpeningEnabled {
+            userDefaults[.iPadSidebarHidden] = true
+        }
+        if previewIntroEnabled {
+            userDefaults[.lastQuickMatchDraft] = OGSQuickMatchDraft(boardSize: 19, speed: .live)
+        }
         // The first window fixes the launch's reference second before any
         // service exists.
         let launchSecond = ActivityFixtures.launchSecond
@@ -2174,9 +2181,7 @@ extension OGSService {
         if !SurroundUITestContract.isCapturingAppStoreScreenshots
             && !SurroundUITestContract.isCapturingCompatibilityScreenshots
         {
-            if !SurroundUITestContract
-                .isClearingAppStoreScreenshotWidgetFixture
-            {
+            if !previewOpeningEnabled && !SurroundUITestContract.isClearingAppStoreScreenshotWidgetFixture {
                 clearAppStoreScreenshotWidgetFixture()
             }
 
@@ -2202,15 +2207,20 @@ extension OGSService {
                 return game
             }
 
-            let fixtureGame = makeGeneratedGame(
-                from: TestData.Ongoing19x19wBot2,
-                blackUsername: "OrbitFox",
-                whiteUsername: "PuzzleHeron"
-            )
+            let fixtureGame: Game
+            if previewOpeningEnabled {
+                fixtureGame = makePreviewOpening()
+            } else {
+                fixtureGame = makeGeneratedGame(
+                    from: TestData.Ongoing19x19wBot2,
+                    blackUsername: "OrbitFox",
+                    whiteUsername: "PuzzleHeron"
+                )
+                // Its bundled clock would read 0:00, low on time: a frozen 30
+                // minutes on the user's move, from the launch's second.
+                ActivityFixtures.startPlainJourneyTurn(of: fixtureGame, at: launchSecond)
+            }
             precondition(fixtureGame.ogsID == SurroundUITestContract.fixtureGameID)
-            // Its bundled clock would read 0:00, low on time: a frozen 30
-            // minutes on the user's move, from the launch's second.
-            ActivityFixtures.startPlainJourneyTurn(of: fixtureGame, at: launchSecond)
 
             guard let fixtureUser = fixtureGame.whitePlayer else {
                 preconditionFailure("The bundled UI-test fixture must contain a white player.")
@@ -2431,7 +2441,7 @@ extension OGSService {
         state.isLoadingOverview = false
 
         if SurroundUITestContract.isCapturingCompatibilityScreenshots,
-           SurroundUITestContract.compatibilityScene == .quickMatch {
+           (SurroundUITestContract.compatibilityScene == .quickMatch || previewIntroEnabled) {
             let available = OGSAutomatchAvailableEntry([
                 "uuid": "f0050bcf-f5fc-46c8-9ed6-01dfd898e100",
                 "player": [
@@ -3317,17 +3327,20 @@ extension OGSService {
             compatibilityProofToken:
                 SurroundUITestContract.compatibilityWidgetProofToken
         )
-        guard let sharedWidgetDefaults = UserDefaults(
-            suiteName: userDefaultsSuite
-        ) else {
-            preconditionFailure(
-                "The widget screenshot app-group preferences are unavailable."
+        // The preview reuses Home only. Leave any seeded widget untouched.
+        if !previewIntroEnabled {
+            guard let sharedWidgetDefaults = UserDefaults(
+                suiteName: userDefaultsSuite
+            ) else {
+                preconditionFailure(
+                    "The widget screenshot app-group preferences are unavailable."
+                )
+            }
+            sharedWidgetDefaults[.appStoreScreenshotWidgetFixture] = widgetFixture
+            WidgetCenter.shared.reloadTimelines(
+                ofKind: SurroundWidgetContract.correspondenceGamesKind
             )
         }
-        sharedWidgetDefaults[.appStoreScreenshotWidgetFixture] = widgetFixture
-        WidgetCenter.shared.reloadTimelines(
-            ofKind: SurroundWidgetContract.correspondenceGamesKind
-        )
 
         func makeHistoryGame(
             from fixture: AppStoreScreenshotProfileGame
@@ -3532,7 +3545,7 @@ extension OGSService {
             // The App Store Messages scene shows no waiting request either:
             // the iPad sidebar's Activity panel would show it beside Messages.
             let showsIdleQuickMatch =
-                SurroundUITestContract.compatibilityScene == .quickMatch
+                SurroundUITestContract.compatibilityScene == .quickMatch || previewIntroEnabled
             let showsNoWaitingRequests = showsIdleQuickMatch
                 || SurroundUITestContract.includesMessagesMarketing
             if !showsNoWaitingRequests {
@@ -3938,6 +3951,229 @@ extension OGSService {
 
         return makeService(from: state)
     }
+
+    // MARK: - Offline App Store preview takes
+    //
+    // Explicit opt-in on a simulator. All other UI tests and screenshot
+    // launches keep their ordinary fixture, navigation and frozen spinner.
+    private static let previewDevice: String? = {
+        #if os(iOS) && targetEnvironment(simulator)
+        let arguments = ProcessInfo.processInfo.arguments
+        guard SurroundUITestContract.isEnabled,
+              let flag = arguments.firstIndex(of: "--surround-preview-device"),
+              arguments.indices.contains(flag + 1),
+              ["phone", "pad", "duo"].contains(arguments[flag + 1]) else { return nil }
+        return arguments[flag + 1]
+        #else
+        return nil
+        #endif
+    }()
+
+    static let previewOpeningEnabled = previewDevice != nil
+        && ProcessInfo.processInfo.arguments.contains("--surround-preview-opening")
+        && !SurroundUITestContract.isCapturingAppStoreScreenshots
+        && !SurroundUITestContract.isCapturingCompatibilityScreenshots
+
+    static let previewIntroEnabled = previewDevice != nil
+        && ProcessInfo.processInfo.arguments.contains("--surround-preview-intro")
+        && !SurroundUITestContract.isCapturingAppStoreScreenshots
+        && SurroundUITestContract.compatibilityScene == .home
+
+    static func previewMark(_ cue: String) {
+        FileHandle.standardOutput.write(Data("[Preview] \(cue) \(Date().timeIntervalSince1970)\n".utf8))
+    }
+
+    private static var previewHomeStarted = false
+    static var previewSheetStarted = false
+
+    // Book and Open can have identical screen dimensions. Require a real,
+    // inactive division on the window for an Open recording.
+    @MainActor
+    private static func previewGeometryMatches() -> Bool {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }),
+              let window = scene.windows.first(where: { $0.isKeyWindow }) else { return false }
+        let size = window.bounds.size
+        switch previewDevice {
+        case "phone":
+            return UIDevice.current.userInterfaceIdiom == .phone && size.width < size.height
+        case "pad":
+            return UIDevice.current.userInterfaceIdiom == .pad && size.width > size.height
+                && size == scene.screen.bounds.size
+        case "duo":
+            #if os(iOS) && !targetEnvironment(macCatalyst) && canImport(SwiftUI, _version: 8.0.85)
+            if #available(iOS 27.1, *) {
+                let divisions = window.reservedRegions(kind: .division, options: .includeInactive)
+                return size.width > size.height && !divisions.isEmpty && !divisions.contains(where: \.isActive)
+            }
+            #endif
+            return false
+        default:
+            return false
+        }
+    }
+
+    @MainActor
+    static func previewHome(_ action: @escaping () -> Void) {
+        guard !previewHomeStarted else { return }
+        previewHomeStarted = true
+        func checkWindow(_ attempt: Int) {
+            if previewGeometryMatches() {
+                previewMark("Home")
+                DispatchQueue.main.asyncAfter(deadline: .now() + (previewIntroEnabled ? 2.25 : 0.10)) {
+                    action()
+                }
+            } else if attempt < 20 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { checkWindow(attempt + 1) }
+            } else {
+                previewMark("OrientationFailed")
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (previewIntroEnabled ? 0.65 : 0.40)) {
+            checkWindow(0)
+        }
+    }
+
+    @MainActor
+    static func finishPreview() {
+        previewMark(previewGeometryMatches() ? "End" : "OrientationFailed")
+    }
+
+    private static func makePreviewOpening() -> Game {
+        userDefaults.set(true, forKey: SettingKey<Bool>.soundOnStonePlacement.name)
+        userDefaults.set(true, forKey: SettingKey<Bool>.autoSubmitForLiveGames.name)
+        var data = TestData.Ongoing19x19wBot2.gameData!
+        let black = OGSUser(username: "Indigo", id: 915_106, ranking: 28, country: "un")
+        let white = OGSUser(username: "Juniper", id: 915_105, ranking: 28, country: "un")
+        data.players = OGSGame.Players(black: black, white: white)
+        data.blackPlayerId = black.id
+        data.whitePlayerId = white.id
+        data.playerPool = nil
+        data.gameName = "Quick match"
+        data.rules = .japanese
+        data.komi = 6.5
+        data.handicap = 0
+        data.freeHandicapPlacement = false
+        data.initialPlayer = .black
+        data.initialState = OGSGame.InitialState(black: "", white: "")
+        data.moves = []
+        data.phase = .play
+        data.outcome = nil
+        data.winner = nil
+        data.score = nil
+        data.undoRequested = nil
+        data.removed = nil
+        data.pauseControl = nil
+        data.timeControl = OGSQuickMatchClockPreset.preset(
+            boardSize: 19, speed: .live, system: .fischer
+        )!.timeControl.timeControlObject
+        let initial = ThinkingTime(thinkingTime: 600, thinkingTimeLeft: 600)
+        data.clock = OGSClock(blackTime: initial, whiteTime: initial, currentPlayerColor: .black,
+                              lastMoveTime: Date().timeIntervalSince1970 * 1000,
+                              currentPlayerId: black.id, blackPlayerId: black.id, whitePlayerId: white.id)
+        let game = Game(ogsGame: data)
+        game.ogsRawData = [:]
+        return game
+    }
+
+    // Advance only when the model actually commits the previous move, so
+    // slow first layouts or theme loads cannot make a later move run early.
+    private static var previewConfirmed: ((Int) -> Void)?
+
+    static func beginPreviewOpening(_ game: Game, pendingMove: Binding<Move?>,
+                                    pendingPosition: Binding<BoardPosition?>, zen: Binding<Bool>) {
+        guard previewOpeningEnabled, game.ogsID == SurroundUITestContract.fixtureGameID,
+              game.currentPosition.lastMoveNumber == 0, previewConfirmed == nil else { return }
+        game.clock?.lastMoveTime = Date().timeIntervalSince1970 * 1000
+        FixtureClockTicker.start([game])
+        let themes: [SurroundTheme] = [.rakedGarden, .surroundStudio, .nebulaPearl, .flowingInk,
+                                        .frostPine, .feltMeadow, .christmasKeepsakes, .flowingInkJade]
+
+        func play(_ index: Int, after delay: Double) {
+            let offset = delay - (index.isMultiple(of: 2) ? 0 : 0.06)
+            DispatchQueue.main.asyncAfter(deadline: .now() + offset) {
+                guard game.currentPosition.lastMoveNumber == index else {
+                    Self.previewMark("PositionMismatch")
+                    return
+                }
+                let move = AppStoreScreenshotProfileData.indigoCraneOpening.moves[index].move
+                if index.isMultiple(of: 2) {
+                    Self.confirmPreviewMove(game, move: move)
+                } else if let position = try? game.position(after: move, from: game.currentPosition) {
+                    pendingPosition.wrappedValue = position
+                    pendingMove.wrappedValue = move
+                } else {
+                    Self.previewMark("IllegalMove")
+                }
+            }
+        }
+
+        func changeTheme(_ n: Int, after delay: Double) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                if n == 0 {
+                    // Start the independent themes take with a reproducible clock.
+                    game.clock?.blackTime = ThinkingTime(thinkingTime: 642, thinkingTimeLeft: 642)
+                    game.clock?.lastMoveTime = Date().timeIntervalSince1970 * 1000
+                }
+                userDefaults[.gameTheme] = themes[n].rawValue
+                Self.previewMark("Theme\(n + 1)")
+                play(18 + n, after: 1.72)
+            }
+        }
+
+        previewConfirmed = { count in
+            Self.previewMark("Move\(count)")
+            switch count {
+            case 1:
+                play(count, after: 1.70)
+            case 2:
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.90) {
+                    withAnimation { zen.wrappedValue = true }
+                    Self.previewMark("Zen")
+                    play(count, after: 1.45)
+                }
+            case 3...15:
+                play(count, after: 0.60)
+            case 16:
+                play(count, after: 1.10)
+            case 17:
+                play(count, after: 1.65)
+            case 18:
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) {
+                    withAnimation { zen.wrappedValue = false }
+                    Self.previewMark("Reveal")
+                    changeTheme(0, after: 3.00)
+                }
+            case 19...25:
+                changeTheme(count - 18, after: 1.10)
+            case 26:
+                Self.previewConfirmed = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.60) { Self.finishPreview() }
+            default:
+                Self.previewMark("BadCount")
+            }
+        }
+        previewMark("Game")
+        play(0, after: 1.50)
+    }
+
+    static func confirmPreviewMove(_ game: Game, move: Move) {
+        let index = game.currentPosition.lastMoveNumber
+        let spent: [Double] = [4, 2, 3, 4, 6, 8, 4, 9, 6, 8, 5, 11, 6, 9, 8, 12, 2, 2]
+        guard index < 26, AppStoreScreenshotProfileData.indigoCraneOpening.moves[index].move == move,
+              var clock = game.clock, let next = try? game.makeMove(move: move) else { return }
+        let previous = index.isMultiple(of: 2) ? clock.blackTime : clock.whiteTime
+        let remaining = (previous.thinkingTime ?? 600) - (index < 18 ? spent[index] : 4) + 10
+        let updated = ThinkingTime(thinkingTime: remaining, thinkingTimeLeft: remaining)
+        if index.isMultiple(of: 2) { clock.blackTime = updated } else { clock.whiteTime = updated }
+        clock.currentPlayerColor = next.nextToMove
+        clock.currentPlayerId = clock.nextPlayerId(with: next.nextToMove)
+        clock.lastMoveTime = Date().timeIntervalSince1970 * 1000
+        game.clock = clock
+        previewConfirmed?(index + 1)
+    }
+
+    // MARK: - Fixture clocks
 
     /// Both players of `game` have `seconds` left, and the player to move
     /// starts the turn now, so the clock counts down from the launch.
