@@ -217,7 +217,7 @@ final class AppStoreScreenshotTests: SurroundUITestCase {
         XCTAssertTrue(strictHandicap.isHittable)
     }
 
-    private func configureCompactScreenshotQuickMatch(in app: XCUIApplication) {
+    private func configureCompactScreenshotQuickMatch(in app: XCUIApplication, requiresVisibleLive: Bool = true) {
         tap(SurroundUITestContract.AccessibilityID.quickMatchBoardSize(19), in: app)
         revealScreenshotQuickMatchControl(
             SurroundUITestContract.AccessibilityID.quickMatchAdvanced,
@@ -258,7 +258,9 @@ final class AppStoreScreenshotTests: SurroundUITestCase {
         )
         XCTAssertTrue(board9.isHittable && board9.isSelected)
         XCTAssertTrue(element(SurroundUITestContract.AccessibilityID.quickMatchBoardSize(19), in: app).isSelected)
-        XCTAssertTrue(live.isHittable)
+        if requiresVisibleLive {
+            XCTAssertTrue(live.isHittable)
+        }
     }
 
     @discardableResult
@@ -449,6 +451,274 @@ final class AppStoreScreenshotTests: SurroundUITestCase {
             "The screenshot journey must capture exactly ten ordered App Store scenes."
         )
         #endif
+    }
+
+    // MARK: - iPhone Duo App Store journey
+    //
+    // Run by .github/ci-tools/capture-duo-app-store-screenshots.sh. Its host
+    // sets each pose in Device Hub and takes the native display PNG with
+    // `simctl io screenshot`, because XCTest's inner-display raster is a row
+    // and a column short. Empty files in the handshake directory pace the two:
+    // the test writes `<slot>.pose-<Closed|Open>` and waits for
+    // `<slot>.pose-ok`, then writes `<slot>.ready` and waits for
+    // `<slot>.captured`. Slot names are the framed lineup's source names.
+
+    private var duoHandshakeDirectory: URL? {
+        ProcessInfo.processInfo.environment["SURROUND_DUO_HANDSHAKE_DIR"].map {
+            URL(fileURLWithPath: $0, isDirectory: true)
+        }
+    }
+    private let duoWidgetSlot = "09-home-screen-widget"
+
+    private func duoWait(for file: String, timeout: TimeInterval = 600) {
+        let url = duoHandshakeDirectory!.appendingPathComponent(file)
+        XCTAssertTrue(waitUntil(timeout: timeout) {
+            FileManager.default.fileExists(atPath: url.path)
+        }, "The host did not answer with \(file).")
+    }
+
+    private func duoSignal(_ file: String) {
+        let url = duoHandshakeDirectory!.appendingPathComponent(file)
+        FileManager.default.createFile(atPath: url.path, contents: Data())
+    }
+
+    private func duoRequestPose(_ slot: String, _ pose: String) {
+        duoSignal("\(slot).pose-\(pose)")
+        duoWait(for: "\(slot).pose-ok")
+    }
+
+    private func duoHandOff(_ slot: String) {
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 1.5))
+        duoSignal("\(slot).ready")
+        duoWait(for: "\(slot).captured")
+    }
+
+    private var duoLanguageArguments: [String] {
+        let env = ProcessInfo.processInfo.environment
+        return ["-AppleLanguages", "(\(env["SURROUND_DUO_LANGUAGE"] ?? "en"))",
+                "-AppleLocale", env["SURROUND_DUO_APPLE_LOCALE"] ?? "en_US"]
+    }
+
+    private func duoLaunch(theme: String? = nil) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            SurroundUITestContract.launchArgument,
+            SurroundUITestContract.screenshotLaunchArgument,
+            SurroundUITestContract.appStoreScreenshotWidgetProofTokenLaunchArgument,
+            appStoreWidgetProofToken,
+        ] + duoLanguageArguments
+        if let theme {
+            app.launchArguments += [
+                SurroundUITestContract.themeLaunchArgument, theme,
+                SurroundUITestContract.appearanceLaunchArgument,
+                SurroundUITestContract.Appearance.light.rawValue,
+            ]
+        }
+        registerAppTermination(app)
+        app.launch()
+        element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
+        return app
+    }
+
+    private func duoOpenPublicGames(in app: XCUIApplication) {
+        let sidebarItem = app.descendants(matching: .any).matching(
+            identifier: SurroundUITestContract.AccessibilityID.navigationPublicGames
+        ).firstMatch
+        if !(sidebarItem.waitForExistence(timeout: 3) && sidebarItem.isHittable),
+           app.tabBars.count == 0 {
+            // Open Duo: the sidebar is collapsed behind its top-leading toggle.
+            let window = app.windows.firstMatch.frame
+            let toggle = app.buttons.allElementsBoundByIndex.first {
+                $0.isHittable && $0.frame.midX < window.minX + 120
+                    && $0.frame.maxY < window.minY + 140 && $0.frame.width < 80
+            }
+            XCTAssertNotNil(toggle, "Expected the Duo sidebar toggle.")
+            toggle?.tap()
+            XCTAssertTrue(waitUntil(timeout: 10) { sidebarItem.exists && sidebarItem.isHittable },
+                          "Expected the sidebar's Public Games item.")
+        }
+        if sidebarItem.exists && sidebarItem.isHittable {
+            sidebarItem.tap()
+        } else {
+            let tab = app.tabBars.buttons.element(boundBy: 1)
+            XCTAssertTrue(tab.waitForExistence(timeout: 10), "Expected the Public Games tab.")
+            tab.tap()
+        }
+    }
+
+    // The Open Duo tree runs vertically; reveal the saved branch on both axes
+    // and judge by frames, since Duo tree nodes can report no activation point.
+    private func duoSelectConditionalVariation(in app: XCUIApplication) {
+        let identifier = SurroundUITestContract.AccessibilityID.gameAnalysisPosition(
+            baseMoveNumber: SurroundUITestContract.screenshotConditionalMoveRootMoveNumber,
+            movePath: SurroundUITestContract.screenshotConditionalMovePaths[0]
+        )
+        let position = element(identifier, in: app, matching: .button)
+        let tree = element(SurroundUITestContract.AccessibilityID.gameAnalyzeTreeScroll,
+                           in: app, matching: .scrollView)
+        for _ in 0..<12 {
+            let viewport = tree.frame.insetBy(dx: 8, dy: 8)
+            let frame = position.frame
+            if viewport.contains(frame) { break }
+            var dx: CGFloat = 0, dy: CGFloat = 0
+            if frame.maxX > viewport.maxX { dx = -(frame.maxX - viewport.maxX + 12) }
+            else if frame.minX < viewport.minX { dx = viewport.minX - frame.minX + 12 }
+            if frame.maxY > viewport.maxY { dy = -(frame.maxY - viewport.maxY + 24) }
+            else if frame.minY < viewport.minY { dy = viewport.minY - frame.minY + 24 }
+            dx = max(-tree.frame.width * 0.3, min(tree.frame.width * 0.3, dx))
+            dy = max(-tree.frame.height * 0.3, min(tree.frame.height * 0.3, dy))
+            let start = tree.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: dy)))
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
+        }
+        XCTAssertTrue(waitUntil(timeout: 5) {
+            tree.frame.insetBy(dx: 8, dy: 8).contains(position.frame)
+        }, "Expected the saved conditional variation inside the Duo analysis tree.")
+        position.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { position.isSelected },
+                      "Expected the saved conditional variation to be selected.")
+    }
+
+    func testDuoAppStoreScenes() throws {
+        guard duoHandshakeDirectory != nil else {
+            throw XCTSkip("Set SURROUND_DUO_HANDSHAKE_DIR to run the Duo capture journey.")
+        }
+        let selected = ProcessInfo.processInfo.environment["SURROUND_DUO_SLOTS"]
+            .flatMap { $0.isEmpty ? nil : Set($0.split(separator: ",").map(String.init)) }
+        func wanted(_ slot: String) -> Bool { selected?.contains(slot) ?? true }
+
+        // Closed, outer display.
+        if wanted("01-board-with-context") {
+            duoRequestPose("01-board-with-context", "Closed")
+            let app = duoLaunch()
+            openFixtureGame(in: app)
+            element(SurroundUITestContract.AccessibilityID.gameBoard, in: app)
+            duoHandOff("01-board-with-context")
+            app.terminate()
+        }
+        if wanted("04-quick-match") {
+            duoRequestPose("04-quick-match", "Closed")
+            let app = duoLaunch()
+            tap(SurroundUITestContract.AccessibilityID.homeNewGame, in: app)
+            element(SurroundUITestContract.AccessibilityID.screenNewGame, in: app)
+            selectSegment(at: 0, in: SurroundUITestContract.AccessibilityID.newGameOptionPicker, app: app)
+            element(SurroundUITestContract.AccessibilityID.quickMatchRecap, in: app)
+            // The outer display is shorter: Live sits below the fold once the
+            // board sizes are scrolled into view, as on the 3.0 card.
+            configureCompactScreenshotQuickMatch(in: app, requiresVisibleLive: false)
+            duoHandOff("04-quick-match")
+            app.terminate()
+        }
+        if wanted("05-active-games") {
+            duoRequestPose("05-active-games", "Closed")
+            let app = duoLaunch()
+            waitForHomeGames(in: app)
+            duoHandOff("05-active-games")
+            app.terminate()
+        }
+
+        // Open, inner display.
+        if wanted("10-themes") {
+            duoRequestPose("10-themes", "Open")
+            let app = duoLaunch(theme: "christmasKeepsakes")
+            openFixtureGame(in: app)
+            setGameAnalyzing(false, in: app)
+            setGameChatVisible(false, in: app)
+            duoHandOff("10-themes")
+            app.terminate()
+        }
+        if wanted("02-same-game") {
+            duoRequestPose("02-same-game", "Open")
+            let app = duoLaunch()
+            openFixtureGame(in: app)
+            setGameAnalyzing(false, in: app)
+            setGameChatVisible(true, in: app)
+            element(SurroundUITestContract.AccessibilityID.gameChatLog, in: app, matching: .scrollView)
+            duoHandOff("02-same-game")
+            app.terminate()
+        }
+        if wanted("03-analysis") {
+            duoRequestPose("03-analysis", "Open")
+            let app = duoLaunch()
+            openFixtureGame(in: app)
+            setGameChatVisible(false, in: app)
+            setGameAnalyzing(true, in: app)
+            duoSelectConditionalVariation(in: app)
+            openScreenshotAnalysisActionsMenu(in: app)
+            duoHandOff("03-analysis")
+            app.terminate()
+        }
+        if wanted("06-public-grid") {
+            duoRequestPose("06-public-grid", "Open")
+            let app = duoLaunch()
+            duoOpenPublicGames(in: app)
+            element(SurroundUITestContract.AccessibilityID.screenPublicGames, in: app)
+            element(SurroundUITestContract.AccessibilityID.publicGame(
+                SurroundUITestContract.screenshotPublicGameID), in: app)
+            duoHandOff("06-public-grid")
+            app.terminate()
+        }
+        if wanted("08-conditional-moves") {
+            duoRequestPose("08-conditional-moves", "Open")
+            let app = duoLaunch()
+            openFixtureGame(in: app)
+            setGameAnalyzing(false, in: app)
+            setGameChatVisible(false, in: app)
+            openScreenshotConditionalMovesPlan(in: app)
+            duoHandOff("08-conditional-moves")
+            app.terminate()
+        }
+
+        // Closed again for the Home Screen widget. Its fixture comes from the
+        // launches above; the Messages launch below would replace it.
+        if wanted(duoWidgetSlot) {
+            duoRequestPose(duoWidgetSlot, "Closed")
+            let app = duoLaunch()
+            waitForHomeGames(in: app)
+            app.terminate()
+            // The widget page was laid out by hand through SpringBoard and is
+            // the last page shown, so Home returns to it.
+            XCUIDevice.shared.press(.home)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
+            // The widget page is the last of two: a left swipe reaches it
+            // from either page.
+            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            let start = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.6))
+            start.press(forDuration: 0.05,
+                        thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.6)))
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 3))
+            duoHandOff(duoWidgetSlot)
+        }
+
+        // Open again for Messages.
+        if wanted("07-messages") {
+            duoRequestPose("07-messages", "Open")
+            let app = XCUIApplication()
+            app.launchArguments = [
+                SurroundUITestContract.launchArgument,
+                SurroundUITestContract.compatibilityScreenshotLaunchArgument,
+                SurroundUITestContract.compatibilitySceneLaunchArgument,
+                SurroundUITestContract.CompatibilityScene.messagesInbox.rawValue,
+                SurroundUITestContract.messagesMarketingLaunchArgument,
+            ] + duoLanguageArguments
+            registerAppTermination(app)
+            app.launch()
+            element(SurroundUITestContract.AccessibilityID.screenMessages, in: app)
+            let composer = app.textFields[SurroundUITestContract.AccessibilityID.privateMessageComposer]
+            if !composer.waitForExistence(timeout: 3) {
+                tap(SurroundUITestContract.AccessibilityID.privateMessageRow(851_001), in: app)
+            }
+            element(SurroundUITestContract.AccessibilityID.privateMessageComposer, in: app, matching: .textField)
+            for text in [
+                "gg that was close", "yeah I thought you had me after that ko",
+                "same haha", "one more?", "sure let’s swap colors",
+            ] {
+                XCTAssertTrue(app.staticTexts[text].firstMatch.waitForExistence(timeout: 10),
+                              "Expected the approved English conversation.")
+            }
+            duoHandOff("07-messages")
+            app.terminate()
+        }
     }
 
     private func captureThemeScreenshot() {

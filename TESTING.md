@@ -526,6 +526,29 @@ python3 .github/ci-tools/tests/test_app_store_screenshot_provenance.py
 
 Retained screenshots can retain their previous visual review only when their final framed bytes also match the reviewed hashes. Review every new localized output. The refresh never publishes metadata or screenshots.
 
+### iPhone Duo
+
+The Duo's ten App Store scenes come from `AppStoreScreenshotTests/testDuoAppStoreScenes`, which
+skips unless a host answers it. The capture script builds once, then runs the journey once per
+locale while its host presses each pose (Closed for the outer display, Open for the inner) in
+Device Hub and saves the display at native size with `simctl io screenshot` (1398 × 2034 outer,
+2853 × 2007 inner): XCTest's own inner-display image is a row and a column short.
+
+```sh
+.github/ci-tools/capture-duo-app-store-screenshots.sh \
+  --device <Duo UDID> --output <new directory> [--locale fr-FR]... [--slots 07-messages]
+```
+
+Prepare the simulator once: boot it, show it in its own Device Hub window (the title begins with
+its name), set light appearance, and give it a second Home Screen page holding only Surround's
+medium correspondence widget, left as the last page; the widget scene swipes left from Home to
+reach it. The terminal needs Accessibility access to press poses. The script pins the status bar
+to 9:41. Each locale gets `raw/`, `capture-manifest.json` (slot, pose, display and SHA-256 of each
+capture), `host-log.jsonl` and the test's result bundle. A pose that fails three times writes no
+answer, so the journey times out rather than capture the wrong display; `--slots` retakes only
+the named scenes. The widget scene runs before Messages, whose launch replaces the widget's game
+fixture.
+
 ## Reviewed App Store Connect publishing
 
 `.github/ci-tools/app-store-release.sh` prepares and publishes screenshots and localized listing metadata through the App Store Connect API. The implementation, locale contract, tests, and this documentation belong in the public `Surround` repository because they are coupled to the Xcode project and deterministic screenshot fixtures. Unpublished release packages belong in the private umbrella repository's `AppStoreReleases/` directory. Keep the API private key outside both repositories.
