@@ -29,8 +29,9 @@ app-store-connect-tool validate-snapshot \
   --snapshot .build/AppStoreRelease-2.1/remote-snapshot.json
 ```
 
-Only `publish` and `publish-metadata-only` mutate App Store Connect. The former requires an exact
-`--confirm-version`; the latter also requires the reviewed source version and manifest digest.
+Only `publish`, `publish-metadata-only` and `publish-delta` mutate App Store Connect. The first
+requires an exact `--confirm-version`; the others also require the reviewed manifest or plan
+digest.
 
 `inspect-duo-placement` is a separate GET-only diagnostic. Build the tool before
 loading credentials, then run the built executable in the documented local
@@ -220,6 +221,55 @@ app-store-connect-tool publish-metadata-only \
   --confirm-manifest-digest REVIEWED_SHA256 \
   --journal .build/AppStoreRelease-MetadataOnly-2.2.1/metadata-only-publish-journal.json
 ```
+
+### Delta publication
+
+A new App Store version inherits the previous version's screenshots and notes, and Apple keeps
+each screenshot's `sourceFileChecksum` (the MD5 of the file it received). When the version already
+exists and is editable, the delta commands change only what differs, so a slot whose file Apple
+already holds costs no request at all:
+
+```sh
+app-store-connect-tool build-delta-plan \
+  --release .build/AppStoreRelease-3.0.1/normalized-release.json \
+  --locales-config .github/ci-tools/app-store-release-locales.json \
+  --snapshot .build/AppStoreRelease-3.0.1/remote-snapshot.json \
+  --duo-inspection .build/AppStoreRelease-3.0.1/duo-inspection.json \
+  --screenshots-root ../AppStoreReleases/3.0.1/framed \
+  --output .build/AppStoreRelease-3.0.1/delta-plan.json
+
+app-store-connect-tool publish-delta --plan .build/AppStoreRelease-3.0.1/delta-plan.json \
+  --confirm-version 3.0.1 --confirm-plan-sha256 REVIEWED_SHA256 \
+  --journal .build/AppStoreRelease-3.0.1/delta-journal.jsonl [--locales en-US]
+
+app-store-connect-tool verify-delta --plan .build/AppStoreRelease-3.0.1/delta-plan.json
+```
+
+The screenshots root holds `<screenshotConfiguration>/<family directory>/*.png`, already framed and
+in name order, plus `iphone-duo-profile/` for the Duo's ten Asset Library images (which needs the
+GET-only `inspect-duo-placement` of the same version). `build-delta-plan` is offline: it checks
+every file's size against its family or the Duo catalog, compares its MD5 and name with the
+snapshot, and prints the writes and uploads the plan needs. `publish-delta`:
+
+- checks the plan's bytes, the confirmed version and every file's SHA-256 before loading anything
+  remote, and that the version is still `PREPARE_FOR_SUBMISSION`;
+- refuses a set or Duo group that holds anything the plan's baseline or its own journal does not
+  know;
+- deletes only replaced screenshots (a set holds at most ten), downloads nothing (the previous
+  version keeps its own copies), and stages every Duo image before it changes a placement;
+- polls processing with one list per set, so iPhone, iPad and Duo processing overlap;
+- orders each changed set and Duo group once, and only if its order differs;
+- patches only the What's New fields that differ; and
+- sends every write once. The JSON Lines journal is synced before each request; a rerun resumes, an
+  intent with no recorded outcome stops for reconciliation, and a status Apple returned is a
+  refusal that a later run may try again. A reservation whose upload did not finish is deleted and
+  made again.
+
+It ends with the same check as `verify-delta`: every set's checksums in order and `COMPLETE`, and
+every What's New field. For 3.0.1 the plan found 100 of 450 slots already right; the whole
+publication took 1,245 writes and 350 uploads with no retries, and a later plan of the finished
+version needs no writes. Publish one language with `--locales` first, check it in App Store
+Connect, then run the rest with the same plan and journal.
 
 The public wrapper described below is the supported user-facing entry point. These core
 commands document and test its exact contract.

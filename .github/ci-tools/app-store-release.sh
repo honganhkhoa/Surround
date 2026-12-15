@@ -20,6 +20,10 @@ Usage:
   app-store-release.sh publish-metadata-only --manifest FILE \
     --confirm-source-version VERSION --confirm-version VERSION \
     --confirm-manifest-digest SHA256
+  app-store-release.sh prepare-delta --release FILE --screenshots-root DIR
+  app-store-release.sh publish-delta --plan FILE --confirm-version VERSION \
+    --confirm-plan-sha256 SHA256 [--locales A,B] [--dry-run]
+  app-store-release.sh verify-delta --plan FILE [--locales A,B]
   app-store-release.sh help
 
 Commands:
@@ -39,6 +43,21 @@ Commands:
             Create or reuse the reviewed target version, verify that metadata
             and screenshots inherit unchanged from the confirmed source, and
             patch only localized What's New fields.
+  prepare-delta
+            For a version that already exists and is editable (new versions
+            inherit the previous version's screenshots and notes): snapshot it,
+            read Duo placements if DIR has iphone-duo-profile folders, and plan
+            only the slots whose file differs from Apple's checksum and the
+            What's New fields that differ. DIR holds
+            <screenshotConfiguration>/<family directory>/*.png in name order,
+            already framed. Changes nothing.
+  publish-delta
+            Apply a reviewed delta plan: one attempt per write, journaled
+            beside the plan, so a rerun resumes and an unknown outcome stops.
+            --locales limits a run (for a one-language pilot first); verifies
+            by checksum at the end.
+  verify-delta
+            Check the live version against a plan without changing anything.
 
 Options:
   --version VERSION          App Store version used by init.
@@ -751,6 +770,103 @@ command_prepare_metadata_only() {
   echo "No screenshots were rendered or placed under management."
 }
 
+command_prepare_delta() {
+  local release_path="" screenshots_root="" requested_version normalized_version
+  local artifact_path normalized_release_path snapshot_path inspection_path plan_path
+  local -a plan_arguments
+
+  while (( $# > 0 )); do
+    case "$1" in
+      --release)
+        (( $# >= 2 )) || usage_error "--release requires a value."
+        release_path="$(absolute_path "$2")"; shift 2 ;;
+      --screenshots-root)
+        (( $# >= 2 )) || usage_error "--screenshots-root requires a value."
+        screenshots_root="$(absolute_path "$2")"; shift 2 ;;
+      -h|--help) usage; return 0 ;;
+      *) usage_error "Unknown prepare-delta option: $1" ;;
+    esac
+  done
+  [[ -n "$release_path" && -n "$screenshots_root" ]] \
+    || usage_error "prepare-delta requires --release and --screenshots-root."
+  require_readable_file "Release input" "$release_path"
+  release_path="$(realpath "$release_path")" || fail "Release input could not be resolved."
+  require_private_release_path "Release input" "$release_path"
+  [[ -d "$screenshots_root" ]] || fail "Screenshots root is not a directory: ${screenshots_root}"
+  requested_version="$(
+    jq -er '.version | select(type == "string" and length > 0)' "$release_path"
+  )" || fail "The release input does not contain a version string."
+  validate_version_string "$requested_version"
+
+  artifact_path="$(create_unique_artifact_path "Delta-${requested_version}")"
+  normalized_release_path="${artifact_path}/normalized-release.json"
+  mkdir -p "$artifact_path"
+  run_app_store_connect_tool validate-release \
+    --release "$release_path" \
+    --locales-config "$locale_configuration_path" \
+    --output "$normalized_release_path"
+  normalized_version="$(normalized_release_version "$normalized_release_path")"
+  [[ "$normalized_version" == "$requested_version" ]] \
+    || fail "Normalized release version '${normalized_version}' does not match '${requested_version}'."
+  validate_shipping_marketing_versions "$normalized_version"
+  require_app_store_credentials
+
+  snapshot_path="${artifact_path}/remote-snapshot.json"
+  echo "Taking a read-only App Store Connect snapshot..."
+  run_app_store_connect_tool snapshot --release "$normalized_release_path" --output "$snapshot_path"
+  plan_arguments=(build-delta-plan
+    --release "$normalized_release_path"
+    --locales-config "$locale_configuration_path"
+    --snapshot "$snapshot_path"
+    --screenshots-root "$screenshots_root")
+  if compgen -G "${screenshots_root}/*/iphone-duo-profile" >/dev/null; then
+    inspection_path="${artifact_path}/duo-inspection.json"
+    echo "Reading Duo placements (GET only)..."
+    run_app_store_connect_tool inspect-duo-placement \
+      --bundle-id "$(jq -er '.bundleId' "$normalized_release_path")" \
+      --version "$normalized_version" --output "$inspection_path"
+    plan_arguments+=(--duo-inspection "$inspection_path")
+  fi
+  plan_path="${artifact_path}/delta-plan.json"
+  ASC_KEY_ID="" ASC_ISSUER_ID="" ASC_PRIVATE_KEY_PATH="" \
+    run_app_store_connect_tool "${plan_arguments[@]}" --output "$plan_path"
+  echo "Delta plan: ${plan_path}"
+  echo "Nothing was changed on App Store Connect. Review the plan, then run publish-delta."
+}
+
+command_delta_tool() {
+  local tool_command="$1"
+  shift
+  local plan_path=""
+  local -a tool_arguments=("$tool_command")
+  while (( $# > 0 )); do
+    case "$1" in
+      --plan)
+        (( $# >= 2 )) || usage_error "--plan requires a value."
+        plan_path="$(absolute_path "$2")"; shift 2 ;;
+      --confirm-version|--confirm-plan-sha256|--locales)
+        (( $# >= 2 )) || usage_error "$1 requires a value."
+        [[ "$tool_command" == "publish-delta" || "$1" == "--locales" ]] \
+          || usage_error "${tool_command} does not take $1."
+        tool_arguments+=("$1" "$2"); shift 2 ;;
+      --dry-run)
+        [[ "$tool_command" == "publish-delta" ]] || usage_error "${tool_command} does not take --dry-run."
+        tool_arguments+=(--dry-run true); shift ;;
+      -h|--help) usage; return 0 ;;
+      *) usage_error "Unknown ${tool_command} option: $1" ;;
+    esac
+  done
+  require_readable_file "Delta plan" "$plan_path"
+  tool_arguments+=(--plan "$plan_path")
+  if [[ "$tool_command" == "publish-delta" ]]; then
+    tool_arguments+=(--journal "${plan_path%.json}-journal.jsonl")
+    [[ " ${tool_arguments[*]} " == *" --dry-run "* ]] || require_app_store_credentials
+  else
+    require_app_store_credentials
+  fi
+  run_app_store_connect_tool "${tool_arguments[@]}"
+}
+
 command_publish() {
   local manifest_path=""
   local confirmed_version=""
@@ -1036,6 +1152,14 @@ case "$command_name" in
   publish-metadata-only)
     require_command xcodebuild
     command_publish_metadata_only "$@"
+    ;;
+  prepare-delta)
+    require_command xcodebuild
+    require_command jq
+    command_prepare_delta "$@"
+    ;;
+  publish-delta|verify-delta)
+    command_delta_tool "$command_name" "$@"
     ;;
   help|-h|--help)
     usage

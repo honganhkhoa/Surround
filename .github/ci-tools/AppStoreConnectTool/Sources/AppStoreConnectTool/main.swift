@@ -76,9 +76,15 @@ private struct Arguments {
       publish-metadata-only --manifest FILE --locales-config FILE \\
         --expected-source-version V --confirm-version V \\
         --confirm-manifest-digest SHA256 --journal FILE
+      build-delta-plan --release NORMALIZED_JSON --locales-config FILE --snapshot FILE \\
+        --screenshots-root DIR [--duo-inspection FILE] --output FILE
+      publish-delta --plan FILE --confirm-version V --confirm-plan-sha256 SHA256 \\
+        --journal FILE [--locales A,B] [--dry-run true]
+      verify-delta --plan FILE [--locales A,B]
 
-    snapshot, both inspect-duo commands and both publish commands require ASC_KEY_ID,
-    ASC_ISSUER_ID, and ASC_PRIVATE_KEY_PATH. build-duo-placement-plan is offline.
+    snapshot, both inspect-duo commands, the publish commands and verify-delta require
+    ASC_KEY_ID, ASC_ISSUER_ID, and ASC_PRIVATE_KEY_PATH. build-duo-placement-plan and
+    build-delta-plan are offline.
     """
 }
 
@@ -371,6 +377,66 @@ do {
             "Published and verified exactly \(manifest.localizations.count) What's New fields "
                 + "for \(manifest.release.version); screenshots and App Info were unchanged"
         )
+
+    case "build-delta-plan":
+        let values = try arguments.require("--release", "--locales-config", "--snapshot", "--screenshots-root", "--output",
+            optional: ["--duo-inspection"])
+        let output = fileURL(values[4])
+        guard !FileManager.default.fileExists(atPath: output.path) else {
+            throw ReleaseToolError.validation("Delta plan output already exists")
+        }
+        let release = try ManifestBuilder.decode(NormalizedRelease.self, at: fileURL(values[0]))
+        let snapshot = try ManifestBuilder.decode(RemoteSnapshot.self, at: fileURL(values[2]))
+        guard try SnapshotService.fingerprint(snapshot: snapshot) == snapshot.fingerprint else {
+            throw ReleaseToolError.validation("Snapshot fingerprint differs from its contents")
+        }
+        let inspection = try arguments.options["--duo-inspection"].map {
+            try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: fileURL($0)))
+        }
+        let plan = try DeltaPlanBuilder.build(release: release, configuration: LocaleConfiguration.load(from: fileURL(values[1])),
+            snapshot: snapshot, duoInspection: inspection, screenshotsRoot: fileURL(values[3]))
+        try FileIO.writeJSON(plan, to: output)
+        print(plan.summary())
+        print("Plan SHA-256: \(FileIO.sha256(try Data(contentsOf: output)))")
+
+    case "publish-delta", "verify-delta":
+        let publishing = arguments.command == "publish-delta"
+        let values = publishing
+            ? try arguments.require("--plan", "--confirm-version", "--confirm-plan-sha256", "--journal",
+                                    optional: ["--locales", "--dry-run"])
+            : try arguments.require("--plan", optional: ["--locales"])
+        let planURL = fileURL(values[0])
+        let bytes = try Data(contentsOf: planURL)
+        let plan = try JSONDecoder().decode(DeltaPlan.self, from: bytes)
+        guard plan.mode == DeltaPlan.mode, plan.schemaVersion == 1 else { throw ReleaseToolError.validation("Not a delta plan") }
+        let locales = arguments.options["--locales"].map { Set($0.split(separator: ",").map(String.init)) }
+        if publishing {
+            guard values[1] == plan.version else { throw ReleaseToolError.validation("Version confirmation differs from the plan") }
+            guard values[2] == FileIO.sha256(bytes) else { throw ReleaseToolError.validation("Plan SHA-256 confirmation differs from the reviewed plan") }
+            if let dryRun = arguments.options["--dry-run"] {
+                guard dryRun == "true" else { throw ReleaseToolError.usage("--dry-run accepts only true") }
+                print(plan.summary())
+                print("Dry run verified the plan; no credentials, journal, requests or mutations")
+                exit(EXIT_SUCCESS)
+            }
+        }
+        let client = ASCAPIClient(credentials: try ASCCredentials.fromEnvironment())
+        let journalURL = publishing ? fileURL(values[3]) : planURL.appendingPathExtension("verify")
+        let metricsURL = client.metrics.reportURL(beside: journalURL)
+        print("Request-count evidence: \(metricsURL.path)")
+        try client.metrics.recording(to: metricsURL) {
+            let publisher = DeltaPublisher(plan: plan, client: client,
+                journal: try DeltaJournal(url: publishing ? journalURL : FileManager.default.temporaryDirectory
+                    .appendingPathComponent("verify-delta-\(UUID().uuidString).jsonl")))
+            if publishing {
+                try client.withPhase(.publication) { try publisher.publish(confirmedVersion: values[1], locales: locales) }
+            }
+            let problems = try publisher.verify(locales: locales)
+            guard problems.isEmpty else {
+                throw ReleaseToolError.api("Verification found \(problems.count) mismatches:\n" + problems.joined(separator: "\n"))
+            }
+        }
+        print(publishing ? "Published and verified version \(plan.version)" : "Verified version \(plan.version) against the plan")
 
     default:
         throw ReleaseToolError.usage("Unknown command \(arguments.command)\n\n\(Arguments.help)")
