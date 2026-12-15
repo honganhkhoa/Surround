@@ -3529,9 +3529,13 @@ extension OGSService {
             // The Activity list reads these dictionaries directly. Its own
             // compatibility scene covers every request shape; other scenes
             // retain a single request so their established state is stable.
+            // The App Store Messages scene shows no waiting request either:
+            // the iPad sidebar's Activity panel would show it beside Messages.
             let showsIdleQuickMatch =
                 SurroundUITestContract.compatibilityScene == .quickMatch
-            if !showsIdleQuickMatch {
+            let showsNoWaitingRequests = showsIdleQuickMatch
+                || SurroundUITestContract.includesMessagesMarketing
+            if !showsNoWaitingRequests {
                 state.openChallengeSentById[hostedStandardChallenge.id] =
                     hostedStandardChallenge
                 let automatchEntries =
@@ -3546,7 +3550,7 @@ extension OGSService {
                 \.challenger
             )
             let expectedAutomatchCount: Int
-            if showsIdleQuickMatch {
+            if showsNoWaitingRequests {
                 expectedAutomatchCount = 0
             } else if SurroundUITestContract.compatibilityScene == .waitingGames {
                 expectedAutomatchCount =
@@ -3556,7 +3560,7 @@ extension OGSService {
             }
             precondition(
                 state.openChallengeSentById.count
-                    == (showsIdleQuickMatch ? 0 : 1)
+                    == (showsNoWaitingRequests ? 0 : 1)
                     && state.autoMatchEntryById.count
                         == expectedAutomatchCount
                     && state.friends.count == 6,

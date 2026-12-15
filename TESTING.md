@@ -482,7 +482,8 @@ The output path must not already exist. Reusable build products default to the g
 - pins the status bar for repeatable output;
 - runs the selected test-plan configurations (`en-US`, `fr-FR`, `de-DE`, `ja-JP`, `vi-VN`, `th-TH`, `zh-Hans-CN`, `zh-Hant-TW`, `ko-KR`, `es-ES`, `es-MX`, `pt-BR`, and `pt-PT` by default);
 - captures nine portrait iPhone scenes, one landscape iPhone themes scene, and ten landscape iPad scenes per locale;
-- features Raked Garden in Game Detail for `06-themes` on iPhone (landscape, Zen mode) and `04-themes` on iPad (landscape, default mode, no Chat or Analyze panel, collapsed app sidebar), replacing the former Zen screenshots;
+- features Christmas Keepsakes (Raked Garden before 3.0.1) in Game Detail for `06-themes` on iPhone (landscape, Zen mode) and `04-themes` on iPad (landscape, default mode, no Chat or Analyze panel, collapsed app sidebar), replacing the former Zen screenshots;
+- shows no waiting challenge or Quick match search while capturing `11-messages`, so the iPad sidebar's Activity panel stays empty beside Messages;
 - selects the theme in a separate isolated app launch and returns subsequent scenes to the standard theme;
 - captures the approved five-message English conversation and native composer in `11-messages`, replacing iPhone Preferred Settings and iPad Open Challenges while preserving ten sources per family;
 - keeps the iPad app sidebar visible except in the themes scene (the Home Screen widget is captured from SpringBoard);
@@ -606,6 +607,27 @@ After reviewing the exact source version, target version, notes, and manifest di
 ```
 
 The metadata-only publisher may create the confirmed target version. It omits `releaseType` from that POST, waits for Apple's inheritance to settle, and compares the target with the source by locale, non-What's-New metadata, screenshot family, order, file name, checksum, and processing state. Resource IDs are excluded from the inheritance comparison because copied resources receive new IDs. After that gate, the only permitted writes are sparse version-localization PATCHes whose attributes contain exactly `whatsNew`. It has no screenshot, preview, App Info, build, submission, or DELETE write route. Mutations are single-attempt, and a stable bundle/platform/version advisory lock prevents distinct handoffs from racing. Its `metadata-only-publish-journal.json`, post-create snapshot, and final snapshot support bounded reconciliation; an ambiguous target-version POST is never replayed automatically.
+
+When the version already exists (for example after the metadata-only publisher created it, or by
+hand in App Store Connect) and the new screenshots are already framed, publish only what changed:
+
+```sh
+.github/ci-tools/app-store-release.sh prepare-delta \
+  --release ../AppStoreReleases/3.0.1/release.json \
+  --screenshots-root <framed screenshots>
+.github/ci-tools/app-store-release.sh publish-delta \
+  --plan .build/AppStoreRelease-Delta-3.0.1-<timestamp>/delta-plan.json \
+  --confirm-version 3.0.1 --confirm-plan-sha256 <reviewed-sha256> --locales en-US
+.github/ci-tools/app-store-release.sh publish-delta \
+  --plan .build/AppStoreRelease-Delta-3.0.1-<timestamp>/delta-plan.json \
+  --confirm-version 3.0.1 --confirm-plan-sha256 <reviewed-sha256>
+```
+
+`prepare-delta` changes nothing: it snapshots the version, reads Duo placements when the root has
+`iphone-duo-profile` folders, and plans only the slots whose file differs from Apple's checksum and
+the What's New fields that differ. `publish-delta --dry-run` repeats the plan's checks offline, and
+`verify-delta --plan` checks the live version against it. See the tool's README for the order of
+writes, the journal and resumption.
 
 Publishing is deliberately a separate, explicit command:
 

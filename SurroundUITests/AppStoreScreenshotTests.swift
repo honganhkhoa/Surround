@@ -455,7 +455,7 @@ final class AppStoreScreenshotTests: SurroundUITestCase {
         let isPhone = UIDevice.current.userInterfaceIdiom == .phone
         // Use a separate launch so the featured theme cannot change the
         // remaining screenshot scenes or their widget fixture preferences.
-        let app = launchApp(theme: "rakedGarden", landscape: true)
+        let app = launchApp(theme: "christmasKeepsakes", landscape: true)
         openFixtureGame(in: app)
         setGameAnalyzing(false, in: app)
         setGameChatVisible(false, in: app)
