@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from unittest import mock
@@ -188,6 +189,13 @@ def springboard_line(end, message="Handle mach timer callback", category="Status
     return {"timestamp": ndjson_time(end), "eventType": "logEvent", "messageType": "Default",
             "subsystem": "com.apple.SpringBoard", "category": category, "processImagePath": "SpringBoard",
             "processID": 4102, "eventMessage": message}
+
+
+def xctest_line(end, message, level="Default"):
+    """One of XCTest's own lines in the app."""
+    return {"timestamp": ndjson_time(end), "eventType": "logEvent", "messageType": level,
+            "subsystem": "com.apple.dt.xctest", "category": "Default", "processImagePath": "Surround",
+            "processID": 4555, "eventMessage": message}
 
 
 def touch_lines(sender, attached, down=None, lifted=None, cancelled=None, drops=(), latent=False, touching=False):
@@ -465,6 +473,7 @@ FAKE_XCRUN = textwrap.dedent("""\
         time.sleep(float(os.environ.get("FAKE_LAUNCHCTL_SECONDS", "0")))
         listing = Path(os.environ["FAKE_LAUNCHCTL"])
         print(listing.read_text() if listing.exists() else {listing!r}, end="", flush=True)
+        time.sleep(float(os.environ.get("FAKE_LAUNCHCTL_HOLD_SECONDS", "0")))  # Printed every job, then hangs.
         sys.exit(int(os.environ.get("FAKE_LAUNCHCTL_EXIT", "0")))
     elif arguments[:2] == ["simctl", "spawn"] and arguments[3:5] == ["log", "stream"]:
         import time
@@ -493,21 +502,25 @@ FAKE_XCRUN = textwrap.dedent("""\
             print("An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, "
                   "code=405):\\nProcess spawn via launchd failed because device is not booted.", flush=True)
             sys.exit(149)
-        # The step's log asks for signposts, SpringBoard's reads for its process; the touch log for neither.
+        # The step's log asks for signposts, SpringBoard's reads for its process, the idle waits' reads for
+        # XCTest's lines; the touch log for none of them.
         if "--signpost" in arguments:
             source = "STEP_LOG"
         elif arguments[-1] == 'process == "SpringBoard"':
             source = "SPRINGBOARD_LOG"
+        elif arguments[-1] == {idle!r}:
+            source = "IDLE_LOG"
         else:
             source = "TOUCH_LOG"
         time.sleep(float(os.environ.get("FAKE_" + source + "_SECONDS", "0")))
         log = Path(os.environ["FAKE_" + source])
         if log.exists():
             print(log.read_text(), end="", flush=True)
+        time.sleep(float(os.environ.get("FAKE_" + source + "_HOLD_SECONDS", "0")))  # Wrote it all, then hangs.
         sys.exit(int(os.environ.get("FAKE_" + source + "_EXIT", "0")))
     else:
         sys.exit("unexpected xcrun " + " ".join(arguments))
-""").format(python=sys.executable, listing=LAUNCHCTL_LISTING)
+""").format(python=sys.executable, listing=LAUNCHCTL_LISTING, idle=supervise.XCTEST_IDLE_PREDICATE)
 
 # Host tools that print what the real ones print, then wait to be stopped, as
 # `top -l` and `vm_stat -c` do between samples. Each records its pid.
@@ -1197,23 +1210,147 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertNotIn("busiest", window)
         self.assertEqual(supervise.summarize_top(samples[:1]), {"samples": 0})
 
-    def stamped_vm_stat(self, start=1765011350):
-        return ["{} {}\n".format(supervise.utc_stamp(start + 5 * index), line)
-                for index, line in enumerate(VM_STAT_OUTPUT.splitlines())]
+    def test_top_leaves_out_rows_beyond_the_host_and_sums_each_command(self):
+        # A third sample, in which a short-lived process claims more than the host has, as xpcproxy_sim did
+        # at 770 million percent on a hosted runner, and two processes share a name.
+        more = TOP_OUTPUT + """Processes: 612 total, 3 running, 609 sleeping, 3051 threads 
+2026/12/06 08:56:07
+Load Avg: 2.25, 3.50, 3.40 
+CPU usage: 10.00% user, 10.00% sys, 80.00% idle 
 
-    def test_vm_stat_rows_keep_suffixed_totals_and_the_time_each_arrived(self):
-        page, rows = supervise.parse_vm_stat(self.stamped_vm_stat())
+PID    COMMAND          %CPU      TIME     STATE    MEM  
+88     xpcproxy_sim     770362852 00:00.00 unknown  0B   
+624    diagnosticd      60.5      01:00.00 running  20M  
+625    diagnosticd      40.0      01:00.00 running  20M  
+623    Surround         2.0       173 hrs  sleeping 821M  
+"""
+        summary = supervise.summarize_top(supervise.parse_top(more.splitlines(True)), most=500)
+        self.assertEqual((summary["samples"], summary["rowsOverHostCPU"]), (3, 1))
+        # Both diagnosticd rows of one sample are one sum, for the mean and the maximum alike.
+        self.assertEqual(summary["busiest"][:2], [
+            {"command": "Surround", "meanCPUPercent": 34.0, "maxCPUPercent": 95.5},
+            {"command": "diagnosticd", "meanCPUPercent": 33.5, "maxCPUPercent": 100.5}])
+        self.assertNotIn("xpcproxy_sim", [entry["command"] for entry in summary["busiest"]])
+        # By default the limit is 100% for each of the host's logical processors: with one, Surround's 95.5
+        # stays and xpcproxy_sim and a diagnosticd row of 150.5 go; with two, the diagnosticd row stays.
+        busier = more.replace("624    diagnosticd      60.5 ", "624    diagnosticd      150.5")
+        for processors, over in ((1, 2), (2, 1), (None, 2)):
+            with self.subTest(processors=processors), \
+                    mock.patch.object(supervise.os, "cpu_count", return_value=processors):
+                self.assertEqual(supervise.summarize_top(supervise.parse_top(busier.splitlines(True)))[
+                    "rowsOverHostCPU"], over)
+        # Each row is held to the limit, not a command's sum: Surround's 95.5, xpcproxy_sim and one diagnosticd.
+        self.assertEqual(supervise.summarize_top(supervise.parse_top(more.splitlines(True)), most=50)[
+            "rowsOverHostCPU"], 3)
+
+    def stamped_vm_stat(self, start=1765011350, lines=None):
+        return ["{} {}\n".format(supervise.utc_stamp(start + 5 * index), line)
+                for index, line in enumerate(VM_STAT_OUTPUT.splitlines() if lines is None else lines)]
+
+    def test_vm_stat_rows_count_each_interval_and_the_time_it_arrived(self):
+        # vm_stat prints its header again every 21 rows, and the row after each header counts since boot.
+        # These print pageins in K, so the interval that ends at the second one cannot be told and is left out.
+        banner, header, since_boot, interval = VM_STAT_OUTPUT.splitlines()
+        page, rows, left_out = supervise.parse_vm_stat(self.stamped_vm_stat(
+            lines=[banner, header, since_boot, interval, interval, banner, header, since_boot, interval]))
         self.assertEqual(page, 16384)
-        self.assertEqual(len(rows), 2)
-        self.assertEqual((rows[0][1]["faults"], rows[0][1]["copy"]), (46190 * 10 ** 6, 7257195 * 10 ** 3))
-        self.assertEqual(rows[1][0], 1765011350 + 15)
-        summary = supervise.summarize_vm_stat(page, rows)
-        self.assertEqual(summary["intervals"], 1)
+        self.assertEqual([when for when, _ in rows], [1765011350 + 15, 1765011350 + 20, 1765011350 + 40])
+        self.assertEqual(left_out, [1765011350 + 35])
+        self.assertEqual((rows[0][1]["faults"], rows[0][1]["pageins"]), (6641, 26))
+        self.assertEqual((supervise.vm_count("46190M"), supervise.vm_count("7257195K")),
+                         (46190 * 10 ** 6, 7257195 * 10 ** 3))
+        summary = supervise.summarize_vm_stat(page, rows, left_out=left_out)
+        self.assertEqual((summary["intervals"], summary["intervalsLeftOut"]), (3, 1))
         self.assertEqual(summary["freeMB"], {"min": 160, "median": 160})
-        self.assertEqual(summary["pageins"], {"total": 26, "maxInInterval": 26})
-        self.assertEqual(summary["swapouts"], {"total": 2, "maxInInterval": 2})
+        self.assertEqual(summary["pageins"], {"total": 78, "maxInInterval": 26})
+        self.assertEqual(summary["swapouts"], {"total": 6, "maxInInterval": 2})
         self.assertEqual(summary["compressorMB"], {"max": 13344})
-        self.assertEqual(supervise.summarize_vm_stat(page, rows, 0, 1), {"intervals": 0})
+        self.assertEqual(supervise.summarize_vm_stat(page, rows, 0, 1, left_out), {"intervals": 0})
+        self.assertEqual(supervise.summarize_vm_stat(page, rows, 1765011350 + 30, 1765011350 + 36, left_out),
+                         {"intervals": 0, "intervalsLeftOut": 1})
+
+    def test_vm_stat_recovers_the_interval_that_ends_at_each_since_boot_row(self):
+        # Since-boot rows that print the six counts in full (faults and the like may be shortened): the
+        # second one's counts less the first's and the two intervals' are the interval that ended at it.
+        banner, header, _, interval = VM_STAT_OUTPUT.splitlines()
+        gauges = "   10421   375904     2365   385450        0   418644       28   46190M 7257195K   29323M 1541979K  198059K      228276    535443  1964390   854053"
+
+        def since_boot(dcomprs, comprs, pageins, pageout, swapins, swapouts):
+            return gauges + "".join(" {:>8}".format(count) for count in (dcomprs, comprs, pageins, pageout,
+                                                                          swapins, swapouts))
+
+        # The intervals add 202, 0, 52, 6, 0 and 4; the one that ends at the second row adds 7, 5, 40, 1, 0, 4.
+        first, second = since_boot(1000, 2000, 3000, 400, 50, 60), since_boot(1209, 2005, 3092, 407, 50, 68)
+        page, rows, left_out = supervise.parse_vm_stat(self.stamped_vm_stat(
+            lines=[banner, header, first, interval, interval, banner, header, second, interval]))
+        self.assertEqual(([when for when, _ in rows], left_out),
+                         ([1765011350 + 15, 1765011350 + 20, 1765011350 + 35, 1765011350 + 40], []))
+        self.assertEqual(rows[2][1], {"dcomprs": 7, "comprs": 5, "pageins": 40, "pageout": 1, "swapins": 0,
+                                      "swapouts": 4})
+        summary = supervise.summarize_vm_stat(page, rows, left_out=left_out)
+        self.assertEqual((summary["intervals"], "intervalsLeftOut" in summary), (4, False))
+        self.assertEqual(summary["pageins"], {"total": 118, "maxInInterval": 40})
+        # Free memory and the compressor come from the other rows.
+        self.assertEqual((summary["freeMB"], summary["compressorMB"]), ({"min": 160, "median": 160}, {"max": 13344}))
+        # A row between that cannot be read or is of another width, a count shortened to K, or counts that went
+        # back leave it out.
+        unread = interval.replace("10215", "x")
+        wide = interval + "        7"
+        shortened = since_boot(1209, 2005, "3092K", 407, 50, 68)
+        back = since_boot(1209, 2005, 3000, 407, 50, 68)
+        for lines in ([banner, header, first, interval, unread, banner, header, second],
+                      [banner, header, first, interval, wide, banner, header, second],
+                      [banner, header, first, interval, interval, banner, header, shortened],
+                      [banner, header, first, interval, interval, banner, header, back]):
+            with self.subTest(lines=lines[4:]):
+                _, rows, left_out = supervise.parse_vm_stat(self.stamped_vm_stat(lines=lines))
+                self.assertEqual(left_out, [1765011350 + 35])
+                self.assertNotIn(1765011350 + 35, [when for when, _ in rows])
+        # A since-boot row that cannot be read is still the since-boot row: the next row is an interval, the
+        # interval that ends at the next since-boot row is left out, and the one after is recovered again.
+        third = since_boot(1315, 2008, 3128, 411, 50, 72)
+        _, rows, left_out = supervise.parse_vm_stat(self.stamped_vm_stat(
+            lines=[banner, header, first.replace("10421", "x"), interval, interval, banner, header, second,
+                   interval, banner, header, third]))
+        self.assertEqual([when for when, _ in rows],
+                         [1765011350 + 15, 1765011350 + 20, 1765011350 + 40, 1765011350 + 55])
+        self.assertEqual(left_out, [1765011350 + 35])
+        self.assertEqual(rows[3][1], {"dcomprs": 5, "comprs": 3, "pageins": 10, "pageout": 1, "swapins": 0,
+                                      "swapouts": 2})
+        # When it is not the first, the interval that ended at it is left out as well, and one whose time cannot
+        # be read is not counted.
+        unread_second = second.replace("10421", "x")
+        _, rows, left_out = supervise.parse_vm_stat(self.stamped_vm_stat(
+            lines=[banner, header, first, interval, interval, banner, header, unread_second, interval, banner,
+                   header, third]))
+        self.assertEqual(([when for when, _ in rows], left_out),
+                         ([1765011350 + 15, 1765011350 + 20, 1765011350 + 40], [1765011350 + 35, 1765011350 + 55]))
+        stamped = self.stamped_vm_stat(
+            lines=[banner, header, first, interval, interval, banner, header, second, interval, banner, header, third])
+        stamped[7] = "not-a-stamp " + second + "\n"
+        _, rows, left_out = supervise.parse_vm_stat(stamped)
+        self.assertEqual(([when for when, _ in rows], left_out),
+                         ([1765011350 + 15, 1765011350 + 20, 1765011350 + 40], [1765011350 + 55]))
+        # A line of another width where the since-boot row belongs is no row. It may have been that row or a
+        # stray line before it, so the row after it is taken for the since-boot row and left out, and nothing is
+        # counted from it: no interval holds counts since boot. The next since-boot row starts the count again,
+        # also when the row taken for one could not be read, and in the first block too. A line of another width
+        # between rows is lost, and only the interval that ends at the next since-boot row is left out: the one
+        # after it is recovered again.
+        fourth = since_boot(1416, 2008, 3154, 414, 50, 74)
+        for lines, given, lost in (
+                ([banner, header, first, interval, interval, banner, header, second.rsplit(" ", 1)[0], interval,
+                  interval, banner, header, third, banner, header, fourth], [15, 20, 45, 75], [40, 60]),
+                ([banner, header, first, interval, banner, header, "vm_stat: an error", unread_second, interval,
+                  banner, header, third, banner, header, fourth], [15, 40, 70], [35, 55]),
+                ([banner, header, "vm_stat: an error", first.replace("10421", "x"), interval, banner, header, second,
+                  banner, header, third], [20, 50], [35]),
+                ([banner, header, first, interval, wide, banner, header, second, banner, header, third],
+                 [15, 50], [35])):
+            with self.subTest(lines=lines[5:]):
+                _, rows, left_out = supervise.parse_vm_stat(self.stamped_vm_stat(lines=lines))
+                self.assertEqual(([when - 1765011350 for when, _ in rows], [when - 1765011350 for when in left_out]),
+                                 (given, lost))
 
     def test_host_summary_reads_each_failed_test_window(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -1235,6 +1372,18 @@ class DiagnosticsTests(unittest.TestCase):
         missing = supervise.HostSampler(Path("/nonexistent"), 60).summary([])
         self.assertIn("error", missing["top"])
         self.assertIn("error", missing["vm_stat"])
+        # An interval left out is counted for the step and for a failed test whose window holds it.
+        banner, header, since_boot, interval = VM_STAT_OUTPUT.splitlines()
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder)
+            (output / "host-vm_stat.txt").write_text("".join(self.stamped_vm_stat(
+                lines=[banner, header, since_boot, interval, interval, banner, header, since_boot, interval])))
+            summary = supervise.HostSampler(output, 60).summary(
+                [("around", 1765011350 + 30, 1765011350 + 36), ("before", 1765011350 + 10, 1765011350 + 20)])
+        self.assertEqual((summary["vm_stat"]["intervals"], summary["vm_stat"]["intervalsLeftOut"]), (3, 1))
+        around, before = summary["failedTests"]
+        self.assertEqual((around["vm_stat"], before["vm_stat"]["intervals"], "intervalsLeftOut" in before["vm_stat"]),
+                         ({"intervals": 0, "intervalsLeftOut": 1}, 2, False))
 
     def test_simulator_jobs_name_exact_jobs_and_one_app_only(self):
         self.assertEqual(supervise.simulator_jobs(LAUNCHCTL_LISTING),
@@ -1404,6 +1553,11 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(len(asked), 1)
         watch.feed('    t =    25.00s     Find the "activity.list" Other', 25)
         self.assertFalse(still())
+        # The wait that stayed quiet is kept, from its start to the line that ended it, for its log.
+        wait, = watch.idle_waits
+        self.assertEqual((wait["test"], wait["endedWith"]), (CANCELLED_SELECTOR, 'Find the "activity.list" Other'))
+        self.assertAlmostEqual(wait["end"] - wait["start"], 24, delta=0.05)
+        self.assertAlmostEqual(wait["start"], time.time() - (time.monotonic() - 1), delta=1)
         watch.feed("    t =    25.50s     Synthesize event", 30)
         watch.check(33.9)
         watch.check(34)
@@ -1416,11 +1570,18 @@ class DiagnosticsTests(unittest.TestCase):
         watch.check(200)
         self.assertEqual(len(asked), 2)
         # A scaled watch asks sooner.
-        scaled = supervise.StallWatch(lambda *request: asked.append(request), 0.05)
+        waits = []
+        scaled = supervise.StallWatch(lambda *request: asked.append(request), 0.05, waits)
         scaled.feed(CANCELLED_TOUCH_STARTED, 0)
         scaled.feed(APP_IDLE_WAIT, 0)
         scaled.check(1)
         self.assertEqual(len(asked), 3)
+        # A wait under way when its attempt ends ends with it.
+        scaled.close(3)
+        self.assertEqual((len(waits), waits[0]["endedWith"]), (1, None))
+        self.assertAlmostEqual(waits[0]["end"] - waits[0]["start"], 3, delta=0.05)
+        # Only the app's idle waits are kept.
+        self.assertEqual(len(watch.idle_waits), 1)
 
 
     def test_pace_lines_give_each_stall_its_length_from_its_begin_time(self):
@@ -1433,14 +1594,15 @@ class DiagnosticsTests(unittest.TestCase):
                          stall("updateSequence", end + 2, 1.5, bare=True), no_begin, late_begin, plain,
                          renderbox_error(end + 3), renderbox_error(end + 4, "RBLayer: stale image queue, 0x1"),
                          renderbox_error(end + 5, "RBDevice: something new")).splitlines()
-        lines.append("not json")
+        lines.append(json.dumps(stall("commit", end + 6, 0.1))[:60])  # Cut short as the read stopped.
         stalls, renderbox, counts = supervise.pace_entries(lines)
         self.assertEqual([(found["kind"], found["pid"], found["end"], round(found["ticks"] / TICKS_PER_SECOND, 3))
                           for found in stalls],
                          [("updateSequence", 4555, end, 0.5), ("commit", 4555, end + 1, 0.25),
                           ("updateSequence", 4555, end + 2, 1.5)])
         self.assertEqual([line["kind"] for line in renderbox], ["noSurface", "staleImageQueue", "other"])
-        self.assertEqual(counts, {"lines": 12, "unparsed": 2, "noBeginTime": 2})
+        # log's note and its closing count are notes; only the line cut short did not parse.
+        self.assertEqual(counts, {"lines": 12, "notes": 2, "unparsed": 1, "noBeginTime": 2})
 
     def test_each_test_and_each_rerun_gets_a_window_even_without_an_end_line(self):
         attempts = [{"endedAt": 1000.0, "tests": [
@@ -1544,6 +1706,7 @@ class SupervisorProcessTests(unittest.TestCase):
                         FAKE_TOUCH_LOG=str(self.root / "touch-log.ndjson"),
                         FAKE_STEP_LOG=str(self.root / "step-log.ndjson"),
                         FAKE_SPRINGBOARD_LOG=str(self.root / "springboard-log.ndjson"),
+                        FAKE_IDLE_LOG=str(self.root / "idle-log.ndjson"),
                         FAKE_LAUNCHCTL=str(self.root / "launchctl.txt"),
                         FAKE_STREAM=str(self.root / "stream.ndjson"), FAKE_STREAM_CALLS=str(self.root / "stream.jsonl"),
                         FAKE_HOST_PIDS=str(self.root / "host.pids"), FAKE_HOST_OUTPUT=str(self.root / "host-output"),
@@ -1622,7 +1785,8 @@ class SupervisorProcessTests(unittest.TestCase):
         self.assertEqual(status["exitCode"], 0)
         self.assertNotIn("rerun", status)
         self.assertIsNone(status["stackProbe"])
-        self.assertEqual(status["stacks"], {"captures": [], "skipped": {}, "watchError": None})
+        self.assertEqual(status["stacks"], {"captures": [], "skipped": {}, "skippedUntilProbeCallGraph": 0,
+                                            "watchError": None})
         timed, skipped = status["attempts"][0]["tests"]
         # The console's own start time, read in the host's time zone, as XCTest printed it.
         self.assertEqual(timed, {"test": CANCELLED_SELECTOR, "outcome": "passed", "seconds": 32.738,
@@ -2409,6 +2573,10 @@ class SupervisorProcessTests(unittest.TestCase):
         stream, = self.calls("stream.jsonl")
         self.assertEqual(stream, ["simctl", "spawn", UDID, "log", "stream", "--style", "ndjson", "--timeout", "60",
                                   "--predicate", supervise.DROP_WATCH_PREDICATE])
+        times, = watch["streamTimes"]
+        self.assertLessEqual(times["startedAtUTC"], times["firstLineAtUTC"])
+        self.assertLessEqual(times["firstLineAtUTC"], times["endedAtUTC"])
+        self.assertLessEqual(times["endedAtUTC"], status["stepLog"]["query"]["startedAtUTC"])
         capture, = status["stacks"]["captures"]
         self.assertEqual((capture["kind"], capture["test"], capture["quietSeconds"]),
                          ("droppedEvents", CANCELLED_SELECTOR, None))
@@ -2528,6 +2696,16 @@ class SupervisorProcessTests(unittest.TestCase):
         capture, = self.status()["stacks"]["captures"]
         self.assertEqual(len(capture["rounds"]), 1)
         self.assertEqual(capture["activityEndedBeforeRound"], 2)
+
+    def test_an_idle_wait_that_ends_while_the_jobs_are_listed_takes_no_round(self):
+        # Scaled by 0.05, the app's capture is asked for 1 s in; its job list takes 1.5 s, and the next activity
+        # comes at 1.3 s.
+        self.env["FAKE_LAUNCHCTL_SECONDS"] = "1.5"
+        result = self.run_supervisor({"first": self.quiet_activity(APP_IDLE_WAIT, 4, after=1.3)}, stall_scale=0.05)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        capture, = self.status()["stacks"]["captures"]
+        self.assertEqual((capture["rounds"], capture["activityEndedBeforeRound"]), ([], 1))
+        self.assertEqual(self.samples(), [])
 
     def test_a_quiet_synthesized_event_samples_backboardd_springboard_and_testmanagerd(self):
         # Scaled by 0.05, after 0.2 s of quiet.
@@ -2649,7 +2827,7 @@ class SupervisorProcessTests(unittest.TestCase):
                 capture, = status["stacks"]["captures"]
                 if "FAKE_LAUNCHCTL_EXIT" in env:
                     self.assertEqual(capture["launchctl"]["exitCode"], 1)
-                    self.assertEqual(capture["error"], "the simulator's launchctl list named no single job of the app")
+                    self.assertEqual(capture["error"], "the simulator's launchctl list exited 1")
                     self.assertEqual(self.samples(), [])
                 else:
                     self.assertNotIn("activityEndedBeforeRound", capture)
@@ -2661,24 +2839,131 @@ class SupervisorProcessTests(unittest.TestCase):
     def test_a_ci_job_probes_sample_once(self):
         runner_temp = self.root / "runner-temp"
         runner_temp.mkdir()
-        self.env.update(GITHUB_ACTIONS="true", RUNNER_TEMP=str(runner_temp))
+        # Each sample reads its symbols for 0.5 s once it has sampled.
+        self.env.update(GITHUB_ACTIONS="true", RUNNER_TEMP=str(runner_temp), FAKE_SAMPLE_SYMBOL_SECONDS="0.5")
         result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY, "sleep": 1}})
         self.assertEqual(result.returncode, 0, result.stdout)
         probe = self.status()["stackProbe"]
-        self.assertEqual(probe["directory"], "stacks/probe")
-        # backboardd only, as the step starts.
+        self.assertEqual((probe["directory"], probe["outcome"]), ("stacks/probe", "callGraph"))
+        # backboardd only, as the step starts, reading its symbols at normal priority.
         self.assertEqual(list(probe["samples"]), ["backboardd"])
-        self.assertTrue(probe["samples"]["backboardd"]["callGraph"])
-        self.assertEqual([call[:2] for call in self.samples()], [[str(BACKBOARDD_PID), "1"]])
+        sampled = probe["samples"]["backboardd"]
+        self.assertTrue(sampled["callGraph"])
+        self.assertIn("saidAfterSeconds", sampled)
+        self.assertNotIn("backgroundAfterSeconds", sampled)
+        # Then once more, as a capture samples, to show whether a later read is fast.
+        self.assertEqual((probe["later"]["outcome"], "backgroundAfterSeconds" in probe["later"]["sample"]),
+                         ("callGraph", True))
+        self.assertEqual([call[:2] for call in self.samples()], [[str(BACKBOARDD_PID), "1"]] * 2)
+        self.assertEqual(len(self.calls("taskpolicy.jsonl")), 1)
         marked = json.loads((runner_temp / supervise.STACK_PROBE_MARKER).read_text())
-        self.assertEqual(marked["samples"], probe["samples"])
+        self.assertEqual((marked["samples"], marked["later"], marked["outcome"]),
+                         (probe["samples"], probe["later"], "callGraph"))
         # The job's next step copies the record and samples nothing.
         self.diagnostics = self.root / "TestResults" / "SurroundUITests-iPad-Messages-2-Diagnostics"
         self.bundle = str(self.root / "TestResults" / "SurroundUITests-iPad-Messages-2.xcresult")
         result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY}})
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(self.status()["stackProbe"], {"earlierInThisJob": marked})
-        self.assertEqual(len(self.samples()), 1)
+        self.assertEqual(len(self.samples()), 2)
+        self.assertNotIn("earlierInThisJob", json.loads((runner_temp / supervise.STACK_PROBE_MARKER).read_text()))
+
+    def ci_job(self):
+        runner_temp = self.root / "runner-temp"
+        runner_temp.mkdir(exist_ok=True)
+        self.env.update(GITHUB_ACTIONS="true", RUNNER_TEMP=str(runner_temp))
+        return runner_temp
+
+    def next_step(self, number):
+        self.diagnostics = self.root / "TestResults" / "SurroundUITests-iPad-Messages-{}-Diagnostics".format(number)
+        self.bundle = str(self.root / "TestResults" / "SurroundUITests-iPad-Messages-{}.xcresult".format(number))
+
+    def test_a_probe_that_found_no_backboardd_or_was_stopped_runs_again_once_in_the_next_step(self):
+        runner_temp = self.ci_job()
+        (self.root / "launchctl.txt").write_text("PID\tStatus\tLabel\n{}\t0\tcom.apple.SpringBoard\n".format(
+            SPRINGBOARD_PID))
+        result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY, "sleep": 1}})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        probe = self.status()["stackProbe"]
+        self.assertEqual((probe["outcome"], probe["error"], probe["attempt"]),
+                         ("noProcess", "the simulator's launchctl list named none of backboardd", 1))
+        self.assertEqual(self.samples(), [])
+        # The next step probes again, and keeps what the first found.
+        (self.root / "launchctl.txt").unlink()
+        self.next_step(2)
+        result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY, "sleep": 1}})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        probe = self.status()["stackProbe"]
+        self.assertEqual((probe["outcome"], probe["attempt"], probe["earlierInThisJob"]["outcome"]),
+                         ("callGraph", 2, "noProcess"))
+        self.assertEqual(len(self.samples()), 2)
+        # A probe whose step ended first, that failed or that never wrote its record also runs again, but a
+        # job probes at most twice; a timed-out probe is not repeated.
+        for number, earlier, again in ((3, {"startedAtUTC": "2026-12-06T08:00:00.000Z", "attempt": 1}, True),
+                                       (4, {"outcome": "stopped", "attempt": 1}, True), (5, "not json", True),
+                                       (6, {"outcome": "error", "attempt": 1}, True),
+                                       (7, {"outcome": "timedOut", "attempt": 1}, False),
+                                       (8, {"outcome": "noProcess", "attempt": 2}, False),
+                                       (9, {"startedAtUTC": "2026-12-06T08:00:00.000Z", "attempt": 2}, False)):
+            with self.subTest(earlier=earlier):
+                (runner_temp / supervise.STACK_PROBE_MARKER).write_text(
+                    earlier if isinstance(earlier, str) else json.dumps(earlier))
+                self.next_step(number)
+                result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY}})
+                self.assertEqual(result.returncode, 0, result.stdout)
+                probe = self.status()["stackProbe"]
+                self.assertEqual(("outcome" in probe, probe.get("attempt")), (again, 2 if again else None), probe)
+                if isinstance(earlier, dict):
+                    self.assertEqual(probe["earlierInThisJob"], earlier)
+                else:
+                    self.assertIn("error", probe["earlierInThisJob"])
+
+    def test_a_probe_stopped_while_it_lists_the_jobs_records_that_it_was_stopped(self):
+        self.env["FAKE_LAUNCHCTL_SECONDS"] = "5"
+        self.diagnostics.mkdir(parents=True)
+        marker = self.root / supervise.STACK_PROBE_MARKER
+        captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+        captures.probe_read = threading.Event()
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            record = captures.probe(marker)
+            self.assertEqual(json.loads(marker.read_text()), {"startedAtUTC": record["atUTC"], "attempt": 1})
+            time.sleep(1)
+            captures.finish(0)
+        self.assertEqual((record["outcome"], record["error"]),
+                         ("stopped", "the simulator's launchctl list was not read: stopped with the step"))
+        self.assertEqual(json.loads(marker.read_text())["outcome"], "stopped")
+        self.assertFalse(captures.probe_read.is_set())
+
+    def test_a_ci_job_takes_no_idle_wait_capture_until_its_probe_has_a_call_graph(self):
+        # The probe's sample takes 3 s, so the idle wait that stays quiet after 1 s comes first.
+        self.ci_job()
+        self.env["FAKE_SAMPLE_SECONDS_1"] = "3"
+        result = self.run_supervisor({"first": self.quiet_activity(APP_IDLE_WAIT, 2)}, stall_scale=0.05)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        status = self.status()
+        self.assertEqual((status["stacks"]["captures"], status["stacks"]["skippedUntilProbeCallGraph"]), ([], 1))
+        # The probe finished in the step's grace.
+        self.assertEqual(status["stackProbe"]["outcome"], "callGraph")
+        # Once the job's probe has its call graph, the next step's idle waits are sampled.
+        self.next_step(2)
+        result = self.run_supervisor({"first": self.quiet_activity(APP_IDLE_WAIT, 2)}, stall_scale=0.05)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        status = self.status()
+        self.assertEqual((len(status["stacks"]["captures"]), status["stacks"]["skippedUntilProbeCallGraph"]), (1, 0))
+
+    def test_an_idle_wait_after_the_probes_call_graph_in_its_own_step_is_sampled(self):
+        # The probe's sample takes 0.3 s; the app's idle wait begins 2 s into the test and is asked about 1 s
+        # later (scaled by 0.05).
+        self.ci_job()
+        self.env["FAKE_SAMPLE_SECONDS_1"] = "0.3"
+        scenario = self.quiet_activity(APP_IDLE_WAIT, 4)
+        scenario["console"].insert(2, [2, '    t =     2.00s     Find the "activity.list" Other'])
+        result = self.run_supervisor({"first": scenario}, stall_scale=0.05)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        status = self.status()
+        self.assertEqual(status["stackProbe"]["outcome"], "callGraph")
+        capture, = status["stacks"]["captures"]
+        self.assertEqual((capture["kind"], status["stacks"]["skippedUntilProbeCallGraph"]), ("appIdleWait", 0))
 
     def test_a_capture_does_not_wait_for_the_jobs_probe(self):
         # On a fresh Mac the probe reads the runtime's symbols for a minute or more.
@@ -2690,11 +2975,209 @@ class SupervisorProcessTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         status = self.status()
         capture, = status["stacks"]["captures"]
-        self.assertEqual(status["stacks"]["skipped"], {})
+        self.assertEqual((status["stacks"]["skipped"], status["stacks"]["skippedUntilProbeCallGraph"]), ({}, 0))
         self.assertTrue(all(sampled["callGraph"] for taken in capture["rounds"] for sampled in taken["samples"].values()))
         # The step's end gave the probe the captures' grace, and it finished in it.
         self.assertTrue(all(sampled["callGraph"] for sampled in status["stackProbe"]["samples"].values()))
         self.assertEqual(len(status["stackProbe"]["samples"]), 1)
+
+    def test_a_job_list_cut_at_its_limit_is_read_as_far_as_it_got(self):
+        # The list prints every job and hangs, as a hosted list did at its 15-s limit.
+        self.env["FAKE_LAUNCHCTL_HOLD_SECONDS"] = "10"
+        (self.root / "launchctl.txt").write_text(LAUNCHCTL_LISTING + "4600\t0\tcom.apple.cut-sh")
+        self.diagnostics.mkdir(parents=True)
+        captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+        record = {}
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            pids = captures.jobs(self.diagnostics, record, limit=1)
+        self.assertEqual(pids, {"app": APP_PID, "backboardd": BACKBOARDD_PID, "SpringBoard": SPRINGBOARD_PID,
+                                "testmanagerd": TESTMANAGERD_PID})
+        self.assertEqual(record["launchctl"]["error"], "timed out after 1 s")
+        self.assertEqual(supervise.missing_jobs(record["launchctl"], ("backboardd",)),
+                         "the simulator's launchctl list timed out after 1 s, and what it had printed named none "
+                         "of backboardd")
+        self.assertEqual(supervise.missing_jobs({"exitCode": 0}, ("app",)),
+                         "the simulator's launchctl list named no single job of the app")
+        self.assertEqual(supervise.missing_jobs({"error": "stopped with the step"}, ("app",)),
+                         "the simulator's launchctl list was not read: stopped with the step")
+
+    def test_a_tool_that_outlives_its_kill_is_killed_again_at_the_end(self):
+        survivors = []
+        sleeper = [sys.executable, "-c", "import time; time.sleep(30)"]
+        with mock.patch.object(supervise, "stop_owned"):  # As a kill that did not take.
+            record = supervise.collect(sleeper, self.root / "sleeper.txt", 0.3, lambda: False, survivors=survivors)
+        self.assertTrue(record["stillRunningAfterKill"])
+        self.assertTrue(alive(record["pid"]))
+        captures = supervise.StackCaptures(UDID, self.root, threading.Event())
+        captures.survivors = survivors
+        captures.finish(0)
+        self.assertEqual((record["stillRunningAtEnd"], alive(record["pid"])), (False, False))
+        # A tool that ends keeps no pid.
+        record = supervise.collect([sys.executable, "-c", "pass"], self.root / "quick.txt", 5, lambda: False,
+                                   survivors=survivors)
+        self.assertEqual((record["exitCode"], "pid" in record, len(survivors)), (0, False, 1))
+
+    def test_a_step_log_read_scales_with_the_step_and_records_how_far_a_cut_read_got(self):
+        self.assertEqual(supervise.report_limit(60, 1000), supervise.REPORT_QUERY_LIMIT_SECONDS)
+        self.assertEqual(supervise.report_limit(2000, 1000), 300)
+        self.assertEqual(supervise.report_limit(2000, 100), 100)
+        # The read prints log's note and three entries, the last cut short, and hangs; a killed read never
+        # prints log's closing count.
+        start = time.time() - 30
+        log = pace_log(stall("commit", start + 6, 4.0), stall("commit", start + 11, 0.1),
+                       stall("commit", start + 16, 0.2)).splitlines()
+        self.assertTrue(log[-1].startswith('{"count"'))
+        (self.root / "step-log.ndjson").write_text("\n".join(log[:-2]) + "\n" + log[-2][:40])
+        self.env["FAKE_STEP_LOG_HOLD_SECONDS"] = "10"
+        output = self.root / "simulator-step-log.ndjson"
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            record, sessions = supervise.read_step_log(UDID, start, [], output, 1, lambda: False)
+        self.assertEqual((record["notRead"], sessions), ("timed out after 1 s", []))
+        query = record["query"]
+        self.assertEqual((query["limitSeconds"], query["bytes"]), (1, output.stat().st_size))
+        self.assertAlmostEqual(query["logSeconds"], 30, delta=2)
+        self.assertEqual(record["lastEntryUTC"], supervise.utc_stamp(start + 11))
+        self.assertEqual(record["readThroughSeconds"], 11)
+        self.assertIsNone(supervise.last_entry_time(self.root / "missing.ndjson"))
+        # A large file is read only from its end: a tail that holds no whole entry gives none, though the file
+        # has two. The tail's first line, which starts mid-entry (here 10 bytes before the first entry ends),
+        # does not parse and is skipped. A file that ends in a newline reads the same.
+        self.assertIsNone(supervise.last_entry_time(output, tail=30))
+        tail = 10 + 1 + len(log[-3]) + 1 + 40
+        # The log's timestamps hold microseconds.
+        self.assertAlmostEqual(supervise.last_entry_time(output, tail=tail), start + 11, delta=1e-3)
+        with open(output, "a") as stream:
+            stream.write(log[-2][40:] + "\n")
+        self.assertAlmostEqual(supervise.last_entry_time(output, tail=tail), start + 16, delta=1e-3)
+
+    def test_a_failed_step_whose_log_read_was_cut_reads_its_failed_tests_touches_first(self):
+        self.env["TZ"] = "UTC"
+        start = datetime(2026, 11, 28, 10, 24, 4, 686000, tzinfo=timezone.utc).timestamp()
+        (self.root / "step-log.ndjson").write_text(pace_log())
+        (self.root / "touch-log.ndjson").write_text(touch_log(*touch_lines(
+            "105F690000060", start + 20, start + 20.01, start + 22.3, start + 22.4)))
+        (self.root / "springboard-log.ndjson").write_text(touch_log(*[
+            springboard_line(start + offset, "event", "Common") for offset in (20.1, 21.8, 22.35)]))
+        self.env["FAKE_STEP_LOG_HOLD_SECONDS"] = "10"
+
+        class Supervisor:
+            external_signals = []
+
+            def remaining(self):
+                return 600
+
+        attempt = {"startedAt": start, "exitCode": 65,
+                   "tests": [{"test": CANCELLED_SELECTOR, "startedAt": start, "seconds": 32.738, "outcome": "failed"}]}
+        status = {"attempts": [attempt]}
+        output = self.root / "reports-output"
+        output.mkdir()
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(supervise, "report_limit", lambda seconds, left: min(left, 1)):
+            supervise.step_reports(Supervisor(), argparse.Namespace(simulator=UDID), status, output, True)
+        self.assertTrue(status["stepLog"]["notRead"].startswith("timed out"))
+        read = status["stepLog"]["springBoardSilences"][CANCELLED_SELECTOR]
+        self.assertEqual((read["touchQuery"]["exitCode"], read["touchLog"]), (0, "touch-log-1.ndjson"))
+        self.assertEqual((read["lines"], read["touches"], read["longest"][0]["longestSilenceSeconds"]), (3, 1, 1.7))
+        self.assertEqual((output / "touch-log-1.ndjson").read_text(), (self.root / "touch-log.ndjson").read_text())
+        # A test in which no touch went down reads nothing more.
+        (self.root / "touch-log.ndjson").write_text(touch_log())
+        status = {"attempts": [attempt]}
+        shutil.rmtree(output)
+        output.mkdir()
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(supervise, "report_limit", lambda seconds, left: min(left, 1)):
+            supervise.step_reports(Supervisor(), argparse.Namespace(simulator=UDID), status, output, True)
+        read = status["stepLog"]["springBoardSilences"][CANCELLED_SELECTOR]
+        self.assertEqual((read["touches"], "query" in read), (0, False))
+
+    def test_the_longest_idle_waits_read_xctests_requests_and_replies(self):
+        # The app's idle wait is recorded from its own line until the test ends 4 s later; the watch asks about
+        # it 1 s in (scaled by 0.05). XCTest asked twice whether animations were idle and answered once; it
+        # answered the run loop at once.
+        now = time.time()
+        (self.root / "idle-log.ndjson").write_text(touch_log(
+            xctest_line(now - 3, supervise.XCTEST_IDLE_LINES[0][1]),
+            xctest_line(now - 2.9, supervise.XCTEST_IDLE_LINES[1][1] + " with error: (null)"),
+            xctest_line(now - 2.8, supervise.XCTEST_IDLE_LINES[2][1]),
+            xctest_line(now - 2.79, supervise.XCTEST_IDLE_LINES[3][1]),
+            xctest_line(now - 2.5, supervise.XCTEST_IDLE_LINES[0][1])))
+        result = self.run_supervisor({"first": self.quiet_activity(APP_IDLE_WAIT, 4)}, stall_scale=0.05)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        waits = self.status()["idleWaits"]
+        wait, = waits["longest"]
+        self.assertEqual((waits["waits"], wait["test"], wait["counts"]), (1, CANCELLED_SELECTOR, {
+            "animationsIdleRequests": 2, "animationsIdleReplies": 1, "runLoopIdleRequests": 1,
+            "runLoopIdleReplies": 1, "unmatchedAnimationStops": 0}))
+        self.assertEqual(wait["animationsUnansweredSinceUTC"], supervise.utc_stamp(now - 2.5))
+        self.assertAlmostEqual(wait["seconds"], 4, delta=0.5)
+        self.assertIn("passed", wait["endedWith"])
+        read, = [call for call in self.calls("xcrun.jsonl") if call[-1] == supervise.XCTEST_IDLE_PREDICATE]
+        self.assertEqual(read[5:7], ["--start", "@{}".format(int(datetime.strptime(
+            wait["startUTC"], "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc).timestamp() - 1))])
+        # A passing step keeps none of the lines; a failed one keeps them.
+        self.assertNotIn("log", wait)
+        self.assertFalse(list(self.diagnostics.glob("xctest-idle-log-*")))
+        self.tearDown()
+        self.setUp()
+        (self.root / "idle-log.ndjson").write_text(touch_log(xctest_line(time.time(), supervise.XCTEST_IDLE_LINES[4][1])))
+        result = self.run_supervisor({"first": self.quiet_activity(APP_IDLE_WAIT, 4, failed=True)}, stall_scale=0.05)
+        self.assertEqual(result.returncode, 65, result.stdout)
+        wait, = self.status()["idleWaits"]["longest"]
+        self.assertEqual((wait["counts"]["unmatchedAnimationStops"], wait["log"]), (1, "xctest-idle-log-1.ndjson"))
+        self.assertTrue((self.diagnostics / wait["log"]).exists())
+        # A step without a quiet idle wait reads none.
+        self.tearDown()
+        self.setUp()
+        result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY}})
+        self.assertEqual(self.status()["idleWaits"], {"waits": 0, "longest": []})
+
+    def test_an_idle_wait_under_way_when_xcodebuild_exits_ends_with_its_attempt(self):
+        # xcodebuild exits 3 s into a quiet idle wait, with no line to end it; the read of the step's log then
+        # takes 2 s, which the wait does not include.
+        self.env["FAKE_STEP_LOG_SECONDS"] = "2"
+        scenario = {"exit": 0, "summary": PASSED_SUMMARY, "sleep": 3,
+                    "console": [CANCELLED_TOUCH_STARTED, CANCELLED_TOUCH_START_PRINTED, APP_IDLE_WAIT]}
+        result = self.run_supervisor({"first": scenario}, stall_scale=0.05)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        wait, = self.status()["idleWaits"]["longest"]
+        self.assertIsNone(wait["endedWith"])
+        self.assertAlmostEqual(wait["seconds"], 3, delta=0.5)
+
+    def test_an_idle_wait_under_way_when_the_stall_watch_fails_ends_with_the_watch(self):
+        class Raising:
+            def __call__(self, *arguments):
+                raise BrokenPipeError("the runner's stderr closed")
+
+        waits = []
+        supervisor = supervise.Supervisor(argparse.Namespace(deadline_seconds=60))
+        supervisor.watch = supervise.StallWatch(Raising(), 0.05, waits)
+        start = time.monotonic()
+        supervisor.watch_console("feed", CANCELLED_TOUCH_STARTED, start)
+        supervisor.watch_console("feed", APP_IDLE_WAIT, start)
+        supervisor.watch_console("check", start + 2)
+        self.assertEqual((supervisor.watch, supervisor.watch_error),
+                         (None, "BrokenPipeError: the runner's stderr closed"))
+        wait, = waits
+        self.assertEqual(wait["endedWith"], "the stall watch failed")
+        self.assertAlmostEqual(wait["end"], time.time(), delta=1)
+        # Waits are read only by their recorded ends.
+        self.assertEqual(supervise.idle_wait_logs(UDID, [dict(wait, end=None)], self.root, lambda: 600,
+                                                  lambda: False, keep=False), {"waits": 1, "longest": []})
+
+    def test_a_dropped_event_watch_that_fails_mid_stream_records_when_its_stream_ended(self):
+        # Asking for stacks at the first drop fails, as a write to a full disk would.
+        (self.root / "stream.ndjson").write_text(touch_log(DROPPED))
+        watch = supervise.DropWatch(UDID, self.root, mock.Mock(side_effect=OSError("disk full")), lambda: None)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            watch.start()
+            watch.thread.join(timeout=10)
+        # The watch stopped its own stream before it ended, not finish().
+        self.assertEqual((watch.thread.is_alive(), watch.child.poll() is None, watch.child.stdout.closed),
+                         (False, False, True))
+        record = watch.finish()
+        self.assertEqual((record["error"], record["streams"]), ("OSError: disk full", 1))
+        times, = record["streamTimes"]
+        self.assertEqual(set(times), {"startedAtUTC", "firstLineAtUTC", "endedAtUTC"})
 
     def step_log_calls(self):
         return [call for call in self.calls("xcrun.jsonl") if "--signpost" in call]
@@ -2718,7 +3201,8 @@ class SupervisorProcessTests(unittest.TestCase):
             "simctl", "spawn", UDID, "log", "show", "--start", "@{}".format(int(status["attempts"][0]["startedAt"] - 2)),
             "--signpost", "--style", "ndjson", "--predicate", supervise.STEP_LOG_PREDICATE]])
         self.assertEqual((step_log["query"]["exitCode"], step_log["counts"]),
-                         (0, {"lines": 10, "unparsed": 1, "noBeginTime": 0}))
+                         (0, {"lines": 10, "notes": 2, "unparsed": 0, "noBeginTime": 0}))
+        self.assertEqual(step_log["query"]["limitSeconds"], supervise.REPORT_QUERY_LIMIT_SECONDS)
         timed, skipped = step_log["pace"]["tests"]
         self.assertEqual((timed["test"], timed["outcome"], timed["launchCommits"]), (CANCELLED_SELECTOR, "passed", [4.0]))
         self.assertEqual((timed["updateSequence"]["n"], timed["commit"]["n"], timed["commit"]["max"]), (1, 1, 0.1))
