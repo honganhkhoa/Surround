@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 // The demo game: a local 19×19 game where one person places the stones of
@@ -231,6 +232,69 @@ struct DemoGamePresenter: Equatable {
             guard let best else { return presenter }
             return (presenter.place.level, presenter.depth) >= (best.place.level, best.depth) ? presenter : best
         }?.id
+    }
+}
+
+/// Holds one window's demo game while it is open, and says which of the
+/// mounted screens presents it.
+///
+/// The screens that open the demo are rebuilt when the window's layout
+/// changes under them: the Duo switches between its screens when it folds,
+/// and between a rail and a bar when it turns. A cover presented from one of
+/// them goes with it. So each such screen is a host (`demoGameHost`), the
+/// topmost host the person can see presents the demo
+/// (`DemoGamePresenter.presenting`), and when that host goes the next one
+/// presents it again, with the same game.
+@MainActor
+final class DemoGameHosts<Opening: AnyObject>: ObservableObject {
+    @Published private(set) var presentation: Opening?
+    @Published private(set) var hosts: [DemoGamePresenter] = []
+
+    // When an open closes a sheet, the demo goes with it. Keep the
+    // current cover in place until then, without asking UIKit to dismiss
+    // it separately or letting the window root pick it up.
+    private var lastHost: UUID?
+
+    nonisolated init() {}
+
+    func endWithHost(_ id: UUID, presentation: Opening) {
+        guard self.presentation === presentation, lastHost == nil else { return }
+        lastHost = id
+        // A late report can outlive its host. There will be no further
+        // removeHost for it, and this can be inside SwiftUI's update.
+        if !hosts.contains(where: { $0.id == id }) {
+            DispatchQueue.main.async { [weak self] in self?.close(presentation) }
+        }
+    }
+
+    /// The host that presents while `selectedTab` is the window's tab. A
+    /// host left in another tab stays mounted there and is passed over.
+    func presentingHost(selectedTab: RootView) -> UUID? {
+        lastHost ?? DemoGamePresenter.presenting(among: hosts, selectedTab: selectedTab)
+    }
+
+    func open(_ opening: Opening) {
+        lastHost = nil
+        presentation = opening
+    }
+
+    func close(_ opening: Opening?) {
+        guard let opening, presentation === opening else { return }
+        lastHost = nil
+        presentation = nil
+    }
+
+    func add(_ host: DemoGamePresenter) {
+        if let index = hosts.firstIndex(where: { $0.id == host.id }) {
+            if hosts[index] != host { hosts[index] = host }
+        } else {
+            hosts.append(host)
+        }
+    }
+
+    func removeHost(_ id: UUID) {
+        if lastHost == id { close(presentation) }
+        hosts.removeAll { $0.id == id }
     }
 }
 

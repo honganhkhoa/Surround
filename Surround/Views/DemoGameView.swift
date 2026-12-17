@@ -188,64 +188,11 @@ final class DemoGamePresentation: ObservableObject, Identifiable {
     }
 }
 
-/// Holds one window's demo game while it is open, and says which of the
-/// mounted screens presents it.
-///
-/// The screens that open the demo are rebuilt when the window's layout
-/// changes under them: the Duo switches between its screens when it folds,
-/// and between a rail and a bar when it turns. A cover presented from one of
-/// them goes with it. So each such screen is a host (`demoGameHost`), the
-/// topmost host the person can see presents the demo
-/// (`DemoGamePresenter.presenting`), and when that host goes the next one
-/// presents it again, with the same game.
-final class DemoGameCoordinator: ObservableObject {
-    @Published private(set) var presentation: DemoGamePresentation?
-    @Published private(set) var hosts: [DemoGamePresenter] = []
+typealias DemoGameCoordinator = DemoGameHosts<DemoGamePresentation>
 
-    // When an open closes a sheet, the demo goes with it. Keep the
-    // current cover in place until then, without asking UIKit to dismiss
-    // it separately or letting the window root pick it up.
-    private var lastHost: UUID?
-
-    func endWithHost(_ id: UUID, presentation: DemoGamePresentation) {
-        guard self.presentation === presentation, lastHost == nil else { return }
-        lastHost = id
-        // A late report can outlive its host. There will be no further
-        // removeHost for it, and this can be inside SwiftUI's update.
-        if !hosts.contains(where: { $0.id == id }) {
-            DispatchQueue.main.async { [weak self] in self?.close(presentation) }
-        }
-    }
-
-    /// The host that presents while `selectedTab` is the window's tab. A
-    /// host left in another tab stays mounted there and is passed over.
-    func presentingHost(selectedTab: RootView) -> UUID? {
-        lastHost ?? DemoGamePresenter.presenting(among: hosts, selectedTab: selectedTab)
-    }
-
-    @MainActor
+extension DemoGameCoordinator {
     func open(on theme: SurroundTheme, tab: DemoTrayTab = .theme, store: SurroundService = .active) {
-        lastHost = nil
-        presentation = DemoGamePresentation(initialTheme: theme, tab: tab, store: store)
-    }
-
-    func close(_ opening: DemoGamePresentation?) {
-        guard let opening, presentation === opening else { return }
-        lastHost = nil
-        presentation = nil
-    }
-
-    func add(_ host: DemoGamePresenter) {
-        if let index = hosts.firstIndex(where: { $0.id == host.id }) {
-            if hosts[index] != host { hosts[index] = host }
-        } else {
-            hosts.append(host)
-        }
-    }
-
-    func removeHost(_ id: UUID) {
-        if lastHost == id { close(presentation) }
-        hosts.removeAll { $0.id == id }
+        open(DemoGamePresentation(initialTheme: theme, tab: tab, store: store))
     }
 }
 
