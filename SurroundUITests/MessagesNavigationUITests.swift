@@ -1128,7 +1128,7 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         XCUIDevice.shared.press(.home)
         app.activate()
         element(SurroundUITestContract.AccessibilityID.screenPlayerAbout, in: app)
-        biographyWebView(in: app)
+        waitForInitialBiographyText(in: biographyWebView(in: app), app: app)
         #endif
         tapBiographyLink("JuniperStone", in: app)
         assertLoadedProfile(named: "JuniperStone", isOwnProfile: true, in: app)
@@ -1346,6 +1346,7 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(waitForValue("light", in: element(SurroundUITestContract.AccessibilityID.profileLoaded, in: app), timeout: stateSettleTimeout))
         openAbout(in: app)
         let web = biographyWebView(in: app)
+        waitForInitialBiographyText(in: web, app: app)
         let rejectedImage = biographyText(containing: "Sanitizer-rejected Go photograph", in: app)
         revealBiographyElement(rejectedImage, in: web, app: app)
         XCTAssertTrue(rejectedImage.label.contains("Unable to load image"))
@@ -1972,6 +1973,34 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
     @discardableResult
     private func biographyWebView(in app: XCUIApplication) -> XCUIElement {
         element(SurroundUITestContract.AccessibilityID.profileBiographyContent, in: app, matching: .webView)
+    }
+
+    // WebKit can expose an empty view before its content process starts.
+    // On a hosted iPadOS 18.6 simulator, the full biography finished loading
+    // 143 s after WebKit accepted the HTML. Keep the existing deadlines for
+    // the exact link and image label once the web view has text.
+    private func waitForInitialBiographyText(in web: XCUIElement, app: XCUIApplication) {
+        #if !targetEnvironment(macCatalyst)
+        guard UIDevice.current.userInterfaceIdiom == .pad,
+              ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 18 else { return }
+        let content = web.staticTexts.firstMatch
+        let start = ProcessInfo.processInfo.systemUptime
+        let ready = content.exists(within: 180)
+        let seconds = ProcessInfo.processInfo.systemUptime - start
+        if seconds >= 10 {
+            let message = "Waited \(seconds) s for biography text, ready = \(ready)"
+            print("[Biography] \(message)")
+            let timing = XCTAttachment(string: message)
+            timing.name = "Slow biography load"
+            timing.lifetime = .keepAlways
+            add(timing)
+        }
+        if !ready {
+            keepScreenshot("About with no biography text", in: app)
+            keepInteractionHierarchy(content, container: web, in: app, reason: "No biography text")
+            XCTFail("The About web view did not expose any biography text.")
+        }
+        #endif
     }
 
     @discardableResult
