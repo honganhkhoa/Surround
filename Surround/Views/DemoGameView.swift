@@ -202,18 +202,36 @@ final class DemoGameCoordinator: ObservableObject {
     @Published private(set) var presentation: DemoGamePresentation?
     @Published private(set) var hosts: [DemoGamePresenter] = []
 
+    // When an open closes a sheet, the demo goes with it. Keep the
+    // current cover in place until then, without asking UIKit to dismiss
+    // it separately or letting the window root pick it up.
+    private var lastHost: UUID?
+
+    func endWithHost(_ id: UUID, presentation: DemoGamePresentation) {
+        guard self.presentation === presentation, lastHost == nil else { return }
+        lastHost = id
+        // A late report can outlive its host. There will be no further
+        // removeHost for it, and this can be inside SwiftUI's update.
+        if !hosts.contains(where: { $0.id == id }) {
+            DispatchQueue.main.async { [weak self] in self?.close(presentation) }
+        }
+    }
+
     /// The host that presents while `selectedTab` is the window's tab. A
     /// host left in another tab stays mounted there and is passed over.
     func presentingHost(selectedTab: RootView) -> UUID? {
-        DemoGamePresenter.presenting(among: hosts, selectedTab: selectedTab)
+        lastHost ?? DemoGamePresenter.presenting(among: hosts, selectedTab: selectedTab)
     }
 
     @MainActor
     func open(on theme: SurroundTheme, tab: DemoTrayTab = .theme, store: SurroundService = .active) {
+        lastHost = nil
         presentation = DemoGamePresentation(initialTheme: theme, tab: tab, store: store)
     }
 
-    func close() {
+    func close(_ opening: DemoGamePresentation?) {
+        guard let opening, presentation === opening else { return }
+        lastHost = nil
         presentation = nil
     }
 
@@ -226,6 +244,7 @@ final class DemoGameCoordinator: ObservableObject {
     }
 
     func removeHost(_ id: UUID) {
+        if lastHost == id { close(presentation) }
         hosts.removeAll { $0.id == id }
     }
 }
@@ -265,18 +284,18 @@ private struct DemoGameHost: ViewModifier {
     }
 
     func body(content: Content) -> some View {
+        let opening = coordinator.presentation
         content
             .fullScreenCover(item: Binding(
                 get: { presents ? coordinator.presentation : nil },
-                set: { if $0 == nil, presents { coordinator.close() } }
+                set: { if $0 == nil, presents { coordinator.close(opening) } }
             )) { presentation in
-                DemoGameView(presentation: presentation) { coordinator.close() }
-                    // Over a tab's own screen an open closes the demo first,
-                    // and runs once it has gone; inside a sheet the demo goes
-                    // with the sheet (`NavigationService.Presentation`).
-                    .reportsPresentation(.demoGame, to: nav) { coordinator.close() }
+                DemoGameView(presentation: presentation) { coordinator.close(presentation) }
+                    .reportsPresentation(.demoGame, to: nav, whenParentCloses: { [coordinator, id] in
+                        coordinator.endWithHost(id, presentation: presentation)
+                    }, close: { [coordinator] in coordinator.close(presentation) })
             }
-            .onAppear {
+            .onAppear { [coordinator] in
                 coordinator.add(.init(id: id, place: place, depth: depth ?? 0))
                 lifetime.release = { [weak coordinator, id] in coordinator?.removeHost(id) }
             }
