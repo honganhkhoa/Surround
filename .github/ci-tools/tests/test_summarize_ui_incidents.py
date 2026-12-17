@@ -58,6 +58,21 @@ class IncidentTests(unittest.TestCase):
         self.assertEqual(report.count("testLeavingAnalyze"), 1)
         self.assertIn("| failed |", report)
 
+    def test_same_named_target_and_class_merge_console_and_result_bundle(self):
+        selector = "SurroundUITests/SurroundUITests/testExample"
+        self.attempt.update(failures=[{"test": "SurroundUITests/testExample()"}],
+                            failedTestSeconds={selector: 45},
+                            tests=[{"test": selector, "outcome": "failed"}])
+        self.assertIn("| SurroundUITests/testExample | see diagnostics |", self.report())
+
+    def test_result_bundle_alone_keeps_the_class_for_idle_signals(self):
+        selector = "SurroundUITests/SurroundUITests/testExample"
+        self.attempt.update(failures=[{"test": "SurroundUITests/testExample()"}],
+                            appNotIdle={selector: "warning"})
+        self.status["stacks"] = {"captures": [{"kind": "appIdleWait", "test": selector,
+                                             "rounds": [{"sample": {"callGraph": True}}]}]}
+        self.assertIn("| SurroundUITests/testExample | idle stack captured, idle wait |", self.report())
+
     def test_does_not_attribute_another_tests_idle_wait_or_a_failed_sample(self):
         self.attempt["appNotIdle"] = {OTHER: "warning"}
         self.status["stacks"] = {"captures": [

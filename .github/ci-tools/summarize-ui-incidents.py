@@ -27,7 +27,9 @@ def failed_tests(attempt):
             names.add(failure["test"].removesuffix("()"))
     # Console records can survive a timeout reading the result bundle.
     names.update(t["test"] for t in attempt.get("tests", []) if t["outcome"] == "failed")
-    return {name.removeprefix("SurroundUITests/") for name in names}
+    # Console selectors include the target. Bundle IDs start at the class,
+    # which can itself be named SurroundUITests.
+    return {"/".join(name.split("/")[-2:]) for name in names}
 
 
 def idle_stack(status, selectors):
