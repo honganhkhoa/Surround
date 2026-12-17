@@ -2219,6 +2219,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.liveGameBannerNavigationLaunchArgument,
         ], orientation: .portrait)
+        #if !targetEnvironment(macCatalyst)
+        if UIDevice.current.userInterfaceIdiom == .pad, #available(iOS 26.0, *) {
+            // After a rotation iPadOS can reopen the narrow portrait window
+            // from an earlier test. This journey needs the full iPad toolbar.
+            element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
+            restoreFullSizeWindow(in: app)
+        }
+        #endif
         let gameIDs = SurroundUITestContract.liveBannerCorrespondenceGameIDs
         let firstGame = elementAfterScrolling(SurroundUITestContract.AccessibilityID.homeGame(gameIDs[0]), in: app)
         scrollIntoTappableArea(firstGame, in: app)
