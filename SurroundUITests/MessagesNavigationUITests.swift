@@ -1275,6 +1275,7 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         tap("messages.search.profile.\(searchPlayerID)", in: app, matching: .button)
         assertLoadedProfile(named: "CopperKoi", in: app)
         openAbout(in: app)
+        waitForInitialBiographyText(in: biographyWebView(in: app), app: app)
         tapBiographyLink("Unavailable game", in: app)
         element("profile.linkedGame.error", in: app)
         XCTAssertTrue(app.staticTexts["Unable to load game"].exists)
@@ -1301,6 +1302,7 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         keepScreenshot("Profile biography – formatted summary in dark and largest text", in: app)
         openAbout(in: app)
         let web = biographyWebView(in: app)
+        waitForInitialBiographyText(in: web, app: app)
         let readable = biographyText(containing: "Readable biography", in: app)
         revealBiographyElement(readable, in: web, app: app)
         XCTAssertTrue(waitUntilHittable(readable, timeout: stateSettleTimeout), "Sanitized authored colors and tiny text must remain readable.")
@@ -1423,6 +1425,7 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         tap("messages.search.profile.\(searchPlayerID)", in: app, matching: .button)
         assertLoadedProfile(named: "CopperKoi", in: app)
         openAbout(in: app)
+        waitForInitialBiographyText(in: biographyWebView(in: app), app: app)
         let sourceLink = biographyLink("Open local biography page", in: app)
         let sourceY = sourceLink.frame.minY
         tap(sourceLink, description: "Open the test-owned biography page in Safari", in: app)
@@ -1978,7 +1981,7 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
     // WebKit can expose an empty view before its content process starts.
     // On a hosted iPadOS 18.6 simulator, the full biography finished loading
     // 143 s after WebKit accepted the HTML. Keep the existing deadlines for
-    // the exact link and image label once the web view has text.
+    // each specific link or label once the web view has text.
     private func waitForInitialBiographyText(in web: XCUIElement, app: XCUIApplication) {
         #if !targetEnvironment(macCatalyst)
         guard UIDevice.current.userInterfaceIdiom == .pad,
