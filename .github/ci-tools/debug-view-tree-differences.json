@@ -158,8 +158,8 @@
       "class": "view",
       "starts": "if SurroundUITestContract.gameDetailDesignArtboard != nil, let",
       "parts": 2,
-      "digest": "25ed1c273ec9",
-      "purpose": "Design artboards and App Store capture: their avatars in place of the remote avatar."
+      "digest": "15f09ed00998",
+      "purpose": "Design artboards, App Store screenshots and app previews use local avatars in place of the remote avatar."
     },
     {
       "file": "Surround/Views/GameDetail/GameDetailPlayers.swift",
