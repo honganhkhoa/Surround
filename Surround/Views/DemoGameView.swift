@@ -188,45 +188,11 @@ final class DemoGamePresentation: ObservableObject, Identifiable {
     }
 }
 
-/// Holds one window's demo game while it is open, and says which of the
-/// mounted screens presents it.
-///
-/// The screens that open the demo are rebuilt when the window's layout
-/// changes under them: the Duo switches between its screens when it folds,
-/// and between a rail and a bar when it turns. A cover presented from one of
-/// them goes with it. So each such screen is a host (`demoGameHost`), the
-/// topmost host the person can see presents the demo
-/// (`DemoGamePresenter.presenting`), and when that host goes the next one
-/// presents it again, with the same game.
-final class DemoGameCoordinator: ObservableObject {
-    @Published private(set) var presentation: DemoGamePresentation?
-    @Published private(set) var hosts: [DemoGamePresenter] = []
+typealias DemoGameCoordinator = DemoGameHosts<DemoGamePresentation>
 
-    /// The host that presents while `selectedTab` is the window's tab. A
-    /// host left in another tab stays mounted there and is passed over.
-    func presentingHost(selectedTab: RootView) -> UUID? {
-        DemoGamePresenter.presenting(among: hosts, selectedTab: selectedTab)
-    }
-
-    @MainActor
+extension DemoGameCoordinator {
     func open(on theme: SurroundTheme, tab: DemoTrayTab = .theme, store: SurroundService = .active) {
-        presentation = DemoGamePresentation(initialTheme: theme, tab: tab, store: store)
-    }
-
-    func close() {
-        presentation = nil
-    }
-
-    func add(_ host: DemoGamePresenter) {
-        if let index = hosts.firstIndex(where: { $0.id == host.id }) {
-            if hosts[index] != host { hosts[index] = host }
-        } else {
-            hosts.append(host)
-        }
-    }
-
-    func removeHost(_ id: UUID) {
-        hosts.removeAll { $0.id == id }
+        open(DemoGamePresentation(initialTheme: theme, tab: tab, store: store))
     }
 }
 
@@ -265,18 +231,18 @@ private struct DemoGameHost: ViewModifier {
     }
 
     func body(content: Content) -> some View {
+        let opening = coordinator.presentation
         content
             .fullScreenCover(item: Binding(
                 get: { presents ? coordinator.presentation : nil },
-                set: { if $0 == nil, presents { coordinator.close() } }
+                set: { if $0 == nil, presents { coordinator.close(opening) } }
             )) { presentation in
-                DemoGameView(presentation: presentation) { coordinator.close() }
-                    // Over a tab's own screen an open closes the demo first,
-                    // and runs once it has gone; inside a sheet the demo goes
-                    // with the sheet (`NavigationService.Presentation`).
-                    .reportsPresentation(.demoGame, to: nav) { coordinator.close() }
+                DemoGameView(presentation: presentation) { coordinator.close(presentation) }
+                    .reportsPresentation(.demoGame, to: nav, whenParentCloses: { [coordinator, id] in
+                        coordinator.endWithHost(id, presentation: presentation)
+                    }, close: { [coordinator] in coordinator.close(presentation) })
             }
-            .onAppear {
+            .onAppear { [coordinator] in
                 coordinator.add(.init(id: id, place: place, depth: depth ?? 0))
                 lifetime.release = { [weak coordinator, id] in coordinator?.removeHost(id) }
             }
