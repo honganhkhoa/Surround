@@ -1134,6 +1134,27 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     #if targetEnvironment(macCatalyst)
     // MARK: The Mac's journeys
 
+    @discardableResult
+    func openMacSettings(in app: XCUIApplication) -> XCUIElement {
+        app.typeKey(",", modifierFlags: [.command])
+        element(SurroundUITestContract.AccessibilityID.screenSettings, in: app)
+        let window = app.windows.matching(NSPredicate(format: "title == %@", "Settings")).firstMatch
+        XCTAssertTrue(window.exists(within: 10), "Settings opens in a titled window.")
+        return window
+    }
+
+    func selectMacSettingsTab(_ title: String, in app: XCUIApplication) {
+        let tab = app.buttons["settings.mac.tab.\(title.lowercased())"].firstMatch
+        if !tab.exists(within: 5) {
+            let hierarchy = XCTAttachment(string: app.debugDescription)
+            hierarchy.name = "Settings – missing \(title) tab"
+            hierarchy.lifetime = .keepAlways
+            add(hierarchy)
+        }
+        click(tab, name: title)
+        element("settings.mac.\(title.lowercased())", in: app)
+    }
+
     /// The app's own window, not a popover's: the scene's, or the largest.
     func mainWindow(_ app: XCUIApplication) -> XCUIElement {
         let scene = app.windows.matching(identifier: "SceneWindow").firstMatch
@@ -2010,7 +2031,14 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         ).firstMatch
         XCTAssertTrue(identity.exists(within: 10),
                       "The selected player's identity must appear in the loaded profile.")
-        XCTAssertTrue(app.navigationBars[isOwnProfile ? "Profile" : username].exists(within: 10),
+        let title = isOwnProfile ? "Profile" : username
+        #if targetEnvironment(macCatalyst)
+        XCTAssertTrue(pollUntil(timeout: 10) {
+            self.mainWindow(app).title == title || app.navigationBars[title].firstMatch.exists
+        }, "Expected the profile title \(title) in the window or its sheet.")
+        #else
+        XCTAssertTrue(app.navigationBars[title].exists(within: 10),
                       "Own profiles use Profile; other profiles use the player's username as their title.")
+        #endif
     }
 }

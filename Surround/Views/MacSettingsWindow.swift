@@ -1,0 +1,242 @@
+//
+//  MacSettingsWindow.swift
+//  Surround
+//
+
+#if targetEnvironment(macCatalyst)
+import SwiftUI
+
+private struct MacDemoKey: EnvironmentKey {
+    static let defaultValue: ((DemoGamePresentation) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    /// A theme in Settings closes its sheet, then sends the demo to the main window.
+    var openMacDemo: ((DemoGamePresentation) -> Void)? {
+        get { self[MacDemoKey.self] }
+        set { self[MacDemoKey.self] = newValue }
+    }
+}
+
+extension FocusedValues {
+    @Entry var macHelpDemo: DemoGameCoordinator?
+}
+
+struct MacWindowCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
+    @FocusedValue(\.macHelpDemo) private var demo
+
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") { MacSettingsWindow.shared.show(using: openWindow) }
+                .keyboardShortcut(",", modifiers: .command)
+        }
+        MacHelpCommands(openDemo: demo.map { coordinator in
+            {
+                guard coordinator.presentation == nil else { return }
+                let theme = SurroundTheme.current(storedID: userDefaults[.gameTheme] ?? SurroundTheme.standard.rawValue)
+                coordinator.open(on: theme)
+            }
+        })
+    }
+}
+
+/// Only main windows register. Look up the key window at command time, without
+/// keeping its services alive or creating an OGS connection for Settings.
+struct MacMainWindowAnchor: UIViewRepresentable {
+    let ogs: OGSService
+    let sgs: SurroundService
+    let nav: NavigationService
+
+    func makeUIView(context: Context) -> Anchor {
+        let view = Anchor()
+        view.isUserInteractionEnabled = false
+        view.source = self
+        return view
+    }
+
+    func updateUIView(_ view: Anchor, context: Context) {
+        view.source = self
+    }
+
+    final class Anchor: UIView {
+        var source: MacMainWindowAnchor?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { MacSettingsWindow.shared.register(self) }
+        }
+    }
+}
+
+/// Catalyst's typed WindowGroup permits two windows even for the same value.
+/// A request lasts from the first ⌘, until the Settings session disconnects.
+/// Only its value can attach, so a session restored after quit never builds
+/// Settings or starts an account service.
+@MainActor
+final class MacSettingsWindow {
+    static let shared = MacSettingsWindow()
+    static let id = "settings"
+
+    private typealias Main = MacMainWindowAnchor.Anchor
+    private let windows = NSHashTable<Main>.weakObjects()
+    private var awaitingMain: ((Main) -> Void)?
+    private weak var scene: UIWindowScene?
+    private weak var owner: Main?
+    private var request: UUID?
+    private var openedAt = Date.distantPast
+
+    private var main: Main? {
+        let connected = windows.allObjects.filter {
+            guard let scene = $0.window?.windowScene else { return false }
+            return scene.activationState != .unattached
+        }
+        return connected.first { $0.window?.isKeyWindow == true } ?? connected.first
+    }
+
+    fileprivate func register(_ window: MacMainWindowAnchor.Anchor) {
+        windows.add(window)
+        guard let action = awaitingMain else { return }
+        awaitingMain = nil
+        DispatchQueue.main.async { action(window) }
+    }
+
+    private func openMain(then action: @escaping (Main) -> Void) {
+        guard awaitingMain == nil else { return }
+        awaitingMain = action
+        UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest()) { [weak self] _ in
+            self?.awaitingMain = nil
+        }
+    }
+
+    func show(using openWindow: OpenWindowAction, from navigation: NavigationService? = nil) {
+        if let scene, scene.activationState != .unattached {
+            UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(session: scene.session))
+            return
+        }
+        // Coalesce key repeats during creation. openWindow has no failure
+        // callback on Catalyst, so a failed request must be retryable.
+        guard request == nil || Date().timeIntervalSince(openedAt) > 3 else { return }
+        let sender = navigation.flatMap { nav in windows.allObjects.first { $0.source?.nav === nav && $0.window != nil } }
+        guard let main = sender ?? main else {
+            openMain { [weak self] _ in self?.show(using: openWindow) }
+            return
+        }
+        guard main.source?.ogs.superchatCover == nil else { return }
+        owner = main
+        openedAt = Date()
+        let id = UUID()
+        request = id
+        openWindow(id: Self.id, value: id)
+    }
+
+    func owns(_ session: UISceneSession) -> Bool {
+        scene?.session.persistentIdentifier == session.persistentIdentifier
+    }
+
+    fileprivate func source(for id: UUID?) -> MacMainWindowAnchor? {
+        guard let id, request == id else { return nil }
+        return owner?.source
+    }
+
+    fileprivate func attach(_ window: UIWindowScene, for id: UUID?) {
+        guard let id, id == request, scene == nil || scene === window else {
+            UIApplication.shared.requestSceneSessionDestruction(window.session, options: nil)
+            return
+        }
+        scene = window
+        window.title = String(localized: "Settings")
+        window.sizeRestrictions?.allowsFullScreen = false
+    }
+
+    fileprivate func disconnected(_ session: UISceneSession) {
+        guard owns(session) else { return }
+        scene = nil
+        request = nil
+        owner = nil
+    }
+
+    fileprivate func present(_ destination: MacSettingsDestination) {
+        let present: (Main) -> Void = { window in
+            guard let source = window.source, let scene = window.window?.windowScene,
+                  source.ogs.superchatCover == nil else { return }
+            UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(session: scene.session))
+            switch destination {
+            case .demo(let demo):
+                // Never replace a demo the user is already playing.
+                if source.nav.demoGames.presentation == nil { source.nav.demoGames.open(demo) }
+            case .game(let id):
+                source.nav.openGame(id, closesNewGame: true)
+            }
+        }
+        if let owner, owner.window?.windowScene != nil {
+            present(owner)
+        } else if let main {
+            present(main)
+        } else {
+            openMain(then: present)
+        }
+    }
+}
+
+struct MacSettingsRoot: View {
+    let request: UUID?
+    @State private var source: MacMainWindowAnchor?
+    @StateObject private var nav = NavigationService()
+    @StateObject private var chats = GameChatSessionStore()
+
+    init(request: UUID?) {
+        self.request = request
+        _source = State(initialValue: MacSettingsWindow.shared.source(for: request))
+    }
+
+    var body: some View {
+        ZStack {
+            if let source {
+                MacSettingsView(openInMain: MacSettingsWindow.shared.present)
+                    .screenPresentationsReport(to: nav)
+                    .readsPresentationWindow(for: nav)
+                    .modifier(SuperchatCoverMount(ogs: source.ogs, nav: nav, store: .shared))
+                    .modifier(GameControlWindowClassHost())
+                    .environmentObject(source.ogs)
+                    .environmentObject(source.sgs)
+                    .environmentObject(nav)
+                    .environmentObject(chats)
+                    .environment(\.surroundAllowsRemoteActivity, !SurroundUITestContract.isEnabled)
+                    .transformEnvironment(\.openURL) { action in
+                        if SurroundUITestContract.isEnabled { action = OpenURLAction { _ in .discarded } }
+                    }
+            }
+        }
+        .background(SettingsSceneAnchor(request: request))
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)) { note in
+            if let window = note.object as? UIWindowScene {
+                MacSettingsWindow.shared.disconnected(window.session)
+            }
+        }
+    }
+}
+
+private struct SettingsSceneAnchor: UIViewRepresentable {
+    let request: UUID?
+
+    func makeUIView(context: Context) -> Anchor {
+        let view = Anchor()
+        view.isUserInteractionEnabled = false
+        view.request = request
+        return view
+    }
+
+    func updateUIView(_ uiView: Anchor, context: Context) {}
+
+    final class Anchor: UIView {
+        var request: UUID?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard let scene = window?.windowScene else { return }
+            MacSettingsWindow.shared.attach(scene, for: request)
+        }
+    }
+}
+#endif

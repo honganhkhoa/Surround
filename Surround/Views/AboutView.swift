@@ -58,7 +58,13 @@ struct ThanksView: View {
     }
 }
 
-/// Surround's two legal pages, opened inside the app.
+/// About on iPhone and iPad and the Mac's Help menu share the same links.
+private enum SurroundAboutLinks {
+    static let review = URL(string: "https://apps.apple.com/app/id1535010544?action=write-review")!
+    static let contact = URL(string: "mailto:khoahong@hey.com")!
+}
+
+/// Surround's two legal pages, also available from the Mac's Help menu.
 enum SurroundLegalPage: String, CaseIterable, Identifiable {
     case terms
     case privacy
@@ -72,7 +78,7 @@ enum SurroundLegalPage: String, CaseIterable, Identifiable {
         }
     }
 
-    private var url: URL {
+    fileprivate var url: URL {
         switch self {
         case .terms: URL(string: "https://files.honganhkhoa.com/SurroundTerms.html")!
         case .privacy: URL(string: "https://files.honganhkhoa.com/SurroundPrivacyPolicy.html")!
@@ -84,6 +90,78 @@ enum SurroundLegalPage: String, CaseIterable, Identifiable {
             .navigationBarTitleDisplayMode(.inline)
     }
 }
+
+#if targetEnvironment(macCatalyst)
+private extension FocusedValues {
+    @Entry var macShowsThanks: Binding<Bool>?
+}
+
+/// Credits belong to the main window that opened them. The system handles
+/// About Surround itself, using the app icon, version and bundle copyright.
+struct MacHelpPresentation: ViewModifier {
+    @EnvironmentObject private var ogs: OGSService
+    @EnvironmentObject private var nav: NavigationService
+    @State private var showsThanks = false
+
+    func body(content: Content) -> some View {
+        content
+            .focusedSceneValue(\.macShowsThanks, ogs.superchatCover == nil ? $showsThanks : nil)
+            .sheet(isPresented: $showsThanks) {
+                VStack(spacing: 0) {
+                    Text("Thanks to")
+                        .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top)
+                    ThanksView()
+                    Divider()
+                    Button("Done") { showsThanks = false }
+                        .keyboardShortcut(.defaultAction)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding()
+                }
+                .frame(width: 600, height: 600)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("help.thanks")
+                .reportsPresentation(.ofAScreen, to: nav, close: { showsThanks = false })
+            }
+    }
+}
+
+struct MacHelpCommands: Commands {
+    let openDemo: (() -> Void)?
+    @FocusedBinding(\.macShowsThanks) private var showsThanks
+
+    var body: some Commands {
+        CommandGroup(replacing: .help) {
+            Button("Surround Help") {
+                SystemPlatformServices.shared.open(URL(string: "https://forums.online-go.com/t/surround-ios-client-for-ogs/34437")!)
+            }
+            Divider()
+            Button("Demo Game") { openDemo?() }
+                .disabled(openDemo == nil || showsThanks == true)
+            Button("Contact Support") {
+                SystemPlatformServices.shared.open(SurroundAboutLinks.contact)
+            }
+            Button("Thanks To") { showsThanks = true }
+                .disabled(showsThanks != false)
+            ForEach(SurroundLegalPage.allCases) { page in
+                Button {
+                    SystemPlatformServices.shared.open(page.url)
+                } label: {
+                    page.title
+                }
+            }
+            Divider()
+            Button("Write a Review…") {
+                SystemPlatformServices.shared.open(SurroundAboutLinks.review)
+            }
+            Button("Support OGS…") {
+                SystemPlatformServices.shared.open(OGSEnvironment.current.rootURL.appending(path: "user/supporter"))
+            }
+        }
+    }
+}
+#endif
 
 /// About & Support: Surround first, with the Support card right under it,
 /// then the links, then OGS. A Supporter's card thanks them and leads to
@@ -246,12 +324,12 @@ struct AboutView: View {
 
     private var links: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Link(destination: URL(string: "https://apps.apple.com/app/id1535010544?action=write-review")!) {
+            Link(destination: SurroundAboutLinks.review) {
                 rowLabel(Text("Write a Review"), .leaves)
             }
             .accessibilityIdentifier(ID.aboutWriteReview)
             Divider()
-            Link(destination: URL(string: "mailto:khoahong@hey.com")!) {
+            Link(destination: SurroundAboutLinks.contact) {
                 rowLabel(Text("Contact"), .leaves)
             }
             Divider()

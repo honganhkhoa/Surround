@@ -508,8 +508,6 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
             .home,
             .publicGames,
             .messagesInbox,
-            .settings,
-            .about,
             .browser,
             .activeGameBoard,
         ]
@@ -546,6 +544,35 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
                 )
                 app.terminate()
             }
+        }
+
+        // Settings and the standard About panel have their own sizes.
+        // Launch each through its actual menu command, once from Home.
+        for scene in [SurroundUITestContract.CompatibilityScene.settings, .about] {
+            let name = "mac-\(scene.rawValue)"
+            expectedNames.append(name)
+            let app = launchApp(for: scene, catalystWindowSize: defaultSize)
+            let main = stableAppWindow(in: app, requestedSize: defaultSize, captureName: name)
+            let mainTitle = main.title
+            let menu = app.menuBars.menuBarItems["Surround"].firstMatch
+            XCTAssertTrue(menu.waitForExistence(timeout: 10))
+            menu.click()
+            let item = menu.menuItems[scene == .settings ? "Settings…" : "About Surround"].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 5))
+            item.click()
+            let window = app.windows.matching(NSPredicate(format: "title != %@", mainTitle)).firstMatch
+            XCTAssertTrue(window.waitForExistence(timeout: 10), "Expected \(name) to open beside Home.")
+            if scene == .settings {
+                element(SurroundUITestContract.AccessibilityID.screenSettings, in: app)
+                XCTAssertEqual(window.title, "Settings")
+            } else {
+                XCTAssertTrue(window.staticTexts.matching(NSPredicate(
+                    format: "label BEGINSWITH 'Surround' OR value BEGINSWITH 'Surround'"
+                )).firstMatch.waitForExistence(timeout: 5))
+            }
+            XCTAssertNotNil(waitForStableWindowFrame(window, timeout: 10) { !$0.isEmpty })
+            keepWindowScreenshot(name, appWindow: window)
+            app.terminate()
         }
 
         for scene in [
@@ -597,7 +624,7 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
 
         // The fixed game captures exercise the normal navigation title. This
         // additional assertion protects the Catalyst title while Zen mode
-        // hides the in-window navigation chrome without adding a 31st image.
+        // hides the in-window navigation chrome without another attachment.
         let zenApp = launchApp(
             for: .zenMode,
             catalystWindowSize: defaultSize
@@ -875,6 +902,10 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
             )
         case .messagesInbox, .messageThread:
             labeledElement("hakhoa", in: app)
+        #if targetEnvironment(macCatalyst)
+        case .settings, .about:
+            element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
+        #else
         case .settings:
             element(
                 SurroundUITestContract.AccessibilityID.screenSettings,
@@ -885,6 +916,7 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
                 SurroundUITestContract.AccessibilityID.screenAbout,
                 in: app
             )
+        #endif
         case .thanks:
             labeledElement("Thanks to", in: app)
         case .supporter:
@@ -1199,10 +1231,6 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
             expectedTitle = "Public live games"
         case .messagesInbox:
             expectedTitle = "Messages"
-        case .settings:
-            expectedTitle = "Settings"
-        case .about:
-            expectedTitle = "About"
         case .browser:
             expectedTitle = "Web version"
         case .activeGameBoard, .zenMode:

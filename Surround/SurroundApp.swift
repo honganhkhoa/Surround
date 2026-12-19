@@ -65,11 +65,25 @@ struct SurroundApp: App {
         )
         .windowResizability(.contentMinSize)
         // View > Activity, the keyboard's way to the window's Activity.
-        .commands { ActivityMenuCommands() }
+        .commands {
+            ActivityMenuCommands()
+            MacWindowCommands()
+        }
         #endif
         #if DEBUG && MAIN_APP
         // The Superchat (Debug) menu; empty outside offline UI-test runs.
         .commands { SuperchatDebugMenu() }
+        #endif
+
+        #if targetEnvironment(macCatalyst)
+        WindowGroup(id: MacSettingsWindow.id, for: UUID.self) { request in
+            MacSettingsRoot(request: request.wrappedValue)
+                .frame(width: 640, height: 568)
+                .modifier(FixtureColorScheme(colorScheme: Self.fixtureColorScheme))
+        }
+        .windowResizability(.contentSize)
+        .commandsRemoved()
+        .handlesExternalEvents(matching: [])
         #endif
     }
 
@@ -268,7 +282,14 @@ private struct CatalystWindowResizeConfigurator: UIViewRepresentable {
 }
 #endif
 
-class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    #if targetEnvironment(macCatalyst)
+    override func buildMenu(with builder: UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        if builder.system == .main { builder.remove(menu: .document) }
+    }
+    #endif
+
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey : Any]? = nil) -> Bool {
         #if DEBUG && MAIN_APP
         if SurroundUITestContract

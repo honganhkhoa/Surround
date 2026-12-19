@@ -580,6 +580,9 @@ final class AppStoreScreenshotTests: SurroundUITestCase {
     }
 
     func testDuoAppStoreScenes() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("The Duo capture journey requires the Duo simulator.")
+        #else
         guard duoHandshakeDirectory != nil else {
             throw XCTSkip("Set SURROUND_DUO_HANDSHAKE_DIR to run the Duo capture journey.")
         }
@@ -719,6 +722,7 @@ final class AppStoreScreenshotTests: SurroundUITestCase {
             duoHandOff("07-messages")
             app.terminate()
         }
+        #endif
     }
 
     private func captureThemeScreenshot() {

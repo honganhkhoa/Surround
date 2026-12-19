@@ -1103,7 +1103,6 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
     /// (CompatibilityScreenshotTests), Home last.
     private static let macRootTitles: [(entry: String, title: String)] = [
         (ID.navigationPublicGames, "Public live games"), (ID.navigationMessages, "Messages"),
-        (ID.navigationSettings, "Settings"), (ID.navigationAbout, "About"),
         (ID.navigationBrowser, "Web version"), (ID.navigationHome, "Active games"),
     ]
 

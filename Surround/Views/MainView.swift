@@ -78,6 +78,7 @@ struct MainView: View {
     #if targetEnvironment(macCatalyst)
     /// This window's Activity command in the Mac's View menu.
     @State private var activityMenuTarget = ActivityMenuTarget()
+    @Environment(\.openWindow) private var openWindow
     #endif
 
     @EnvironmentObject var nav: NavigationService
@@ -316,6 +317,7 @@ struct MainView: View {
                 nav.main.rootView != .profile
                     && (!ogs.isLoggedIn || horizontalSizeClass == .compact)
             )
+            #if !targetEnvironment(macCatalyst)
             // Compact iPhone tab bars ignore sidebar-only placement.
             // Retain the selected secondary tab and its stack through a
             // fold; hide it only after another destination is selected.
@@ -343,6 +345,7 @@ struct MainView: View {
                         && nav.main.rootView != .about
                 )
             }
+            #endif
             TabSection("OGS") {
                 Tab(value: RootView.browser) {
                     RootView.browser.navigationView
@@ -465,6 +468,14 @@ struct MainView: View {
         // Activity.
         .focusedSceneValue(\.activityMenuTarget,
                            ogs.superchatCover == nil && ogs.isLoggedIn ? activityMenuTarget : nil)
+        .modifier(MacHelpPresentation())
+        .background(MacMainWindowAnchor(ogs: ogs, sgs: sgs, nav: nav))
+        .focusedSceneValue(\.macHelpDemo, ogs.superchatCover == nil ? nav.demoGames : nil)
+        .onChange(of: nav.requestsMacSettings, initial: true) { _, requested in
+            guard requested else { return }
+            nav.requestsMacSettings = false
+            MacSettingsWindow.shared.show(using: openWindow, from: nav)
+        }
         #endif
         .onOpenURL { url in
             nav.handle(appURL: url)

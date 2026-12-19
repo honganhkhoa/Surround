@@ -1300,6 +1300,143 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    #if targetEnvironment(macCatalyst)
+    private func closeMacDemo(in app: XCUIApplication) {
+        // The native Mac toolbar can keep just the label of the SwiftUI button.
+        let close = app.toolbars.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR title == 'Close' OR label == 'Close'",
+            SurroundUITestContract.AccessibilityID.demoClose
+        )).firstMatch
+        click(close, name: "Close the demo")
+    }
+
+    func testMacSettingsWindow() {
+        let id = SurroundUITestContract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.themeAccessLaunchArgument, "free",
+        ])
+        element(id.screenHome, in: app)
+        let settings = openMacSettings(in: app)
+        element("settings.mac.general", in: app)
+        func capture(_ tab: String) {
+            let image = XCTAttachment(screenshot: settings.screenshot(), quality: .original)
+            image.name = "Mac Settings – \(tab)"
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        selectMacSettingsTab("Appearance", in: app)
+        // Another ⌘, should return to the existing pane, without creating a
+        // second Settings scene or resetting the selected tab to General.
+        openMacSettings(in: app)
+        element("settings.mac.appearance", in: app)
+        XCTAssertEqual(app.windows.matching(NSPredicate(format: "title == %@", "Settings")).count, 1)
+        capture("Appearance")
+        click(element(id.themeAllThemes, in: app), name: "All Themes")
+        let themes = element(id.screenAllThemes, in: app)
+        click(element(id.themeSheetDone, in: app), name: "Done")
+        XCTAssertTrue(pollUntil(timeout: 10) { !themes.exists })
+        element("settings.mac.appearance", in: app)
+        selectMacSettingsTab("Notifications", in: app)
+        selectMacSettingsTab("Account", in: app)
+        selectMacSettingsTab("Gameplay", in: app)
+        capture("Gameplay")
+        let coordinates = element("settings.mac.coordinates", in: app)
+        func isOn(_ control: XCUIElement) -> Bool {
+            guard let value = control.value else { return false }
+            return String(describing: value) == "1"
+        }
+        // Catalyst includes the entire label in the switch's accessibility
+        // frame. The middle of a wide row is blank space.
+        coordinates.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -25, dy: 0)).click()
+        XCTAssertTrue(pollUntil(timeout: 5) { isOn(coordinates) },
+                      "The switch must update before leaving Gameplay.")
+        click(element(id.settingsTryDemo, in: app), name: "Try It in a Demo Game")
+        element(id.screenDemoGame, in: app)
+        let board = element(id.demoBoard, in: app)
+        XCTAssertTrue(isOn(element(id.demoSetting("coordinates"), in: app)))
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: id.demoSetting("haptics")).firstMatch.exists)
+        XCTAssertFalse(settings.descendants(matching: .any).matching(identifier: id.demoBoard).firstMatch.exists,
+                       "Settings hands the demo to the main window.")
+        closeMacDemo(in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !board.exists })
+        element(id.screenHome, in: app)
+    }
+
+    func testMacSettingsThemeTrialAndReopen() {
+        let id = SurroundUITestContract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.themeAccessLaunchArgument, "free",
+        ])
+        element(id.screenHome, in: app)
+        let settings = openMacSettings(in: app)
+        selectMacSettingsTab("Appearance", in: app)
+        let frost = element(id.themeOption("frostPine"), in: app)
+        XCTAssertEqual(frost.value as? String, "Locked")
+        click(frost, name: "Frost & Pine")
+        let page = element(id.screenThemePage, in: app)
+        element(id.themeSheetDone, in: app)
+        click(element(id.themeTryDemo, in: app), name: "Try Frost & Pine")
+        let demo = element(id.screenDemoGame, in: app)
+        XCTAssertFalse(page.exists, "The theme sheet closes before handing off the demo.")
+        XCTAssertEqual(element(id.demoCaption, in: app).label,
+                       "Trying Frost & Pine. Your theme stays Classic until you unlock it.")
+        XCTAssertEqual(element(id.demoTheme("frostPine"), in: app).value as? String, "Locked, Showing now")
+        closeMacDemo(in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !demo.exists })
+        element(id.screenHome, in: app)
+
+        // Bring Settings back from behind the main window. Close the scene
+        // and request a fresh one as soon as the old window disappears.
+        openMacSettings(in: app)
+        element("settings.mac.appearance", in: app)
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 10) { !settings.exists })
+        openMacSettings(in: app)
+        XCTAssertEqual(app.windows.matching(NSPredicate(format: "title == %@", "Settings")).count, 1)
+        selectMacSettingsTab("Appearance", in: app)
+        XCTAssertTrue(element(id.themeOption("standard"), in: app).isSelected)
+        XCTAssertEqual(element(id.themeOption("frostPine"), in: app).value as? String, "Locked")
+    }
+
+    private func checkMacMenus(in app: XCUIApplication) {
+        let surround = app.menuBars.menuBarItems["Surround"].firstMatch
+        XCTAssertTrue(surround.exists(within: 10))
+        surround.click()
+        XCTAssertTrue(surround.menuItems["About Surround"].firstMatch.exists(within: 5))
+        XCTAssertTrue(surround.menuItems["Settings…"].firstMatch.exists)
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+
+        // Catalyst populates tab actions when each menu opens.
+        for (menuName, removed) in [
+            ("File", ["Duplicate", "Move…", "Rename…", "Export As…"]),
+            ("View", ["Show Tab Bar", "Show All Tabs"]),
+        ] {
+            let menu = app.menuBars.menuBarItems[menuName].firstMatch
+            XCTAssertTrue(menu.exists(within: 5))
+            menu.click()
+            XCTAssertTrue(menu.menuItems.firstMatch.exists(within: 5))
+            for name in removed {
+                XCTAssertFalse(menu.menuItems[name].firstMatch.exists, "\(menuName) still has \(name).")
+            }
+            app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        }
+
+        let help = app.menuBars.menuBarItems["Help"].firstMatch
+        XCTAssertTrue(help.exists(within: 10))
+        help.click()
+        for name in ["Surround Help", "Demo Game", "Contact Support", "Thanks To", "Terms of Use",
+                     "Privacy Policy", "Write a Review…", "Support OGS…"] {
+            XCTAssertTrue(help.menuItems[name].firstMatch.exists, "Help should offer \(name).")
+        }
+        // Exercise a local destination without invoking any external links.
+        help.menuItems["Thanks To"].firstMatch.click()
+        let thanks = element("help.thanks", in: app)
+        click(app.buttons["Done"].firstMatch, name: "Done")
+        XCTAssertTrue(pollUntil(timeout: 10) { !thanks.exists })
+    }
+    #endif
+
     func testTopLevelNavigation() throws {
         try XCTSkipIf(
             UIDevice.current.userInterfaceIdiom == .phone,
@@ -1312,11 +1449,21 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.CompatibilityScene.home.rawValue,
         ])
 
+        func visit(_ identifier: String) {
+            #if targetEnvironment(macCatalyst)
+            selectSidebarEntry(identifier, in: app)
+            #else
+            if identifier == SurroundUITestContract.AccessibilityID.navigationBrowser
+                || identifier == SurroundUITestContract.AccessibilityID.navigationProfile {
+                selectMainNavigation(identifier, in: app)
+            } else {
+                tap(identifier, in: app)
+            }
+            #endif
+        }
+
         #if !targetEnvironment(macCatalyst)
         let usesIPadAccountSheets = UIDevice.current.userInterfaceIdiom == .pad
-        #else
-        let usesIPadAccountSheets = false
-        #endif
         func dismissAccountSheetReturningToMessages() {
             let done = element("account.sheet.done", in: app, matching: .button)
             tap(done, description: "Dismiss the account sheet to return to Messages", in: app)
@@ -1328,19 +1475,27 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             XCTAssertTrue(waitUntilHittable(messages, timeout: 10),
                           "Dismissing the account sheet must retain the selected Messages destination.")
         }
+        #endif
 
         element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
 
-        tap(SurroundUITestContract.AccessibilityID.navigationPublicGames, in: app)
+        visit(SurroundUITestContract.AccessibilityID.navigationPublicGames)
         element(SurroundUITestContract.AccessibilityID.screenPublicGames, in: app)
 
-        tap(SurroundUITestContract.AccessibilityID.navigationMessages, in: app)
+        visit(SurroundUITestContract.AccessibilityID.navigationMessages)
         element(SurroundUITestContract.AccessibilityID.screenMessages, in: app)
 
-        selectMainNavigation(SurroundUITestContract.AccessibilityID.navigationProfile, in: app)
+        visit(SurroundUITestContract.AccessibilityID.navigationProfile)
         assertLoadedProfile(named: "JuniperStone", isOwnProfile: true, in: app)
+        #if targetEnvironment(macCatalyst)
+        for removed in [SurroundUITestContract.AccessibilityID.navigationSettings,
+                        SurroundUITestContract.AccessibilityID.navigationAbout] {
+            XCTAssertFalse(app.descendants(matching: .any).matching(identifier: removed).firstMatch.exists)
+        }
+        checkMacMenus(in: app)
+        element(SurroundUITestContract.AccessibilityID.profileLoaded, in: app)
+        #else
         if usesIPadAccountSheets { dismissAccountSheetReturningToMessages() }
-
         selectMainNavigation(SurroundUITestContract.AccessibilityID.navigationSettings, in: app)
         element(SurroundUITestContract.AccessibilityID.screenSettings, in: app)
         if usesIPadAccountSheets { dismissAccountSheetReturningToMessages() }
@@ -1358,11 +1513,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         tap(reviewLink, description: "Write a Review", in: app)
         // The offline root discards URL actions; this must remain in the app.
         XCTAssertTrue(about.exists)
+        #endif
 
-        selectMainNavigation(SurroundUITestContract.AccessibilityID.navigationBrowser, in: app)
+        visit(SurroundUITestContract.AccessibilityID.navigationBrowser)
         element(SurroundUITestContract.AccessibilityID.screenBrowser, in: app)
 
-        tap(SurroundUITestContract.AccessibilityID.navigationHome, in: app)
+        visit(SurroundUITestContract.AccessibilityID.navigationHome)
         element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
     }
 

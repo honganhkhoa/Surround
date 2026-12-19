@@ -791,13 +791,16 @@ private struct DemoGameContent: View {
     }
 
     private var gameplayToggles: [(String, Text, Binding<Bool>)] {
-        [
+        var toggles = [
             ("coordinates", Text("Board coordinates"), Setting(.showsBoardCoordinates).binding),
-            ("haptics", Text("Haptics"), Setting(.hapticsFeedback).binding),
             ("sounds", Text("Stone sounds"), Setting(.soundOnStonePlacement).binding),
             ("voice", Text("Voice countdown"), Setting(.voiceCountdown).binding),
             ("autoSubmit", Text("Auto-submit moves", comment: "Gameplay setting on its card in the demo game: moves are played without a Submit step in live games"), Setting(.autoSubmitForLiveGames).binding),
         ]
+        #if !targetEnvironment(macCatalyst)
+        toggles.insert(("haptics", Text("Haptics"), Setting(.hapticsFeedback).binding), at: 1)
+        #endif
+        return toggles
     }
 
     private var gameplayNote: some View {

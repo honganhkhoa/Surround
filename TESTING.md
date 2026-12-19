@@ -985,7 +985,7 @@ xcrun xcresulttool export attachments \
   --output-path "$desktop_layout_output/attachments"
 ```
 
-The four fixed profiles are logical UIKit root-content sizes: narrow `900x600`, default `1200x760`, wide `1440x760`, and tall `1000x900`. The test captures Home, Public Games, Messages, Settings, About, the browser, and the active game at each size, then captures Home and the active game in the Mac's native full screen. That produces 28 fixed-size and two full-screen screenshots. Fixed-size window attachments include normal Mac titlebar chrome, so their total raster dimensions are larger than the requested content size.
+The four fixed profiles use logical UIKit root-content sizes of `900x600` (narrow), `1200x760` (default), `1440x760` (wide), and `1000x900` (tall). The test captures Home, Public Games, Messages, the browser, and the active game at each size. It opens Settings and About Surround from the app menu and captures each window once at its own size. Home and the active game also run in native full screen. That produces 24 screenshots. Window attachments include the Mac title bar, so their total raster dimensions are larger than the requested content size.
 
 The plan also runs a focused sizing contract without adding an attachment. It replaces the restored launch scene with a fresh `WindowGroup` scene and leaves the Debug geometry override disabled. The contract requires the SwiftUI root to settle at exactly `1200x760`, while `UIWindow.bounds`, `UIWindowScene.effectiveGeometry.systemFrame`, and XCTest's outer application-window frame must report the same settled outer size. The test then requests `800x500` and requires the usable root content to clamp to exactly `900x600`.
 
@@ -1007,6 +1007,16 @@ xcodebuild test \
 `-only-testing` selects which tests run, not which targets build, so this command also compiles `SurroundTests`; both test targets therefore need the Catalyst deployment-target override described under [Deployment target validation](#deployment-target-validation).
 
 Hosted CI remains compile-only for Catalyst. The deterministic Catalyst UI journeys are run locally on an unlocked Mac.
+
+For a focused check of Mac menus and Settings, replace the last argument above with these three selectors.
+
+```sh
+-only-testing:SurroundUITests/SurroundUITests/testMacSettingsWindow \
+-only-testing:SurroundUITests/SurroundUITests/testMacSettingsThemeTrialAndReopen \
+-only-testing:SurroundUITests/SurroundUITests/testTopLevelNavigation
+```
+
+The first journey opens Settings twice with ⌘, and checks that a single window keeps its selected tab. It visits all five tabs, opens and dismisses All Themes, and starts a demo game in the main window from Gameplay. The result bundle includes window screenshots of Appearance and Gameplay. The second journey tries a locked theme in the demo, closes and reopens Settings, and verifies the saved theme is unchanged. The third checks the sidebar, app, File, View and Help menus and opens the local credits without following external links.
 
 ## Unsigned Mac Catalyst builds
 

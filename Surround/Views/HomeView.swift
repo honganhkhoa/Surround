@@ -64,6 +64,12 @@ struct HomeView: View {
     @State private var showingSupporterTiers = false
 
     @State var displayMode: GameCell.CellDisplayMode
+    #if targetEnvironment(macCatalyst)
+    @Environment(\.openWindow) private var openWindow
+    // The Settings window can change Home's layout while this view stays mounted.
+    @AppStorage(SettingKey<String>.homeViewDisplayMode.name, store: userDefaults)
+    private var storedDisplayMode = GameCell.CellDisplayMode.full
+    #endif
 
     @State private var openingGameRequestID: UUID?
     @State private var failedGameOpen: PendingGameOpen?
@@ -863,11 +869,15 @@ struct HomeView: View {
             }
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.accountMenuProfile)
             Button("Settings", systemImage: "gearshape") {
+                #if targetEnvironment(macCatalyst)
+                MacSettingsWindow.shared.show(using: openWindow)
+                #else
                 if NavigationService.usesIPadAccountSheets {
                     nav.main.accountSheet = .settings
                 } else {
                     nav.home.showingSettings = true
                 }
+                #endif
             }
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.accountMenuSettings)
             Divider()
@@ -1131,10 +1141,19 @@ struct HomeView: View {
             }
             pendingGameOpenTask = (request.id, task)
         }
+        #if targetEnvironment(macCatalyst)
+        .onChange(of: storedDisplayMode) { _, newMode in
+            if allowsLocalPersistence { displayMode = newMode }
+        }
+        .onChange(of: displayMode) { _, newMode in
+            if allowsLocalPersistence { storedDisplayMode = newMode }
+        }
+        #else
         .onChange(of: displayMode, initial: true) { _, newDisplayMode in
             guard allowsLocalPersistence else { return }
             userDefaults[.homeViewDisplayMode] = newDisplayMode.rawValue
         }
+        #endif
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.screenHome)
         .modifier(AppReviewHomePresentation(
             isBlocked: openingGameRequestID != nil || failedGameOpen != nil

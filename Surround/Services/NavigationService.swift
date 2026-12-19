@@ -733,6 +733,9 @@ class NavigationService: ObservableObject {
     @Published var publicGames = PublicGamesViewParameter()
     @Published var gameHistory = GameHistoryViewParameters()
     @Published private(set) var pendingGameOpen: PendingGameOpen?
+    #if targetEnvironment(macCatalyst)
+    @Published var requestsMacSettings = false
+    #endif
     @Published private(set) var navigationResetID = UUID()
     private(set) var preservingActiveGameOnReset: RootView?
 
@@ -771,6 +774,16 @@ class NavigationService: ObservableObject {
     func handle(route: AppRoute) {
         #if MAIN_APP || TESTING
         if holdsInternal(.route(route)) { return }
+        #endif
+        #if targetEnvironment(macCatalyst)
+        // Neither is a tab on the Mac. A Settings link raises the window.
+        // Catalyst owns the About panel and opens it through the app menu.
+        // A legacy link must not clear a game to select a nonexistent tab.
+        if route.rootView == .settings {
+            requestsMacSettings = true
+            return
+        }
+        if route.rootView == .about { return }
         #endif
         dismissTrackedNavigation(
             preservingActiveGameIn: route.ogsGameID == nil
@@ -1094,10 +1107,12 @@ struct RootViewSwitchingMenu: ViewModifier {
                                 }
                             }
                         }
+                        #if !targetEnvironment(macCatalyst)
                         Section {
                             RootView.settings.menuButton(currentView: $nav.main.rootView)
                             RootView.about.menuButton(currentView: $nav.main.rootView)
                         }
+                        #endif
                         Section {
                             RootView.browser.menuButton(currentView:$nav.main.rootView)
                             RootView.forums.menuButton(currentView: $nav.main.rootView)

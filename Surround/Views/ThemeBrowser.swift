@@ -28,6 +28,8 @@ struct ThemeTileButton: View {
     var note: String?
     /// The tile's side in a row that scrolls sideways; nil fills its column.
     var side: CGFloat?
+    /// Mac Settings fits two rows of previews above the other preferences.
+    var landscape = false
     let action: () -> Void
     @Environment(\.surroundTheme) private var surroundingTheme
 
@@ -57,10 +59,21 @@ struct ThemeTileButton: View {
         return parts.formatted(.list(type: .and, width: .narrow))
     }
 
+    @ViewBuilder private var preview: some View {
+        if landscape {
+            Color.clear
+                .aspectRatio(1.52, contentMode: .fit)
+                .overlay { ThemePreviewTile(theme: theme).aspectRatio(1, contentMode: .fill) }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        } else {
+            ThemePreviewTile(theme: theme)
+        }
+    }
+
     var body: some View {
         Button(action: action) {
             VStack(spacing: 6) {
-                ThemePreviewTile(theme: theme)
+                preview
                     .overlay(alignment: .bottomLeading) {
                         if theme.colorScheme == .dark { badge("moon.fill") }
                     }
@@ -72,7 +85,7 @@ struct ThemeTileButton: View {
                     .padding(4)
                     .overlay {
                         if selected {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            RoundedRectangle(cornerRadius: landscape ? 14 : 18, style: .continuous)
                                 .strokeBorder(markColor, lineWidth: 2.5)
                         }
                     }
@@ -88,7 +101,7 @@ struct ThemeTileButton: View {
                     }
                     .frame(width: side, height: side)
                 Text(verbatim: theme.title)
-                    .font(.caption)
+                    .font(landscape ? .body : .caption)
                     // Beyond this size, "Surround" outgrows a two-column tile.
                     .dynamicTypeSize(...DynamicTypeSize.accessibility3)
                     .multilineTextAlignment(.center)
@@ -354,7 +367,7 @@ struct ThemeStrip: View {
 }
 
 /// The line a picker keeps while the theme that locked again stays locked.
-private struct ThemeLapseLine: View {
+struct ThemeLapseLine: View {
     let theme: SurroundTheme
     let reason: LostTheme.Reason
     /// False where purchases are not allowed: the tiers could not be bought.
@@ -627,6 +640,9 @@ struct ThemePageView: View {
     var offersDemo = true
     @State private var showingSupporter = false
     @Environment(\.demoGames) private var demoGames
+    #if targetEnvironment(macCatalyst)
+    @Environment(\.openMacDemo) private var openMacDemo
+    #endif
 
     private var state: ThemePurchaseState { store.purchaseState(for: theme) }
     private var product: ThemeProduct? { store.themeProducts[theme.pickerTheme.rawValue] }
@@ -769,6 +785,12 @@ struct ThemePageView: View {
                 }
                 if offersDemo {
                     Button {
+                        #if targetEnvironment(macCatalyst)
+                        if let openMacDemo {
+                            openMacDemo(DemoGamePresentation(initialTheme: theme, tab: .theme, store: store))
+                            return
+                        }
+                        #endif
                         demoGames?.open(on: theme, store: store)
                     } label: {
                         Text("Try it in a demo game", comment: "Link on a theme's page that opens the demo game wearing the theme")

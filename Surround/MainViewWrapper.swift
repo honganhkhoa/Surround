@@ -361,10 +361,16 @@ private extension NavigationService {
             main.rootView = .publicGames
         case .messagesInbox:
             main.rootView = .privateMessages
+        #if targetEnvironment(macCatalyst)
+        case .settings, .about:
+            // The capture opens these windows from the app menu.
+            main.rootView = .home
+        #else
         case .settings:
             main.rootView = .settings
         case .about:
             main.rootView = .about
+        #endif
         case .browser:
             main.rootView = .browser
         case .quickMatch, .openChallenges, .rengoOpenChallenges, .customGame:
@@ -467,6 +473,10 @@ private struct CompatibilityScreenshotRootView: View {
         switch scene {
         case .welcome, .home, .publicGames, .messagesInbox, .browser:
             MainView(allowsRemoteActivity: false)
+        #if targetEnvironment(macCatalyst)
+        case .settings, .about:
+            MainView(allowsRemoteActivity: false)
+        #else
         case .settings:
             if horizontalSizeClass == .compact {
                 AppNavigationStack {
@@ -483,6 +493,7 @@ private struct CompatibilityScreenshotRootView: View {
             } else {
                 MainView(allowsRemoteActivity: false)
             }
+        #endif
         case .gameHistory:
             AppNavigationStack {
                 GameHistoryView()
@@ -721,7 +732,8 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
                 } else {
                     for session in UIApplication.shared.openSessions
                         where session.persistentIdentifier
-                            != windowScene.session.persistentIdentifier {
+                            != windowScene.session.persistentIdentifier
+                            && !MacSettingsWindow.shared.owns(session) {
                         UIApplication.shared.requestSceneSessionDestruction(
                             session,
                             options: nil
@@ -985,6 +997,7 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
     }
 }
 
+@MainActor
 private enum OfflineUITestWindowCoordinator {
     enum Claim: Equatable {
         case primary
@@ -1056,7 +1069,8 @@ private enum OfflineUITestWindowCoordinator {
 
         for session in openSessions
             where session.persistentIdentifier
-                != bootstrapScene.session.persistentIdentifier {
+                != bootstrapScene.session.persistentIdentifier
+                && !MacSettingsWindow.shared.owns(session) {
             UIApplication.shared.requestSceneSessionDestruction(
                 session,
                 options: nil

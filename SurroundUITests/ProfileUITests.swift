@@ -968,9 +968,30 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         XCTAssertTrue((element(SurroundUITestContract.AccessibilityID.profileRatingCategory("9x9"), in: app).value as? String ?? "").contains("1650"))
     }
 
+    private func openProfileFromSettings(in app: XCUIApplication) {
+        #if targetEnvironment(macCatalyst)
+        element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
+        openMacSettings(in: app)
+        selectMacSettingsTab("Account", in: app)
+        click(element(SurroundUITestContract.AccessibilityID.profileSettingsEntry, in: app), name: "Profile")
+        #else
+        tap(SurroundUITestContract.AccessibilityID.profileSettingsEntry, in: app)
+        #endif
+    }
+
+    private func returnToSettings(in app: XCUIApplication) {
+        #if targetEnvironment(macCatalyst)
+        let done = element("settings.mac.done", in: app)
+        click(done, name: "Done")
+        XCTAssertTrue(pollUntil(timeout: 10) { !done.exists })
+        #else
+        navigateBackFromPlayerProfile(in: app)
+        #endif
+    }
+
     func testOwnProfileOmitsOpponentSectionsAndHonorsHiddenRatings() {
         let app = launchProfileContent(scene: .settings)
-        tap(SurroundUITestContract.AccessibilityID.profileSettingsEntry, in: app)
+        openProfileFromSettings(in: app)
         assertLoadedProfile(named: "JuniperStone", isOwnProfile: true, in: app)
         element(SurroundUITestContract.AccessibilityID.profileRatings, in: app)
         let key = revealProfileControl(SurroundUITestContract.AccessibilityID.profileRatingKey, in: app)
@@ -983,7 +1004,21 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         }
         _ = revealProfileControl(SurroundUITestContract.AccessibilityID.profileAllHistory, in: app)
         keepScreenshot("Own profile – ratings and game history", in: app)
-        navigateBackFromPlayerProfile(in: app)
+        returnToSettings(in: app)
+        #if targetEnvironment(macCatalyst)
+        selectMacSettingsTab("Appearance", in: app)
+        let hideRatings = element("settings.mac.hideRatings", in: app)
+        let settings = app.windows.matching(NSPredicate(format: "title == %@", "Settings")).firstMatch
+        for _ in 0..<4 where !settings.frame.contains(hideRatings.frame) {
+            settings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+                .scroll(byDeltaX: 0, deltaY: -200)
+        }
+        XCTAssertTrue(settings.frame.contains(hideRatings.frame))
+        hideRatings.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -25, dy: 0)).click()
+        selectMacSettingsTab("Account", in: app)
+        click(element(SurroundUITestContract.AccessibilityID.profileSettingsEntry, in: app), name: "Profile")
+        #else
         let settings = element(SurroundUITestContract.AccessibilityID.screenSettings,
                                in: app, matching: .scrollView)
         let hideRatings = settings.switches["Hide ranks and ratings"].firstMatch
@@ -1031,6 +1066,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         let profileEntry = element(SurroundUITestContract.AccessibilityID.profileSettingsEntry, in: app)
         scrollIntoTappableArea(profileEntry, in: app)
         tap(profileEntry, description: "Reopen own profile with ratings hidden", in: app)
+        #endif
         assertLoadedProfile(named: "JuniperStone", isOwnProfile: true, in: app)
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier:
             SurroundUITestContract.AccessibilityID.profileRatings).firstMatch.exists,
@@ -1045,7 +1081,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             "-UIPreferredContentSizeCategoryName",
             UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
         ])
-        tap(SurroundUITestContract.AccessibilityID.profileSettingsEntry, in: app)
+        openProfileFromSettings(in: app)
         let identity = element(SurroundUITestContract.AccessibilityID.profileLoaded, in: app)
         XCTAssertTrue(app.navigationBars["Profile"].exists(within: 10), "The own-profile title remains Profile.")
         XCTAssertTrue(waitForValue("dark", in: identity, timeout: stateSettleTimeout))
@@ -1312,7 +1348,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.compatibilitySceneLaunchArgument,
             SurroundUITestContract.CompatibilityScene.settings.rawValue,
         ])
-        tap(SurroundUITestContract.AccessibilityID.profileSettingsEntry, in: app)
+        openProfileFromSettings(in: app)
         assertLoadedProfile(named: "JuniperStone", isOwnProfile: true, in: app)
         element(SurroundUITestContract.AccessibilityID.profileEdit, in: app)
         element(SurroundUITestContract.AccessibilityID.profileShare, in: app)
@@ -1320,7 +1356,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         XCTAssertFalse(app.buttons[SurroundUITestContract.AccessibilityID.profileMessage].exists)
 
         keepScreenshot("Own profile – loaded from Settings", in: app)
-        navigateBackFromPlayerProfile(in: app)
+        returnToSettings(in: app)
         element(SurroundUITestContract.AccessibilityID.screenSettings, in: app)
     }
 
@@ -1704,7 +1740,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.CompatibilityScene.settings.rawValue,
             SurroundUITestContract.unavailableProfileLaunchArgument,
         ])
-        tap(SurroundUITestContract.AccessibilityID.profileSettingsEntry, in: app)
+        openProfileFromSettings(in: app)
         element(SurroundUITestContract.AccessibilityID.profileError, in: app)
         XCTAssertFalse(app.descendants(matching: .any)
             .matching(identifier: SurroundUITestContract.AccessibilityID.profileLoaded)
@@ -1712,7 +1748,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         tap(SurroundUITestContract.AccessibilityID.profileRetry, in: app)
         element(SurroundUITestContract.AccessibilityID.profileError, in: app)
         keepScreenshot("Profile – unavailable with retry", in: app)
-        navigateBackFromPlayerProfile(in: app)
+        returnToSettings(in: app)
         element(SurroundUITestContract.AccessibilityID.screenSettings, in: app)
     }
 

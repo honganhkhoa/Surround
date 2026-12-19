@@ -12,6 +12,24 @@ final class AppRouteTests: XCTestCase {
         case failed
     }
 
+    #if targetEnvironment(macCatalyst)
+    @MainActor
+    func testMacSettingsAndAboutLinksPreserveTheCurrentGame() throws {
+        let nav = NavigationService()
+        nav.main.rootView = .publicGames
+        let game = Game(width: 9, height: 9, blackName: "Black", whiteName: "White", gameId: .OGS(42))
+        nav.publicGames.activeGame = game
+        let reset = nav.navigationResetID
+        nav.handle(appURL: try XCTUnwrap(AppRoute(rootView: .about)?.url()))
+        XCTAssertFalse(nav.requestsMacSettings)
+        XCTAssertTrue(nav.handle(appURL: try XCTUnwrap(AppRoute(rootView: .settings)?.url())))
+        XCTAssertTrue(nav.requestsMacSettings)
+        XCTAssertEqual(nav.main.rootView, .publicGames)
+        XCTAssertTrue(nav.publicGames.activeGame === game)
+        XCTAssertEqual(nav.navigationResetID, reset)
+    }
+    #endif
+
     func testProductionAndBetaRoundTrips() throws {
         for scheme in AppURLScheme.allCases {
             let home = try XCTUnwrap(
