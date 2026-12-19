@@ -143,6 +143,9 @@ struct AllThemesLink: View {
     @AppStorage(SettingKey<String>.seenThemes.name, store: userDefaults)
     private var seenThemes = ""
     @State private var showingAllThemes = false
+    /// For the sheet below: a presented stack takes the window's navigation
+    /// from its presenter (`reportsScreenPresentation(handingOver:close:)`).
+    @EnvironmentObject private var nav: NavigationService
 
     init(selection: Binding<SurroundTheme>, route: AllThemesRoute = .sheet, store: SurroundService = .active) {
         _selection = selection
@@ -208,7 +211,7 @@ struct AllThemesLink: View {
                             }
                         }
                 }
-                .reportsScreenPresentation { showingAllThemes = false }
+                .reportsScreenPresentation(handingOver: nav) { showingAllThemes = false }
             }
         }
     }
@@ -233,6 +236,9 @@ struct ThemeStrip: View {
     @State private var page: SurroundTheme?
     @State private var showingSupporter = false
     @State private var rowWidth: CGFloat = 0
+    /// For the sheets below: a presented stack takes the window's navigation
+    /// from its presenter (`reportsScreenPresentation(handingOver:close:)`).
+    @EnvironmentObject private var nav: NavigationService
     /// Tiles grow with the text size, and fewer show.
     @ScaledMetric(relativeTo: .caption) private var textScale: CGFloat = 1
     private let tileSide: CGFloat
@@ -289,7 +295,7 @@ struct ThemeStrip: View {
                     ThemePageSheet(theme: theme, store: store) {
                         page = nil
                     }
-                    .reportsScreenPresentation { page = nil }
+                    .reportsScreenPresentation(handingOver: nav) { page = nil }
                 }
         }
     }
@@ -328,7 +334,7 @@ struct ThemeStrip: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
         .sheet(isPresented: $showingSupporter) {
             SupporterSheet(isPresented: $showingSupporter, store: store)
-                .reportsScreenPresentation { showingSupporter = false }
+                .reportsScreenPresentation(handingOver: nav) { showingSupporter = false }
         }
     }
 
@@ -874,6 +880,7 @@ struct ThemePageSheet: View {
 /// so this is its only way to the page of a theme the person can already use.
 struct ThemePageDebugOpener: ViewModifier {
     @EnvironmentObject private var store: SurroundService
+    @EnvironmentObject private var nav: NavigationService
     @State private var page: SurroundTheme?
     private static var hasOpened = false
 
@@ -892,7 +899,7 @@ struct ThemePageDebugOpener: ViewModifier {
                 ThemePageSheet(theme: theme, store: store) {
                     page = nil
                 }
-                .reportsScreenPresentation { page = nil }
+                .reportsScreenPresentation(handingOver: nav) { page = nil }
             }
     }
 }
