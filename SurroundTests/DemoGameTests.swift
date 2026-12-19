@@ -343,4 +343,94 @@ final class DemoGameTests: XCTestCase {
         XCTAssertEqual(DemoGamePresenter.presenting(among: [window, page, settings], selectedTab: .settings), page.id)
         XCTAssertEqual(DemoGamePresenter.presenting(among: [window, page, newerPage], selectedTab: .settings), newerPage.id)
     }
+
+    // MARK: What happens when the presenting screen goes away
+
+    private final class Opening {}
+    private let windowHost = DemoGamePresenter(id: UUID(), place: .window, depth: 0)
+    private let sheetHost = DemoGamePresenter(id: UUID(), place: .presented, depth: 2)
+
+    @MainActor
+    private func openDemo(_ opening: Opening) -> DemoGameHosts<Opening> {
+        let coordinator = DemoGameHosts<Opening>()
+        coordinator.add(windowHost)
+        coordinator.add(sheetHost)
+        coordinator.open(opening)
+        return coordinator
+    }
+
+    @MainActor
+    func testAnOrdinaryHostChangeKeepsTheSameDemoOpen() {
+        let opening = Opening()
+        let coordinator = openDemo(opening)
+        XCTAssertEqual(coordinator.presentingHost(selectedTab: .home), sheetHost.id)
+
+        coordinator.removeHost(sheetHost.id)
+        XCTAssertEqual(coordinator.presentingHost(selectedTab: .home), windowHost.id)
+        XCTAssertTrue(coordinator.presentation === opening)
+    }
+
+    @MainActor
+    func testANestedDemoStaysWithTheClosingSheetUntilItsHostGoes() {
+        let opening = Opening()
+        let coordinator = openDemo(opening)
+        coordinator.endWithHost(sheetHost.id, presentation: opening)
+        let other = DemoGamePresenter(id: UUID(), place: .presented, depth: 3)
+        coordinator.add(other)
+        coordinator.endWithHost(other.id, presentation: opening)
+        XCTAssertEqual(coordinator.presentingHost(selectedTab: .home), sheetHost.id)
+        XCTAssertTrue(coordinator.presentation === opening)
+
+        coordinator.removeHost(sheetHost.id)
+        XCTAssertNil(coordinator.presentation)
+    }
+
+    @MainActor
+    func testAnOlderDemosCallbacksLeaveTheNewOpeningAlone() {
+        let old = Opening()
+        let coordinator = openDemo(old)
+        coordinator.endWithHost(sheetHost.id, presentation: old)
+        let current = Opening()
+        coordinator.open(current)
+
+        coordinator.close(old)
+        coordinator.removeHost(sheetHost.id)
+        coordinator.endWithHost(sheetHost.id, presentation: old)
+        XCTAssertTrue(coordinator.presentation === current)
+        XCTAssertEqual(coordinator.presentingHost(selectedTab: .home), windowHost.id)
+    }
+
+    @MainActor
+    func testAReportAfterHostRemovalClosesTheDemoOutsideTheUpdate() async {
+        let opening = Opening()
+        let coordinator = openDemo(opening)
+        coordinator.removeHost(sheetHost.id)
+        coordinator.endWithHost(sheetHost.id, presentation: opening)
+        XCTAssertTrue(coordinator.presentation === opening)
+        XCTAssertEqual(coordinator.presentingHost(selectedTab: .home), sheetHost.id)
+
+        await nextMainQueueTurn()
+        XCTAssertNil(coordinator.presentation)
+    }
+
+    @MainActor
+    func testDeferredCleanupLeavesANewerDemoOpen() async {
+        let old = Opening()
+        let coordinator = openDemo(old)
+        coordinator.removeHost(sheetHost.id)
+        coordinator.endWithHost(sheetHost.id, presentation: old)
+        let current = Opening()
+        coordinator.open(current)
+
+        await nextMainQueueTurn()
+        XCTAssertTrue(coordinator.presentation === current)
+        XCTAssertEqual(coordinator.presentingHost(selectedTab: .home), windowHost.id)
+    }
+
+    @MainActor
+    private func nextMainQueueTurn() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
 }

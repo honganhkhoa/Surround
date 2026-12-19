@@ -36,7 +36,31 @@ final class OGSFriendshipTests: XCTestCase {
         private static var handler: ((FriendshipURLProtocol) -> Void)?
         private static var requests: [URLRequest] = []
 
-        static func configure(_ handler: ((FriendshipURLProtocol) -> Void)?) {
+        // All services in one test may intentionally share a handler. A
+        // session left by a finished test must never see the next handler.
+        private static let scopeHeader = "X-Surround-Friendship-Test"
+        private static var scope = UUID().uuidString
+
+        static func configuration() -> URLSessionConfiguration {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.protocolClasses = [FriendshipURLProtocol.self]
+            lock.lock()
+            let currentScope = scope
+            lock.unlock()
+            configuration.httpAdditionalHeaders = [scopeHeader: currentScope]
+            return configuration
+        }
+
+        static func reset() {
+            lock.lock()
+            defer { lock.unlock() }
+            scope = UUID().uuidString
+            handler = nil
+            requests = []
+        }
+
+        // Replacing the response for an existing session keeps its scope.
+        static func configure(_ handler: @escaping (FriendshipURLProtocol) -> Void) {
             lock.lock()
             defer { lock.unlock() }
             self.handler = handler
@@ -58,6 +82,11 @@ final class OGSFriendshipTests: XCTestCase {
 
         override func startLoading() {
             Self.lock.lock()
+            guard request.value(forHTTPHeaderField: Self.scopeHeader) == Self.scope else {
+                Self.lock.unlock()
+                client?.urlProtocol(self, didFailWithError: URLError(.cancelled))
+                return
+            }
             Self.requests.append(request)
             let handler = Self.handler
             Self.lock.unlock()
@@ -99,17 +128,42 @@ final class OGSFriendshipTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        FriendshipURLProtocol.configure(nil)
+        FriendshipURLProtocol.reset()
     }
 
     override func tearDown() {
         cancellables.removeAll()
-        FriendshipURLProtocol.configure(nil)
+        FriendshipURLProtocol.reset()
         for suite in preferenceSuites {
             UserDefaults.standard.removePersistentDomain(forName: suite)
         }
         preferenceSuites.removeAll()
         super.tearDown()
+    }
+
+    func testPreviousSessionCannotUseTheNextFriendshipHandler() {
+        let old = URLSession(configuration: FriendshipURLProtocol.configuration())
+        defer { old.invalidateAndCancel() }
+        let url = URL(string: "https://friendship.ogs.test/api/v1/ui/friends")!
+        let retired = expectation(description: "Retired session rejected")
+        let late = old.dataTask(with: url) { _, _, error in
+            XCTAssertEqual((error as? URLError)?.code, .cancelled)
+            retired.fulfill()
+        }
+
+        FriendshipURLProtocol.reset()
+        let current = URLSession(configuration: FriendshipURLProtocol.configuration())
+        defer { current.invalidateAndCancel() }
+        FriendshipURLProtocol.configure { $0.respondToListRequest() }
+        let served = expectation(description: "Current session served")
+        late.resume()
+        current.dataTask(with: url) { _, response, error in
+            XCTAssertNil(error)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            served.fulfill()
+        }.resume()
+        wait(for: [retired, served], timeout: 5)
+        XCTAssertEqual(FriendshipURLProtocol.recordedRequests.count, 1)
     }
 
     func testAutomaticFriendshipRefreshUsesRecentFullProfileUntilExpiry() throws {
@@ -374,6 +428,7 @@ final class OGSFriendshipTests: XCTestCase {
         ]
 
         for scenario in scenarios {
+            FriendshipURLProtocol.reset()
             FriendshipURLProtocol.configure { request in
                 if request.request.httpMethod == "POST" {
                     request.respond(statusCode: 204)
@@ -382,10 +437,13 @@ final class OGSFriendshipTests: XCTestCase {
                 }
             }
             let service = try makeService(friendship: scenario.initial)
-            try waitForResult(service.performFriendshipAction(scenario.action, user: makeUser(id: 42))).get()
+            try waitForResult(
+                service.performFriendshipAction(scenario.action, user: makeUser(id: 42)),
+                operation: "\(scenario.action) POST"
+            ).get()
             // The lists do not contain outgoing requests. A successful send
             // must remain pending when those lists are subsequently refreshed.
-            try waitForResult(service.refreshFriendships()).get()
+            try waitForResult(service.refreshFriendships(), operation: "list refresh after \(scenario.action)").get()
             XCTAssertEqual(service.friendship(for: 42), scenario.resulting)
             XCTAssertFalse(service.friendshipActionPlayerIDs.contains(42))
             let mutations = FriendshipURLProtocol.recordedRequests.filter { $0.httpMethod == "POST" }
@@ -684,6 +742,7 @@ final class OGSFriendshipTests: XCTestCase {
 
     func testOlderProfileCannotEraseFriendOrInvitationLearnedFromNewerLists() throws {
         for expected in [OGSProfileFriendship.friends, .requestReceived] {
+            FriendshipURLProtocol.reset()
             let started = expectation(description: "old profile request started")
             var pendingProfile: FriendshipURLProtocol?
             FriendshipURLProtocol.configure { request in
@@ -753,6 +812,7 @@ final class OGSFriendshipTests: XCTestCase {
             ("notification", ["type": "friendDeclined", "id": "declined-42"]),
         ]
         for (name, payload) in events {
+            FriendshipURLProtocol.reset()
             FriendshipURLProtocol.configure { request in request.respondToListRequest(friends: true) }
             let socket = FriendshipWebsocket()
             let service = try makeService(friendship: .none, socket: socket)
@@ -858,6 +918,7 @@ final class OGSFriendshipTests: XCTestCase {
 
     func testNewerProfileWinsOverOlderFriendListInEitherCompletionOrder() throws {
         for profileFinishesFirst in [false, true] {
+            FriendshipURLProtocol.reset()
             let listStarted = expectation(description: "older list started")
             let profileStarted = expectation(description: "newer profile started")
             var pendingList: FriendshipURLProtocol?
@@ -903,6 +964,7 @@ final class OGSFriendshipTests: XCTestCase {
 
     func testNewerEmptyListsPreventOlderProfileFromRestoringFriendshipForKnownPlayers() throws {
         for initial in [OGSProfileFriendship.none, .requestSent] {
+            FriendshipURLProtocol.reset()
             let started = expectation(description: "older profile request started")
             var pendingProfile: FriendshipURLProtocol?
             FriendshipURLProtocol.configure { request in
@@ -945,6 +1007,7 @@ final class OGSFriendshipTests: XCTestCase {
             Scenario(initial: .none, profile: .requestSent, lists: .requestReceived, expected: .requestReceived),
         ]
         for scenario in scenarios {
+            FriendshipURLProtocol.reset()
             let started = expectation(description: "older profile request started")
             var pendingProfile: FriendshipURLProtocol?
             FriendshipURLProtocol.configure { request in
@@ -1027,6 +1090,7 @@ final class OGSFriendshipTests: XCTestCase {
         for friendsFail in [true, false] {
             for hasCache in [true, false] {
                 for malformedEnvelope in [true, false] {
+                    FriendshipURLProtocol.reset()
                     FriendshipURLProtocol.configure { request in
                         let isFriends = FriendshipURLProtocol.path(for: request.request) == "/api/v1/ui/friends"
                         if isFriends == friendsFail {
@@ -1057,6 +1121,7 @@ final class OGSFriendshipTests: XCTestCase {
 
     func testEachListAppearsBeforeTheOtherRequestCompletes() throws {
         for friendsFinishFirst in [true, false] {
+            FriendshipURLProtocol.reset()
             let started = expectation(description: "both requests started")
             started.expectedFulfillmentCount = 2
             var pendingFriends: FriendshipURLProtocol?
@@ -1095,6 +1160,7 @@ final class OGSFriendshipTests: XCTestCase {
 
     func testMalformedListEntriesKeepGoodRowsAndDoNotImplyRemoval() throws {
         for malformedFriends in [true, false] {
+            FriendshipURLProtocol.reset()
             FriendshipURLProtocol.configure { request in
                 if FriendshipURLProtocol.path(for: request.request) == "/api/v1/ui/friends" {
                     request.respond(malformedFriends
@@ -1131,6 +1197,7 @@ final class OGSFriendshipTests: XCTestCase {
 
     func testNumericProfessionalFriendListClearsDecodeErrorAndReconcilesDifferentCaches() throws {
         for (flag, expectedProfessional) in [("0", false), ("1", true)] {
+            FriendshipURLProtocol.reset()
             let services = [
                 try makeService(friendship: .friends),
                 try makeService(friendship: .friends, hasKnownFriendship: false),
@@ -1177,6 +1244,7 @@ final class OGSFriendshipTests: XCTestCase {
     func testPartialListAbsenceOnlySupersedesItsOwnOlderProfileMembership() throws {
         for friendsSucceed in [true, false] {
             for profileIsFriend in [true, false] {
+                FriendshipURLProtocol.reset()
                 let profileStarted = expectation(description: "older profile request started")
                 var pendingProfile: FriendshipURLProtocol?
                 FriendshipURLProtocol.configure { request in
@@ -1244,8 +1312,7 @@ final class OGSFriendshipTests: XCTestCase {
         anonymous: Bool = false,
         socket: OGSWebsocketProtocol = OGSOfflineNoOpWebsocket(status: .disconnected)
     ) throws -> OGSService {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [FriendshipURLProtocol.self]
+        let configuration = FriendshipURLProtocol.configuration()
         let suite = "com.honganhkhoa.Surround.FriendshipTests.\(UUID().uuidString)"
         preferenceSuites.append(suite)
         let preferences = UserDefaults(suiteName: suite)!
@@ -1281,8 +1348,10 @@ final class OGSFriendshipTests: XCTestCase {
         )
     }
 
-    private func waitForResult<Value>(_ publisher: AnyPublisher<Value, Error>) -> Result<Value, Error> {
-        let completed = expectation(description: "friendship operation completed")
+    private func waitForResult<Value>(
+        _ publisher: AnyPublisher<Value, Error>, operation: String = "friendship operation"
+    ) -> Result<Value, Error> {
+        let completed = expectation(description: "\(operation) completed")
         var result: Result<Value, Error>?
         publisher.sink(receiveCompletion: {
             if case .failure(let error) = $0 { result = .failure(error) }

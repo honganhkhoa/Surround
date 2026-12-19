@@ -368,6 +368,9 @@ class NavigationService: ObservableObject {
         /// The reported presentation whose content presents this one. This
         /// one goes with it.
         let enclosing: UUID?
+        /// Stop a window-owned cover moving to another host when the
+        /// presentation it belongs to is told to close.
+        let whenParentCloses: (() -> Void)?
         /// Closes a screen's own presentation.
         let close: (() -> Void)?
         /// An alert or a confirmation dialog. It has no content whose
@@ -424,10 +427,15 @@ class NavigationService: ObservableObject {
     /// A presentation's content is on screen, or an alert's or a dialog's
     /// flag is set (`isDialog`). `enclosing` is the reported presentation
     /// whose content presents it, and `close` closes a screen's own.
-    func presentationAppeared(_ presentation: Presentation, id: UUID, inside enclosing: UUID? = nil,
-                              close: (() -> Void)? = nil, isDialog: Bool = false) {
+    func presentationAppeared(_ presentation: Presentation, whenParentCloses: (() -> Void)? = nil,
+                              id: UUID, inside enclosing: UUID? = nil, close: (() -> Void)? = nil,
+                              isDialog: Bool = false) {
         presentationsOnScreen[id] = ReportedPresentation(presentation: presentation, enclosing: enclosing,
+                                                         whenParentCloses: whenParentCloses,
                                                          close: close, isDialog: isDialog)
+        // A cover can first appear as the app returns from the background,
+        // after an incoming link has already closed its sheet.
+        if let whenParentCloses, isInsideWhatIsClosing(id) { whenParentCloses() }
         // An alert or a dialog that first shows on something an open has
         // already told to close goes with it, like one that was there
         // before: the open that waits also waits for the window.
@@ -590,6 +598,11 @@ class NavigationService: ObservableObject {
             dialogWaitDeadline = ProcessInfo.processInfo.systemUptime + Self.longestPresentationWait
         }
         closingPresentations.formUnion(closes.keys)
+        // The outer sheet is still the only one told to dismiss. Its demo
+        // must stay with it even if the window outlives the sheet's host.
+        for (id, reported) in presentationsOnScreen {
+            if let stopHandoff = reported.whenParentCloses, isInsideWhatIsClosing(id) { stopHandoff() }
+        }
         let onScreen = kinds.intersection(presentationsOnScreen.values.map(\.presentation))
         if onScreen.contains(.activityList), main.activity != nil { main.activity = nil }
         if onScreen.contains(.newGame), home.showingNewGameView { home.showingNewGameView = false }
@@ -1262,8 +1275,10 @@ extension View {
     /// root. `close` closes one whose state the navigation does not hold,
     /// as the demo game's.
     func reportsPresentation(_ presentation: NavigationService.Presentation,
-                             to navigation: NavigationService, close: (() -> Void)? = nil) -> some View {
-        modifier(PresentationReport(presentation: presentation, navigation: navigation, close: close))
+                             to navigation: NavigationService, whenParentCloses: (() -> Void)? = nil,
+                             close: (() -> Void)? = nil) -> some View {
+        modifier(PresentationReport(presentation: presentation, navigation: navigation,
+                                    whenParentCloses: whenParentCloses, close: close))
     }
 
     /// The same for a sheet or a popover that one screen presents
@@ -1327,6 +1342,7 @@ private struct PresentationReport: ViewModifier {
     /// The window's navigation where the presenter has it. A screen's own
     /// content takes the environment's.
     let navigation: NavigationService?
+    var whenParentCloses: (() -> Void)? = nil
     let close: (() -> Void)?
     @Environment(\.presentationReports) private var reports
     @State private var id = UUID()
@@ -1337,7 +1353,8 @@ private struct PresentationReport: ViewModifier {
         content
             .environment(\.presentationReports, PresentationReports(navigation: navigation, enclosing: id))
             .onAppear {
-                navigation?.presentationAppeared(presentation, id: id, inside: enclosing, close: close)
+                navigation?.presentationAppeared(presentation, whenParentCloses: whenParentCloses,
+                                                 id: id, inside: enclosing, close: close)
             }
             .onDisappear { navigation?.presentationDisappeared(id) }
     }
