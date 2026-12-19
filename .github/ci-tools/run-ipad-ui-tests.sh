@@ -225,8 +225,9 @@ fi
 # continuity phases, run under supervise-ipad-ui-test-part.py. CI gives each
 # main, profile and Messages part step, and the composer step, 50 minutes; at
 # 46 the supervisor interrupts xcodebuild, which then has time to write its
-# result bundle and the supervisor its evidence: at most 1:45 of signal grace
-# and under a minute of bounded collection. The game control and Activity bar
+# result bundle and the supervisor its evidence: at most 1:45 of signal grace,
+# under a minute of failure evidence, and reads of the simulator's log that
+# end by two minutes past the deadline. The game control and Activity bar
 # steps, and each of continuity's two part steps, get 45 minutes, and the
 # Activity step gets 30, with the same margin. A test that a simulator crash
 # killed, or that failed only because XCTest timed out on a UI query, is rerun
@@ -301,7 +302,7 @@ readonly ui_test_allowance_seconds=900
 readonly ui_test_maximum_allowance_seconds=1200
 
 # Runs the selected tests under the supervisor into one result bundle; its
-# failure evidence goes beside the bundle.
+# evidence goes beside the bundle.
 run_supervised_tests() {
   local deadline_seconds="$1" result_bundle="$2"
   shift 2
