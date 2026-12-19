@@ -222,7 +222,7 @@ The journey checks both group headings, a stationary Public games card while the
 
 ## Offline iPad UI tests
 
-On iPadOS 18 five biography journeys wait up to 180 seconds for the first text inside the full About web view. They cover player and game links, an unavailable game, the external browser, and sanitization in light and dark modes. The container can appear long before WebKit starts its content process. A wait of ten seconds or more leaves a `[Biography]` timing in the log and a “Slow biography load” attachment. A blank page leaves a screenshot and hierarchy. Once text appears, the original link and label deadlines apply.
+On iPadOS 18 five biography journeys wait up to 180 seconds for the first text inside the full About web view. They cover player and game links, an unavailable game, the external browser, and sanitization in light and dark modes. On iPadOS 26 only the dark sanitization journey at the largest text size uses this wait. The container can appear long before WebKit starts its content process. A wait of ten seconds or more leaves a `[Biography]` timing in the log and a “Slow biography load” attachment. A blank page leaves a screenshot and hierarchy. Once text appears, the original link and label deadlines apply.
 
 On iPadOS 26 and later, `SurroundJourneyUITestCase.launchApp` restores a full-size window in either orientation. A 375 × 486 window persisted across portrait and landscape launches in CI. A journey that resizes the window should capture its full frame first and use `growWindowBack(to:in:)` before quitting, including on failure. A double tap alone can leave the smaller size saved. Check the window again after rotation if the next step requires full size.
 

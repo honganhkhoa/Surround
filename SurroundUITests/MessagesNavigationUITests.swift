@@ -1302,7 +1302,7 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         keepScreenshot("Profile biography – formatted summary in dark and largest text", in: app)
         openAbout(in: app)
         let web = biographyWebView(in: app)
-        waitForInitialBiographyText(in: web, app: app)
+        waitForInitialBiographyText(in: web, app: app, includeIPadOS26: true)
         let readable = biographyText(containing: "Readable biography", in: app)
         revealBiographyElement(readable, in: web, app: app)
         XCTAssertTrue(waitUntilHittable(readable, timeout: stateSettleTimeout), "Sanitized authored colors and tiny text must remain readable.")
@@ -1979,12 +1979,18 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
 
     // WebKit can expose an empty view before its content process starts.
     // On a hosted iPadOS 18.6 simulator, the full biography finished loading
-    // 143 s after WebKit accepted the HTML. Keep the existing deadlines for
-    // each specific link or label once the web view has text.
-    private func waitForInitialBiographyText(in web: XCUIElement, app: XCUIApplication) {
+    // 143 s after WebKit accepted the HTML. The largest-text dark journey
+    // also saw an empty view on iPadOS 26. Keep each link or label's own
+    // deadline once the web view has text.
+    private func waitForInitialBiographyText(
+        in web: XCUIElement,
+        app: XCUIApplication,
+        includeIPadOS26: Bool = false
+    ) {
         #if !targetEnvironment(macCatalyst)
+        let majorVersion = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
         guard UIDevice.current.userInterfaceIdiom == .pad,
-              ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 18 else { return }
+              majorVersion == 18 || (includeIPadOS26 && majorVersion == 26) else { return }
         let content = web.staticTexts.firstMatch
         let start = ProcessInfo.processInfo.systemUptime
         let ready = content.exists(within: 180)
