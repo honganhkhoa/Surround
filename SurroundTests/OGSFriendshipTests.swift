@@ -404,6 +404,59 @@ final class OGSFriendshipTests: XCTestCase {
         XCTAssertTrue(FriendshipURLProtocol.recordedRequests.allSatisfy { $0.httpMethod == "GET" })
     }
 
+    // A successful POST also starts an automatic list refresh. Keep both
+    // pairs of GETs on the same timeline, even if their callbacks overlap.
+    private final class ActionTrace {
+        private let start = ProcessInfo.processInfo.systemUptime
+        private let lock = NSLock()
+        private var events: [String] = []
+
+        func record(_ event: String) {
+            lock.withLock {
+                let ms = Int((ProcessInfo.processInfo.systemUptime - start) * 1_000)
+                events.append("\(ms)ms \(event)")
+            }
+        }
+
+        func waitForSuccess(
+            _ publisher: AnyPublisher<Void, Error>, operation: String,
+            file: StaticString = #filePath, line: UInt = #line
+        ) -> Bool {
+            // The send POST has missed five seconds on hosted simulators.
+            // Keep the old deadline as a diagnostic threshold for slow passes.
+            let timeout: TimeInterval = 30
+            let completed = XCTestExpectation(description: operation)
+            var result: Result<Void, Error>?
+            let began = ProcessInfo.processInfo.systemUptime
+            record("subscribe \(operation)")
+            let subscription = publisher.sink(receiveCompletion: { completion in
+                if case .failure(let error) = completion { result = .failure(error) }
+                self.record("completion \(operation)")
+                completed.fulfill()
+            }, receiveValue: { result = .success(()) })
+            defer { subscription.cancel() }
+
+            let outcome = XCTWaiter.wait(for: [completed], timeout: timeout)
+            let elapsed = ProcessInfo.processInfo.systemUptime - began
+            let timeline = lock.withLock { events.joined(separator: ", ") }
+            guard outcome == .completed else {
+                let reason = outcome == .timedOut ? "timed out" : "wait failed (\(outcome))"
+                XCTFail("\(operation) \(reason) after \(elapsed)s. \(timeline)", file: file, line: line)
+                return false
+            }
+            guard let result else {
+                XCTFail("\(operation) completed without a value. \(timeline)", file: file, line: line)
+                return false
+            }
+            if case .failure(let error) = result {
+                XCTFail("\(operation) failed with \(error). \(timeline)", file: file, line: line)
+                return false
+            }
+            if elapsed >= 5 { print("[Friendship] Slow \(operation) (\(elapsed)s). \(timeline)") }
+            return true
+        }
+    }
+
     func testEachActionUsesOGSContractAndAcceptsEmptySuccessResponse() throws {
         struct Scenario {
             let action: OGSFriendshipAction
@@ -429,21 +482,28 @@ final class OGSFriendshipTests: XCTestCase {
 
         for scenario in scenarios {
             FriendshipURLProtocol.reset()
+            let trace = ActionTrace()
             FriendshipURLProtocol.configure { request in
-                if request.request.httpMethod == "POST" {
+                let method = request.request.httpMethod ?? "?"
+                let route = "\(method) \(FriendshipURLProtocol.path(for: request.request) ?? "?")"
+                trace.record("received \(route)")
+                defer { trace.record("mock returned \(route)") }
+                if method == "POST" {
                     request.respond(statusCode: 204)
                 } else {
                     request.respondToListRequest(friends: scenario.resulting == .friends)
                 }
             }
             let service = try makeService(friendship: scenario.initial)
-            try waitForResult(
-                service.performFriendshipAction(scenario.action, user: makeUser(id: 42)),
+            guard trace.waitForSuccess(
+                service.performFriendshipAction(scenario.action, user: try makeUser(id: 42)),
                 operation: "\(scenario.action) POST"
-            ).get()
+            ) else { return }
             // The lists do not contain outgoing requests. A successful send
             // must remain pending when those lists are subsequently refreshed.
-            try waitForResult(service.refreshFriendships(), operation: "list refresh after \(scenario.action)").get()
+            guard trace.waitForSuccess(
+                service.refreshFriendships(), operation: "list refresh after \(scenario.action)"
+            ) else { return }
             XCTAssertEqual(service.friendship(for: 42), scenario.resulting)
             XCTAssertFalse(service.friendshipActionPlayerIDs.contains(42))
             let mutations = FriendshipURLProtocol.recordedRequests.filter { $0.httpMethod == "POST" }
@@ -1348,10 +1408,8 @@ final class OGSFriendshipTests: XCTestCase {
         )
     }
 
-    private func waitForResult<Value>(
-        _ publisher: AnyPublisher<Value, Error>, operation: String = "friendship operation"
-    ) -> Result<Value, Error> {
-        let completed = expectation(description: "\(operation) completed")
+    private func waitForResult<Value>(_ publisher: AnyPublisher<Value, Error>) -> Result<Value, Error> {
+        let completed = expectation(description: "friendship operation completed")
         var result: Result<Value, Error>?
         publisher.sink(receiveCompletion: {
             if case .failure(let error) = $0 { result = .failure(error) }
