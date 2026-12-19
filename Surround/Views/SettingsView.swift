@@ -11,6 +11,10 @@ import URLImage
 struct SettingsView: View {
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject var sgs: SurroundService
+    /// For the Support Surround sheet: a presented stack takes the window's
+    /// navigation from its presenter
+    /// (`reportsScreenPresentation(handingOver:close:)`).
+    @EnvironmentObject private var nav: NavigationService
         
     @State var notificationEnabled = Setting(.notificationEnabled).wrappedValue
     @State var showSupporterView = false
@@ -181,7 +185,7 @@ struct SettingsView: View {
             }
             .environmentObject(sgs)
             .environmentObject(ogs)
-            .reportsScreenPresentation { showSupporterView = false }
+            .reportsScreenPresentation(handingOver: nav) { showSupporterView = false }
         }
     }
     

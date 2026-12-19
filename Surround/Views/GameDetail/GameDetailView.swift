@@ -1155,7 +1155,7 @@ struct GameDetailView: View {
             // Settings retain the app's accent even when legacy game bars
             // use the meadow foreground for their unbacked controls.
             .modifier(GameDetailLegacyTint(color: .accentColor))
-            .reportsScreenPresentation { showSettings = false }
+            .reportsScreenPresentation(handingOver: nav) { showSettings = false }
         }
         // Catalyst keeps this useful as the Mac window title in Zen mode.
         .navigationTitle(navigationTitle)

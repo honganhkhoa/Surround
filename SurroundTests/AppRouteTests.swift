@@ -1280,7 +1280,9 @@ final class AppRouteTests: XCTestCase {
     /// Every sheet, popover, alert and confirmation dialog of the app
     /// reports itself to its window's navigation: the window's own by
     /// `reportsPresentation(_:to:)`, a screen's sheet or popover by
-    /// `reportsScreenPresentation(close:)`, and its alert or dialog by
+    /// `reportsScreenPresentation(close:)`, or by
+    /// `reportsScreenPresentation(handingOver:close:)` where its content has an
+    /// `AppNavigationStack` at its root, and its alert or dialog by
     /// `reportsScreenDialog(isPresented:close:)`. One that does not closes
     /// as an open pushes a game, which can leave the game's control opening
     /// nothing, or stop the app.
@@ -1318,8 +1320,9 @@ final class AppRouteTests: XCTestCase {
                 reports, presents + (reportsElsewhere[name] ?? 0),
                 """
                 \(name) has \(presents) sheets and popovers and \(reports) reports. Give the content of a new \
-                one `.reportsScreenPresentation { … }` with what closes it, or, where its content reports in \
-                another file, say so in `reportsElsewhere`.
+                one `.reportsScreenPresentation { … }` with what closes it \
+                (`.reportsScreenPresentation(handingOver: nav) { … }` where an `AppNavigationStack` is its \
+                root), or, where its content reports in another file, say so in `reportsElsewhere`.
                 """
             )
             let asks = count([".alert(", ".confirmationDialog("])
