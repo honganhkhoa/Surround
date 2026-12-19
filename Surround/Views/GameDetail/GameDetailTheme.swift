@@ -5128,7 +5128,7 @@ struct WhittledWoodlandControlSurface: View {
     }
 }
 
-/// One overhead photograph fills the viewport without stretching its flowers
+/// One overhead photograph fills the viewport without stretching its stones
 /// or water. The shoreline stays near the top in portrait and the leading
 /// edge in landscape; panel, board and keyboard state never enter the crop.
 struct SakuraStreamSceneLayout: Equatable {
@@ -5136,7 +5136,7 @@ struct SakuraStreamSceneLayout: Equatable {
         case portrait, landscape
 
         var sourceSize: CGSize {
-            self == .portrait ? CGSize(width: 1024, height: 1536) : CGSize(width: 1536, height: 1024)
+            self == .portrait ? CGSize(width: 2064, height: 3096) : CGSize(width: 3096, height: 2064)
         }
 
         var assetName: String {
@@ -5145,7 +5145,7 @@ struct SakuraStreamSceneLayout: Equatable {
 
         // Anchor a shoreline landmark to the same viewport fraction.
         // Aspect-fill then crops excess water rather than enlarging its band
-        // in squarer windows. Center the other axis to retain blossom clusters.
+        // in squarer windows. Center the crop along the bank.
         var cropAnchor: CGPoint {
             self == .portrait ? CGPoint(x: 0.5, y: 0.21) : CGPoint(x: 0.18, y: 0.5)
         }
@@ -5214,8 +5214,8 @@ private struct SakuraStreamSceneContent: View, Equatable {
                 Image(uiImage: image)
                     .resizable()
                     .frame(width: layout.imageFrame.width, height: layout.imageFrame.height)
-                    .saturation(scheme == .dark ? 0.65 : 1)
-                    .colorMultiply(scheme == .dark ? Color(themeHex: 0x786B79) : .white)
+                    .saturation(scheme == .dark ? 0.65 : 0.85)
+                    .colorMultiply(scheme == .dark ? Color(themeHex: 0x786B79) : Color(white: 0.94))
                     .position(x: layout.imageFrame.midX, y: layout.imageFrame.midY)
             }
             // Keep the matched sakura canopies in the shared scene backdrop so
@@ -5905,7 +5905,9 @@ struct SakuraStreamCanopyLayout: Equatable {
         leftCanopy = place(.topLeft, scale: 1.18, outsideX: 0.20 - 0.06 * wide, outsideY: 0.12 + 0.095 * wide)
         canopy = place(.topRight, scale: 1, outsideX: 0.16 - 0.02 * wide, outsideY: 0.09 + 0.14 * wide)
         bottomLeftCanopy = place(.bottomLeft, scale: 1, outsideX: 0.06 + 0.02 * wide, outsideY: 0.05 + 0.03 * wide)
-        bottomRightCanopy = place(.bottomRight, scale: 1.30, outsideX: 0.12 + 0.02 * wide, outsideY: 0.115 + 0.035 * wide)
+        // Tuck the soft foreground bough farther down its stem to leave a
+        // gap between the blossoms above the bottom controls.
+        bottomRightCanopy = place(.bottomRight, scale: 1.30, outsideX: 0.16 + 0.02 * wide, outsideY: 0.155 + 0.035 * wide)
 
         groundBlurRadius = min(16, max(7, shortSide * 0.026))
         blurRadius = min(10, max(5, shortSide * 0.017))

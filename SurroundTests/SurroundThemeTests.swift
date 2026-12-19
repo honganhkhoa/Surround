@@ -5288,6 +5288,18 @@ final class SurroundThemeTests: XCTestCase {
         }
     }
 
+    func testSakuraStreamGroundCoversRetinaViewportsWithoutUpscaling() {
+        // The tall phone sets the long-edge requirement, the 13-inch iPad the short edge.
+        for (width, height, scale): (CGFloat, CGFloat, CGFloat) in [(440, 956, 3), (1032, 1376, 2)] {
+            for size in [CGSize(width: width, height: height), CGSize(width: height, height: width)] {
+                let scene = SakuraStreamSceneLayout(size: size)
+                let pixels = scene.composition.sourceSize
+                XCTAssertLessThanOrEqual(scene.imageFrame.width * scale, pixels.width)
+                XCTAssertLessThanOrEqual(scene.imageFrame.height * scale, pixels.height)
+            }
+        }
+    }
+
     func testSakuraStreamSceneAssetsAreOpaqueAndMatchTheirComposition() throws {
         let bundle = Bundle(for: Self.self)
         for composition in SakuraStreamSceneLayout.Composition.allCases {
@@ -5388,7 +5400,7 @@ final class SurroundThemeTests: XCTestCase {
         try checkCanopies(size: CGSize(width: 402, height: 874),
                           corners: [(0..<201, 0..<200), (201..<402, 0..<200),
                                     (0..<201, 680..<874), (201..<402, 680..<874)],
-                          openings: [(175..<195, 34..<94), (0..<402, 215..<660), (170..<226, 706..<748)])
+                          openings: [(175..<195, 34..<94), (0..<402, 215..<660), (170..<226, 706..<776)])
         try checkCanopies(size: CGSize(width: 874, height: 402),
                           corners: [(0..<220, 0..<170), (620..<874, 0..<140),
                                     (0..<220, 255..<402), (680..<874, 240..<402)],
