@@ -741,7 +741,6 @@ final class GameControlUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.themeLaunchArgument, "flowingInk",
         ] + largestText, orientation: preferredOrientation, language: "fr")
         defer { XCUIDevice.shared.orientation = preferredOrientation }
-        prepareWindow(of: app)
         element(ID.screenHome, in: app)
         openFromHome(SurroundUITestContract.conditionalMovesFixtureGameID, in: app)
         assertFirstState("chip game-\(liveGameID) +0", in: app)
@@ -1028,7 +1027,6 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.liveGameBannerNavigationLaunchArgument,
         ] + extra, orientation: preferredOrientation)
-        prepareWindow(of: app)
         element(ID.screenHome, in: app, file: file, line: line)
         return app
     }
@@ -1046,16 +1044,8 @@ final class GameControlUITests: SurroundJourneyUITestCase {
                           SurroundUITestContract.ActivityActions.succeed.rawValue]
         }
         let app = launchApp(additionalLaunchArguments: arguments, orientation: preferredOrientation)
-        prepareWindow(of: app)
         element(ID.screenHome, in: app, file: file, line: line)
         return app
-    }
-
-    /// An iPad keeps a window another run resized: these journeys start full size.
-    private func prepareWindow(of app: XCUIApplication) {
-        #if !targetEnvironment(macCatalyst)
-        if !isPhone { restoreFullSizeWindow(in: app) }
-        #endif
     }
 
     // MARK: Navigating

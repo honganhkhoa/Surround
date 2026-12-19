@@ -2403,22 +2403,19 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             }
         }
         defer { XCUIDevice.shared.orientation = orientation }
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            element(Contract.AccessibilityID.screenHome, in: app)
+        }
         if let windowSize {
             // iPadOS keeps a window's size across launches: give it back.
             addTeardownBlock { [weak self] in
                 if app.state == .runningForeground { self?.restoreFullSizeWindow(in: app) }
             }
-            element(Contract.AccessibilityID.screenHome, in: app)
             let window = resizeWindow(to: windowSize, in: app)
             XCTAssertEqual(window.width, windowSize.width, accuracy: 1, "The window reaches the requested width.")
             XCTAssertEqual(window.height, windowSize.height, accuracy: 1, "The window reaches the requested height.")
             FileHandle.standardOutput.write(Data(
                 "[OwnGameFreezeRegression] window=\(window) application=\(app.frame)\n".utf8))
-        } else if UIDevice.current.userInterfaceIdiom == .pad {
-            // iPadOS 27 can open the app in a floating window, whose edges
-            // take a drag near them as a resize: every cycle runs full size.
-            element(Contract.AccessibilityID.screenHome, in: app)
-            restoreFullSizeWindow(in: app)
         }
         let id = Contract.AccessibilityID.self
         let gameIDs = Contract.liveBannerCorrespondenceGameIDs

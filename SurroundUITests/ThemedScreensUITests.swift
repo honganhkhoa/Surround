@@ -99,7 +99,6 @@ final class ThemedScreensUITests: SurroundJourneyUITestCase {
                 SurroundUITestContract.themeLaunchArgument, theme,
             ], orientation: .portrait)
             element(ID.screenHome, in: app)
-            if UIDevice.current.userInterfaceIdiom == .pad { restoreFullSizeWindow(in: app) }
 
             let viewAll = elementAfterScrolling(ID.homeHistoryViewAll, in: app, matching: .button)
             tap(viewAll, description: "Open the full game history", in: app)
@@ -280,7 +279,6 @@ final class ThemedScreensUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.themeLaunchArgument, "sakuraStream",
         ], orientation: .portrait)
         element(ID.screenHome, in: app)
-        if UIDevice.current.userInterfaceIdiom == .pad { restoreFullSizeWindow(in: app) }
         keepScreenshot("Home – sakuraStream", in: app)
 
         let viewAll = elementAfterScrolling(ID.homeHistoryViewAll, in: app, matching: .button)
@@ -329,7 +327,6 @@ final class ThemedScreensUITests: SurroundJourneyUITestCase {
                 SurroundUITestContract.themeLaunchArgument, "nebulaPearl",
             ], orientation: .portrait)
             element(ID.screenHome, in: app)
-            if UIDevice.current.userInterfaceIdiom == .pad { restoreFullSizeWindow(in: app) }
             selectMainNavigation(ID.navigationMessages, in: app)
             let messages = element(ID.screenMessages, in: app)
             Thread.sleep(forTimeInterval: 1)

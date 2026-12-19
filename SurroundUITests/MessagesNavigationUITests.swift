@@ -339,7 +339,7 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.CompatibilityScene.messagesInbox.rawValue,
             SurroundUITestContract.profileContentLaunchArgument,
             SurroundUITestContract.messagesContentLaunchArgument,
-        ] + arguments, launchEnvironment: environment, orientation: .portrait)
+        ] + arguments, launchEnvironment: environment, orientation: .portrait, restoreIPadWindow: false)
         // These portrait fixtures occupy the full window. Decide the expected
         // presentation independently of retained root elements behind a push.
         let window = app.windows.firstMatch.frame
@@ -1614,7 +1614,6 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
             throw XCTSkip("This journey resizes an iPad window, which iPadOS 26 allows.")
         }
         let app = launchMessages()
-        restoreFullSizeWindow(in: app)
         let fullWindow = windowFrame(in: app)
         // iPadOS keeps a window's size across launches and gives it back on a
         // later turn, even after the double tap below fills the window: grow
