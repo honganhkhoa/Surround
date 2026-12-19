@@ -54087,7 +54087,7 @@
       }
     },
     "Paper Blossoms" : {
-      "comment" : "Theme name: delicate layered paper blossoms, lanterns and a miniature village for Lunar New Year. Use a short, natural title preserving the paper-and-blossom imagery.",
+      "comment" : "Theme name inspired by a festive Chinese paper-cut garden with folded plum blossoms and lanterns. Use a short, poetic title conveying blossoms blooming on paper. Avoid wording that primarily names a plant such as bougainvillea or suggests funeral offerings. Keep the title independent of any specific holiday.",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -54110,25 +54110,25 @@
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bunga kertas"
+            "value" : "Mekar di atas kertas"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "紙の花"
+            "value" : "紙に咲く花"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "종이꽃"
+            "value" : "종이 위에 핀 꽃"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bunga kertas"
+            "value" : "Mekar di atas kertas"
           }
         },
         "pt-BR" : {
@@ -54152,7 +54152,7 @@
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hoa giấy"
+            "value" : "Hoa nở trên giấy"
           }
         },
         "zh-Hans" : {

@@ -142,7 +142,7 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
         case .frostPine: String(localized: "Frost & Pine", comment: "Theme name: frost crystals and pine branches. Preserve the winter frost and pine imagery in a short title.")
         case .feltMeadow: String(localized: "Felt Meadow", comment: "Theme name: a meadow crafted from soft wool felt. Felt is the textile material, not the past tense of feel. Use a short, natural title.")
         case .nightGarden: String(localized: "Night Garden", comment: "Theme name: a quiet garden at night with lanterns and glass stones. Use a short, natural title.")
-        case .paperBlossoms: String(localized: "Paper Blossoms", comment: "Theme name: delicate layered paper blossoms, lanterns and a miniature village for Lunar New Year. Use a short, natural title preserving the paper-and-blossom imagery.")
+        case .paperBlossoms: String(localized: "Paper Blossoms", comment: "Theme name inspired by a festive Chinese paper-cut garden with folded plum blossoms and lanterns. Use a short, poetic title conveying blossoms blooming on paper. Avoid wording that primarily names a plant such as bougainvillea or suggests funeral offerings. Keep the title independent of any specific holiday.")
         case .christmasKeepsakes: String(localized: "Christmas Keepsakes", comment: "Theme name: cherished Christmas ornaments, enamel pieces and keepsakes. Preserve Christmas and the treasured-object mood in a short, natural title.")
         }
     }
