@@ -2576,14 +2576,6 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                           "The selected game must have an unobstructed board.")
         }
 
-        // The control is the chip for the live game on your move, or base:
-        // a touch and hold opens its popover, whose picker switches in place.
-        func openActiveGames() {
-            openGameControlPopover(in: app)
-            XCTAssertTrue(popover.exists(within: 10),
-                          "Opening the control's popover must respond within ten seconds.")
-        }
-
         // SURROUND_UI_SUPERCHAT_MIDWAY=1 (TEST_RUNNER_SURROUND_UI_SUPERCHAT_MIDWAY
         // through xcodebuild): after half the cycles, the moderator cover rises
         // over the open game and lowers again; the remaining navigation must
@@ -2856,8 +2848,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 }
 
                 checkpoint("switch-own-game", cycle: cycle)
-                openActiveGames()
-                let secondGame = popover.buttons.matching(
+                let picker = openGameControlPopover(in: app)
+                let secondGame = picker.buttons.matching(
                     identifier: id.gameActiveGamesEntry(gameIDs[1])
                 ).firstMatch
                 tapReady(secondGame, description: "second own correspondence game")
