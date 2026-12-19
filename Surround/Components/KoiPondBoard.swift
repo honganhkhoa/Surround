@@ -110,25 +110,40 @@ struct KoiPondGlassFace: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let rim = min(1.25, cellSize * 0.048)
+        // Keep the entire bevel within 15% of a cell. The first grid line
+        // sits half a cell in, well beyond the polished edge.
+        let rim = min(1.35, cellSize * 0.05)
+        let bevel = 2 * rim
+        let glint = Color(themeHex: 0xE1FFFA)
         let shape = RoundedRectangle(cornerRadius: max(cornerRadius, min(4, cellSize * 0.14)),
                                      style: .continuous)
         ZStack {
             if !surfaceIsInScene && !reduceTransparency {
                 KoiPondSubmergedView(scheme: scheme)
             }
-            shape.fill(reduceTransparency ? opaqueColor : tint)
-            // Light catches the cut top and opposite lower lip while the
-            // exposed side edges take on the green of the glass.
+            // The cut edge sees the same pond through a deeper green tint.
+            // Keep the opaque backing under the entire cut for Reduce Transparency.
+            shape.inset(by: reduceTransparency ? 0 : bevel)
+                .fill(reduceTransparency ? opaqueColor : tint)
             shape.strokeBorder(LinearGradient(colors: [
-                Color.white.opacity(0.92), Color.white.opacity(0.38),
-                Color(themeHex: 0x214F55).opacity(0.75), Color(themeHex: 0xD4FFF8)
-            ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: rim)
-            shape.inset(by: rim).strokeBorder(LinearGradient(colors: [
-                Color(themeHex: 0x163F43).opacity(0.55), .clear, Color.white.opacity(0.48)
+                Color(themeHex: 0x428F8C).opacity(0.46), Color(themeHex: 0x073940).opacity(0.72)
+            ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: bevel)
+
+            // Sun catches the outer cut by the lilies, then reappears along
+            // the inside of the lower lip. Both highlights stay off the grid.
+            shape.strokeBorder(LinearGradient(stops: [
+                .init(color: glint.opacity(0.68), location: 0),
+                .init(color: .white, location: 0.08),
+                .init(color: glint.opacity(0.53), location: 0.22),
+                .init(color: glint.opacity(0.22), location: 0.55),
+                .init(color: glint.opacity(0.42), location: 1)
+            ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: rim * 0.85)
+            shape.inset(by: bevel).strokeBorder(LinearGradient(colors: [
+                glint.opacity(0.21), glint.opacity(0.08), glint.opacity(0.58)
             ], startPoint: .top, endPoint: .bottom), lineWidth: rim)
         }
         .clipShape(shape)
+        .environment(\.layoutDirection, .leftToRight)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

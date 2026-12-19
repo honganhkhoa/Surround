@@ -1,6 +1,46 @@
 import SwiftUI
 
 enum KoiPondSwimmer {
+    private static let maximumReach: CGFloat = 0.115
+
+    private static func tailOffset(at t: CGFloat, reach: CGFloat, phase: Double, turn: CGFloat) -> CGFloat {
+        let stroke = reach * (1.6 - 0.6 * t) * sin(phase - 4.8 * t)
+        return t * t * (turn + stroke)
+    }
+
+    /// A short, tapered crest on the side the fin swept toward. The light
+    /// spreads away from the tip, with a faint trough on its trailing edge.
+    static func drawTailRipples(in context: GraphicsContext, route: KoiPondSwimRoute, at elapsed: TimeInterval) {
+        route.forEachTailRipple(at: elapsed) { push, age in
+            let length = push.length
+            guard route.visibleWater.insetBy(dx: -length, dy: -length).contains(push.center) else { return }
+            let sweep = tailOffset(at: 1, reach: maximumReach * push.tailAmplitude, phase: push.beat, turn: push.bend)
+            var water = context
+            water.clip(to: Path(route.visibleWater))
+            water.translateBy(x: push.center.x, y: push.center.y)
+            water.rotate(by: .radians(push.heading + .pi / 2))
+            water.scaleBy(x: length, y: length)
+            water.translateBy(x: route.spine + sweep, y: 0.49)
+            if sweep < push.bend { water.scaleBy(x: -1, y: 1) }
+
+            let radius = 0.025 + 0.23 * age
+            let start = CGPoint(x: -radius * 0.42, y: radius * 0.75)
+            let end = CGPoint(x: radius, y: -radius * 0.55)
+            var crest = Path()
+            crest.move(to: start)
+            crest.addQuadCurve(to: end, control: CGPoint(x: radius * 0.92, y: radius * 0.86))
+            // Smooth attack followed by a longer decay through the glide.
+            water.opacity *= (push.tailAmplitude - 0.6) / 0.4 * 6.75 * age * (1 - age) * (1 - age)
+            func reflection(_ color: Color) -> GraphicsContext.Shading {
+                .linearGradient(Gradient(colors: [.clear, color, .clear]), startPoint: start, endPoint: end)
+            }
+            water.stroke(crest, with: reflection(Color(themeHex: 0xD1FFF7).opacity(0.055)), lineWidth: 0.038)
+            water.stroke(crest, with: reflection(Color.white.opacity(0.14)), lineWidth: 0.012)
+            water.translateBy(x: 0.012, y: 0.014)
+            water.stroke(crest, with: reflection(Color(themeHex: 0x082934).opacity(0.13)), lineWidth: 0.016)
+        }
+    }
+
     /// The pond is behind the native controls, boards and shoreline. Their
     /// painted shapes determine which parts of a passing fish remain visible.
     static func draw(in context: GraphicsContext, route: KoiPondSwimRoute, at elapsed: TimeInterval) {
@@ -32,7 +72,7 @@ enum KoiPondSwimmer {
         water.rotate(by: .radians(heading + .pi / 2))
         water.scaleBy(x: length, y: length)
 
-        let reach = 0.115 * min(max(amplitude, 0), 1)
+        let reach = maximumReach * min(max(amplitude, 0), 1)
         let turn = min(max(bend, -0.16), 0.16)
         if reach == 0 && turn == 0 {
             water.draw(image, in: photo)
@@ -66,8 +106,7 @@ enum KoiPondSwimmer {
             for index in 1...segments {
                 let t = CGFloat(index) / CGFloat(segments)
                 let nextY = shoulder + 0.71 * t
-                let stroke = reach * (1.6 - 0.6 * t) * sin(tailPhase - 4.8 * t)
-                let next = t * t * (turn + stroke)
+                let next = tailOffset(at: t, reach: reach, phase: tailPhase, turn: turn)
                 band(from: y, to: nextY, offset: offset, next: next)
                 y = nextY
                 offset = next

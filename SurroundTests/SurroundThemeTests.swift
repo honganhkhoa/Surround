@@ -568,7 +568,51 @@ final class SurroundThemeTests: XCTestCase {
     }
 
     @MainActor
-    func testKoiPondOpensWithSwimmingArrivalsOrAPopulatedReducedMotionScene() throws {
+    func testKoiPondRipplesLoopSoftlyBehindTheBank() throws {
+        // Without a board measurement this session paints only water and shore.
+        func pixels(at time: TimeInterval, scheme: ColorScheme) throws -> [UInt8] {
+            let session = KoiPondSwimSession(seed: 31)
+            session.setRunning(true, at: 0)
+            session.setRunning(false, at: time)
+            let scene = KoiPondScene(scheme: scheme, boards: [], swimSession: session)
+                .frame(width: 320, height: 480)
+            return try nativeMaterialPixels(scene, scale: 1).pixels
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            let before = try pixels(at: 15.95, scheme: scheme)
+            let crest = try pixels(at: 16, scheme: scheme)
+            let later = try pixels(at: 19, scheme: scheme)
+            XCTAssertTrue(try pixels(at: 32, scheme: scheme) == crest)
+            var peak = 0, step = 0, changed = 0
+            for i in crest.indices {
+                let delta = abs(Int(crest[i]) - Int(later[i]))
+                peak = max(peak, delta)
+                step = max(step, abs(Int(crest[i]) - Int(before[i])))
+                if delta > 2 { changed += 1 }
+            }
+            XCTAssertGreaterThan(changed, crest.count / 100, "The surface light should travel even with no koi")
+            XCTAssertLessThanOrEqual(peak, 27, "Reflections should stay close to the pond color")
+            XCTAssertLessThanOrEqual(step, 5, "One animation tick across the loop must not flash")
+            // Sample opaque rock on both shores. The night colorMultiply filter
+            // rounds a few RGB samples by one level. Daylight and alpha stay exact.
+            var rounded = 0, bankPeak = 0
+            for corner in [4, 480 - 28] {
+                for row in corner..<(corner + 24) {
+                    let start = (row * 320 + 4) * 4
+                    for i in start..<(start + 24 * 4) where crest[i] != later[i] {
+                        XCTAssertNotEqual(i % 4, 3, "The bank must remain opaque")
+                        bankPeak = max(bankPeak, abs(Int(crest[i]) - Int(later[i])))
+                        rounded += 1
+                    }
+                }
+            }
+            XCTAssertLessThanOrEqual(bankPeak, 1)
+            XCTAssertLessThanOrEqual(rounded, scheme == .dark ? 8 : 0, "Reflections must stay below both banks")
+        }
+    }
+
+    @MainActor
+    func testKoiPondOpensWithMovingResidentsOrAFullReducedMotionSchool() throws {
         let window = CGRect(x: 0, y: 0, width: 440, height: 760)
         let face = BoardSceneShadowRegion(bounds: CGRect(x: 10, y: 170, width: 420, height: 420), isDetailed: true)
         func pixels(_ session: KoiPondSwimSession, measured: Bool, reduceMotion: Bool) throws -> [UInt8] {
@@ -580,21 +624,58 @@ final class SurroundThemeTests: XCTestCase {
         }
         let session = KoiPondSwimSession(seed: 31)
         let empty = try pixels(session, measured: false, reduceMotion: false)
-        let arrival = try pixels(session, measured: true, reduceMotion: false)
-        XCTAssertTrue(empty == arrival, "Receiving the first board measurement must not paint a koi in open water")
+        let opening = try pixels(session, measured: true, reduceMotion: false)
         func changedPixels(_ sample: [UInt8]) -> Int {
             stride(from: 0, to: empty.count, by: 4).filter { i in
                 (0..<3).contains { abs(Int(sample[i + $0]) - Int(empty[i + $0])) > 8 }
             }.count
         }
-        let time = try XCTUnwrap((1...180).map(Double.init).first { time in
-            session.planned.contains { window.insetBy(dx: 45, dy: 70).contains($0.pose(at: time).center) }
-        })
+        XCTAssertGreaterThan(changedPixels(opening), 100, "The first measured frame already contains swimming koi")
         session.setRunning(true, at: 0)
-        session.setRunning(false, at: time)
-        XCTAssertGreaterThan(try changedPixels(pixels(session, measured: true, reduceMotion: false)), 100)
+        session.setRunning(false, at: 2)
+        let moving = try pixels(session, measured: true, reduceMotion: false)
+        XCTAssertFalse(opening == moving, "The opening pose must continue along its course")
         let still = try pixels(KoiPondSwimSession(seed: 31), measured: true, reduceMotion: true)
-        XCTAssertGreaterThan(changedPixels(still), 100, "A fresh Reduce Motion pond must already contain visible fish")
+        XCTAssertGreaterThan(changedPixels(still), changedPixels(opening), "Reduce Motion places the full school immediately")
+    }
+
+    func testKoiPondOpensAtBothDepthsWithVariedApproachAngles() throws {
+        for regular in [false, true] {
+            let window = regular ? CGRect(x: 0, y: 0, width: 1180, height: 820)
+                                 : CGRect(x: 0, y: 0, width: 440, height: 956)
+            let board = regular ? CGRect(x: 495, y: 115, width: 590, height: 590)
+                                : CGRect(x: 0, y: 285, width: 440, height: 440)
+            var slantedArrivals = 0, arrivals = 0
+            var underwaterPortraits = Set<String>()
+            for seed: UInt64 in [0, 1, 2, 31, 54, 129] {
+                let routes = KoiPondSwimSession(seed: seed).routes(for: nil, window: window, water: window,
+                    board: board, detailed: true, avoiding: [], elapsed: 0, regularWidth: regular)
+                let residents = routes.filter { window.contains($0.bounds(at: 0)) }
+                XCTAssertEqual(residents.filter(\.submerged).count, 1)
+                XCTAssertEqual(residents.filter { !$0.submerged }.count, regular ? 2 : 1)
+                XCTAssertEqual(Set(residents.map(\.assetName)).count, residents.count,
+                               "With room for different markings, mix the opening school")
+                underwaterPortraits.insert(try XCTUnwrap(residents.first(where: \.submerged)).assetName)
+                // At least 15 degrees away from either screen axis.
+                func diagonal(_ pose: KoiPondSwimPose) -> Bool {
+                    min(abs(sin(pose.heading)), abs(cos(pose.heading))) > sin(Double.pi / 12)
+                }
+                XCTAssertTrue(residents.contains { diagonal($0.pose(at: 0)) })
+                for (index, resident) in residents.enumerated() {
+                    XCTAssertFalse(residents.prefix(index).contains { $0.bounds(at: 0).intersects(resident.bounds(at: 0)) })
+                }
+                for route in routes where !window.contains(route.bounds(at: 0)) {
+                    XCTAssertFalse(window.intersects(route.bounds(at: 0)))
+                    let crossing = try XCTUnwrap(stride(from: 0.0, through: route.duration, by: 0.2).first {
+                        window.contains(route.pose(at: $0).center)
+                    })
+                    arrivals += 1
+                    if diagonal(route.pose(at: crossing)) { slantedArrivals += 1 }
+                }
+            }
+            XCTAssertGreaterThan(underwaterPortraits.count, 1, "The same koi should not always start under glass")
+            XCTAssertGreaterThan(slantedArrivals, arrivals / 3, "The school should glide in along varied bearings")
+        }
     }
 
     func testKoiPondWaitsForTheFirstBoardAndSurvivesMissingZenAnchors() throws {
@@ -610,7 +691,8 @@ final class SurroundThemeTests: XCTestCase {
         let measured = routes(KoiPondSwimSession(seed: 31), game: 1, board: play.board, at: 2)
         let absent = routes(session, game: 1, board: nil, at: 6)
         XCTAssertEqual(initial.count, 5)
-        try assertKoiEnterFromTheEdge(initial, in: window, at: 2)
+        XCTAssertTrue(initial.contains { window.contains($0.pose(at: 2).center) })
+        try assertKoiEnterFromTheEdge(initial.filter { !window.intersects($0.bounds(at: 2)) }, in: window, at: 2)
         XCTAssertEqual(initial.map { $0.pose(at: 2) }, measured.map { $0.pose(at: 2) })
         XCTAssertEqual(initial.map(\.length), measured.map(\.length))
         XCTAssertEqual(absent.map(\.id), initial.map(\.id))
@@ -622,7 +704,8 @@ final class SurroundThemeTests: XCTestCase {
         let next = routes(session, game: 2, board: play.board, at: 9)
         let independent = routes(KoiPondSwimSession(seed: 31), game: 2, board: play.board, at: 9)
         XCTAssertEqual(next.count, 5)
-        try assertKoiEnterFromTheEdge(next, in: window, at: 9)
+        XCTAssertTrue(next.contains { window.contains($0.pose(at: 9).center) })
+        try assertKoiEnterFromTheEdge(next.filter { !window.intersects($0.bounds(at: 9)) }, in: window, at: 9)
         XCTAssertEqual(next.map { $0.pose(at: 9) }, independent.map { $0.pose(at: 9) })
         XCTAssertNotEqual(next.map { $0.pose(at: 9) }, initial.map { $0.pose(at: 9) })
     }
@@ -1092,8 +1175,7 @@ final class SurroundThemeTests: XCTestCase {
         XCTAssertGreaterThan(visibleRailTravel, 24, "A koi should move through the exposed rail beside the covered game")
     }
 
-    /// Sample the actual pond first with no fish in the target and then as a
-    /// planned route crosses it. Layout reservations are identical in both frames.
+    /// Compare a passing koi against the same instant of reflected light.
     @MainActor
     private func koiPondCrossing<Cover: View>(in probe: CGRect, reservations: [CGRect],
                                              viewport: CGRect? = nil,
@@ -1105,22 +1187,21 @@ final class SurroundThemeTests: XCTestCase {
         let regularWidth = size.width >= 1000
         let board = BoardSceneShadowRegion(bounds: boardBounds, isDetailed: true, cellSize: boardBounds.width / 20)
         let school = KoiPondSwimSession(seed: seed)
-        let pond = ZStack(alignment: .topLeading) {
-            KoiPondScene(scheme: scheme, boards: [board] + [secondary].compactMap { $0 },
-                         gameArea: viewport ?? CGRect(x: 0, y: 116, width: 440, height: 768),
-                         controlReservations: reservations, swimSession: school)
-            cover()
+        func render(_ session: KoiPondSwimSession, withFish: Bool) throws -> UIImage {
+            let pond = ZStack(alignment: .topLeading) {
+                KoiPondScene(scheme: scheme, boards: withFish ? [board] + [secondary].compactMap { $0 } : [],
+                             gameArea: viewport ?? CGRect(x: 0, y: 116, width: 440, height: 768),
+                             controlReservations: reservations, swimSession: session)
+                cover()
+            }
+            .environment(\.colorScheme, scheme)
+            .environment(\.horizontalSizeClass, regularWidth ? .regular : .compact)
+            .frame(width: size.width, height: size.height)
+            return try XCTUnwrap(ImageRenderer(content: pond).uiImage)
         }
-        .environment(\.colorScheme, scheme)
-        .environment(\.horizontalSizeClass, regularWidth ? .regular : .compact)
-        .frame(width: size.width, height: size.height)
-        func render() throws -> UIImage { try XCTUnwrap(ImageRenderer(content: pond).uiImage) }
-        _ = try render()
+        _ = try render(school, withFish: true)
         XCTAssertEqual(school.planned.count, regularWidth ? 7 : 5)
         let times = stride(from: 0.0, through: 1800.0, by: 0.5)
-        let clearTime = try XCTUnwrap(times.first { time in
-            !school.planned.contains { $0.isPresent(at: time) && $0.bounds(at: time).intersects(probe) }
-        })
         func nearest(_ time: Double) -> CGFloat {
             school.planned.compactMap { route -> CGFloat? in
                 guard route.isPresent(at: time), route.bounds(at: time).intersects(probe) else { return nil }
@@ -1128,17 +1209,15 @@ final class SurroundThemeTests: XCTestCase {
                 return hypot(center.x - probe.midX, center.y - probe.midY)
             }.min() ?? .infinity
         }
-        let crossing = times.lazy.filter { $0 > clearTime }.map { (time: $0, distance: nearest($0)) }
+        let crossing = times.lazy.map { (time: $0, distance: nearest($0)) }
             .filter { $0.distance.isFinite }.min { $0.distance < $1.distance }
         let crossingTime = try XCTUnwrap(crossing?.time, "The passing frame must contain a koi at the sampled gap")
-        func advance(by seconds: Double) {
-            school.setRunning(true, at: 0)
-            school.setRunning(false, at: seconds)
+        let empty = KoiPondSwimSession(seed: seed)
+        for session in [empty, school] {
+            session.setRunning(true, at: 0)
+            session.setRunning(false, at: crossingTime)
         }
-        advance(by: clearTime)
-        let clear = try render()
-        advance(by: crossingTime - clearTime)
-        return (clear, try render())
+        return try (render(empty, withFish: false), render(school, withFish: true))
     }
 
     private func koiPondClockFaces(in clocks: CGRect, stacked: Bool, direction: LayoutDirection = .leftToRight) -> some View {
@@ -1239,7 +1318,7 @@ final class SurroundThemeTests: XCTestCase {
                                    : gap.offsetBy(dx: 0, dy: 10)
             func sample(foreground: Bool) throws -> (clear: UIImage, fish: UIImage) {
                 try koiPondCrossing(in: gap, reservations: panels, viewport: viewport, boardBounds: physical(.board),
-                                    scheme: .dark, seed: analyze ? 84 : 13) {
+                                    scheme: .dark, seed: analyze ? 84 : 12) {
                     if foreground {
                         koiPondClockFaces(in: clocks, stacked: plan.stackedClocks, direction: .rightToLeft)
                         if analyze {
@@ -1287,6 +1366,50 @@ final class SurroundThemeTests: XCTestCase {
             if reduceTransparency { XCTAssertEqual(changed, 0, "The native Reduce Transparency face occludes the passing fish") }
             else { XCTAssertGreaterThan(changed, 80, "A secondary glass board must let the passing fish show through") }
         }
+    }
+
+    @MainActor
+    func testKoiPondTailRipplesStayAtSurfacePushesAndFadeOnGlides() throws {
+        let pond = CGRect(x: 0, y: 0, width: 440, height: 956)
+        let routes = KoiPondSwimSchool(seed: 31).routes(in: pond, gameArea: pond,
+            board: CGRect(x: 0, y: 285, width: 440, height: 440), detailed: true, avoiding: [])
+        let surface = try XCTUnwrap(routes.first { !$0.submerged })
+        let deep = try XCTUnwrap(routes.first(where: \.submerged))
+        let times = stride(from: 0.0, through: 180.0, by: 0.05)
+        var push: (time: Double, pose: KoiPondSwimPose)?
+        var quiet = 0.0
+        for time in times {
+            deep.forEachTailRipple(at: time) { _, _ in XCTFail("A submerged tail disturbed the surface") }
+            quiet = surface.pose(at: time).tailAmplitude == 0 ? quiet + 0.05 : 0
+            surface.forEachTailRipple(at: time) { pose, age in
+                XCTAssertGreaterThan(pose.tailAmplitude, 0.6)
+                XCTAssertLessThan(quiet, KoiPondSwimRoute.rippleLifetime)
+                if push == nil, age < 0.05, pond.insetBy(dx: 85, dy: 85).contains(pose.center) {
+                    push = (time - age * KoiPondSwimRoute.rippleLifetime, pose)
+                }
+            }
+        }
+        let stroke = try XCTUnwrap(push)
+        var found = false
+        surface.forEachTailRipple(at: stroke.time + 0.4) { pose, age in
+            guard abs(age * KoiPondSwimRoute.rippleLifetime - 0.4) < 0.001 else { return }
+            found = true
+            XCTAssertEqual(pose.center.x, stroke.pose.center.x, accuracy: 0.001)
+            XCTAssertEqual(pose.center.y, stroke.pose.center.y, accuracy: 0.001)
+        }
+        XCTAssertTrue(found, "A crest should spread from the original push while the fish moves on")
+        // Face the fish to the right and render just the water it displaced.
+        let wake = Canvas { context, _ in
+            context.translateBy(x: 100, y: 100)
+            context.rotate(by: .radians(-stroke.pose.heading))
+            context.translateBy(x: -stroke.pose.center.x, y: -stroke.pose.center.y)
+            KoiPondSwimmer.drawTailRipples(in: context, route: surface, at: stroke.time + 0.4)
+        }.frame(width: 200, height: 200)
+        let frame = try nativeMaterialPixels(wake, scale: 2)
+        let ink = stride(from: 3, to: frame.pixels.count, by: 4).filter { frame.pixels[$0] > 3 }
+        XCTAssertGreaterThan(ink.count, 20)
+        XCTAssertTrue(ink.allSatisfy { ($0 / 4) % frame.width < frame.width / 2 })
+        XCTAssertLessThan(ink.map { frame.pixels[$0] }.max() ?? 0, 64, "The wake should be translucent")
     }
 
     @MainActor
@@ -1428,6 +1551,33 @@ final class SurroundThemeTests: XCTestCase {
                 XCTAssertFalse(painted.isNull, "The native renderer must paint \(route.assetName)")
                 XCTAssertTrue(expected.insetBy(dx: -1, dy: -1).contains(painted),
                               "\(route.assetName) extends beyond its reserved body and tail at \(time) seconds")
+            }
+        }
+    }
+
+    @MainActor
+    func testKoiPondPolishedRimFollowsPhysicalLightAndLeavesTheGridClear() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            let board = KoiPondBoard.appearance(for: scheme)
+            let glass = KoiPondGlassFace(tint: try XCTUnwrap(board.waterGlass),
+                opaqueColor: board.surfaceColor(detailed: false), surfaceIsInScene: true,
+                cellSize: 20, cornerRadius: 0, reduceTransparency: false)
+                .frame(width: 180, height: 180)
+                .environment(\.colorScheme, scheme)
+            let pane = try nativeMaterialPixels(glass, scale: 3)
+            let rtl = try nativeMaterialPixels(glass.environment(\.layoutDirection, .rightToLeft), scale: 3)
+            XCTAssertTrue(pane.pixels == rtl.pixels, "The light comes from the lilies in both directions")
+            func pixel(_ x: Int, _ y: Int) -> ArraySlice<UInt8> {
+                let start = (y * pane.width + x) * 4
+                return pane.pixels[start..<(start + 4)]
+            }
+            func green(_ x: Int, _ y: Int) -> Int { Int(pane.pixels[(y * pane.width + x) * 4 + 1]) }
+            XCTAssertGreaterThan(green(80, 1), green(460, 538) + 70)
+            XCTAssertGreaterThan(green(270, 532), green(270, 535), "Light returns inside the lower lip")
+            let center = pixel(270, 270)
+            for i in 12..<528 {
+                XCTAssertTrue(pixel(i, 270) == center && pixel(270, i) == center,
+                              "The bevel must end before the first grid line")
             }
         }
     }
