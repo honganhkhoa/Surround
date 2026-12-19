@@ -1174,7 +1174,7 @@ private struct ImageStoneCanvas: View, Equatable {
                 // living face gets a small shoulder accent before all marks.
                 if !stone.isRemoved {
                     shading.draw(in: stoneContext, rect: stone.rect, color: stone.color,
-                                 cellSize: cellSize, lightDirection: lightDirection)
+                                 cellSize: cellSize, lightDirection: lightDirection, outline: images.outline)
                 }
                 if let contour = images.fiberContour(stone.color, variant: stone.variant) {
                     // Eight stable tuft patterns per artwork keep a dense
@@ -1324,11 +1324,9 @@ struct Stones: View {
                         ))
                     }
                     if isRemoved {
-                        if stoneColor == .white {
-                            whiteCapturedPath.addEllipse(in: stoneRect)
-                        } else {
-                            blackCapturedPath.addEllipse(in: stoneRect)
-                        }
+                        let captured = stoneColor == .white ? whiteCapturedPath : blackCapturedPath
+                        let outline = stoneImages?.outline ?? .circle
+                        captured.addPath(outline.path(in: stoneRect).cgPath)
                     } else {
                         if stoneColor == .white {
                             whiteLivingPath.addEllipse(in: stoneRect)

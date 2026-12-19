@@ -3723,6 +3723,8 @@ final class SurroundThemeTests: XCTestCase {
             XCTAssertLessThanOrEqual(board.gridLineScale, 1, "The vermilion grid stays fine")
             XCTAssertNil(board.boardDepth, "Paper does not introduce a thick slab or move the playing surface")
             XCTAssertNil(board.boardReflection, "The paper playing surface stays matte")
+            XCTAssertEqual(board.imageStoneShadow, .raisedBloom, "Both shadows follow the petal edges")
+            XCTAssertEqual(board.stoneImages?.outline, .softPlum)
             XCTAssertGreaterThanOrEqual(contrast(theme.detailSecondaryForeground, theme.panel, style: style), 4.5,
                                        "The empty Chat composer's placeholder remains readable on paper")
             XCTAssertGreaterThan(contrast(board.black.flat, board.white.flat, style: style), 7)
@@ -3864,6 +3866,60 @@ final class SurroundThemeTests: XCTestCase {
         }
     }
 
+    func testPaperBlossomsFivePetalCutMatchesTheDetailedStoneOutline() throws {
+        let images = try XCTUnwrap(SurroundTheme.paperBlossoms.board(for: .light).stoneImages)
+        let black = try XCTUnwrap(images.black.first?.cgImage)
+        let side = black.width
+        let center = CGFloat(side) / 2
+        let radius = center * images.footprint
+        let rect = CGRect(x: center - radius, y: center - radius, width: 2 * radius, height: 2 * radius)
+        let outline = images.outline.path(in: rect).cgPath
+        let ink = try rgbaPixels(for: black, side: side)
+        let alpha = stride(from: 3, to: ink.count, by: 4)
+        let night = try XCTUnwrap(SurroundTheme.paperBlossoms.board(for: .dark).stoneImages)
+        for color: StoneColor in [.black, .white] {
+            let variants = images.variants(color)
+            XCTAssertEqual(variants.count, 3)
+            XCTAssertEqual(variants, night.variants(color), "Changing appearance keeps the same paper at each point")
+            var papers = Set<Data>()
+            for image in variants {
+                let source = try XCTUnwrap(image.cgImage)
+                XCTAssertEqual(source.width, side)
+                XCTAssertEqual(source.height, side)
+                let pixels = try rgbaPixels(for: source, side: side)
+                XCTAssertTrue(alpha.allSatisfy { abs(Int(ink[$0]) - Int(pixels[$0])) <= 1 },
+                              "Every paper uses the same five-petal cut")
+                papers.insert(Data(pixels))
+            }
+            XCTAssertEqual(papers.count, 3, "Each paper has a distinct grain and fold depth")
+        }
+
+        // Halfway between the tips and the shallow dips, a circle would cover all ten samples.
+        for index in 0..<10 {
+            let angle = CGFloat(index) * .pi / 5
+            let point = CGPoint(x: center + 0.94 * radius * sin(angle),
+                                y: center - 0.94 * radius * cos(angle))
+            let isPetal = index.isMultiple(of: 2)
+            XCTAssertEqual(outline.contains(point), isPetal)
+            XCTAssertEqual(ink[(Int(point.y) * side + Int(point.x)) * 4 + 3] > 127, isPetal)
+        }
+
+        // A pixel center has a binary inside/outside result. Only pixels
+        // straddling the cut may have partial coverage in the raster.
+        let edge = outline.copy(strokingWithWidth: 1, lineCap: .round, lineJoin: .round, miterLimit: 1)
+        for y in 0..<side {
+            for x in 0..<side {
+                let point = CGPoint(x: CGFloat(x) + 0.5, y: CGFloat(y) + 0.5)
+                let coverage = ink[(y * side + x) * 4 + 3]
+                if outline.contains(point) != (coverage > 127) {
+                    guard coverage > 0, coverage < 255, edge.contains(point) else {
+                        return XCTFail("Paper cut differs from the detailed outline at \(point)")
+                    }
+                }
+            }
+        }
+    }
+
     @MainActor
     func testPaperBlossomsBlackFacetLiftPreservesOtherRendering() throws {
         typealias Raster = (pixels: [UInt8], width: Int, height: Int)
@@ -3908,8 +3964,7 @@ final class SurroundThemeTests: XCTestCase {
                             let radiusSquared = dx * dx + dy * dy
                             alphaDelta = max(alphaDelta,
                                 abs(Int(after.pixels[offset + 3]) - Int(before.pixels[offset + 3])))
-                            // The normalized paper asset's interior alpha is
-                            // 252–254; do not discard its near-opaque face.
+                            // Sample the fully covered face beneath game marks.
                             if radiusSquared < cell * cell / 16, before.pixels[offset + 3] > 250 {
                                 interiorLift += brightness(after.pixels, offset) - brightness(before.pixels, offset)
                                 interiorCount += 1
@@ -3996,6 +4051,18 @@ final class SurroundThemeTests: XCTestCase {
         }
     }
 
+    private static let linearComponent = (0...255).map { byte -> Double in
+        let value = Double(byte) / 255
+        return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+
+    private func pixelLuminance(_ pixels: [UInt8], _ offset: Int) -> Double {
+        let red = Self.linearComponent[Int(pixels[offset])]
+        let green = Self.linearComponent[Int(pixels[offset + 1])]
+        let blue = Self.linearComponent[Int(pixels[offset + 2])]
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+    }
+
     @MainActor
     func testPaperBlossomsClockPrintCoversTheFaceAndKeepsTimeReadable() throws {
         let theme = SurroundTheme.paperBlossoms
@@ -4026,10 +4093,15 @@ final class SurroundThemeTests: XCTestCase {
                         let active = isWarning ? warning : running
                         var facePixels = 0, printedPixels = 0, escapedPixels = 0
                         var largestDifference = 0, inkSample = 0
+                        var leastContrastBackground = color == .black ? 0.0 : 1.0
                         for i in stride(from: 0, to: idle.count, by: 4) {
                             if idle[i + 3] == 0 && active[i + 3] > 3 { escapedPixels += 1 }
                             guard idle[i + 3] == 255 else { continue }
                             facePixels += 1
+                            // The most saturated fold need not be the one closest to the text.
+                            let level = pixelLuminance(active, i)
+                            leastContrastBackground = color == .black ? max(leastContrastBackground, level)
+                                                                      : min(leastContrastBackground, level)
                             let change = difference(active, idle, at: i)
                             if change > 24 { printedPixels += 1 }
                             if change > largestDifference {
@@ -4043,15 +4115,16 @@ final class SurroundThemeTests: XCTestCase {
                         XCTAssertLessThan(coverage, 0.65, "Leave the original paper visible between petals: \(detail)")
                         XCTAssertGreaterThan(difference(running, warning, at: inkSample), 12,
                                              "Low time uses a distinct print: \(detail)")
-                        let ink = Color(.sRGB, red: Double(active[inkSample]) / 255,
-                                        green: Double(active[inkSample + 1]) / 255,
-                                        blue: Double(active[inkSample + 2]) / 255)
+                        func minimumContrast(_ ink: Color) -> Double {
+                            let text = luminance(ink, style: style)
+                            return (max(text, leastContrastBackground) + 0.05) / (min(text, leastContrastBackground) + 0.05)
+                        }
                         let timer = isWarning ? theme.clockSuddenDeathAccent(color, scheme: scheme)
                                               : theme.clockForeground(color, scheme: scheme)
-                        XCTAssertGreaterThanOrEqual(contrast(timer, ink, style: style), 4.5,
+                        XCTAssertGreaterThanOrEqual(minimumContrast(timer), 4.5,
                                                     "The countdown stays readable over a petal: \(detail)")
                         if case .strip(carriesSecondaryText: true) = placement {
-                            XCTAssertGreaterThanOrEqual(contrast(theme.identitySecondary(color), ink, style: style), 4.5,
+                            XCTAssertGreaterThanOrEqual(minimumContrast(theme.identitySecondary(color)), 4.5,
                                                         "Secondary text stays readable over a petal: \(detail)")
                         }
                     }
@@ -4085,16 +4158,6 @@ final class SurroundThemeTests: XCTestCase {
         let asset = try XCTUnwrap(UIImage(named: "PaperBlossomsTurnedCorner",
                                          in: Bundle(for: Self.self), compatibleWith: nil))
         XCTAssertNotNil(asset.cgImage, "The actual vermilion reverse must ship in the theme catalog")
-        let linear = (0...255).map { byte -> Double in
-            let value = Double(byte) / 255
-            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
-        }
-        func pixelLuminance(_ pixels: [UInt8], _ offset: Int) -> Double {
-            let red = linear[Int(pixels[offset])]
-            let green = linear[Int(pixels[offset + 1])]
-            let blue = linear[Int(pixels[offset + 2])]
-            return 0.2126 * red + 0.7152 * green + 0.0722 * blue
-        }
         let players = [OGSUser(username: "ordinary", id: 1),
                        OGSUser(username: "moderator", id: 2, isModerator: true),
                        OGSUser(username: "professional", id: 3, professional: true),

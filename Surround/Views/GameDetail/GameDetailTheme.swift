@@ -757,9 +757,8 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
                 gridLineScale: 0.82,
                 stoneImages: PaperBlossomsAssets.stones,
                 stoneLightDirection: .upperLeft,
-                // The firmer two-layer profile lifts ivory folds off rice
-                // paper; it adds only cast/contact shadows, never gloss.
-                imageStoneShadow: .raisedGlass,
+                // Both shadow passes follow the cuts between paper petals.
+                imageStoneShadow: .raisedBloom,
                 imageStoneShading: .clamshellShoulder,
                 hasIvoryPaperBacking: true,
                 gridColor: Color(themeHex: 0x9E2F25),
@@ -3174,9 +3173,16 @@ private final class PaperBlossomsAssets {
     static let board = UIImage(named: "PaperBlossomsBoard", in: bundle, compatibleWith: nil)
         .map { BoardTexture(image: $0, mapping: .board, tint: Color(themeHex: 0xDBCAB5)) }
     static let stones: StoneImages? = {
-        guard let black = UIImage(named: "PaperBlossomsBlackStone", in: bundle, compatibleWith: nil),
-              let white = UIImage(named: "PaperBlossomsWhiteStone", in: bundle, compatibleWith: nil) else { return nil }
-        return StoneImages(black: [black], white: [white], blackFaceGain: 1.3)
+        // Keep the original first for standalone stones. Board intersections
+        // select a stable paper grain from the same three cuts in both appearances.
+        let pairs = ["", "1", "2"].compactMap { suffix -> (UIImage, UIImage)? in
+            guard let black = UIImage(named: "PaperBlossomsBlackStone" + suffix, in: bundle, compatibleWith: nil),
+                  let white = UIImage(named: "PaperBlossomsWhiteStone" + suffix, in: bundle, compatibleWith: nil)
+            else { return nil }
+            return (black, white)
+        }
+        guard !pairs.isEmpty else { return nil }
+        return StoneImages(black: pairs.map { $0.0 }, white: pairs.map { $0.1 }, outline: .softPlum, blackFaceGain: 1.3)
     }()
     static let turnedCorner = UIImage(named: "PaperBlossomsTurnedCorner", in: bundle, compatibleWith: nil)
     static let portrait = UIImage(named: "PaperBlossomsScenePortrait", in: bundle, compatibleWith: nil)
@@ -3220,7 +3226,7 @@ private enum PaperBlossomsColors {
     static let blackAccent = adaptive(0xF2C5A0, 0xEFC6A2)
     static let whiteAccent = adaptive(0x8D3026, 0x752B22)
     static let stripOchre = adaptive(0xFFCA61, 0xEAB656)
-    static let stripCoral = adaptive(0xFBC8A8, 0xF4AD99)
+    static let stripCoral = adaptive(0xFFC894, 0xFFAC7E)
     static let turnOutline = adaptive(0xAD392B, 0xEAB98D)
     static let turnGlow = adaptive(0xC75A3D, 0xDAA174)
     static let blackBorder = adaptive(0xCBB99B, 0xBFA78A)
@@ -3343,7 +3349,7 @@ struct PaperBlossomsControlSurface: View {
     }
 }
 
-/// A flat plum-blossom print on the running player's paper, behind the clock lettering.
+/// A single impression of the playing stone on the running player's paper.
 struct PaperBlossomsClockPrint<Face: InsettableShape>: View {
     enum Placement {
         case card(countdownTrailing: Bool)
@@ -3364,55 +3370,56 @@ struct PaperBlossomsClockPrint<Face: InsettableShape>: View {
             return color == .black ? Color(themeHex: 0x7B444F) : PaperBlossomsColors.stripOchre
         }
         if isWarning {
-            return Color(themeHex: color == .black ? 0x783E34 : 0xEBB093)
+            return Color(themeHex: color == .black ? 0x853925 : 0xFFA078)
         }
-        return Color(themeHex: color == .black ? 0x8B525D : 0xD69A50)
+        return Color(themeHex: color == .black ? 0x985768 : 0xCE8A3A)
     }
 
     var body: some View {
         Canvas { context, size in
-            let width = size.width, height = size.height
-            let pigment = GraphicsContext.Shading.color(ink)
-            func stamp(x: CGFloat, y: CGFloat, radius: CGFloat, angle: Double) {
-                var press = context
-                press.translateBy(x: x * width, y: y * height)
-                press.scaleBy(x: radius, y: radius)
-                press.rotate(by: .degrees(angle))
-                press.fill(paperBlossomsFlower, with: pigment)
-            }
+            let center: CGPoint, diameter: CGFloat
+            let pigment: GraphicsContext.Shading
             switch placement {
             case .card(let countdownTrailing):
-                let radius = min(width * 0.27, height * 0.53)
-                stamp(x: countdownTrailing ? 0.24 : 0.75, y: 0.75, radius: radius, angle: -8)
-                stamp(x: countdownTrailing ? 0.035 : 0.09, y: countdownTrailing ? 0.22 : 0,
-                      radius: radius * 0.57, angle: 15)
+                center = CGPoint(x: size.width * (countdownTrailing ? 0.255 : 0.745), y: size.height * 0.475)
+                diameter = min(size.width * 0.43, size.height * 0.88)
+                // Leave the capture count on quieter paper.
+                pigment = .linearGradient(Gradient(colors: [ink.opacity(0.8), ink.opacity(0.16)]),
+                                          startPoint: CGPoint(x: 0, y: size.height * 0.58),
+                                          endPoint: CGPoint(x: 0, y: size.height * 0.84))
             case .strip:
-                // On a 28 pt Home chip, crop one large bloom between the name and the time.
-                let radius = min(width * 0.19, height * 1.24)
-                stamp(x: 0.44, y: 0.83, radius: radius, angle: 6)
-                stamp(x: 0.23, y: -0.12, radius: radius * 0.47, angle: -14)
+                center = CGPoint(x: size.width * 0.44, y: size.height * 0.55)
+                diameter = min(size.width * 0.4, size.height * 1.55)
+                pigment = .color(ink)
             }
+
+            let rect = CGRect(x: center.x - diameter / 2, y: center.y - diameter / 2,
+                              width: diameter, height: diameter)
+            let cut = StoneOutline.softPlum.path(in: rect)
+            context.clip(to: cut)
+            // The five creases meet at the stone's junction. Ink lifts the
+            // charcoal and darkens the ivory, so reverse density to keep the
+            // upper-left petal lit on both papers, even on mirrored cards.
+            func crease(_ index: Int) -> CGPoint {
+                let angle = CGFloat(2 * index - 1) * .pi / 5
+                return CGPoint(x: center.x + diameter * sin(angle), y: center.y - diameter * cos(angle))
+            }
+            for (index, light) in [0.17, -0.06, -0.18, 0.04, 0.24].enumerated() {
+                var facet = Path()
+                facet.move(to: center)
+                facet.addLine(to: crease(index))
+                facet.addLine(to: crease(index + 1))
+                facet.closeSubpath()
+                context.opacity = 0.7 + (color == .black ? light : -light)
+                context.fill(facet, with: pigment)
+            }
+            context.opacity = 0.22
+            context.stroke(cut, with: pigment, lineWidth: 1.5)
         }
         .clipShape(shape)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
-}
-
-/// The five rounded lobes form one silhouette. Both impressions use the same printing block.
-private let paperBlossomsFlower = Path { path in
-    let valleyX = 0.42 * sin(CGFloat.pi / 5)
-    let valleyY = -0.42 * cos(CGFloat.pi / 5)
-    for petal in 0..<5 {
-        let rotation = CGAffineTransform(rotationAngle: CGFloat(petal) * 2 * .pi / 5)
-        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: x, y: y).applying(rotation)
-        }
-        if petal == 0 { path.move(to: point(-valleyX, valleyY)) }
-        path.addCurve(to: point(0, -1), control1: point(-0.55, -0.75), control2: point(-0.30, -1))
-        path.addCurve(to: point(valleyX, valleyY), control1: point(0.32, -1), control2: point(0.51, -0.72))
-    }
-    path.closeSubpath()
 }
 
 /// The vermilion action can sit over the same pigment in the garden.
@@ -4671,7 +4678,7 @@ struct ThemeStatusBarContrast: View {
         if !hidden, theme.showsSceneArt, opacity > 0 {
             StatusBarContrastSurface(color: UIColor(theme.pageBackground), opacity: opacity,
                                      gradesCornerTray: theme == .koiPond || theme == .goldenCrumb || theme == .dahliaNursery,
-                                     keepsLinenClear: theme == .goldenCrumb)
+                                     wash: theme == .paperBlossoms ? .paper : theme == .goldenCrumb ? .linen : .standard)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -4680,10 +4687,11 @@ struct ThemeStatusBarContrast: View {
 }
 
 private struct StatusBarContrastSurface: UIViewRepresentable {
+    enum Wash { case standard, linen, paper }
     let color: UIColor
     let opacity: CGFloat
     let gradesCornerTray: Bool
-    let keepsLinenClear: Bool
+    let wash: Wash
 
     func makeUIView(context: Context) -> StatusBarContrastView {
         StatusBarContrastView()
@@ -4692,22 +4700,24 @@ private struct StatusBarContrastSurface: UIViewRepresentable {
     func updateUIView(_ view: StatusBarContrastView, context: Context) {
         view.color = color.withAlphaComponent(opacity)
         view.gradesCornerTray = gradesCornerTray
-        view.keepsLinenClear = keepsLinenClear
+        view.wash = wash
         view.setNeedsLayout()
     }
 
     final class StatusBarContrastView: UIView {
         var color: UIColor = .clear
         var gradesCornerTray = false
-        var keepsLinenClear = false
+        var wash = Wash.standard
         private let gradient = CAGradientLayer()
         private let trayLight = CAGradientLayer()
-        private let phoneStatusMask = CAGradientLayer()
+        private let statusMask = CAGradientLayer()
 
         override init(frame: CGRect) {
             super.init(frame: frame)
             isUserInteractionEnabled = false
             layer.addSublayer(gradient)
+            statusMask.startPoint = CGPoint(x: 0, y: 0.5)
+            statusMask.endPoint = CGPoint(x: 1, y: 0.5)
             trayLight.type = .radial
             trayLight.startPoint = CGPoint(x: 0.5, y: 0.5)
             trayLight.endPoint = CGPoint(x: 1, y: 1)
@@ -4779,28 +4789,48 @@ private struct StatusBarContrastSurface: UIViewRepresentable {
                   abs(windowFrame.minY - window.bounds.minY) < 1 else { return }
             let frame = convert(windowFrame, from: window)
             gradient.isHidden = false
-            gradient.frame = CGRect(x: 0, y: frame.minY, width: bounds.width,
-                                    height: frame.height + 18)
-            gradient.colors = [color.cgColor, color.cgColor, color.withAlphaComponent(0).cgColor]
-            // Keep even the shorter iPad status glyphs on stable pigment,
-            // then feather only the lower edge of their margin.
-            gradient.locations = [0, NSNumber(value: Double(max(0, frame.height - 3) / (frame.height + 18))), 1]
-            // Portrait phones with a sensor housing put the time to its left and
-            // indicators to its right. Leave the stitched hem in its own light.
-            if keepsLinenClear, window.traitCollection.userInterfaceIdiom == .phone,
-               window.bounds.height > window.bounds.width, windowFrame.height > 40 {
-                phoneStatusMask.frame = gradient.bounds
-                phoneStatusMask.startPoint = CGPoint(x: 0, y: 0.5)
-                phoneStatusMask.endPoint = CGPoint(x: 1, y: 0.5)
-                let time = UIColor.black.cgColor
-                let icons = UIColor.black.withAlphaComponent(0.4).cgColor
-                let clear = UIColor.clear.cgColor
-                phoneStatusMask.colors = [clear, time, time, clear, clear, icons, icons]
-                phoneStatusMask.locations = [0.10, 0.145, 0.245, 0.38, 0.64, 0.77, 1]
-                gradient.mask = phoneStatusMask
+            let height = frame.height + (wash == .paper ? 36 : 18)
+            gradient.frame = CGRect(x: 0, y: frame.minY, width: bounds.width, height: height)
+            if wash == .paper {
+                // Keep peak contrast behind the glyphs and ease back into the
+                // branch and lantern before the bottom of a tall phone bar.
+                let baseline = frame.height - min(11, frame.height * 0.2)
+                let top: CGFloat = frame.height > 40 ? 0.74 : 1
+                gradient.colors = [top, 1, 0.96, 0.4, 0.08, 0].map {
+                    color.withAlphaComponent(color.cgColor.alpha * $0).cgColor
+                }
+                gradient.locations = [0, frame.height * 0.5, baseline, frame.height + 5, height - 14, height]
+                    .map { NSNumber(value: Double($0 / height)) }
             } else {
-                gradient.mask = nil
+                gradient.colors = [color.cgColor, color.cgColor, color.withAlphaComponent(0).cgColor]
+                // Keep even the shorter iPad status glyphs on stable pigment,
+                // then feather only the lower edge of their margin.
+                gradient.locations = [0, NSNumber(value: Double(max(0, frame.height - 3) / height)), 1]
             }
+            // Leave the garden visible between status groups. The iPad has a
+            // longer date and app name at the leading edge, even in portrait.
+            let idiom = window.traitCollection.userInterfaceIdiom
+            let tallPhone = idiom == .phone && window.bounds.height > window.bounds.width && frame.height > 40
+            let full = UIColor.black.cgColor
+            let faint = UIColor.black.withAlphaComponent(0.4).cgColor
+            let clear = UIColor.clear.cgColor
+            switch wash {
+            case .paper where idiom == .pad && frame.width >= 700:
+                statusMask.colors = [full, full, clear, clear, full, full]
+                statusMask.locations = [0, 290 / frame.width, 0.49, 0.6, 1 - 180 / frame.width, 1]
+                    .map { NSNumber(value: Double($0)) }
+            case .paper where tallPhone:
+                statusMask.colors = [full, full, faint, faint, full, full]
+                statusMask.locations = [0, 0.26, 0.46, 0.54, 0.7, 1]
+            case .linen where tallPhone:
+                statusMask.colors = [clear, full, full, clear, clear, faint, faint]
+                statusMask.locations = [0.10, 0.145, 0.245, 0.38, 0.64, 0.77, 1]
+            default:
+                gradient.mask = nil
+                return
+            }
+            statusMask.frame = gradient.bounds
+            gradient.mask = statusMask
         }
     }
 }

@@ -102,6 +102,49 @@ struct StonePalette: Equatable {
     }
 }
 
+/// The visible edge of a detailed stone, shared by surface shading and outlines.
+struct StoneOutline: InsettableShape, Equatable {
+    private let unitPath: Path?
+    private var insetAmount: CGFloat = 0
+
+    static let circle = Self(unitPath: nil)
+
+    // Match the five cuts of the Soft plum artwork. Its folds meet at the
+    // intersection, slightly below the center of the silhouette's bounds.
+    static let softPlum: Self = {
+        let x = 0.862 * sin(CGFloat.pi / 5)
+        let y = -0.862 * cos(CGFloat.pi / 5)
+        var path = Path()
+        path.move(to: CGPoint(x: -x, y: y))
+        for index in 0..<5 {
+            let rotation = CGAffineTransform(rotationAngle: CGFloat(index) * 2 * .pi / 5)
+            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: x, y: y).applying(rotation)
+            }
+            path.addCurve(to: point(0, -1), control1: point(-x + 0.046, y - 0.034),
+                          control2: point(-0.404, -1))
+            path.addCurve(to: point(x, y), control1: point(0.404, -1),
+                          control2: point(x - 0.046, y - 0.034))
+        }
+        path.closeSubpath()
+        let scale = 1 / path.cgPath.boundingBoxOfPath.width
+        return Self(unitPath: path.applying(CGAffineTransform(scaleX: scale, y: scale)))
+    }()
+
+    func inset(by amount: CGFloat) -> Self {
+        var result = self
+        result.insetAmount += amount
+        return result
+    }
+
+    func path(in bounds: CGRect) -> Path {
+        let rect = bounds.insetBy(dx: insetAmount, dy: insetAmount)
+        guard let unitPath else { return Path(ellipseIn: rect) }
+        return unitPath.applying(CGAffineTransform(translationX: rect.midX, y: rect.midY)
+            .scaledBy(x: rect.width, y: rect.height))
+    }
+}
+
 /// Rendered stones: a few variants per player, so a full board does not
 /// repeat one image. Every image follows the same contract: a straight-down
 /// view with lighting matching `BoardAppearance.stoneLightDirection`, centered,
@@ -120,6 +163,7 @@ struct StoneImages: Equatable {
     var white: [UIImage]
     var smallArtwork: SmallArtwork? = nil
     var footprint: CGFloat = 0.94
+    var outline: StoneOutline = .circle
     /// Extra breathing room for detailed phone stones, independent of the
     /// source image's transparent margin. Large and solid stones keep their size.
     var smallStoneInset: CGFloat = 0
@@ -219,7 +263,7 @@ enum StoneLightDirection: Equatable {
 enum ImageStoneShadowStyle: Equatable {
     case contact
     case raised
-    /// Petals sit above dry soil, with a short directional cast and tight core.
+    /// Petal-shaped artwork casts a short directional shadow with a tight core.
     case raisedBloom
     /// Clear ice rests close to the polished surface with a gentle contact.
     case ice
@@ -277,7 +321,7 @@ enum ImageStoneShading: Equatable {
     }
 
     func draw(in context: GraphicsContext, rect: CGRect, color: StoneColor,
-              cellSize: CGFloat, lightDirection: StoneLightDirection) {
+              cellSize: CGFloat, lightDirection: StoneLightDirection, outline: StoneOutline) {
         let strength = opacity(for: color, cellSize: cellSize, diameter: rect.width)
         guard strength > 0 else { return }
         if self == .cranberryGlassEdge {
@@ -323,7 +367,7 @@ enum ImageStoneShading: Equatable {
                              y: rect.minY + rect.height * 0.3)
         // The clear center keeps the ivory face and shell lines untouched.
         // Shade stays inside the silhouette and follows the artwork's light.
-        context.fill(Path(ellipseIn: rect.insetBy(dx: 0.1, dy: 0.1)), with: .radialGradient(
+        context.fill(outline.inset(by: 0.1).path(in: rect), with: .radialGradient(
             Gradient(stops: [.init(color: .clear, location: 0.5),
                              .init(color: .black.opacity(strength * 0.2), location: 0.72),
                              .init(color: .black.opacity(strength), location: 1)]),
@@ -1450,7 +1494,8 @@ struct Stone: View {
                                     Canvas { context, canvasSize in
                                         appearance.imageStoneShading.draw(in: context,
                                             rect: CGRect(origin: .zero, size: canvasSize), color: color!,
-                                            cellSize: size, lightDirection: appearance.stoneLightDirection)
+                                            cellSize: size, lightDirection: appearance.stoneLightDirection,
+                                            outline: images.outline)
                                     }
                                     .colorMultiply(images.tint)
                                     .allowsHitTesting(false)
