@@ -4399,7 +4399,57 @@ enum GameControlCycleDriver {
     /// opened, not when its content comes back while the screen stays.
     static func screenAppeared(_ screen: UUID) {
         guard screensShown.insert(screen).inserted else { return }
+        if state == .outage, let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--probe-clock-plan") {
+            let plan = Array(ProcessInfo.processInfo.arguments[index + 1])
+            let visit = probeVisits
+            probeVisits += 1
+            if plan.indices.contains(visit) {
+                let pause = plan[visit] == "P"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    measureClock(screen, visit: visit, pause: pause, attempt: 1)
+                }
+            }
+        }
         step(on: .onAppear)
+    }
+
+    // Isolated CI experiment. The picker never opens, so only the in-play
+    // clock should have an animated indicator. Keep its view and AX tree.
+    private static var probeVisits = 0
+
+    @MainActor private static func measureClock(_ screen: UUID, visit: Int, pause: Bool, attempt: Int) {
+        guard screensShown.contains(screen) else { return }
+        func indicators(_ view: UIView) -> [UIActivityIndicatorView] {
+            if let v = view as? UIActivityIndicatorView, v.isAnimating, !v.isHidden { return [v] }
+            return view.subviews.flatMap { indicators($0) }
+        }
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
+        let found = windows.flatMap { indicators($0) }
+        if found.isEmpty && attempt < 20 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                measureClock(screen, visit: visit, pause: pause, attempt: attempt + 1)
+            }
+            return
+        }
+        let prefix = "CLOCK-PROBE visit=\(visit + 1) pause=\(pause) count=\(found.count) attempt=\(attempt)"
+        guard found.count == 1, let clock = found.first else {
+            log.error("\(prefix, privacy: .public) invalid")
+            return
+        }
+        let layer = clock.layer
+        if pause {
+            let time = layer.convertTime(CACurrentMediaTime(), from: nil)
+            layer.speed = 0
+            layer.timeOffset = time
+        }
+        let stamp = ProcessInfo.processInfo.systemUptime
+        let data = "\(prefix) speed=\(layer.speed) uptime=\(stamp) frame=\(clock.convert(clock.bounds, to: nil))"
+        log.notice("\(data, privacy: .public)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            guard screensShown.contains(screen) else { return }
+            let check = "CLOCK-CHECK visit=\(visit + 1) speed=\(layer.speed) active=\(clock.isAnimating)"
+            log.notice("\(check, privacy: .public)")
+        }
     }
 
     static func screenLeft(_ screen: UUID) {

@@ -2389,6 +2389,13 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             }
             windowSize = CGSize(width: width, height: height)
         }
+        let clockPlan = environment["SURROUND_UI_PROBE_CLOCK"]
+        if let plan = clockPlan {
+            guard !plan.isEmpty, plan.allSatisfy({ $0 == "A" || $0 == "P" }), step == .onDisappear else {
+                return XCTFail("Invalid clock comparison")
+            }
+            arguments += ["--probe-clock-plan", plan]
+        }
         let app = launchApp(additionalLaunchArguments: arguments, orientation: .portrait)
         // The Duo keeps the pose Device Hub set, which XCUIDevice can't
         // turn: every cycle runs in the orientation the pose launched in,
@@ -2569,8 +2576,20 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             requireWithEvidence(false, "Expected visible, responsive \(description) after scoped scrolling.")
         }
 
+        var probeOpen = 0
         func waitForGame(_ gameID: Int) {
-            element(id.gameDetail(gameID), in: app)
+            if clockPlan != nil {
+                probeOpen += 1
+                let visit = (probeOpen - 1) / 4 + 1
+                let label = "open=\(probeOpen) visit=\(visit) state=\(cycleState)"
+                let start = ProcessInfo.processInfo.systemUptime
+                FileHandle.standardOutput.write(Data("[FirstDetail] begin \(label) uptime=\(start)\n".utf8))
+                element(id.gameDetail(gameID), in: app)
+                let elapsed = ProcessInfo.processInfo.systemUptime - start
+                FileHandle.standardOutput.write(Data("[FirstDetail] end \(label) seconds=\(elapsed)\n".utf8))
+            } else {
+                element(id.gameDetail(gameID), in: app)
+            }
             XCTAssertTrue(board.exists(within: 10))
             XCTAssertTrue(pollUntil(timeout: 10) { !popover.exists },
                           "The selected game must have an unobstructed board.")
@@ -2818,6 +2837,24 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             // Home keeps its own row for the game behind the pushed list.
             tapReady(history.descendants(matching: .any).matching(identifier: id.homeHistoryGame(historyGameID))
                         .firstMatch, description: "the finished game in Game history")
+        }
+
+        // Hold the device, Home card, route and query constant. The existing
+        // driver advances chip → base → dot → outage after each Back.
+        if let plan = clockPlan {
+            for cycle in 1...(4 * plan.count) {
+                checkpoint("open-own-game", cycle: cycle)
+                openGame(gameIDs[0], cycle: cycle) {
+                    tapOnHome(id.homeGame(gameIDs[0]), description: "own correspondence game \(gameIDs[0])",
+                              liesAbove: true)
+                }
+                checkpoint("return-home", cycle: cycle)
+                returnHome(from: gameIDs[0])
+                stepOnClose()
+                checkTheBarOnHome(cycle: cycle, after: "Back from the first game")
+            }
+            XCTAssertEqual(statesOnHome, Set(CycleState.allCases))
+            return
         }
 
         for cycle in 1...cycles {
