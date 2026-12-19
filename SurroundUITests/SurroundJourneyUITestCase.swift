@@ -1420,7 +1420,10 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
                 control.exists && !control.frame.isEmpty && windowFrame(in: app).contains(control.frame)
             }, "Expected the in-game control on screen", file: file, line: line)
             holdGameControl(control)
-            if retryMissedHold && !popover.exists(within: 5) {
+            if retryMissedHold {
+                // A successful lookup already confirms the hold. A fresh
+                // accessibility query can time out on the same open picker.
+                if popover.exists(within: 5) { return popover }
                 let retry = XCTAttachment(string: "The first hold opened no popover; held again.\n"
                                           + control.debugDescription)
                 retry.name = "Game control hold retried"
