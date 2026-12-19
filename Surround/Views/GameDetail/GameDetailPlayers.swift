@@ -792,7 +792,7 @@ private struct GameDetailClockCard: View {
                 Image(systemName: state.accepted ? "checkmark.circle.fill" : "hourglass")
                     .foregroundStyle(state.accepted ? agreementColor : accent)
                 scoreValue
-                if !state.accepted, let expiration = state.clock?.timeUntilExpiration {
+                if let expiration = state.scoringTimeLeft {
                     Text(timeString(timeLeft: expiration)).font(detailFont.monospacedDigit())
                 }
                 idleConnectionMark
@@ -981,7 +981,7 @@ private struct GameDetailClockCard: View {
             } else if state.accepted {
                 Label("Accepted", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(agreementColor)
-            } else if let expiration = state.clock?.timeUntilExpiration {
+            } else if let expiration = state.scoringTimeLeft {
                 Label(timeString(timeLeft: expiration), systemImage: "hourglass")
             } else {
                 Image(systemName: "hourglass")
@@ -1137,7 +1137,7 @@ private struct GameDetailClockCard: View {
         HStack(spacing: 3) {
             Image(systemName: state.accepted ? "checkmark.circle.fill" : "hourglass")
                 .foregroundStyle(state.accepted ? agreementColor : accent)
-            if !state.accepted, let expiration = state.clock?.timeUntilExpiration {
+            if let expiration = state.scoringTimeLeft {
                 Text(timeString(timeLeft: expiration)).monospacedDigit()
             }
         }.font(detailFont).fixedSize()
@@ -1781,7 +1781,7 @@ private struct GameDetailAvatar: View {
             #if DEBUG && MAIN_APP
             if SurroundUITestContract.gameDetailDesignArtboard != nil, let player {
                 GameDetailDesignAvatar(player: player, size: size)
-            } else if SurroundUITestContract.isCapturingAppStoreScreenshots, let player {
+            } else if (SurroundUITestContract.isCapturingAppStoreScreenshots || OGSService.previewOpeningEnabled), let player {
                 AppStoreScreenshotAvatar(player: player, size: size)
             } else {
                 remoteAvatar

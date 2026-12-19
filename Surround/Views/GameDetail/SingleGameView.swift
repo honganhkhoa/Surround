@@ -1275,6 +1275,8 @@ struct SingleGameView: View {
             #if DEBUG && MAIN_APP
             if !hasAppliedUITestScene {
                 hasAppliedUITestScene = true
+                OGSService.beginPreviewOpening(game, pendingMove: $pendingMove,
+                                               pendingPosition: $pendingPosition, zen: $zenMode)
                 let designArtboard = SurroundUITestContract.gameDetailDesignArtboard
                 let designAnalysis = designArtboard.map { (22...31).contains($0) || [72, 82].contains($0) } ?? false
                 let scene = SurroundUITestContract.compatibilityScene

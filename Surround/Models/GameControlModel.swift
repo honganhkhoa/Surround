@@ -773,14 +773,10 @@ struct GameControlNativeItem: Equatable {
     }
 }
 
-/// When the control's native item is made again. iOS 27 can keep a native
-/// bar item's stale badge, so the item takes a new identity when its badge
-/// changes. Never while the popover it presented is open or still on
-/// screen: the item that presented a popover has to stay until the popover
-/// has gone, or UIKit can no longer dismiss it and it stays on screen. A
-/// live Accept or a switch closes the popover in code in the same pass that
-/// changes the badge, so the item keeps the badge it was made with until
-/// the popover's content has disappeared, then takes the one it shows.
+/// iOS 27 can keep a stale badge, so the native item takes a new identity
+/// when its badge changes. Keep its identity during presentation and
+/// dismissal, including a live Accept or a switch that changes the badge
+/// in the same pass that closes the popover.
 struct GameControlNativeIdentity: Equatable {
     /// The badge the item was made with; nil for no item.
     private(set) var badge: GameControlNativeItem.Badge?
@@ -1435,13 +1431,8 @@ enum GameControlSwitch: Equatable {
 
 // MARK: - The popover
 
-/// The control's popover in one Game Detail: the placement its item had
-/// when it opened, and the window's Activity request it made, which App
-/// Review, the window's resets and the list's own actions follow. Each item
-/// presents only at its own placement, so the item a rotation, a pose
-/// change or a resize leaves can't keep the popover open, and the item that
-/// takes its place starts closed and opens again on the next hold, tap or
-/// VoiceOver action.
+/// Game Detail owns the popover and its window's Activity request. Keep
+/// the placement it opened from so a turn, fold or resize can close it.
 struct GameControlPopover: Equatable {
     private(set) var placement: GameActiveGamesPlacement?
     /// The window's request this popover made.
@@ -1449,6 +1440,58 @@ struct GameControlPopover: Equatable {
     /// The list's session: the request's, kept after it closes, so the list
     /// keeps its own while the popover goes.
     private(set) var listSessionID = UUID()
+
+    /// On a wide Duo the control sits above the bottom group. The native
+    /// rail uses a 52 pt pitch within the group, an 8 pt gap to the next
+    /// group and 64 pt for the theme button in its own circle.
+    static func wideRailOffset(buttons: Int, hasThemeButton: Bool) -> CGFloat {
+        52 * CGFloat(buttons) + 8 + (hasThemeButton ? 64 : 0)
+    }
+
+    /// Book tall keeps the list in the upper pane. A full-height list
+    /// would slide up over the button. Leave room for the popover arrow.
+    static func idealHeight(below anchor: CGRect, division: CGRect?) -> CGFloat {
+        let preferred: CGFloat = 620
+        guard let division, division.width > division.height, division.minY > anchor.maxY + 16 else {
+            return preferred
+        }
+        return min(preferred, division.minY - anchor.maxY - 16)
+    }
+
+    /// Convert the custom control's window frame to the presenter's local
+    /// space. Native controls have no SwiftUI frame. Use the end of the
+    /// bar containing the item, keeping the anchor inside a resized game.
+    static func anchor(at placement: GameActiveGamesPlacement, form: GameControlForm,
+                       item: CGRect?, in bounds: CGRect, railOnLeadingEdge: Bool,
+                       rightToLeft: Bool, wideRailOffset: CGFloat = 0) -> CGRect {
+        if let item, !item.isEmpty {
+            return ActivityRequest.anchor(item.offsetBy(dx: -bounds.minX, dy: -bounds.minY), inside: bounds.size)
+        }
+
+        let center: CGPoint
+        let trailing = rightToLeft ? 48 : bounds.width - 48
+        switch placement {
+        case .rail, .railSeparated:
+            // The centers of the native items are 48 pt from the edge.
+            let offset = placement == .railSeparated ? wideRailOffset : 0
+            center = CGPoint(x: railOnLeadingEdge ? bounds.width - trailing : trailing,
+                             y: bounds.height - 48 - offset)
+        case .bottomBar:
+            center = CGPoint(x: bounds.width - trailing, y: bounds.height - 48)
+        case .topBarAfterModes where form == .narrowTopBar:
+            // In tall Book and Open the status bar shares the toolbar
+            // row. The group ends 144 pt from the edge. Zen and Options
+            // follow Activity at a measured 57.5 pt pitch.
+            let groupEnd = 16 + GameControlWindowClass.statusBarShareOfTopBarRow
+            let inset = (groupEnd + 2.5 * 57.5).rounded()
+            center = CGPoint(x: rightToLeft ? inset : bounds.width - inset, y: 48)
+        case .topBarAfterModes, .topBarBeforeModes:
+            // Leave room for the trailing utility buttons.
+            center = CGPoint(x: rightToLeft ? 120 : bounds.width - 120, y: 22)
+        }
+        let frame = CGRect(x: center.x - 22, y: center.y - 22, width: 44, height: 44)
+        return ActivityRequest.anchor(frame, inside: bounds.size)
+    }
 
     var isOpen: Bool { placement != nil }
 
@@ -1468,10 +1511,8 @@ struct GameControlPopover: Equatable {
         listSessionID = request.sessionID
     }
 
-    /// Closes the popover, and clears the window's request while it is
-    /// still this popover's. Game Detail calls it when the slot moves to
-    /// another bar, as SwiftUI may never report the old item's popover
-    /// closed, on a switch, on entering Zen and when it disappears.
+    /// A bar move, game switch, Zen or leaving the screen closes the
+    /// popover. Only clear the window's request if it is still ours.
     mutating func close(navigation: NavigationService) {
         if let sessionID, navigation.main.activity?.sessionID == sessionID {
             navigation.main.activity = nil
@@ -1480,9 +1521,7 @@ struct GameControlPopover: Equatable {
         sessionID = nil
     }
 
-    /// The item at `placement` reports its popover closed, after a tap
-    /// outside it or Escape. A late report from an item the control has
-    /// already left closes nothing.
+    /// Ignore a late dismissal after a move to a different bar.
     mutating func itemClosed(at placement: GameActiveGamesPlacement, navigation: NavigationService) {
         guard self.placement == placement else { return }
         close(navigation: navigation)

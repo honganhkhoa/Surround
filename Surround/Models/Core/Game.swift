@@ -1058,10 +1058,10 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     /// Capture live state on the main thread; background work uses ScoringInput.
     func computeScore() -> GameScores? {
         precondition(Thread.isMainThread)
-        return scoringInput().map(Self.computeScore(from:))
+        return scoringInput().flatMap(Self.computeScore(from:))
     }
 
-    private static func computeScore(from input: ScoringInput) -> GameScores {
+    private static func computeScore(from input: ScoringInput) -> GameScores? {
         // Territory construction mutates scratch state. This position and all
         // of its published storage belong exclusively to this computation.
         let position = input.position.makePosition()
@@ -1085,26 +1085,56 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
                 total: 0
             )
         )
-        let territoryGroups = position.constructTerritoryGroups()
-        
         if input.agaHandicapScoring && score.white.handicap > 0 {
             score.white.handicap -= 1
         }
         
-        if input.scoreTerritory {
-            for group in territoryGroups {
+        if input.scoreTerritory && !input.scoreStones {
+            // Japanese/Korean territory is not simply every empty region
+            // enclosed by one color: seki and unscorable false eyes matter.
+            // Keep area rules on their existing path below; excluding such
+            // points there would change Chinese/AGA scoring incorrectly.
+            #if MAIN_APP || TESTING
+            guard let ownership = TerritoryScorer.bundled.territoryOwnership(
+                board: position.board, removedStones: position.removedStones ?? []
+            ) else { return nil }
+            for row in 0..<position.height {
+                for column in 0..<position.width {
+                    switch ownership[row][column] {
+                    case .black:
+                        score.black.scoringPositions.insert([row, column])
+                        score.black.territory += 1
+                    case .white:
+                        score.white.scoringPositions.insert([row, column])
+                        score.white.territory += 1
+                    case nil:
+                        break
+                    }
+                }
+            }
+            #else
+            // The widget and the notification extensions build this model
+            // only to draw a board, under tight memory limits. Each goscorer
+            // call starts a JavaScript virtual machine of several megabytes,
+            // one for every game in stone removal, so those targets leave
+            // the scorer out and their boards carry no provisional
+            // territory score.
+            return nil
+            #endif
+        } else if input.scoreTerritory {
+            // A removal mark on an empty point takes nothing from the count
+            // here either. OGS's web client and the server's final score
+            // count the point with the rest of its region (Beta game 22751);
+            // the board still draws the mark there, in place of the square.
+            for group in position.constructTerritoryGroups() {
                 group.computeTerritory()
                 if group.isTerritory {
                     if group.territoryColor == .black {
                         score.black.scoringPositions.formUnion(group.points)
-                        if !group.isDame {
-                            score.black.territory += group.points.count
-                        }
+                        score.black.territory += group.points.count
                     } else {
                         score.white.scoringPositions.formUnion(group.points)
-                        if !group.isDame {
-                            score.white.territory += group.points.count
-                        }
+                        score.white.territory += group.points.count
                     }
                 }
             }

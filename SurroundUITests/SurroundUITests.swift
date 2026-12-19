@@ -2403,22 +2403,19 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             }
         }
         defer { XCUIDevice.shared.orientation = orientation }
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            element(Contract.AccessibilityID.screenHome, in: app)
+        }
         if let windowSize {
             // iPadOS keeps a window's size across launches: give it back.
             addTeardownBlock { [weak self] in
                 if app.state == .runningForeground { self?.restoreFullSizeWindow(in: app) }
             }
-            element(Contract.AccessibilityID.screenHome, in: app)
             let window = resizeWindow(to: windowSize, in: app)
             XCTAssertEqual(window.width, windowSize.width, accuracy: 1, "The window reaches the requested width.")
             XCTAssertEqual(window.height, windowSize.height, accuracy: 1, "The window reaches the requested height.")
             FileHandle.standardOutput.write(Data(
                 "[OwnGameFreezeRegression] window=\(window) application=\(app.frame)\n".utf8))
-        } else if UIDevice.current.userInterfaceIdiom == .pad {
-            // iPadOS 27 can open the app in a floating window, whose edges
-            // take a drag near them as a resize: every cycle runs full size.
-            element(Contract.AccessibilityID.screenHome, in: app)
-            restoreFullSizeWindow(in: app)
         }
         let id = Contract.AccessibilityID.self
         let gameIDs = Contract.liveBannerCorrespondenceGameIDs
@@ -3425,6 +3422,38 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                       "Back closes the link's game.")
         XCTAssertFalse(pollUntil(timeout: 3) { gameDetail(firstGameID).exists || gameDetail(secondGameID).exists },
                        "No game opens again after Back.")
+        #endif
+    }
+
+    /// A Home-to-Home link reuses Game Detail and its Analyze bar. The
+    /// confirmation must not follow the bar to the next game's main line.
+    func testALinkReplacingHomesGameClosesDeleteBranch() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("This journey hands a link to the running app through iOS.")
+        #else
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.widgetDeepLinkRoutingLaunchArgument,
+        ])
+        let id = SurroundUITestContract.AccessibilityID.self
+        openFixtureGameFromHome(in: app)
+        setGameAnalyzing(true, in: app)
+        let board = element(id.gameBoard, in: app)
+        // A19 is empty in the first game.
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025)).tap()
+        XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String)?.hasPrefix("variation:") == true })
+        tap(id.gameAnalyzeActionsMenu, in: app)
+        tapAnalyzeMenuItem(id.gameAnalyzeDeleteBranch, catalystTitle: "Delete branch", in: app)
+        let confirmation = element(id.gameAnalyzeConfirmDelete, in: app, matching: .button)
+
+        let linked = SurroundUITestContract.widgetRoutingSecondGameID
+        XCUIDevice.shared.system.open(URL(string: "surround://home/\(linked)")!)
+        XCTAssertTrue(pollUntil(timeout: 10) { !confirmation.exists },
+                      "Changing games closes the previous branch's confirmation.")
+        element(id.gameDetail(linked), in: app)
+        element(id.gameAnalyzeControlBar, in: app)
+        tap(id.gameAnalyzeActionsMenu, in: app)
+        XCTAssertFalse(analyzeMenuItem(id.gameAnalyzeDeleteBranch, catalystTitle: "Delete branch", in: app).isEnabled,
+                       "The new game's current move cannot be deleted.")
         #endif
     }
 

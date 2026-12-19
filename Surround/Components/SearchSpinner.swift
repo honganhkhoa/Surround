@@ -13,8 +13,15 @@ import UIKit
 struct SearchSpinner: View {
     var tint: Color?
 
+    private var freezeSpinner: Bool {
+        #if DEBUG && MAIN_APP
+        if OGSService.previewIntroEnabled { return false }
+        #endif
+        return SurroundUITestContract.isEnabled
+    }
+
     var body: some View {
-        if SurroundUITestContract.isEnabled {
+        if freezeSpinner {
             StoppedActivityIndicator(color: tint.map { UIColor($0) })
         } else if let tint {
             ProgressView()

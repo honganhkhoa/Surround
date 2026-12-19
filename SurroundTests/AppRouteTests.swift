@@ -386,7 +386,7 @@ final class AppRouteTests: XCTestCase {
         navigation.main.activity = ActivityRequest(source: .gameControl, style: .popover, place: game)
         navigation.moveActivityAnchor(to: moved, from: .gameControl)
         XCTAssertEqual(navigation.main.activity?.anchor, .zero,
-                       "The in-game control's popover hangs from the control, so nothing moves it.")
+                       "Game Detail tracks the control's anchor locally.")
     }
 
     /// Every game Activity opens closes the iPad's account sheet, as a game
@@ -1294,9 +1294,6 @@ final class AppRouteTests: XCTestCase {
         // below zero, its presentations whose content reports in another
         // file.
         let reportsElsewhere = [
-            // The control's three popovers show Game Detail's
-            // `gameControlPopoverContent`, which reports.
-            "GameControlView.swift": -3, "GameDetailView.swift": 1,
             // One popover, whose two forms each report.
             "ConditionalMovesPopover.swift": 1,
         ]
@@ -1776,6 +1773,60 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(closed(), [])
     }
 
+    /// The theme page is pushed inside All themes. A demo that goes with
+    /// the sheet must not move to the window's root over the linked game,
+    /// even when the outer popover never reports its dismissal.
+    @MainActor
+    func testNestedDemoStopsChangingHostsBeforeAppearanceCloses() throws {
+        try skipOnTheMac()
+        let usual = NavigationService.longestPresentationWait
+        defer { NavigationService.longestPresentationWait = usual }
+        for silent in [false, true] {
+            NavigationService.longestPresentationWait = silent ? 0.05 : usual
+            let navigation = waitingWindow()
+            let appearance = UUID(), sheet = UUID(), demo = UUID()
+            var events = [String]()
+            var opened = [Int]()
+            let observation = navigation.$pendingGameOpen.compactMap { $0?.ogsGameID }.sink { opened.append($0) }
+            defer { observation.cancel() }
+            navigation.presentationAppeared(.ofAScreen, id: appearance) { events.append("close Appearance") }
+            navigation.presentationAppeared(.ofAScreen, id: sheet, inside: appearance) { XCTFail("Extra dismissal") }
+            navigation.presentationAppeared(.demoGame, whenParentCloses: { events.append("stop handoff") },
+                                            id: demo, inside: sheet) { XCTFail("Extra dismissal") }
+
+            XCTAssertTrue(navigation.handle(appURL: try link(.home, game: 42)))
+            XCTAssertTrue(navigation.handle(appURL: try link(.home, game: 43)))
+            XCTAssertEqual(events, ["stop handoff", "close Appearance"])
+            XCTAssertTrue(opened.isEmpty)
+            if silent {
+                pause(0.3)
+            } else {
+                navigation.presentationDisappeared(appearance)
+            }
+            XCTAssertEqual(opened, [43])
+            navigation.presentationDisappeared(demo)
+            navigation.presentationDisappeared(appearance)
+            XCTAssertEqual(opened, [43])
+            XCTAssertEqual(events, ["stop handoff", "close Appearance"])
+        }
+    }
+
+    @MainActor
+    func testDemoFirstReportedInsideAClosingSheetStaysWithIt() throws {
+        try skipOnTheMac()
+        let navigation = waitingWindow()
+        let sheet = UUID()
+        var stops = 0
+        navigation.presentationAppeared(.ofAScreen, id: sheet) {}
+        navigation.requestGameOpen(try route(.home, game: 42))
+        navigation.presentationAppeared(.demoGame, whenParentCloses: { stops += 1 },
+                                        id: UUID(), inside: sheet) { XCTFail("Extra dismissal") }
+        XCTAssertEqual(stops, 1)
+        XCTAssertNil(navigation.pendingGameOpen)
+        navigation.presentationDisappeared(sheet)
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 42)
+    }
+
     /// Home's "Unable to open game" alert is its root's own too. An
     /// accepted challenge's game over Home's root closes it, as a link
     /// does, and is pushed once the window presents nothing.
@@ -1859,8 +1910,14 @@ final class AppRouteTests: XCTestCase {
         // A game open keeps Settings, and the demo inside it.
         inSettings.home.showingSettings = true
         inSettings.presentationAppeared(.settings, id: settings)
-        inSettings.presentationAppeared(.demoGame, id: demo, inside: settings) { closed += 1 }
+        inSettings.presentationAppeared(.demoGame, whenParentCloses: { XCTFail("Settings stays") },
+                                        id: demo, inside: settings) { closed += 1 }
+        let activity = UUID()
+        inSettings.presentationAppeared(.activityList, id: activity)
+        // The unrelated Activity list closes while Settings stays.
         inSettings.requestGameOpen(try route(.home, game: 46))
+        XCTAssertNil(inSettings.pendingGameOpen)
+        inSettings.presentationDisappeared(activity)
         XCTAssertEqual(inSettings.pendingGameOpen?.ogsGameID, 46, "The game opens under Settings and the demo")
         XCTAssertTrue(inSettings.home.showingSettings)
         XCTAssertEqual(closed, 2)

@@ -72,11 +72,14 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
 
     /// - Parameter language: A journey's own language, such as `fr`, in place
     ///   of English or SURROUND_UI_LANGUAGE's.
+    /// - Parameter restoreIPadWindow: Set to false when checking the initial
+    ///   layout without any user input after launch.
     func launchApp(
         additionalLaunchArguments: [String] = [],
         launchEnvironment: [String: String] = [:],
         orientation: UIDeviceOrientation = .landscapeLeft,
-        language: String? = nil
+        language: String? = nil,
+        restoreIPadWindow: Bool = true
     ) -> XCUIApplication {
         #if !targetEnvironment(macCatalyst)
         XCUIDevice.shared.orientation = orientation
@@ -113,6 +116,12 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         app.launch()
         #if targetEnvironment(macCatalyst)
         app.activate()
+        #else
+        // A window resized by an earlier journey can reopen narrow in
+        // either orientation, even when that journey ended full screen.
+        if restoreIPadWindow, UIDevice.current.userInterfaceIdiom == .pad, #available(iOS 26.0, *) {
+            restoreFullSizeWindow(in: app)
+        }
         #endif
         return app
     }
@@ -1293,6 +1302,26 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         return window.frame
     }
 
+    /// What the iPad journey's teardown gives back: the app as it was last
+    /// launched, and whether its window is resized. Teardown blocks are
+    /// sendable, so the journey hands them this box rather than variables it
+    /// changes after adding the block.
+    final class WindowToGiveBack: @unchecked Sendable {
+        var app: XCUIApplication
+        var isResized = false
+
+        init(_ app: XCUIApplication) { self.app = app }
+    }
+
+    /// A failed journey may have stopped the app while it was narrow.
+    /// Leave completed iterations alone, including apps they already quit.
+    func growWindowBackIfNeeded(_ window: WindowToGiveBack, to full: CGRect) {
+        guard window.isResized else { return }
+        if window.app.state != .runningForeground { window.app.launch() }
+        growWindowBack(to: full, in: window.app)
+        window.isResized = false
+    }
+
     /// Gives a window that a journey resized its full size back, with the
     /// window's grabber, then fills it. iPadOS keeps the size a window was
     /// last resized to and gives it back on a later turn to portrait, even
@@ -1320,16 +1349,26 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         return frame.isNull || frame.isEmpty ? app.frame : frame
     }
 
-    /// iPadOS remembers a resized window across launches. Each case needs the
-    /// full screen, so restore it with the system's double tap on the window's
-    /// top edge.
+    /// Restore a floating iPad window with a double tap on its top edge.
     func restoreFullSizeWindow(in app: XCUIApplication) {
         let window = app.windows.firstMatch
         func isFull() -> Bool {
             let frame = window.frame
             return frame.minX <= 4 && frame.minY <= 40 && min(frame.width, frame.height) >= 700
         }
-        guard window.exists, !isFull() else { return }
+        if window.exists && isFull() { return }
+        // At launch the first window may still be appearing. Wait for a
+        // stable frame before aiming at its edge. A floating window can
+        // be taller than wide even when the iPad is in landscape.
+        var previous: CGRect?
+        guard pollUntil(timeout: 10, condition: {
+            guard window.exists else { return false }
+            let frame = window.frame
+            defer { previous = frame }
+            return !frame.isEmpty && frame == previous
+        }) else {
+            return XCTFail("Expected a stable iPad window before restoring its size")
+        }
         for x in [0.75, 0.25] where !isFull() {
             window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0))
                 .withOffset(CGVector(dx: 0, dy: 6)).doubleTap()
@@ -1352,11 +1391,11 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     /// touch and hold on the bar's custom item, a click on the Mac's native
     /// item, or the item in the bar's More menu. On the Duo's rail the
     /// native item takes no hold, and the hold's release acts as its tap. A
-    /// hold that opens nothing is tried once more, and the retry is kept as
-    /// an attachment.
+    /// missed hold is retried once and recorded unless the journey checks
+    /// that the first hold works.
     @discardableResult
-    func openGameControlPopover(in app: XCUIApplication, file: StaticString = #filePath,
-                                line: UInt = #line) -> XCUIElement {
+    func openGameControlPopover(in app: XCUIApplication, retryMissedHold: Bool = true,
+                                file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let id = SurroundUITestContract.AccessibilityID.self
         let popover = app.descendants(matching: .any).matching(identifier: id.gameActiveGamesPopover).firstMatch
         let control = app.buttons.matching(identifier: id.gameActiveGamesButton).firstMatch
@@ -1381,7 +1420,7 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
                 control.exists && !control.frame.isEmpty && windowFrame(in: app).contains(control.frame)
             }, "Expected the in-game control on screen", file: file, line: line)
             holdGameControl(control)
-            if !popover.exists(within: 5) {
+            if retryMissedHold && !popover.exists(within: 5) {
                 let retry = XCTAttachment(string: "The first hold opened no popover; held again.\n"
                                           + control.debugDescription)
                 retry.name = "Game control hold retried"

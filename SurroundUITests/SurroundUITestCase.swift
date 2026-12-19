@@ -748,7 +748,7 @@ class SurroundUITestCase: XCTestCase {
         return element
     }
 
-    private func keepHierarchy(
+    func keepHierarchy(
         of app: XCUIApplication,
         name: String
     ) {

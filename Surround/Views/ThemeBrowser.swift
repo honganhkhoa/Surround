@@ -128,7 +128,7 @@ struct ThemeTileButton: View {
 
 // MARK: - All themes, from a picker
 
-/// How All themes opens: pushed where the picker sits in a navigation stack
+/// How the picker opens All themes and locked theme pages: pushed in a stack
 /// (Settings, a game's Options sheet), a sheet from Home's popover.
 enum AllThemesRoute {
     case push
@@ -271,6 +271,30 @@ struct ThemeStrip: View {
     }
 
     var body: some View {
+        switch allThemes {
+        case .push:
+            // Reuse the stack as All themes does. Dismissing a second
+            // sheet under the demo on a game link can block all touches
+            // on the newly opened game.
+            row.appNavigationDestination(isPresented: Binding(
+                get: { page != nil }, set: { if !$0 { page = nil } }
+            )) {
+                if let page {
+                    ThemePageView(theme: page, store: store)
+                }
+            }
+        case .sheet:
+            row
+                .sheet(item: $page) { theme in
+                    ThemePageSheet(theme: theme, store: store) {
+                        page = nil
+                    }
+                    .reportsScreenPresentation { page = nil }
+                }
+        }
+    }
+
+    private var row: some View {
         VStack(alignment: .leading, spacing: 8) {
             if showsHeader {
                 HStack(alignment: .firstTextBaseline) {
@@ -302,12 +326,6 @@ struct ThemeStrip: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
-        .sheet(item: $page) { theme in
-            ThemePageSheet(theme: theme, store: store) {
-                page = nil
-            }
-            .reportsScreenPresentation { page = nil }
-        }
         .sheet(isPresented: $showingSupporter) {
             SupporterSheet(isPresented: $showingSupporter, store: store)
                 .reportsScreenPresentation { showingSupporter = false }
@@ -829,7 +847,7 @@ struct ThemePageView: View {
     }
 }
 
-/// A theme's page in a sheet of its own, with Done: how a theme row opens it.
+/// A theme's page with Done for a picker with no navigation stack.
 struct ThemePageSheet: View {
     let theme: SurroundTheme
     @ObservedObject var store: SurroundService

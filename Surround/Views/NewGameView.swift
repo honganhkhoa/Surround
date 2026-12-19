@@ -429,6 +429,15 @@ struct NewGameView: View {
         }
         .onAppear {
             loadQuickMatchDraftIfNecessary()
+            #if DEBUG && MAIN_APP
+            if OGSService.previewIntroEnabled && !allowsRemoteActivity && !OGSService.previewSheetStarted {
+                OGSService.previewSheetStarted = true
+                OGSService.previewMark("Ready")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.65) {
+                    if !allowsRemoteActivity { submitQuickMatch() }
+                }
+            }
+            #endif
             if allowsRemoteActivity {
                 ogs.subscribeToSeekGraph()
             }
@@ -548,6 +557,14 @@ struct NewGameView: View {
                 optimisticCorrespondenceEntries[entry.uuid] = entry
             } else {
                 optimisticLiveEntry = entry
+                #if DEBUG && MAIN_APP
+                if OGSService.previewIntroEnabled && !allowsRemoteActivity {
+                    OGSService.previewMark("Searching")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.80) {
+                        OGSService.finishPreview()
+                    }
+                }
+                #endif
             }
             submittedEntries.append(entry)
             if !allowsRemoteActivity && !SurroundUITestContract.holdsQuickMatchAcknowledgements {

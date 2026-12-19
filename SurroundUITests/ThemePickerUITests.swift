@@ -150,7 +150,7 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(app.staticTexts["One-time purchase. It stays yours without a subscription."].exists)
         keepScreenshot("A locked theme's page – Frost & Pine", in: app)
 
-        // The first way to get it leads to the tiers, inside the same sheet.
+        // Supporter opens on the Settings stack above the theme page.
         tap(ID.themeBecomeSupporter, in: app, matching: .button)
         element(ID.screenSupporter, in: app)
         XCTAssertFalse(app.buttons[ID.supporterAllThemes].exists,
@@ -158,7 +158,7 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
         goBack(in: app)
         element(ID.screenThemePage, in: app)
 
-        tap(ID.themeSheetDone, in: app, matching: .button)
+        goBack(in: app)
         assertSelected(themeOption("standard", in: app), true)
         keepScreenshot("Settings – the row with locked themes", in: app)
     }
@@ -875,7 +875,6 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
             let app = launchApp(additionalLaunchArguments: [SurroundUITestContract.themeGamesOnlyLaunchArgument] + arguments,
                                 orientation: orientation)
             element(ID.screenHome, in: app)
-            restoreFullSizeWindow(in: app)
             let popover = openHomeAppearance(in: app)
             assertPreviewTilesKeepTheirColumnWidth(in: popover, context: "iPad \(name) popover")
             keepScreenshot("iPad Home – Appearance popover, \(name)", in: app)
@@ -891,7 +890,6 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
                             orientation: .landscapeLeft)
         addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
         element(ID.screenHome, in: app)
-        restoreFullSizeWindow(in: app)
         openHomeAppearance(in: app)
         dismissPopover(in: app)
         XCUIDevice.shared.orientation = .portrait
@@ -949,7 +947,6 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
         for (name, orientation, arguments) in cases {
             let app = launchApp(additionalLaunchArguments: arguments, orientation: orientation)
             element(ID.screenHome, in: app)
-            if isPad { restoreFullSizeWindow(in: app) }
             assertBarShowsAppearance(in: app, context: name)
             app.terminate()
         }
@@ -958,15 +955,19 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
             for (name, arguments) in [("narrowest window", [String]()), ("narrowest window, largest text", largest)] {
                 let app = launchApp(additionalLaunchArguments: arguments, orientation: .portrait)
                 element(ID.screenHome, in: app)
-                // A failure must not leave the window narrow for later runs; a
-                // passing case restores it and quits first.
+                // A double tap fills the screen but leaves the narrow size
+                // saved for a later launch. Grow back even on an early exit.
+                let fullWindow = windowFrame(in: app)
+                let giveBack = WindowToGiveBack(app)
                 addTeardownBlock { [weak self] in
-                    if app.state == .runningForeground { self?.restoreFullSizeWindow(in: app) }
+                    self?.growWindowBackIfNeeded(giveBack, to: fullWindow)
                 }
+                giveBack.isResized = true
                 let window = resizeWindow(to: CGSize(width: 375, height: 548), in: app)
                 XCTAssertEqual(window.width, 375, accuracy: 1, "The native window reaches its minimum width")
                 assertBarShowsAppearance(in: app, context: name)
-                restoreFullSizeWindow(in: app)
+                growWindowBack(to: fullWindow, in: app)
+                giveBack.isResized = false
                 app.terminate()
             }
         }

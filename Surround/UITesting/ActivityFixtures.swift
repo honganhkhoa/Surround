@@ -594,6 +594,8 @@ enum ActivityFixtures {
             gameClock.started = true
             gameClock.lastMoveTime = clock.ago(thinking) * 1_000
             gameClock.timeUntilExpiration = nil
+            // The acceptance countdown differs from both players' paused clocks.
+            gameClock.stoneRemovalExpiration = phase == .stoneRemoval ? (clock.reference + 297) * 1_000 : nil
             if case .ByoYomi = system {
                 gameClock.expiration = nil
             } else {
@@ -603,8 +605,11 @@ enum ActivityFixtures {
             data.pauseControl = paused
                 ? try! JSONDecoder().decode(OGSPauseControl.self, from: Data(#"{"weekend": true}"#.utf8))
                 : nil
+            if phase == .stoneRemoval {
+                data.pauseControl = try! JSONDecoder().decode(OGSPauseControl.self, from: Data(#"{"stone-removal": true}"#.utf8))
+            }
             gameClock.pauseControl = data.pauseControl
-            gameClock.pausedTime = paused ? gameClock.lastMoveTime : nil
+            gameClock.pausedTime = data.pauseControl == nil ? nil : gameClock.lastMoveTime
             data.clock = gameClock
             let game = Game(ogsGame: data)
             game.ogsRawData = [:]

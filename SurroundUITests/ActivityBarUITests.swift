@@ -762,17 +762,6 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         #endif
     }
 
-    /// What the iPad journey's teardown gives back: the app as it was last
-    /// launched, and whether its window is resized. Teardown blocks are
-    /// sendable, so the journey hands them this box rather than variables it
-    /// changes after adding the block.
-    private final class WindowToGiveBack: @unchecked Sendable {
-        var app: XCUIApplication
-        var isResized = false
-
-        init(_ app: XCUIApplication) { self.app = app }
-    }
-
     /// An iPad from iPadOS 26, whose floating bar is UIKit's accessory, in
     /// both orientations, at full size and in a 375 × 548 window.
     /// - `several` in landscape at full size with the sidebar shown, which
@@ -815,9 +804,7 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         let giveBack = WindowToGiveBack(app)
         addTeardownBlock { [weak self] in
             XCUIDevice.shared.orientation = .portrait
-            guard giveBack.isResized else { return }
-            if giveBack.app.state != .runningForeground { giveBack.app.launch() }
-            self?.growWindowBack(to: fullWindow, in: giveBack.app)
+            self?.growWindowBackIfNeeded(giveBack, to: fullWindow)
         }
 
         // The sidebar or the floating bar, never both.
@@ -1483,8 +1470,6 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         if let textSize { arguments += ["-UIPreferredContentSizeCategoryName", textSize.rawValue] }
         let app = launchApp(additionalLaunchArguments: arguments, orientation: orientation(for: sidebar),
                             language: language)
-        // An iPad keeps a window another run resized.
-        if !isPhone { restoreFullSizeWindow(in: app) }
         element(ID.screenHome, in: app, file: file, line: line)
         if !isPhone { showIPadSidebar(sidebar == .shown, in: app, file: file, line: line) }
         return app
@@ -1496,7 +1481,6 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
                                  line: UInt = #line) -> XCUIApplication {
         let app = launchApp(additionalLaunchArguments: [SurroundUITestContract.signedOutOfflineLaunchArgument],
                             orientation: orientation(for: sidebar))
-        if !isPhone { restoreFullSizeWindow(in: app) }
         XCTAssertTrue(pollUntil(timeout: 15) {
             self.query(ID.screenHome, in: app).exists || self.query(ID.navigationHome, in: app).exists
         }, "Expected the signed-out Home", file: file, line: line)
@@ -2120,7 +2104,6 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         var arguments = [SurroundUITestContract.liveGameBannerNavigationLaunchArgument, "--surround-activity-hidden-log"]
         if forces { arguments.append(SurroundUITestContract.noticesForceCustomBarLaunchArgument) }
         let app = launchApp(additionalLaunchArguments: arguments, orientation: .landscapeLeft)
-        restoreFullSizeWindow(in: app)
         element(ID.screenHome, in: app, file: file, line: line)
         return app
     }

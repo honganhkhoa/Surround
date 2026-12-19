@@ -234,7 +234,11 @@ final class GameScoringTests: XCTestCase {
         XCTAssertEqual(score.white.total, 11.5)
     }
 
-    func testMarkedDamePointsAddNoTerritory() throws {
+    /// A removal mark on an empty point takes nothing from the count: OGS's
+    /// web client and the server's final score count the point all the same
+    /// (Beta game 22750, in the fixtures). The board still draws the mark
+    /// there, in place of the square.
+    func testRemovalMarksOnEmptyPointsLeaveTheTerritoryCountAlone() throws {
         let game = try makeGame(
             visualStrings: [
                 "--bw-",
@@ -245,16 +249,153 @@ final class GameScoringTests: XCTestCase {
             ],
             rules: .territory,
             komi: 6.5,
-            removed: "aa" // the empty point at row 0, column 0 is marked as dame
+            removed: "aa" // the empty point at row 0, column 0 carries a removal mark
         )
 
         let score = try XCTUnwrap(game.computeScore())
 
-        XCTAssertEqual(score.black.territory, 9)
-        XCTAssertFalse(score.black.scoringPositions.contains([0, 0]))
+        XCTAssertEqual(score.black.territory, 10)
+        XCTAssertTrue(score.black.scoringPositions.contains([0, 0]))
         XCTAssertEqual(score.white.territory, 5)
-        XCTAssertEqual(score.black.total, 9)
+        XCTAssertEqual(score.black.total, 10)
         XCTAssertEqual(score.white.total, 11.5)
+
+        game.currentPosition.gameScores = score
+        XCTAssertFalse(game.currentPosition.hasOwnershipMark(atRow: 0, column: 0))
+        XCTAssertTrue(game.currentPosition.hasOwnershipMark(atRow: 1, column: 0))
+    }
+
+    func testTerritoryCountsAndBoardMarkersMatchOGSFalseEyeAndSekiFixtures() throws {
+        for fixture in TerritoryScoringFixtures.all {
+            let game = try makeGame(
+                visualStrings: nativeRows(fixture.stones), rules: .territory, komi: 0,
+                removed: BoardPosition.positionString(fromPoints: fixture.removed)
+            )
+            let score = try XCTUnwrap(game.computeScore(), fixture.name)
+            let black = territoryPoints(fixture.territory, color: "X")
+            let white = territoryPoints(fixture.territory, color: "O")
+            XCTAssertEqual(score.black.scoringPositions, black, fixture.name)
+            XCTAssertEqual(score.white.scoringPositions, white, fixture.name)
+            XCTAssertEqual(score.black.territory, black.count, fixture.name)
+            XCTAssertEqual(score.white.territory, white.count, fixture.name)
+            game.currentPosition.gameScores = score
+            for row in 0..<game.height {
+                for column in 0..<game.width {
+                    // An empty point with a removal mark counts, but the
+                    // board draws the mark there and no square.
+                    let isMarkedEmptyPoint = fixture.removed.contains([row, column])
+                        && game.currentPosition[row, column] == .empty
+                    let isTerritory = black.contains([row, column]) || white.contains([row, column])
+                    XCTAssertEqual(game.currentPosition.hasOwnershipMark(atRow: row, column: column),
+                                   isTerritory && !isMarkedEmptyPoint, fixture.name)
+                }
+            }
+        }
+    }
+
+    func testRecordedJapaneseScoreAfterDeadStoneRevivalAndRestoration() throws {
+        let original = try XCTUnwrap(TerritoryScoringFixtures.all.first { $0.name == "game22735Original" })
+        let revived = try XCTUnwrap(TerritoryScoringFixtures.all.first { $0.name == "game22735H1Revived" })
+        let game = try makeGame(visualStrings: nativeRows(original.stones), rules: .territory, komi: 6.5)
+        game.currentPosition.captures = [.black: 2, .white: 3]
+        for (fixture, whiteTotal) in [(original, 51.5), (revived, 15.5), (original, 51.5)] {
+            game.currentPosition.removedStones = fixture.removed
+            let score = try XCTUnwrap(game.computeScore())
+            XCTAssertEqual(score.black.total, 4)
+            XCTAssertEqual(score.white.total, whiteTotal)
+            XCTAssertEqual(score.black.scoringPositions, territoryPoints(fixture.territory, color: "X"))
+            XCTAssertEqual(score.white.scoringPositions, territoryPoints(fixture.territory, color: "O"))
+            XCTAssertFalse(score.black.scoringPositions.contains([3, 5]), "F6 is an unscorable false eye")
+        }
+    }
+
+    func testFalseEyeCorrectionDoesNotChangeChineseOrAGAAreaScoring() throws {
+        // Frozen from goscorer.areaScoring, independently of the native path.
+        // F6 still counts as Black area, and F3 as White area after revival.
+        let cases: [(String, [String], Double, Double)] = [
+            ("game22735Original", [
+                "OOOOXXXXX", "OOOOOOOXX", "OOOXOXXXX", "OOOXXXXXX", "OOO.XXOOO",
+                "OOOOOOOOO", "OOOOOOOOO", "OOOOOOOOO", "OOOOOOOOO"
+            ], 20, 69.5),
+            ("game22735H1Revived", [
+                "OOOOXXXXX", "OOOOOOOXX", "O.OXOXXXX", ".XOXXXXXX", ".XO.XXOOO",
+                ".XOOOOOO.", ".XOOOOOXX", ".OOOXOX.O", "...X...X."
+            ], 30, 44.5)
+        ]
+        for (name, ownership, blackTotal, chineseWhiteTotal) in cases {
+            let fixture = try XCTUnwrap(TerritoryScoringFixtures.all.first { $0.name == name })
+            for aga in [false, true] {
+                var rules = ScoringRules.area
+                rules.agaHandicapScoring = aga
+                let game = try makeGame(
+                    visualStrings: nativeRows(fixture.stones), rules: rules, komi: 6.5, handicap: 3,
+                    removed: BoardPosition.positionString(fromPoints: fixture.removed)
+                )
+                game.currentPosition.captures = [.black: 2, .white: 3]
+                let score = try XCTUnwrap(game.computeScore())
+                XCTAssertEqual(score.black.total, blackTotal)
+                XCTAssertEqual(score.white.total, chineseWhiteTotal - (aga ? 1 : 0))
+                XCTAssertEqual(score.black.prisoners, 0)
+                XCTAssertEqual(score.white.prisoners, 0)
+                XCTAssertEqual(score.black.scoringPositions, territoryPoints(ownership, color: "X"))
+                XCTAssertEqual(score.white.scoringPositions, territoryPoints(ownership, color: "O"))
+            }
+        }
+    }
+
+    /// Under area rules too, a removal mark on an empty point takes nothing
+    /// from the count and divides no region: OGS counts the point with the
+    /// empty points around it. The maps are frozen from goscorer.areaScoring,
+    /// independently of the native path. The board still draws the mark at
+    /// such a point, in place of the square.
+    func testAreaCountsAndBoardMarkersMatchOGSFixturesWithMarkedEmptyPoints() throws {
+        for fixture in AreaScoringFixtures.all {
+            let game = try makeGame(
+                visualStrings: nativeRows(fixture.stones), rules: .area, komi: 0,
+                removed: BoardPosition.positionString(fromPoints: fixture.removed)
+            )
+            let score = try XCTUnwrap(game.computeScore(), fixture.name)
+            let black = territoryPoints(fixture.area, color: "X")
+            let white = territoryPoints(fixture.area, color: "O")
+            XCTAssertEqual(score.black.scoringPositions, black, fixture.name)
+            XCTAssertEqual(score.white.scoringPositions, white, fixture.name)
+            XCTAssertEqual(score.black.stones + score.black.territory, black.count, fixture.name)
+            XCTAssertEqual(score.white.stones + score.white.territory, white.count, fixture.name)
+            XCTAssertEqual(score.black.total, Double(black.count), fixture.name)
+            XCTAssertEqual(score.white.total, Double(white.count), fixture.name)
+            game.currentPosition.gameScores = score
+            for row in 0..<game.height {
+                for column in 0..<game.width {
+                    let isMarkedEmptyPoint = fixture.removed.contains([row, column])
+                        && game.currentPosition[row, column] == .empty
+                    let isArea = black.contains([row, column]) || white.contains([row, column])
+                    XCTAssertEqual(game.currentPosition.hasOwnershipMark(atRow: row, column: column),
+                                   isArea && !isMarkedEmptyPoint, fixture.name)
+                }
+            }
+        }
+    }
+
+    /// Beta game 22751, Chinese rules with 7.5 komi: both players accepted a
+    /// removal set that marked every empty point of Black's area and one of
+    /// White's. The server scored Black 45 (9 stones and 36 points) and White
+    /// 43.5 (9, 27 and komi), Black by 1.5. The app used to leave the marked
+    /// points out and showed Black 9, White 42.5 until the game ended.
+    func testRecordedChineseScoreWithRemovalMarksOnEmptyPoints() throws {
+        let fixture = try XCTUnwrap(AreaScoringFixtures.all.first { $0.name == "game22751MarkedEmptyPoints" })
+        let game = try makeGame(
+            visualStrings: nativeRows(fixture.stones), rules: .area, komi: 7.5,
+            removed: BoardPosition.positionString(fromPoints: fixture.removed)
+        )
+        let score = try XCTUnwrap(game.computeScore())
+        XCTAssertEqual(score.black.stones, 9)
+        XCTAssertEqual(score.black.territory, 36)
+        XCTAssertEqual(score.black.prisoners, 0)
+        XCTAssertEqual(score.black.total, 45)
+        XCTAssertEqual(score.white.stones, 9)
+        XCTAssertEqual(score.white.territory, 27)
+        XCTAssertEqual(score.white.prisoners, 0)
+        XCTAssertEqual(score.white.total, 43.5)
     }
 
     func testComputeScoreRequiresGameData() {
@@ -624,6 +765,20 @@ final class GameScoringTests: XCTestCase {
         let drained = expectation(description: "Scoring completions drained")
         DispatchQueue.main.async { drained.fulfill() }
         wait(for: [drained], timeout: 2)
+    }
+
+    private func nativeRows(_ rows: [String]) -> [String] {
+        rows.map { $0.replacingOccurrences(of: "X", with: "b").replacingOccurrences(of: "O", with: "w") }
+    }
+
+    private func territoryPoints(_ rows: [String], color: Character) -> Set<[Int]> {
+        var points = Set<[Int]>()
+        for (row, text) in rows.enumerated() {
+            for (column, value) in text.enumerated() where value == color {
+                points.insert([row, column])
+            }
+        }
+        return points
     }
 
     private func makeGame(

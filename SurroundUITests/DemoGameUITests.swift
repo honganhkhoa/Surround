@@ -90,12 +90,28 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         element(ID.demoCaption, in: app)
     }
 
+    /// A clock left observing the game before Clear can still say it is
+    /// running. Read the card twice while the same side is to move.
+    private func assertClockTicks(_ identifier: String, in app: XCUIApplication,
+                                  file: StaticString = #filePath, line: UInt = #line) {
+        let clock = element(identifier, in: app, file: file, line: line)
+        var first: String?
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            guard let value = clock.value as? String, value.contains("To move"), value.contains("running") else {
+                return false
+            }
+            if let first { return value != first }
+            first = value
+            return false
+        }, "Expected \(identifier) to show the turn and count down after Clear.", file: file, line: line)
+    }
+
     /// A theme's tile in the tray, with its row dragged until it shows.
     private func revealedDemoTheme(_ theme: String, in app: XCUIApplication) -> XCUIElement {
         revealedInTrayRow(demoTheme(theme, in: app), in: app)
     }
 
-    /// Drags a row of the tray sideways until the element is inside the
+    /// Drags a horizontal row in the tray or theme picker until the tile is inside the
     /// window. It reads frames: asking an element off the side of a row
     /// whether it can be tapped fails the test.
     private func revealedInTrayRow(_ element: XCUIElement, in app: XCUIApplication) -> XCUIElement {
@@ -156,19 +172,22 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         tap(undo, description: "Undo", in: app)
         XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String) == opening }, "Undo takes the move back.")
         tap(ID.demoClear, in: app, matching: .button)
-        XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String) != opening }, "Clear empties the board.")
+        XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String) == "move 0, black to play" }, "Clear empties the board.")
         XCTAssertTrue(pollUntil(timeout: 5) { !undo.isEnabled }, "An empty board has nothing to take back.")
+        assertClockTicks("game.clock.black", in: app)
 
         // Turning Auto-submit on plays a stone that was waiting: Submit is
         // gone with the setting on, so nothing may be left stranded.
-        let empty = board.value as? String
         board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         element(ID.demoSubmit, in: app, matching: .button)
         let autoSubmit = revealedInTrayRow(element(ID.demoSetting("autoSubmit"), in: app), in: app)
         tap(autoSubmit, description: "Auto-submit moves on", in: app)
-        XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String) != empty },
+        XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String) == "move 1, white to play" },
                       "The waiting stone is played when Auto-submit is turned on.")
         XCTAssertTrue(pollUntil(timeout: 5) { !app.buttons[ID.demoSubmit].exists })
+        assertClockTicks("game.clock.white", in: app)
+        let black = element("game.clock.black", in: app)
+        XCTAssertFalse((black.value as? String)?.contains("To move") == true)
         tap(autoSubmit, description: "Auto-submit moves off", in: app)
 
         // The cards are the real settings.
@@ -184,6 +203,107 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         element(ID.screenSettings, in: app)
     }
 
+    private enum LockedThemeSource {
+        case settings, homeAppearance, homeAllThemes
+    }
+
+    private func openLockedThemeDemo(from source: LockedThemeSource, in app: XCUIApplication) {
+        switch source {
+        case .settings:
+            openSettings(in: app)
+        case .homeAppearance, .homeAllThemes:
+            let appearance = app.navigationBars.buttons.matching(identifier: ID.homeAppearance).firstMatch
+            tap(appearance, description: "Open Appearance", in: app)
+            element(ID.homeDisplayMode, in: app, matching: .segmentedControl)
+            XCTAssertTrue(app.popovers.firstMatch.exists, "Appearance opens as a popover.")
+        }
+
+        let tile = ID.themeOption("frostPine")
+        if source == .homeAllThemes {
+            tap(element(ID.themeAllThemes, in: app, matching: .button), description: "Open All themes", in: app)
+            let themes = element(ID.screenAllThemes, in: app)
+            element(ID.themeSheetDone, in: app, matching: .button)
+            // The popover underneath has a tile with the same identifier.
+            let frost = themes.descendants(matching: .button).matching(identifier: tile).firstMatch
+            XCTAssertTrue(frost.exists(within: 10), "All themes lists Frost & Pine.")
+            tap(draggedIntoView(frost, in: app), description: "Open Frost & Pine from All themes", in: app)
+        } else {
+            let frost = element(tile, in: app, matching: .button)
+            tap(revealedInTrayRow(frost, in: app), description: "Open Frost & Pine from the strip", in: app)
+        }
+        element(ID.screenThemePage, in: app)
+        if source == .settings {
+            XCTAssertFalse(app.buttons[ID.themeSheetDone].exists, "The strip uses the Settings stack.")
+        } else if source == .homeAppearance {
+            element(ID.themeSheetDone, in: app, matching: .button)
+        }
+        tap(element(ID.themeTryDemo, in: app, matching: .button), description: "Try it in a demo game", in: app)
+        element(ID.screenDemoGame, in: app)
+    }
+
+    /// The strip used to add a sheet above Settings. A link back into
+    /// the app from the demo then left a visible game that took no touches.
+    func testGameTakesTouchesAfterLinkOverLockedThemeDemo() throws {
+        try checkGameLinkOverDemo(from: .settings)
+    }
+
+    func testGameTakesTouchesAfterLinkOverHomeAppearanceDemo() throws {
+        try checkGameLinkOverDemo(from: .homeAppearance)
+    }
+
+    func testGameTakesTouchesAfterLinkOverHomeAllThemesDemo() throws {
+        try checkGameLinkOverDemo(from: .homeAllThemes)
+    }
+
+    private func checkGameLinkOverDemo(from source: LockedThemeSource) throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("These routes use the compact iPhone layout.")
+        #else
+        try skipUnlessCompactPhone()
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.themeAccessLaunchArgument, "free",
+            SurroundUITestContract.liveGameBannerNavigationLaunchArgument,
+        ], orientation: .portrait)
+        try skipOnTheDuosOpenScreen(app)
+        try skipOnTheDuosCoverScreenOnItsSide(app)
+        openLockedThemeDemo(from: source, in: app)
+
+        let linked = SurroundUITestContract.liveBannerCorrespondenceGameIDs[0]
+        // A link from another app also brings this window back on screen.
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+        XCUIDevice.shared.system.open(URL(string: "surround://home/\(linked)")!)
+
+        // Foregrounding, closing the demo and pushing the game share one
+        // deadline. A game behind a lingering cover cannot take a hold.
+        let game = app.descendants(matching: .any).matching(identifier: ID.gameDetail(linked)).firstMatch
+        let demo = app.descendants(matching: .any).matching(identifier: ID.screenDemoGame).firstMatch
+        guard pollUntil(timeout: stateSettleTimeout, condition: {
+            app.state == .runningForeground && game.exists && !demo.exists
+        }) else {
+            keepHierarchy(of: app, name: "link to \(ID.gameDetail(linked)) from \(source)")
+            XCTFail("Expected game \(linked) in the foreground with the demo from \(source) dismissed.")
+            return
+        }
+
+        // Exercise the actual toolbar by holding it at its coordinates.
+        for opening in 1...2 {
+            let popover = openGameControlPopover(in: app, retryMissedHold: false)
+            XCTAssertFalse(pollUntil(timeout: 3) { !popover.exists },
+                           "Opening \(opening) after \(source) must stay open until dismissed.")
+            dismissPopover(in: app)
+            XCTAssertTrue(pollUntil(timeout: 10) { !popover.exists })
+        }
+        let back = visibleBack(NSPredicate(
+            format: "identifier == %@ OR (identifier != %@ AND (label == %@ OR label == %@))",
+            "BackButton", ID.gameActiveGamesButton, "Active games", "Back"
+        ), in: app, description: "Back from the linked game")
+        back?.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        element(ID.screenHome, in: app)
+        XCTAssertFalse(app.buttons[ID.demoClose].exists)
+        #endif
+    }
+
     /// A locked theme's page opens the demo wearing it. It is only tried:
     /// the person's theme stays, Unlock leads back to the theme's page, and
     /// a theme they can use becomes theirs at once.
@@ -193,19 +313,7 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
                             orientation: .portrait)
         try skipOnTheDuosOpenScreen(app)
         try skipOnTheDuosCoverScreenOnItsSide(app)
-        openSettings(in: app)
-        let frost = element(ID.themeOption("frostPine"), in: app, matching: .button)
-        for _ in 0..<8 where !frost.isHittable {
-            let window = app.windows.firstMatch
-            let row = (frost.frame.midY - window.frame.minY) / window.frame.height
-            window.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: row))
-                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: row)))
-        }
-        tap(frost, description: "Open Frost & Pine's page", in: app)
-        element(ID.screenThemePage, in: app)
-        tap(element(ID.themeTryDemo, in: app, matching: .button), description: "Try it in a demo game", in: app)
-
-        element(ID.screenDemoGame, in: app)
+        openLockedThemeDemo(from: .settings, in: app)
         XCTAssertEqual(caption(in: app).label, "Trying Frost & Pine. Your theme stays Classic until you unlock it.")
         XCTAssertEqual(demoTheme("frostPine", in: app).value as? String, "Locked, Showing now")
         XCTAssertEqual(demoTheme("standard", in: app).value as? String, "Your theme")
@@ -247,7 +355,10 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
 
         tap(ID.demoClose, in: app, matching: .button)
         XCTAssertTrue(pollUntil(timeout: 5) { !app.descendants(matching: .any)[ID.screenDemoGame].exists })
-        tap(ID.themeSheetDone, in: app, matching: .button)
+        guard let settings = visibleBack(NSPredicate(
+            format: "identifier == %@ OR label == %@ OR label == %@", "BackButton", "Settings", "Back"
+        ), in: app, description: "the theme page’s Back") else { return }
+        tap(settings, description: "Back to Settings", in: app)
         let raked = element(ID.themeOption("rakedGarden"), in: app, matching: .button)
         XCTAssertTrue(pollUntil(timeout: 5) { raked.isSelected }, "Raked Garden is the theme; no locked theme was saved.")
     }

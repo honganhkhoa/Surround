@@ -417,6 +417,51 @@ final class ActivityBarStateTests: XCTestCase {
         XCTAssertEqual(bar.activity.lead, fixtureGame)
     }
 
+    func testScoringClockReplacementsReachGameDetailAndActivity() throws {
+        let game = try prepareScoringBeforeAChallenge()
+        let user = try XCTUnwrap(ogs.user)
+        let white = GameDetailClockState(game: game, color: .white)
+        let black = GameDetailClockState(game: game, color: .black)
+        XCTAssertEqual(white.chipTimeLeft, 297)
+        XCTAssertTrue(white.chipTimeTicks)
+        XCTAssertFalse(white.running, "The player's clock stays paused.")
+        XCTAssertNil(black.chipTimeLeft, "Black has accepted.")
+        try deliver("removed_stones_accepted", ["player_id": user.id, "stones": ""], to: game)
+        XCTAssertNil(white.chipTimeLeft)
+        XCTAssertFalse(white.chipTimeTicks)
+
+        // A new marking requires both players to review again. Only OGS
+        // supplies the new deadline, which can arrive on a later clock.
+        try deliver("removed_stones", ["all_removed": "aa"], to: game)
+        XCTAssertEqual(white.chipTimeLeft, 297)
+        let start = Self.reference * 1_000
+        let system = try XCTUnwrap(game.gameData?.timeControl.system)
+        var payload: [String: Any] = [
+            "last_move": start, "paused_since": start,
+            "pause": ["pause_control": ["stone-removal": true]],
+            "black_player_id": try XCTUnwrap(game.blackPlayer?.id),
+            "white_player_id": user.id, "current_player": user.id,
+            "black_time": ["thinking_time": 130, "periods": 5, "period_time": 30],
+            "white_time": ["thinking_time": 210, "periods": 5, "period_time": 30],
+            "expiration": start + 475_000, "stone_removal_expiration": start + 320_000,
+        ]
+        try deliver("clock", payload, to: game)
+        game.clock?.calculateTimeLeft(with: system, pauseControl: game.pauseControl, now: start + 24_000)
+        XCTAssertEqual(white.scoringTimeLeft, 296)
+        XCTAssertEqual(white.chipTimeLeft, 296)
+        XCTAssertEqual(black.chipTimeLeft, 296)
+        XCTAssertTrue(white.accessibilityValue.contains(timeString(timeLeft: 296)))
+        XCTAssertEqual(game.clock?.whiteTime.timeLeft, 210)
+
+        payload.removeValue(forKey: "stone_removal_expiration")
+        try deliver("clock", payload, to: game)
+        game.clock?.calculateTimeLeft(with: system, pauseControl: game.pauseControl, now: start + 25_000)
+        XCTAssertEqual(white.chipTimeLeft, 450, "A replacement clock drops the previous override.")
+        try deliver("phase", "finished", to: game)
+        XCTAssertNil(white.scoringTimeLeft)
+        XCTAssertNil(white.chipTimeLeft)
+    }
+
     func testALiveGamesScoringRecomputes() throws {
         let game = try prepareScoringBeforeAChallenge()
         attach()

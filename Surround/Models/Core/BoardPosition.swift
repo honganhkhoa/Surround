@@ -141,17 +141,15 @@ enum MoveError: Error {
 class TerritoryGroup: Equatable, Hashable {
     var points: Set<[Int]>
     var state: PointState
-    var isDame: Bool
     var neighbors = Set<TerritoryGroup>()
 
     var debugDescription: String {
         "\(points.count) points: \(points.map({ "[\($0[0]), \($0[1])]" }).joined(separator: ", "))"
     }
     
-    init(points: Set<[Int]>, state: PointState, isDame: Bool) {
+    init(points: Set<[Int]>, state: PointState) {
         self.points = points
         self.state = state
-        self.isDame = isDame
     }
     
     static func == (lhs: TerritoryGroup, rhs: TerritoryGroup) -> Bool {
@@ -600,34 +598,22 @@ class BoardPosition: ObservableObject {
         return _territoryGroupById[_territoryGroupId[row][column]]
     }
     
-    private func _constructTerritoryGroupFromPoint(row: Int, column: Int, state: PointState, isDame: Bool) -> TerritoryGroup {
+    /// What a point is when area is counted: a stone marked as removed leaves
+    /// an empty point. A removal mark on an empty point changes nothing,
+    /// because OGS counts such a point like any other empty one (Beta game
+    /// 22751, in the test fixtures).
+    private func _territoryState(of point: [Int]) -> PointState {
+        (removedStones?.contains(point) ?? false) ? .empty : self[point]
+    }
+
+    private func _constructTerritoryGroupFromPoint(row: Int, column: Int, state: PointState) -> TerritoryGroup {
         var pointsForGroup = Set([[row, column]])
         var currentPoints = Set(pointsForGroup)
-        let isRemoved: ([Int]) -> Bool = { self.removedStones?.contains($0) ?? false }
-        var groupCondition: ([Int]) -> Bool =
-            {
-                // Dame group
-                self[$0] == .empty && isRemoved($0)
-            }
-            
-        if !isDame {
-            groupCondition = {
-                if isRemoved($0) {
-                    if self[$0] == .empty {
-                        // a dame point
-                        return false
-                    }
-                    return state == .empty
-                } else {
-                    return self[$0] == state
-                }
-            }
-        }
         while currentPoints.count > 0 {
             var nextPoints = Set<[Int]>()
             for point in currentPoints {
                 for neighbor in neighbors(of: point) {
-                    if groupCondition(neighbor) {
+                    if _territoryState(of: neighbor) == state {
                         if _territoryGroupId[neighbor[0]][neighbor[1]] == 0 {
                             _territoryGroupId[neighbor[0]][neighbor[1]] = _currentTerritoryId
                             nextPoints.insert(neighbor)
@@ -638,7 +624,7 @@ class BoardPosition: ObservableObject {
             }
             currentPoints = nextPoints
         }
-        let group = TerritoryGroup(points: pointsForGroup, state: state, isDame: isDame)
+        let group = TerritoryGroup(points: pointsForGroup, state: state)
         return group
     }
     
@@ -652,8 +638,7 @@ class BoardPosition: ObservableObject {
                 if _territoryGroupId[row][column] == 0 {
                     _currentTerritoryId += 1
                     _territoryGroupId[row][column] = _currentTerritoryId
-                    let isRemoved = self.removedStones?.contains([row, column]) ?? false
-                    let newGroup = _constructTerritoryGroupFromPoint(row: row, column: column, state: isRemoved ? .empty : self[row, column], isDame: isRemoved && self[row, column] == .empty)
+                    let newGroup = _constructTerritoryGroupFromPoint(row: row, column: column, state: _territoryState(of: [row, column]))
                     groups.append(newGroup)
                     _territoryGroupById[_currentTerritoryId] = newGroup
                 }

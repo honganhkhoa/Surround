@@ -233,7 +233,7 @@ private struct ActivityBarGameRow: View {
             lead: ActivityBarLeadModel(
                 accessibility: .liveGame(opponent: name, rank: rank, isYourMove: isYourMove, isSuddenDeath: isSuddenDeath,
                                          state: ActivityRowContents.pauseState(of: game), timeLeft: timeLeft,
-                                         ticks: clockState.running, status: status),
+                                         ticks: clockState.chipTimeTicks, status: status),
                 largeContent: name, tap: open
             )
         )

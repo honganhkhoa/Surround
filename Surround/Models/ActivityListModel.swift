@@ -45,8 +45,7 @@ struct ActivityRequest: Identifiable, Equatable {
     enum Source: Equatable {
         case homeSearching
         case debug
-        /// Game Detail's in-game control, which presents the list as its own
-        /// popover.
+        /// Game Detail presents the list for its toolbar control.
         case gameControl
         /// The Activity bar: its lead, +N or View.
         case activityBar

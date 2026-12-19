@@ -38,7 +38,9 @@ struct AnalyzeControlBar: View {
     var estimateScore: () -> Void = {}
     var clearEstimate: () -> Void = {}
 
-    @State private var showingDeleteConfirmation = false
+    // Home can switch games in place, keeping this bar and its state.
+    // The confirmation belongs to the exact branch that requested it.
+    @State private var pendingDeletion: BoardPosition?
     #if SURROUND_ANIMATION_DIAGNOSTICS
     @State private var animationObservationID = UUID()
     #endif
@@ -200,26 +202,31 @@ struct AnalyzeControlBar: View {
                 prunePreferredNextPositions()
             }
         }
+        .onChange(of: deletablePosition.map(ObjectIdentifier.init)) {
+            pendingDeletion = nil
+        }
         .confirmationDialog(
             "Delete branch?",
-            isPresented: $showingDeleteConfirmation,
-            titleVisibility: .visible
-        ) {
+            isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingDeletion
+        ) { position in
             Button("Delete branch", role: .destructive) {
-                deleteSelectedBranch()
+                guard position === deletablePosition else { return }
+                deleteBranch(position)
             }
             .accessibilityIdentifier(
                 SurroundUITestContract.AccessibilityID.gameAnalyzeConfirmDelete
             )
             Button("Cancel", role: .cancel) {}
-        } message: {
+        } message: { _ in
             if deletesConditionalVariations {
                 Text("This removes the selected move and every move after it in this branch. Conditional-move variations in this branch will also be removed.")
             } else {
                 Text("This removes the selected move and every move after it in this branch.")
             }
         }
-        .reportsScreenDialog(isPresented: showingDeleteConfirmation) { showingDeleteConfirmation = false }
+        .reportsScreenDialog(isPresented: pendingDeletion != nil) { pendingDeletion = nil }
     }
 
     private func controlBarContent(
@@ -385,7 +392,7 @@ struct AnalyzeControlBar: View {
             Divider()
 
             Button(role: .destructive) {
-                showingDeleteConfirmation = true
+                pendingDeletion = deletablePosition
             } label: {
                 Label("Delete branch", systemImage: "trash")
             }
@@ -500,11 +507,8 @@ struct AnalyzeControlBar: View {
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 
-    private func deleteSelectedBranch() {
-        guard let selectedPosition else {
-            return
-        }
-        deleteBranch(selectedPosition)
+    private var deletablePosition: BoardPosition? {
+        canDeleteSelectedBranch ? selectedPosition : nil
     }
 
     private func prunePreferredNextPositions() {

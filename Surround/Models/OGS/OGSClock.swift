@@ -50,6 +50,11 @@ struct OGSClock {
     var pauseControl: OGSPauseControl?
     var expiration: Double?
     var timeUntilExpiration: TimeInterval?
+
+    /// OGS can reset the acceptance deadline without changing either player's clock.
+    /// Like expiration, the timestamp is in server milliseconds and the interval in seconds.
+    var stoneRemovalExpiration: Double?
+    var timeUntilStoneRemovalExpiration: TimeInterval?
     
     var blackTimeUntilAutoResign: TimeInterval?
     var whiteTimeUntilAutoResign: TimeInterval?
@@ -91,15 +96,17 @@ extension OGSClock: Decodable {
         case pausedSince
         case pause
         case expiration
+        case stoneRemovalExpiration
     }
         
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: OGSClock.CodingKeys.self)
 
         expiration = try container.decodeIfPresent(Double.self, forKey: .expiration)
-        if let expiration = expiration {
-            timeUntilExpiration = expiration / 1000 - Date().timeIntervalSince1970
-        }
+        stoneRemovalExpiration = try container.decodeIfPresent(Double.self, forKey: .stoneRemovalExpiration)
+        let now = Date().timeIntervalSince1970 * 1000
+        timeUntilExpiration = expiration.map { ($0 - now) / 1000 }
+        timeUntilStoneRemovalExpiration = stoneRemovalExpiration.map { ($0 - now) / 1000 }
 
         blackPlayerId = try container.decode(Int.self, forKey: .blackPlayerId)
         whitePlayerId = try container.decode(Int.self, forKey: .whitePlayerId)
@@ -176,6 +183,9 @@ extension OGSClock: Decodable {
             whiteTimeUntilAutoResign = nil
         }
         
+        // The stone-removal pause freezes play, but its deadline keeps advancing.
+        timeUntilStoneRemovalExpiration = stoneRemovalExpiration.map { ($0 + serverTimeOffset - now) / 1000 }
+
         guard system.supportsClock else {
             // The game and its moves remain usable when OGS adds a clock
             // system. Its timer values cannot be interpreted by this client.
@@ -193,10 +203,7 @@ extension OGSClock: Decodable {
             return
         }
 
-        // Expiration can be for stone removal or waiting to start (start mode)
-        if let expiration = expiration {
-            timeUntilExpiration = (expiration + serverTimeOffset - now) / 1000
-        }
+        timeUntilExpiration = expiration.map { ($0 + serverTimeOffset - now) / 1000 }
 
         if !started {
             return
@@ -204,12 +211,32 @@ extension OGSClock: Decodable {
         
         // logic from goban -> OGSConnectivity.ts -> computeNewPlayerClock
         let paused = pauseControl?.isPaused() ?? false
+
+        if case .Simple(let perMove) = system {
+            // Simple scalar payloads can be deadlines, so normalize both sides
+            // even at zero elapsed time (including a move made during a pause).
+            // Pause and move timestamps share the server clock; client drift
+            // only applies when comparing a running clock with local `now`.
+            let elapsedMilliseconds: Double
+            if paused, let pausedTime = pausedTime {
+                elapsedMilliseconds = pausedTime - lastMoveTime
+            } else {
+                elapsedMilliseconds = now - (lastMoveTime + serverTimeOffset)
+            }
+            let secondsElapsed = floor(max(0, elapsedMilliseconds) / 1000)
+            let perMoveTimeLeft = Double(perMove) - secondsElapsed
+            let currentTimeLeft = max(0, paused ? perMoveTimeLeft : timeUntilExpiration ?? perMoveTimeLeft)
+            blackTime.thinkingTimeLeft = currentPlayerColor == .black ? currentTimeLeft : Double(perMove)
+            whiteTime.thinkingTimeLeft = currentPlayerColor == .white ? currentTimeLeft : Double(perMove)
+            return
+        }
+
         let since = (paused && pausedTime != nil) ? max(pausedTime!, lastMoveTime) : now
         let secondsElapsed = floor((since - (lastMoveTime + serverTimeOffset)) / 1000)
 
         if secondsElapsed > 0 {
             var currentPlayerThinkingTime = currentPlayerColor == .black ? blackTime : whiteTime
-            var otherPlayerThinkingTime = currentPlayerColor == .black ? whiteTime : blackTime
+            let otherPlayerThinkingTime = currentPlayerColor == .black ? whiteTime : blackTime
             switch system {
             case .ByoYomi(_, _, let periodTime):
                 let periodTime = Double(periodTime)
@@ -251,13 +278,6 @@ extension OGSClock: Decodable {
                     blockTimeLeft += timeLeft
                 }
                 currentPlayerThinkingTime.blockTimeLeft = max(0, blockTimeLeft)
-            case .Simple(let perMove):
-                if paused {
-                    currentPlayerThinkingTime.thinkingTimeLeft = max(0, Double(perMove) - secondsElapsed)
-                } else {
-                    currentPlayerThinkingTime.thinkingTimeLeft = max(0, timeUntilExpiration ?? Double(perMove) - secondsElapsed)
-                }
-                otherPlayerThinkingTime.thinkingTimeLeft = Double(perMove)
             case .Absolute, .Fischer(_, _, _):
                 if paused {
                     currentPlayerThinkingTime.thinkingTimeLeft = max(0, (currentPlayerThinkingTime.thinkingTime ?? 0) - secondsElapsed)

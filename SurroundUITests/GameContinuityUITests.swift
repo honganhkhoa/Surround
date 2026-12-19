@@ -108,6 +108,10 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
     /// The normal More menu keeps an offered undo reachable even when the
     /// compact clock layout omits its status label. No game action is selected.
     func testMoreMenuExposesOfferedUndoWithoutChangingGame() throws {
+        // Teardown runs in reverse order, so launchApp's block terminates
+        // the app first. With rotation first on iPadOS 18, the next test's
+        // keystrokes sometimes went to a process that had already exited.
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
             SurroundUITestContract.emptyMessagesLaunchArgument,
@@ -117,7 +121,7 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.gameDetailClockStateLaunchArgument, "undo-offered",
             "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
         ], orientation: .landscapeLeft)
-        defer { XCUIDevice.shared.orientation = .portrait }
+
         func preserve(_ name: String) {
             keepScreenshot(name, in: app)
             let hierarchy = XCTAttachment(string: app.debugDescription)

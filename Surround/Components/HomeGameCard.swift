@@ -107,27 +107,20 @@ struct HomeGameFacts {
             return timeString(timeLeft: left)
         }
         let state = clock(color)
+        if state.isScoring { return state.accepted ? String(localized: "Accepted") : "—" }
         return state.firstMoveDeadline ? String(localized: "Waiting…") : state.compactUnavailableTimeText
     }
 
-    /// The time `chipTime` shows, when it shows one: the first move's
-    /// deadline on the side to move, otherwise the clock's time left. The
-    /// in-game control's chip and Activity's live rows read the same value.
     func chipTimeLeft(_ color: StoneColor) -> TimeInterval? {
-        let state = clock(color)
-        if state.firstMoveDeadline {
-            guard state.clock?.currentPlayerColor == color else { return nil }
-            return state.clock?.timeUntilExpiration
-        }
-        guard state.canShowTimer, let clock = state.displayClock else { return nil }
-        return (color == .black ? clock.blackTime : clock.whiteTime).timeLeft
+        clock(color).chipTimeLeft
     }
 
     /// Overtime keeps its periods or stones beside the time; the main time
     /// needs no note, since the line under the name says what follows it.
     func chipDetail(_ color: StoneColor) -> String? {
         let state = clock(color)
-        guard state.canShowTimer, !state.firstMoveDeadline, let time = state.thinkingTime,
+        guard !state.isScoring, !state.isFinished, state.canShowTimer,
+              !state.firstMoveDeadline, let time = state.thinkingTime,
               (time.thinkingTimeLeft ?? 0) <= 0 else { return nil }
         switch game.gameData?.timeControl.system {
         case .ByoYomi?, .Canadian?:

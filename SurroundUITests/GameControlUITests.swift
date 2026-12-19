@@ -741,7 +741,6 @@ final class GameControlUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.themeLaunchArgument, "flowingInk",
         ] + largestText, orientation: preferredOrientation, language: "fr")
         defer { XCUIDevice.shared.orientation = preferredOrientation }
-        prepareWindow(of: app)
         element(ID.screenHome, in: app)
         openFromHome(SurroundUITestContract.conditionalMovesFixtureGameID, in: app)
         assertFirstState("chip game-\(liveGameID) +0", in: app)
@@ -976,6 +975,11 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         #else
         let app = launch(.stoneRemoval)
         openFromHome(FixtureID.stoneRemovalGameID, in: app)
+        // The fixture freezes the acceptance deadline at 04:57. White's
+        // paused play clock has 03:30 left and Black already accepted.
+        let white = element(whiteClock, in: app)
+        XCTAssertTrue((white.value as? String)?.contains("04:57") == true,
+                      "The scoring card shows the acceptance countdown.")
         let capsule = query(ID.gameConnectionStatus, in: app)
         XCTAssertFalse(pollUntil(timeout: 2) { capsule.exists }, "Online, no capsule")
         let dropped = Date()
@@ -1023,7 +1027,6 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.liveGameBannerNavigationLaunchArgument,
         ] + extra, orientation: preferredOrientation)
-        prepareWindow(of: app)
         element(ID.screenHome, in: app, file: file, line: line)
         return app
     }
@@ -1041,16 +1044,8 @@ final class GameControlUITests: SurroundJourneyUITestCase {
                           SurroundUITestContract.ActivityActions.succeed.rawValue]
         }
         let app = launchApp(additionalLaunchArguments: arguments, orientation: preferredOrientation)
-        prepareWindow(of: app)
         element(ID.screenHome, in: app, file: file, line: line)
         return app
-    }
-
-    /// An iPad keeps a window another run resized: these journeys start full size.
-    private func prepareWindow(of app: XCUIApplication) {
-        #if !targetEnvironment(macCatalyst)
-        if !isPhone { restoreFullSizeWindow(in: app) }
-        #endif
     }
 
     // MARK: Navigating

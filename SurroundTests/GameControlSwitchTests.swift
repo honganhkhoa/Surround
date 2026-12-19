@@ -5,7 +5,7 @@
 //  How a Game Detail switches to another game: in place only on Home's route
 //  with the picker allowed, and through Home everywhere else. And when the
 //  in-game control's popover is open, with the window's request it made,
-//  and when the native item that presents it may be made again.
+//  and when the native item that opens it may be made again.
 //
 
 import XCTest
@@ -98,10 +98,73 @@ final class GameControlSwitchTests: XCTestCase {
     }
 }
 
-/// The control's popover: each item presents only at the placement it
-/// opened from, and the window's request goes with the popover.
+/// Game Detail owns the popover, with the window's request it made.
 final class GameControlPopoverTests: XCTestCase {
     private let place = ActivityModel.Place.game(id: 41, isOwnGame: true, isLive: false, isOver: false)
+
+    func testPopoverUsesTheChipFrameInsideItsGame() {
+        let game = CGRect(x: 320, y: 80, width: 400, height: 600)
+        let chip = CGRect(x: 350, y: 600, width: 160, height: 44)
+        let local = GameControlPopover.anchor(at: .bottomBar, form: .bottomBar, item: chip, in: game,
+                                              railOnLeadingEdge: false, rightToLeft: false)
+        XCTAssertEqual(local, CGRect(x: 30, y: 520, width: 160, height: 44))
+    }
+
+    func testNativePopoverTracksTheRailAndStaysInsideTheGame() {
+        let game = CGRect(x: 0, y: 0, width: 466, height: 678)
+        func anchor(_ placement: GameActiveGamesPlacement, leading: Bool = false, rtl: Bool = false) -> CGRect {
+            GameControlPopover.anchor(at: placement, form: .rail, item: nil, in: game,
+                                      railOnLeadingEdge: leading, rightToLeft: rtl)
+        }
+        let closed = anchor(.rail)
+        XCTAssertTrue(game.contains(closed))
+        XCTAssertGreaterThan(closed.midX, game.midX)
+        XCTAssertGreaterThan(closed.midY, game.midY)
+        XCTAssertLessThan(anchor(.rail, leading: true).midX, game.midX)
+        XCTAssertEqual(anchor(.rail, leading: true), anchor(.rail, rtl: true))
+    }
+
+    func testTallDuoPointsToActivityBeforeZenAndOptionsBesideTheClock() {
+        let game = CGRect(x: 0, y: 0, width: 669, height: 951)
+        let window = GameControlWindowClass(windowSize: game.size, isRegularWidth: true, isPhone: true)
+        let form = GameControlForm(.topBarAfterModes, isCatalyst: false, windowClass: window)
+        func center(rtl: Bool) -> CGPoint {
+            let rect = GameControlPopover.anchor(at: .topBarAfterModes, form: form, item: nil, in: game,
+                                                 railOnLeadingEdge: false, rightToLeft: rtl)
+            return CGPoint(x: rect.midX, y: rect.midY)
+        }
+        // Same measured center in tall Book and Open.
+        XCTAssertEqual(center(rtl: false), CGPoint(x: 381, y: 48))
+        XCTAssertEqual(center(rtl: true), CGPoint(x: 288, y: 48))
+    }
+
+    func testBookLeavesTheControlVisibleAboveThePopover() {
+        let anchor = CGRect(x: 359, y: 26, width: 44, height: 44)
+        let fold = CGRect(x: 0, y: 456, width: 669, height: 39)
+        let height = GameControlPopover.idealHeight(below: anchor, division: fold)
+        XCTAssertLessThanOrEqual(anchor.maxY + 16 + height, fold.minY)
+        XCTAssertEqual(GameControlPopover.idealHeight(below: anchor, division: nil), 620)
+    }
+
+    func testMacToolbarDoesNotReserveTheDuosClockSpace() {
+        let game = CGRect(x: 0, y: 0, width: 900, height: 700)
+        let rect = GameControlPopover.anchor(at: .topBarAfterModes, form: .mac, item: nil, in: game,
+                                             railOnLeadingEdge: false, rightToLeft: false)
+        XCTAssertEqual(CGPoint(x: rect.midX, y: rect.midY), CGPoint(x: 780, y: 22))
+    }
+
+    func testOpenDuoPointsToTheControlAboveTheOtherButtons() {
+        let game = CGRect(x: 0, y: 0, width: 951, height: 669)
+        func anchor(buttons: Int, ink: Bool) -> CGRect {
+            let offset = GameControlPopover.wideRailOffset(buttons: buttons, hasThemeButton: ink)
+            return GameControlPopover.anchor(at: .railSeparated, form: .rail, item: nil, in: game,
+                                             railOnLeadingEdge: false, rightToLeft: false, wideRailOffset: offset)
+        }
+        // Centers measured with the normal and Flowing Ink toolbars.
+        XCTAssertTrue(anchor(buttons: 4, ink: false).contains(CGPoint(x: 903, y: 405)))
+        XCTAssertTrue(anchor(buttons: 4, ink: true).contains(CGPoint(x: 903, y: 340)))
+        XCTAssertLessThan(anchor(buttons: 5, ink: false).midY, anchor(buttons: 4, ink: false).midY)
+    }
 
     @MainActor
     func testOpeningMakesTheWindowsRequestForThisGame() throws {
@@ -119,10 +182,8 @@ final class GameControlPopoverTests: XCTestCase {
         XCTAssertFalse(popover.isPresented(at: .topBarBeforeModes))
     }
 
-    /// A turn moves the slot from the bottom bar to the top bar. The old
-    /// item's popover goes without SwiftUI saying so, so Game Detail closes
-    /// it and clears its request. The new item starts closed, and the next
-    /// hold or VoiceOver action opens the popover there.
+    /// A turn moves the slot to the top bar. Game Detail closes its
+    /// popover and clears its request before the next hold opens it there.
     @MainActor
     func testMovingToAnotherBarClosesThePopoverAndClearsItsRequest() throws {
         let navigation = NavigationService()
@@ -190,7 +251,7 @@ final class GameControlPopoverTests: XCTestCase {
 
     /// The rail's and the Mac's native item is made again when its badge
     /// changes while its popover is closed, so iOS 27 can't keep a stale
-    /// badge. The item that presented the popover stays until the popover
+    /// badge. The item that opened the popover stays until the popover
     /// has left the screen, even when a live Accept or a switch closes it in
     /// the same pass that changes the badge.
     func testTheNativeItemStaysUntilItsPopoverHasLeftTheScreen() {
