@@ -903,15 +903,6 @@ struct SingleGameView: View {
             #endif
     }
 
-    /// Chat arrives at its final size, fading in with a short slide from the
-    /// edge it opens from: the leading side for a side column or the other
-    /// screen, the top above a portrait board. Its frame never interpolates
-    /// from an empty slot, so lines never rewrap while it animates.
-    private func chatPanelTransition(panel: CGRect, board: CGRect) -> AnyTransition {
-        let fromLeading = !board.isEmpty && panel.maxX <= board.minX + 1
-        return .opacity.combined(with: .offset(x: fromLeading ? -16 : 0, y: fromLeading ? 0 : -16))
-    }
-
     private var chatComposerHeight: CGFloat {
         guard ogs.user != nil else { return 0 }
         return currentGameVariationShareDraft.wrappedValue == nil
@@ -1078,7 +1069,8 @@ struct SingleGameView: View {
             // out in place rather than shrinking it into an empty slot.
             let chatPlan = showsChatPanel ? plan
                 : layoutPlan(in: geometry, columnStyle: columnStyle, analyze: false, chat: true, zen: false)
-            let chatTransition = chatPanelTransition(panel: chatPlan[.chat], board: chatPlan[.board])
+            let chatTransition = GameDetailPanelTransition(panel: chatPlan[.chat], board: chatPlan[.board])
+            let analysisTransition = GameDetailPanelTransition(panel: plan[.analysis], board: plan[.board])
             let opponentFacesBoard = plan.verticalActions
                 || (plan[.opponent].width > 0 && plan[.opponent].maxX < plan[.board].minX)
             GameDetailLayout(plan: plan, chatPlan: chatPlan) {
@@ -1120,16 +1112,19 @@ struct SingleGameView: View {
                     .gameDetailSlot(.opponent, plan: plan)
                 actionCorner(plan: plan, columnStyle: columnStyle)
                     .gameDetailSlot(.actions, plan: plan)
-                Group { if showsAnalysisPanel { analysisPanel(plan: plan) } }
-                    .modifier(SummitMistAtmosphereExclusion())
-                    .gameDetailSlot(.analysis, plan: plan)
-                Group {
-                    if showsAnalysisPanel {
-                        analyzeControlBar(verticalTree: plan.verticalAnalysisTree)
-                    }
+                // Entering Zen can move the content up, and a tree that moves
+                // while it leaves is laid out again and again. So the tree and
+                // its controls then leave at once.
+                GameDetailPanelSlot(slot: .analysis, plan: plan, isShown: showsAnalysisPanel,
+                                    transition: analysisTransition, leavesAtOnce: zenMode) {
+                    analysisPanel(plan: plan)
+                        .modifier(SummitMistAtmosphereExclusion())
                 }
-                    .modifier(SummitMistAtmosphereExclusion())
-                    .gameDetailSlot(.analysisControls, plan: plan)
+                GameDetailPanelSlot(slot: .analysisControls, plan: plan, isShown: showsAnalysisPanel,
+                                    transition: analysisTransition, leavesAtOnce: zenMode) {
+                    analyzeControlBar(verticalTree: plan.verticalAnalysisTree)
+                        .modifier(SummitMistAtmosphereExclusion())
+                }
                 GameDetailInformationCard(game: game)
                     .gameDetailSlot(.information, plan: plan)
                 Group { if showsChatPanel {

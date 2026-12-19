@@ -1045,7 +1045,7 @@ struct GameDetailSlotKey: LayoutValueKey {
 
 struct GameDetailLayout: Layout {
     var plan: GameDetailLayoutPlan
-    /// Places the chat and composer slots; see SingleGameView's chat transition.
+    /// Places the chat and composer slots; see chatPlan in SingleGameView.
     var chatPlan: GameDetailLayoutPlan? = nil
     /// The board's frame is the layout's animatable value: when a panel opens
     /// or closes, the board is placed at each in-between frame and redraws at
@@ -1100,6 +1100,102 @@ extension View {
             .layoutValue(key: GameDetailSlotKey.self, value: slot)
     }
 
+}
+
+/// How chat's and Analyze's panels come and go: a fade and a short slide, from
+/// the leading side for a panel beside the board, otherwise from the top.
+/// Neither changes the panel's size, so its lines never rewrap while it moves.
+struct GameDetailPanelTransition: Transition {
+    let offset: CGSize
+
+    init(panel: CGRect, board: CGRect) {
+        let fromLeading = !board.isEmpty && panel.maxX <= board.minX + 1
+        offset = CGSize(width: fromLeading ? -16 : 0, height: fromLeading ? 0 : -16)
+    }
+
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        content.modifier(Slide(offset: offset, progress: phase.isIdentity ? 1 : 0))
+    }
+
+    /// The slide and the fade as one animatable value, so `body` runs for every
+    /// frame. With the offset and the opacity set straight from the phase, iOS
+    /// 18 and 26 can keep taps from a UIKit view in an arriving panel, such as
+    /// the one behind chat's message field, until the panel has settled, about
+    /// 0.9 seconds after it opened.
+    private struct Slide: ViewModifier, Animatable {
+        let offset: CGSize
+        /// From 0, away, to 1, in place.
+        var progress: Double
+
+        var animatableData: Double {
+            get { progress }
+            set { progress = newValue }
+        }
+
+        func body(content: Content) -> some View {
+            content
+                // Only the drawing moves. When the slide moved the layout too,
+                // Analyze's leaving tree was laid out up to 69 times instead of
+                // twice, in portrait and on an iPhone in landscape (traced on
+                // iOS 26.5).
+                .modifier(Shift(x: offset.width * (1 - progress), y: offset.height * (1 - progress))
+                    .ignoredByLayout())
+                .opacity(progress)
+        }
+    }
+
+    private struct Shift: GeometryEffect {
+        let x, y: CGFloat
+
+        func effectValue(size: CGSize) -> ProjectionTransform {
+            ProjectionTransform(CGAffineTransform(translationX: x, y: y))
+        }
+    }
+}
+
+/// A slot whose panel arrives and leaves at full size. Its size, clip and
+/// transition sit inside the condition, so a leaving panel keeps its last ones.
+/// It also stays where it was, although the plan has already emptied the slot.
+///
+/// With `gameDetailSlot` around the condition instead, the emptied slot shrinks
+/// the leaving panel. Analyze's tree was then laid out up to 34 times while it
+/// closed, and in CI the app sometimes froze at that moment. The stacks of one
+/// freeze were in SwiftUI's lazy-stack prefetching (iPadOS 26.5, December 2026).
+///
+/// Chat keeps its size another way: its slots always hold the frames it has
+/// when open; see chatPlan in SingleGameView.
+struct GameDetailPanelSlot<Panel: View>: View {
+    let slot: GameDetailLayoutPlan.Slot
+    let plan: GameDetailLayoutPlan
+    let isShown: Bool
+    let transition: GameDetailPanelTransition
+    /// Drops the transition when what hides the panel also moves it.
+    let leavesAtOnce: Bool
+    @ViewBuilder let panel: () -> Panel
+
+    var body: some View {
+        // The ZStack removes the panel, so the transaction below applies to
+        // the removal. In a Group the panel would still fade.
+        ZStack {
+            if isShown {
+                panel()
+                    .gameDetailSlot(slot, plan: plan)
+                    .transition(transition)
+            }
+        }
+        // Using a leaving panel could open it again, as a tap on Analyze's
+        // tree does.
+        .allowsHitTesting(isShown)
+        .accessibilityHidden(!isShown)
+        .transaction(value: isShown) { transaction in
+            if !isShown && leavesAtOnce { transaction.animation = nil }
+        }
+        // SwiftUI draws a leaving view, such as chat's closing panel, behind
+        // its siblings. This ZStack does not leave, so it steps behind them
+        // itself.
+        .zIndex(isShown ? 0 : -1)
+        .layoutValue(key: GameDetailSlotKey.self, value: slot)
+    }
 }
 
 private struct GameDetailSlotVisibleKey: EnvironmentKey {
