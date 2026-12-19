@@ -90,7 +90,6 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
         let names = SurroundUITestContract.friendshipFixtureRequestUsernames
         let app = launchApp(additionalLaunchArguments: [SurroundUITestContract.friendshipLaunchArgument],
                             orientation: preferredOrientation)
-        if !isPhone { restoreFullSizeWindow(in: app) }
         element(ID.screenHome, in: app)
         selectMainNavigation(ID.navigationMessages, in: app)
         element(ID.screenMessages, in: app)
@@ -346,8 +345,6 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
                           SurroundUITestContract.ActivityFixtureConnection.offline.rawValue]
         }
         let app = launchApp(additionalLaunchArguments: arguments, orientation: orientation ?? preferredOrientation)
-        // An iPad keeps a window resized by another run, which could be compact.
-        if !isPhone { restoreFullSizeWindow(in: app) }
         element(ID.screenHome, in: app, file: file, line: line)
         return app
     }

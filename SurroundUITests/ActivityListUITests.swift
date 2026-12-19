@@ -370,8 +370,6 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         if let open { arguments += [SurroundUITestContract.activityOpenLaunchArgument, open.rawValue] }
         if let actions { arguments += [SurroundUITestContract.activityActionsLaunchArgument, actions.rawValue] }
         let app = launchApp(additionalLaunchArguments: arguments, orientation: preferredOrientation)
-        // An iPad keeps a window resized by another run, which could be compact.
-        if !isPhone { restoreFullSizeWindow(in: app) }
         element(open == nil ? ID.screenHome : ID.activityList, in: app, file: file, line: line)
         return app
     }

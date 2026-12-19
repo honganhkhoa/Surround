@@ -212,6 +212,10 @@ The journey checks both group headings, a stationary Public games card while the
 
 ## Offline iPad UI tests
 
+On iPadOS 26 and later, `SurroundJourneyUITestCase.launchApp` restores a full-size window in either orientation. A 375 × 486 window persisted across portrait and landscape launches in CI. A journey that resizes the window should capture its full frame first and use `growWindowBack(to:in:)` before quitting, including on failure. A double tap alone can leave the smaller size saved. Check the window again after rotation if the next step requires full size.
+
+The five initial Messages history tests pass `restoreIPadWindow: false`. They measure the opening layout at the actual window width before any gesture can change it.
+
 The shared iPadOS and Mac Catalyst journeys cover top-level sidebar navigation including the own Profile entry, an empty Messages inbox, signed-out navigation without Messages, opening the bundled fixture game, switching active games through the toolbar popover, and entering and leaving Zen mode. Game Detail uses native Analyze and Chat toolbar toggles. Chat and Analyze are mutually exclusive in every layout. Switching or closing a panel retains its draft, selected analysis position and tools; resizing never restores a second panel. Regular landscape keeps a fixed side column for the clock and the selected panel, while portrait panels open above the board. iPad games hide the app tab bar, and the native sidebar overlays the unchanged content. On iPad, the in-game control, in Active games' place, uses the top toolbar between Chat and Zen mode, and Mac Catalyst keeps it in the top toolbar too. iPhone portrait and narrow iPad windows place it in the bottom bar, and the shared navigation container adapts it to the Duo’s vertical toolbar. `--surround-empty-messages` clears only offline private-message threads for the empty-inbox regression. The suite selects landscape orientation itself:
 
 ```sh
