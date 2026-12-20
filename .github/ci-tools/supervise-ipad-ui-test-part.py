@@ -29,9 +29,9 @@ touch, the simulator's own log shows it between that test's start and its
 end. Before the rerun, the simulator must read Booted and `simctl bootstatus`
 must report its boot finished; a simulator that xcodebuild left shut down is
 booted the same way before its log is read, when a rerun could still follow.
-The step passes when each rerun test passed or skipped itself, as a test does
-in any run on a device that it is not for. After a cancelled touch only a pass
-counts.
+The step passes when each rerun test passed. A test that a simulator crash
+alone failed may skip itself instead, as a test for another device does in any
+run, when the rerun's console names it as skipped.
 Python 3.9+; macOS xcrun.
 """
 
@@ -110,6 +110,10 @@ ABORT_WITHIN_SECONDS = 30
 FAILED_TEST_CASE = re.compile(r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' failed \((\d+(?:\.\d+)?) seconds\)")
 STARTED_TEST_CASE = re.compile(r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' started")
 ENDED_TEST_CASE = re.compile(r"Test Case '-\[[^]]+\]' (?:passed|failed|skipped)")
+# Each test's result and length. A rerun's skips are read with it, and so is
+# the pace of every test.
+TEST_CASE_RESULT = re.compile(
+    r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' (passed|failed|skipped) \((\d+(?:\.\d+)?) seconds\)")
 # XCTest's line for a test that skipped itself, with the reason the test gave.
 SKIPPED_TEST = re.compile(r"\] : Test skipped - (.+)")
 WAIT_FOR_IDLE = re.compile(r"Wait for (\S+) to idle")
@@ -799,9 +803,6 @@ def rerun_decision(attempt, summary, summary_error, reports, recovered, remainin
 HOST_SAMPLE_SECONDS = 5
 HOST_TOP_PROCESSES = 12
 VM_STAT_COUNTERS = ("pageins", "pageout", "swapins", "swapouts", "comprs", "dcomprs")
-# Each test's start, result and length, for the pace of every test.
-TEST_CASE_RESULT = re.compile(
-    r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' (passed|failed|skipped) \((\d+(?:\.\d+)?) seconds\)")
 # XCTest prints each activity as it starts, so a console that stays quiet
 # after one means the activity is still running. The main-thread hang of
 # December 5, 2026 (Zen's continuity test) was a wait for the app to go idle
@@ -2763,8 +2764,8 @@ def evidence_start(report_dirs, core_simulator_log):
 def collect_failure(supervisor, args, bundle, attempt, report_dirs, since, status):
     """Keep the failed first attempt's evidence.
 
-    Returns (tests to rerun, their causes, the seconds the rerun needs), or
-    three Nones.
+    Returns ({test to rerun: its causes}, all their causes, the seconds the
+    rerun needs), or three Nones.
     """
     output = Path(args.diagnostics)
     summary, summary_error = None, None
@@ -2807,7 +2808,7 @@ def collect_failure(supervisor, args, bundle, attempt, report_dirs, since, statu
     if "crash" in causes:
         status["crashSummary"] = crash_summary(reports)
     status["causeSummary"] = cause_summary(causes, reports)
-    return tests, causes, needed
+    return {test: candidates[test] for test in tests}, causes, needed
 
 
 def label_dropped_touch_events(status):
@@ -2959,17 +2960,20 @@ def run(args):
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
             status["errors"].append("rerun result bundle: " + str(error))
         # xcodebuild exits 0 when a selector matches nothing; require the tests ran.
-        # One that skipped itself ran: a test for another device or layout often
-        # finds that out only once the app is up, so a simulator that crashes
-        # during its launch fails it first, and its rerun can only skip. After a
-        # cancelled touch only a pass counts: the test failed an assertion, and
-        # only a pass shows that the touch was the cause.
-        passed, skipped = ((rerun_summary or {}).get(count) or 0 for count in ("passedTests", "skippedTests"))
+        # A test for another device or layout often finds that out only once the
+        # app is up, so a simulator that crashes during its launch fails it first,
+        # and its rerun can only skip. A skip therefore counts for a test that a
+        # crash alone failed, when the console names that test as skipped: the
+        # crash explains the failure. After any other cause the app may be at
+        # fault, and a test that skipped has not checked it.
+        ended = {entry["test"]: entry["outcome"] for entry in rerun["tests"]}
+        skipped = [test for test in tests if tests[test] == {"crash"} and ended.get(test) == "skipped"]
+        passed = (rerun_summary or {}).get("passedTests") or 0
         if (rerun["exitCode"] == 0 and not rerun["stoppedAtDeadline"] and not supervisor.external_signals
                 and rerun_summary is not None and rerun_summary.get("failedTests") == 0
-                and passed + (0 if "cancelledTouch" in causes else skipped) >= len(tests)):
+                and passed + len(skipped) >= len(tests)):
             outcome = ("it passed" if not skipped else "it skipped" if not passed
-                       else "{} passed and {} skipped".format(passed, skipped))
+                       else "{} passed and {} skipped".format(passed, len(skipped)))
             reasons = skip_reasons(output / "rerun-console.log") if skipped else ""
             annotate("warning", title + " recovered",
                      "{} during {}; {} on a rerun{}. The first result bundle keeps the failure; "
@@ -2988,8 +2992,13 @@ def run(args):
                 names, rerun_bundle))
             status["exitCode"] = DEADLINE_EXIT_CODE
         else:
-            annotate("error", title, "The rerun of {} after {} did not pass; see {}.".format(
-                names, cause_phrase(causes), rerun_bundle))
+            # xcodebuild calls a run of skipped tests a success, so name one that did not count.
+            refused = [test for test in tests if rerun["exitCode"] == 0 and ended.get(test) == "skipped"
+                       and test not in skipped]
+            annotate("error", title, "The rerun of {} after {} did not pass{}; see {}.".format(
+                names, cause_phrase(causes),
+                " ({} skipped itself, which counts only for a test that a simulator crash alone failed)".format(
+                    "it" if len(tests) == 1 else ", ".join(refused)) if refused else "", rerun_bundle))
             status["exitCode"] = rerun["exitCode"] or attempt["exitCode"] or 1
         return status["exitCode"]
 
