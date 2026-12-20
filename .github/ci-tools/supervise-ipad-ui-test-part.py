@@ -803,17 +803,13 @@ TEST_CASE_RESULT = re.compile(
 ACTIVITY = re.compile(r"^\s*t\s*=\s*[0-9.]+s\s+(.+?)\s*$")
 APP_IDLE_WAIT = "Wait for {} to idle".format(TESTED_BUNDLES[0])
 SYNTHESIZE_EVENT = "Synthesize event"
-# The iPad journey can stall on the first query after opening a game or
-# bringing up its popover. Match the actual XCTest activity, excluding
-# retries. The checkpoint is printed once per phase in each cycle.
+# In the iPad journey a later poll or Find can stall after a fast first
+# check. Keep the current checkpoint for every query until the phase ends.
 OWN_GAME_TEST = "SurroundUITests/SurroundUITests/testOwnGameNavigationAndSwitchingRemainResponsive"
 OWN_GAME_CHECKPOINT = re.compile(
     r"^\[OwnGameFreezeRegression\] cycle=(?P<cycle>\d+/\d+) phase=(?P<phase>\S+) "
     r"orientation=(?P<orientation>\d+) state=(?P<state>\w+)\b")
-OWN_GAME_QUERIES = {
-    "open-own-game": 'Checking existence of `"game.detail.26268398" Any`',
-    "switch-own-game": 'Checking existence of `"game.activeGames.entry.26268399" Button`',
-}
+QUERY_RETRY = re.compile(r" \(retry \d+\)$")
 QUIET_SECONDS = {"appIdleWait": 20, "touchConfirmation": 4, "ownGameQuery": 10}
 APP_STALLS = ("appIdleWait", "ownGameQuery")
 # In the popover's failures (December 4 and 5, 2026) SpringBoard went silent
@@ -835,6 +831,10 @@ DROP_WATCH_STREAM_SECONDS = 60
 DROP_BURST_SECONDS = 10
 DROP_WATCH_FAILURE_LIMIT = 5
 STACK_CAPTURE_LIMITS = {"appIdleWait": 3, "touchConfirmation": 6, "droppedEvents": 3, "ownGameQuery": 3}
+# In run 429 three earlier queries could have used the whole budget before
+# Game Detail stalled. Leave room for either it or the second game's button.
+PRIORITY_QUERY_IDS = ('"game.detail.26268398"', '"game.activeGames.entry.26268399"')
+OTHER_QUERY_LIMIT = 2
 # A quiet synthesized event samples testmanagerd too, which hands XCTest's
 # events on to backboardd: in the preflight's failure of PR run 47371086726
 # (December 5, 2026) it logged the event 7.3 s after XCTest began it.
@@ -1474,6 +1474,7 @@ class StackCaptures:
         self.future = None
         self.records, self.skipped = [], {}
         self.counts = dict.fromkeys(STACK_CAPTURE_LIMITS, 0)
+        self.other_queries = 0
         # The probe runs on its own thread: on a fresh Mac it reads symbols
         # for a minute or more, and a capture must not wait behind it.
         self.probe_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
@@ -1506,10 +1507,14 @@ class StackCaptures:
         if kind in APP_STALLS and self.probe_read is not None and not self.probe_read.is_set():
             self.before_probe += 1
             return
-        if self.counts[kind] >= STACK_CAPTURE_LIMITS[kind] or self.busy():
+        other_query = kind == "ownGameQuery" and not any(key in activity for key in PRIORITY_QUERY_IDS)
+        if (self.counts[kind] >= STACK_CAPTURE_LIMITS[kind] or self.busy()
+                or (other_query and self.other_queries >= OTHER_QUERY_LIMIT)):
             self.skipped[kind] = self.skipped.get(kind, 0) + 1
             return
         self.counts[kind] += 1
+        if other_query:
+            self.other_queries += 1
         name = "{:02d}-{}-{}".format(len(self.records) + 1, kind, (test or "between-tests").rsplit("/", 1)[-1])
         record = {"kind": kind, "test": test, "activity": activity,
                   "quietSeconds": None if quiet is None else round(quiet, 1),
@@ -1705,10 +1710,10 @@ class StallWatch:
             self.close(now, description[:200])
             kind = {APP_IDLE_WAIT: "appIdleWait", SYNTHESIZE_EVENT: "touchConfirmation"}.get(description)
             self.activity = {"description": description, "since": now, "kind": kind, "asked": False}
-            if self.checkpoint and description == OWN_GAME_QUERIES.get(self.checkpoint["phase"]):
-                # Consume even a fast first check. Later polls in this phase are out of scope.
+            if (self.watch_own_game_queries and self.test == OWN_GAME_TEST
+                    and description.startswith(("Checking existence of ", "Find the "))
+                    and not QUERY_RETRY.search(description)):
                 self.activity.update(kind="ownGameQuery", checkpoint=self.checkpoint)
-                self.checkpoint = None
         elif self.watch_own_game_queries and self.test == OWN_GAME_TEST:
             checkpoint = OWN_GAME_CHECKPOINT.match(text)
             if checkpoint:
@@ -3064,7 +3069,7 @@ def main():
                              "wait, 4 s for a synthesized event, 10 s for an own-game query) and the time "
                              "between their rounds")
     parser.add_argument("--watch-own-game-queries", action="store_true",
-                        help="Sample the app when the iPad journey stalls looking for Game Detail or the second game")
+                        help="Sample the app during slow existence checks and Find queries in the iPad own-game test")
     parser.add_argument("--watch-dropped-events", action="store_true",
                         help="Stream backboardd's category Common and sample SpringBoard and the app when it "
                              "drops touch events")
