@@ -67,6 +67,13 @@ APP_IDLE_WAIT = "    t =    64.82s     Wait for com.honganhkhoa.Surround to idle
 SPRINGBOARD_IDLE_WAIT = "    t =     3.41s Wait for com.apple.springboard to idle"
 PASSED_SUMMARY = {"result": "Passed", "failedTests": 0, "passedTests": 1, "testFailures": []}
 EMPTY_SUMMARY = {"result": "Passed", "failedTests": 0, "passedTests": 0, "testFailures": []}
+# A run whose only test skipped itself: what xcresulttool says of one, and the line CI run
+# 50482688788's rerun printed on an iPad for a test of Messages at compact width.
+SKIPPED_SUMMARY = {"result": "Skipped", "failedTests": 0, "passedTests": 0, "skippedTests": 1, "testFailures": []}
+SKIPPED_CONSOLE = ("/Users/runner/work/Surround/Surround/SurroundUITests/MessagesNavigationUITests.swift:2068: "
+                   "-[SurroundUITests.MessagesNavigationUITests "
+                   "testCompactInlineFriendConversationBackRestoresMessages] : Test skipped - Requires the actual "
+                   "compact Messages root; run on an iPhone or Duo Closed.")
 SIM_RENDER_REPORT = {
     "name": "SimRenderServer-2026-10-25-033542.ips",
     "header": {"app_name": "SimRenderServer", "bug_type": "309",
@@ -1168,6 +1175,18 @@ class EvidenceTests(unittest.TestCase):
                          datetime(2026, 11, 28, 10, 24, 4, 686000).timestamp())
         self.assertIsNone(supervise.local_seconds("10:24:04"))
 
+    def test_the_reasons_of_skipped_tests_are_read_from_the_console(self):
+        with tempfile.TemporaryDirectory() as directory:
+            console = Path(directory) / "console.log"
+            for lines, reasons in (
+                    ([SKIPPED_CONSOLE], "Requires the actual compact Messages root; run on an iPhone or Duo Closed"),
+                    ([SKIPPED_CONSOLE, SKIPPED_CONSOLE, "/a/B.swift:1: -[T.B testC] : Test skipped - iPad only."],
+                     "Requires the actual compact Messages root; run on an iPhone or Duo Closed; iPad only"),
+                    (["/a/B.swift:1: -[T.B testC] : Test skipped",
+                      "Test Case '-[T.B testC]' skipped (0.013 seconds)."], "")):
+                console.write_bytes("\n".join(["Test Suite 'Selected tests' started"] + lines + [""]).encode() + b"\xff")
+                self.assertEqual(supervise.skip_reasons(console), reasons)
+
     def test_log_scan_reads_a_rotated_log_from_its_start(self):
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory) / "CoreSimulator.log"
@@ -1857,6 +1876,7 @@ class SupervisorProcessTests(unittest.TestCase):
     def test_failed_or_empty_reruns_do_not_recover(self):
         for name, rerun, code in (("failed", {"exit": 65, "summary": CRASH_SUMMARY}, 65),
                                   ("ran no test", {"exit": 0, "summary": EMPTY_SUMMARY}, 65),
+                                  ("skipped, but xcodebuild failed", {"exit": 65, "summary": SKIPPED_SUMMARY}, 65),
                                   ("no bundle", {"exit": 0}, 65)):
             with self.subTest(name):
                 self.tearDown()
@@ -1865,6 +1885,40 @@ class SupervisorProcessTests(unittest.TestCase):
                 self.assertEqual(result.returncode, code, result.stdout)
                 self.assertIn(b"::error title=Simulator crash::The rerun of", result.stdout)
                 self.assertNotIn(b"recovered", result.stdout)
+                self.assertEqual(len(self.calls()), 2)
+
+    def test_a_rerun_test_that_skips_itself_recovers_and_the_warning_gives_its_reason(self):
+        # Three steps were red for this in CI (November 30, December 2 and December 19, 2026): the
+        # simulator crashed while a test for compact Messages launched the app on an iPad.
+        result = self.run_supervisor({"first": self.crash(), "rerun": {
+            "exit": 0, "summary": SKIPPED_SUMMARY, "console": [SKIPPED_CONSOLE]}})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn(b"; it skipped on a rerun (Requires the actual compact Messages root; run on an iPhone or "
+                      b"Duo Closed). The first result bundle keeps the failure; ", result.stdout)
+        self.assertIn(b"::warning title=Simulator crash recovered::", result.stdout)
+        self.assertNotIn(b"::error", result.stdout)
+        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual(self.status()["exitCode"], 0)
+
+    def test_each_rerun_test_must_pass_or_skip(self):
+        # Two tests are rerun. The first run's own skips do not count for them.
+        crashed = CRASH_SUMMARY["testFailures"]
+        crashes = dict(CRASH_SUMMARY, failedTests=2, skippedTests=4, testFailures=crashed + [
+            dict(crashed[0], testIdentifierString="MessagesNavigationUITests/testAnotherJourney()")])
+        for name, counts, code, text in (
+                ("one passed, one skipped", {"passedTests": 1, "skippedTests": 1}, 0,
+                 b"; 1 passed and 1 skipped on a rerun (Requires the actual compact Messages root; run on an iPhone "
+                 b"or Duo Closed). "),
+                ("one skipped, one never ran", {"passedTests": 0, "skippedTests": 1}, 65, b"did not pass; see "),
+                ("one passed, one skipped, and a failure", {"passedTests": 1, "skippedTests": 1, "failedTests": 1}, 65,
+                 b"did not pass; see ")):
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                result = self.run_supervisor({"first": self.crash(summary=crashes), "rerun": {
+                    "exit": 0, "summary": dict(PASSED_SUMMARY, **counts), "console": [SKIPPED_CONSOLE]}})
+                self.assertEqual(result.returncode, code, result.stdout)
+                self.assertIn(text, result.stdout)
                 self.assertEqual(len(self.calls()), 2)
 
     def test_gate_failures_keep_the_first_exit_status_without_rerun(self):
@@ -2457,6 +2511,14 @@ class SupervisorProcessTests(unittest.TestCase):
                  "simulatorStateAfter": "Shutdown", "console": [RUNNER_RESTARTED] + CANCELLED_TOUCH_CONSOLE}
         first.update(changes)
         return self.cancelled_touch(log=log, **first)
+
+    def test_a_skip_does_not_explain_the_assertion_that_failed_after_a_cancelled_touch(self):
+        result = self.run_supervisor({"first": self.cancelled_touch(), "rerun": {
+            "exit": 0, "summary": SKIPPED_SUMMARY, "console": [SKIPPED_CONSOLE]}})
+        self.assertEqual(result.returncode, 65, result.stdout)
+        self.assertIn(b"::error title=Cancelled touch::The rerun of", result.stdout)
+        self.assertNotIn(b"recovered", result.stdout)
+        self.assertEqual(len(self.calls()), 2)
 
     def test_a_simulator_left_shut_down_is_booted_before_its_log_is_read(self):
         result = self.run_supervisor({"first": self.crash_and_touch(),
