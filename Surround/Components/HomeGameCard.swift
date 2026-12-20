@@ -680,9 +680,13 @@ struct MacHomeGameCard: View {
         }
     }
 
+    private var rowBoard: some View {
+        board.frame(width: HomeGameRow.boardSize, height: HomeGameRow.boardSize)
+    }
+
     private var liveCard: some View {
         HStack(spacing: 16) {
-            board.frame(width: 100, height: 100)
+            rowBoard
             VStack(alignment: .leading, spacing: 4) {
                 player
                 Text(verbatim: metadata)
@@ -761,7 +765,7 @@ struct MacHomeGameCard: View {
 
     private var row: some View {
         HStack(spacing: 12) {
-            board.frame(width: 48, height: 48)
+            rowBoard
             VStack(alignment: .leading, spacing: 3) {
                 player
                 Text(verbatim: [status, metadata].compactMap { $0 }.joined(separator: " · "))

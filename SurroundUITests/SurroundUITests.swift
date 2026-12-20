@@ -1313,7 +1313,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let window = mainWindow(app)
         XCTAssertTrue(pollUntil(timeout: 10) { window.title == "Home" })
         // Five correspondence turns, including scoring, plus the live game.
-        let heading = window.toolbars.descendants(matching: .any).matching(NSPredicate(
+        let heading = macHomeToolbarItems(in: window).matching(NSPredicate(
             format: "label CONTAINS %@ OR title CONTAINS %@", "6 games on your move", "6 games on your move"
         )).firstMatch
         XCTAssertTrue(heading.exists(within: 5))
@@ -1329,14 +1329,19 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             let top = frames.map(\.minY).min() ?? 0
             return frames.filter { abs($0.minY - top) < 2 }.count
         }
-        XCTAssertEqual(live.frame.width, 100, accuracy: 1)
+        func checkRowBoard(_ board: XCUIElement, line: UInt = #line) {
+            let frame = board.frame
+            XCTAssertEqual(frame.width, 120, accuracy: 1, line: line)
+            XCTAssertEqual(frame.height, 120, accuracy: 1, line: line)
+        }
+        checkRowBoard(live)
         let columns = firstRowCount()
         XCTAssertGreaterThan(columns, 1)
         let themes = macHomeControl("Themes", identifier: id.homeThemes, in: app)
         func hasNews() -> Bool {
             let description = [themes.title, themes.label, String(describing: themes.value ?? "")]
             return description.contains { $0.contains("4") }
-                || window.toolbars.descendants(matching: .any).matching(identifier: id.themeNewCount).firstMatch.exists
+                || macHomeToolbarItems(in: window).matching(identifier: id.themeNewCount).firstMatch.exists
         }
         keepWindowScreenshots("Home – Boards in Dark Mode at 1200 × 760", in: app)
         XCTAssertTrue(hasNews(), "Themes counts the four new themes before the first visit.")
@@ -1351,7 +1356,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             click(macHomeControl(title, identifier: title, in: app), name: title)
         }
         choose("List")
-        XCTAssertTrue(pollUntil(timeout: 10) { abs(boards[0].frame.width - 48) < 1 })
+        XCTAssertTrue(pollUntil(timeout: 10) { abs(boards[0].frame.width - 120) < 1 })
+        checkRowBoard(boards[0])
+        checkRowBoard(live)
         keepWindowScreenshots("Home – List in Dark Mode at 1200 × 760", in: app)
         // Popping a game can leave an empty toolbar even though Home has
         // returned and the window still has its correct title.
@@ -1361,7 +1368,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(heading.exists(within: 10))
         XCTAssertTrue(themes.exists(within: 5))
         resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
-        XCTAssertEqual(boards[0].frame.width, 48, accuracy: 1, "Resizing keeps List selected.")
+        checkRowBoard(boards[0])
+        checkRowBoard(live)
+        keepWindowScreenshots("Home – List at 900 × 600 after a live resize", in: app)
         for (title, identifier) in [("Themes", id.homeThemes), ("New Game", id.homeNewGame),
                                     ("Preferred Settings", id.homePreferredSettings)] {
             let item = macHomeControl(title, identifier: identifier, in: app)
@@ -4821,7 +4830,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             in: app,
             matching: .button
         )
+        #if !targetEnvironment(macCatalyst)
         scrollIntoTappableArea(topBoard, in: app)
+        #endif
         let bottomBoard = element(
             SurroundUITestContract.AccessibilityID.homeGame(bottomPlanGameID),
             in: app,
@@ -4848,6 +4859,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let topBoardFrame = topBoard.frame
         let bottomBoardFrame = bottomBoard.frame
         let noPlanBoardFrame = noPlanBoard.frame
+        #if targetEnvironment(macCatalyst)
+        // This fixture fits in the Mac window. XCTest can report visible
+        // boards as unhittable and cannot swipe the whole application.
+        let windowFrame = mainWindow(app).frame
+        for frame in [topBoardFrame, bottomBoardFrame, noPlanBoardFrame, topPlanButton.frame, bottomPlanButton.frame] {
+            XCTAssertTrue(windowFrame.contains(frame), "Expected \(frame) inside the Home window \(windowFrame).")
+        }
+        #endif
         XCTAssertLessThan(
             topBoardFrame.maxX,
             bottomBoardFrame.minX,

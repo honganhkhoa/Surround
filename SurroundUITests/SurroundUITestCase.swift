@@ -10,9 +10,18 @@ import UIKit
 
 class SurroundUITestCase: XCTestCase {
     #if targetEnvironment(macCatalyst)
+    /// After a live resize Catalyst can move the same Home controls
+    /// from the window toolbar into Home's navigation bar.
+    func macHomeToolbarItems(in window: XCUIElement) -> XCUIElementQuery {
+        window.descendants(matching: .any).matching(NSPredicate(
+            format: "elementType IN %@",
+            [XCUIElement.ElementType.toolbar.rawValue, XCUIElement.ElementType.navigationBar.rawValue]
+        )).descendants(matching: .any)
+    }
+
     /// Catalyst can retain the SwiftUI label alone on a toolbar item.
     func macHomeToolbarItem(_ title: String, identifier: String, in window: XCUIElement) -> XCUIElement {
-        window.toolbars.descendants(matching: .any).matching(NSPredicate(
+        macHomeToolbarItems(in: window).matching(NSPredicate(
             format: "identifier == %@ OR title BEGINSWITH[c] %@ OR label BEGINSWITH[c] %@",
             identifier, title, title
         )).firstMatch
