@@ -39,6 +39,18 @@ enum HomeLayout {
     }
 }
 
+/// Mac Home has a separate, full-width live card. Its correspondence
+/// sections use the same column widths even when one has only a single game.
+enum MacHomeLayout {
+    static let spacing: CGFloat = 8
+    static let minimumTileWidth: CGFloat = 176
+
+    static func columns(for width: CGFloat) -> Int {
+        let available = width - 2 * HomeLayout.bandMargin
+        return max(1, Int((available + spacing) / (minimumTileWidth + spacing)))
+    }
+}
+
 extension TimeControlSystem {
     /// What the time control gives each move, for Home's line under a name.
     /// The board already shows its size and the clocks what is left.

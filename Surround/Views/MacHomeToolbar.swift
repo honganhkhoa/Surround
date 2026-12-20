@@ -1,0 +1,180 @@
+//
+//  MacHomeToolbar.swift
+//  Surround
+//
+
+#if targetEnvironment(macCatalyst)
+import SwiftUI
+
+/// Pass a single view through Catalyst's toolbar conversion. Otherwise
+/// it extracts just the first button and makes that the entire menu.
+/// A toolbar item moves between UIKit windows when a full-screen demo
+/// closes. Use a content view without a parent view controller so UIKit
+/// can reattach the item to the main window.
+private struct MacToolbarControls<Content: View>: UIViewRepresentable {
+    @ViewBuilder let content: () -> Content
+
+    private var configuration: some UIContentConfiguration {
+        UIHostingConfiguration { content() }.margins(.all, 0)
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        configuration.makeContentView()
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        (view as? UIContentView)?.configuration = configuration
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? {
+        uiView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+    }
+}
+
+/// The two halves of New Game use Home's normal composer and saved game
+/// settings menu. Both stay available while the boards scroll underneath.
+struct MacHomeToolbar<PreferredSettings: View>: ToolbarContent {
+    let moveCount: Int
+    let theme: SurroundTheme
+    @Binding var displayMode: GameCell.CellDisplayMode
+    let showThemes: () -> Void
+    let newGame: () -> Void
+    @ViewBuilder let preferredSettings: () -> PreferredSettings
+
+    var body: some ToolbarContent {
+        // Reserve both slots even while the native window is resizing.
+        // With intrinsic sizing alone Catalyst can collapse both items to
+        // zero on launch. The hosted content still sizes itself within each
+        // slot, including when the news badge disappears.
+        ToolbarItem(placement: .topBarLeading) {
+            MacToolbarControls {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Home").font(.system(size: 15, weight: .semibold))
+                    Text("\(moveCount) games on your move")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                .modifier(HomeSceneLegibility())
+                .environment(\.surroundTheme, theme)
+                .padding(.leading, 15)
+                .fixedSize()
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+            }
+            .frame(width: 172, height: 34, alignment: .leading)
+        }
+        .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .topBarTrailing) {
+            MacToolbarControls {
+                MacHomeActions(displayMode: $displayMode, showThemes: showThemes, newGame: newGame,
+                               preferredSettings: preferredSettings)
+                    .environment(\.surroundTheme, theme)
+            }
+            .frame(width: 376, height: 34, alignment: .trailing)
+        }
+        .sharedBackgroundVisibility(.hidden)
+    }
+}
+
+private struct MacHomeActions<PreferredSettings: View>: View {
+    private typealias ID = SurroundUITestContract.AccessibilityID
+    @AppStorage(SettingKey<String>.seenThemes.name, store: userDefaults)
+    private var seenThemes = ""
+    @Binding var displayMode: GameCell.CellDisplayMode
+    let showThemes: () -> Void
+    let newGame: () -> Void
+    @ViewBuilder let preferredSettings: () -> PreferredSettings
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Picker("Games on Home", selection: $displayMode) {
+                Label("Boards", systemImage: "square.grid.2x2")
+                    .tag(GameCell.CellDisplayMode.full)
+                Label("List", systemImage: "list.bullet")
+                    .tag(GameCell.CellDisplayMode.compact)
+            }
+            .labelStyle(.iconOnly)
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .fixedSize()
+            .accessibilityIdentifier(ID.homeDisplayMode)
+
+            themes
+            splitButton
+        }
+        .font(.system(size: 13, weight: .medium))
+        .fixedSize()
+    }
+
+    private var themes: some View {
+        let count = ThemeNews.unseen(seenThemes).count
+        return Button(action: showThemes) {
+            HStack(spacing: 6) {
+                Image(systemName: "paintpalette")
+                Text("Themes")
+                if count > 0 {
+                    Text(verbatim: count.formatted())
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4)
+                        .frame(minWidth: 18, minHeight: 18)
+                        .background(Color.accentColor, in: Capsule())
+                        .accessibilityIdentifier(ID.themeNewCount)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive())
+        .accessibilityLabel("Themes")
+        .accessibilityValue(count > 0 ? Text("\(count) new") : Text(""))
+        .accessibilityIdentifier(ID.homeThemes)
+    }
+
+    private var splitButton: some View {
+        HStack(spacing: 0) {
+            Button(action: newGame) {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus")
+                    Text("New Game")
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 32)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("New Game")
+            .accessibilityIdentifier(ID.homeNewGame)
+
+            Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 24)
+            Menu(content: preferredSettings) {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(width: 30, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .menuIndicator(.hidden)
+            .menuStyle(.button)
+            .accessibilityLabel("Preferred Settings")
+            .accessibilityIdentifier(ID.homePreferredSettings)
+            .help("Preferred Settings")
+        }
+        .buttonStyle(.plain)
+        .modifier(HomeActionSurface())
+    }
+}
+
+struct MacHomeThemes: View {
+    @EnvironmentObject private var store: SurroundService
+    @Binding var selection: SurroundTheme
+    let close: () -> Void
+
+    var body: some View {
+        MacBrowserSheet(doneID: SurroundUITestContract.AccessibilityID.themeSheetDone, close: close) {
+            AllThemesView(selection: $selection, store: store)
+        }
+        .environment(\.demoGames, nil)
+    }
+}
+#endif

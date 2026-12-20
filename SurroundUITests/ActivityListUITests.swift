@@ -423,6 +423,9 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
     /// Home's title, which the in-game control's base form shares.
     private func backToHome(from gameID: Int, in app: XCUIApplication,
                             file: StaticString = #filePath, line: UInt = #line) {
+        #if targetEnvironment(macCatalyst)
+        goBack(in: app, file: file, line: line)
+        #else
         let backs = app.navigationBars.buttons.matching(NSPredicate(
             format: "identifier == %@ OR (identifier != %@ AND (label == %@ OR label == %@))",
             "BackButton", ID.gameActiveGamesButton, "Active games", "Back"
@@ -434,6 +437,7 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         }, "Expected the game's Back", file: file, line: line)
         guard let back else { return }
         tap(back, description: "Back to Home", in: app, file: file, line: line)
+        #endif
         element(ID.screenHome, in: app, file: file, line: line)
         XCTAssertTrue(waitForAbsence(query(ID.gameDetail(gameID), in: app), timeout: stateSettleTimeout),
                       "Back leaves the game", file: file, line: line)

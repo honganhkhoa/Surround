@@ -8581,6 +8581,29 @@
         }
       }
     },
+    "%lld games on your move" : {
+      "comment" : "Mac Home subtitle. Counts live and correspondence games awaiting the player's action.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld game on your move"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld games on your move"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld handicap stones" : {
       "comment" : "HistoryGameCell - vary for plural",
       "extractionState" : "stale",

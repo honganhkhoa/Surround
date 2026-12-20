@@ -308,6 +308,14 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
+        #if targetEnvironment(macCatalyst)
+        let id = SurroundUITestContract.AccessibilityID.self
+        if identifier == id.homeNewGame || identifier == id.homePreferredSettings {
+            let title = identifier == id.homeNewGame ? "New Game" : "Preferred Settings"
+            click(macHomeControl(title, identifier: identifier, in: app), name: title, file: file, line: line)
+            return
+        }
+        #endif
         let element = element(
             identifier,
             in: app,
@@ -1134,6 +1142,70 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     #if targetEnvironment(macCatalyst)
     // MARK: The Mac's journeys
 
+    /// A launch whose window content has `size`, at Home or `screen`.
+    func launchMac(_ arguments: [String], size: CGSize,
+                   screen: String? = SurroundUITestContract.AccessibilityID.screenHome,
+                   file: StaticString = #filePath, line: UInt = #line) -> XCUIApplication {
+        let app = launchApp(additionalLaunchArguments: arguments + [
+            SurroundUITestContract.catalystWindowSizeLaunchArgument, "\(Int(size.width))x\(Int(size.height))",
+        ])
+        XCTAssertTrue(pollUntil(timeout: 15) { self.contentSize(in: app, isAbout: size) },
+                      "The window's content is \(size): \(String(describing: contentSize(in: app)))",
+                      file: file, line: line)
+        if let screen { element(screen, in: app, file: file, line: line) }
+        return app
+    }
+
+    /// The window's content size, as the app's window geometry element says
+    /// it ("900x600|…").
+    func contentSize(in app: XCUIApplication) -> CGSize? {
+        let probe = app.descendants(matching: .any)
+            .matching(identifier: SurroundUITestContract.AccessibilityID.catalystWindowGeometry).firstMatch
+        guard probe.exists, let value = probe.value as? String else { return nil }
+        let size = value.split(separator: "|").first?.split(separator: "x").compactMap { Double($0) } ?? []
+        return size.count == 2 ? CGSize(width: size[0], height: size[1]) : nil
+    }
+
+    /// Drags the window's bottom right corner until its content is `size`,
+    /// as a person resizes it: a live resize.
+    func resizeMacWindow(toContent size: CGSize, in app: XCUIApplication,
+                         file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<4 {
+            guard let current = contentSize(in: app), !contentSize(in: app, isAbout: size) else { break }
+            let delta = CGVector(dx: size.width - current.width, dy: size.height - current.height)
+            let corner = mainWindow(app).coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+                .withOffset(CGVector(dx: -2, dy: -2))
+            corner.click(forDuration: 0.6, thenDragTo: corner.withOffset(delta))
+            _ = pollUntil(timeout: 3) { self.contentSize(in: app, isAbout: size) }
+        }
+        XCTAssertTrue(contentSize(in: app, isAbout: size),
+                      "A live resize brings the window's content to \(size): \(String(describing: contentSize(in: app)))",
+                      file: file, line: line)
+    }
+
+    /// The window's content is `size` to within 6 points either way: a live
+    /// resize stops a few points short, as it gave 1198 × 759 and 1196 × 758
+    /// for 1200 × 760, and a corrective drag that small doesn't take.
+    func contentSize(in app: XCUIApplication, isAbout size: CGSize) -> Bool {
+        guard let measured = contentSize(in: app) else { return false }
+        return abs(measured.width - size.width) <= 6 && abs(measured.height - size.height) <= 6
+    }
+
+    /// Native toolbar items can keep the label alone. Restrict the lookup
+    /// to this window's toolbar so a Home card or a menu item cannot match.
+    func macHomeControl(_ title: String, identifier: String, in app: XCUIApplication,
+                        file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let item = macHomeToolbarItem(title, identifier: identifier, in: mainWindow(app))
+        if !item.exists(within: 5) {
+            let hierarchy = XCTAttachment(string: app.debugDescription)
+            hierarchy.name = "Home – missing \(title)"
+            hierarchy.lifetime = .keepAlways
+            add(hierarchy)
+            XCTFail("Expected \(title) in the Home toolbar.", file: file, line: line)
+        }
+        return item
+    }
+
     @discardableResult
     func openMacSettings(in app: XCUIApplication) -> XCUIElement {
         app.typeKey(",", modifierFlags: [.command])
@@ -1175,8 +1247,9 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     /// in-game control.
     func goBack(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let backs = app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier == %@ OR (identifier != %@ AND (label == %@ OR label == %@) AND elementType IN %@)",
-            "BackButton", SurroundUITestContract.AccessibilityID.gameActiveGamesButton, "Back", "Active games",
+            format: "identifier == %@ OR (identifier != %@ AND (label == %@ OR (label == %@ AND elementType == %lu)) AND elementType IN %@)",
+            "BackButton", SurroundUITestContract.AccessibilityID.gameActiveGamesButton, "Back", "Home",
+            XCUIElement.ElementType.toolbarButton.rawValue,
             [XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.toolbarButton.rawValue]
         ))
         var back: XCUIElement?

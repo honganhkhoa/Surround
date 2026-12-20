@@ -66,6 +66,8 @@ struct HomeView: View {
     @State var displayMode: GameCell.CellDisplayMode
     #if targetEnvironment(macCatalyst)
     @Environment(\.openWindow) private var openWindow
+    @State private var showingThemes = false
+    @State private var pendingDemo: DemoGamePresentation?
     // The Settings window can change Home's layout while this view stays mounted.
     @AppStorage(SettingKey<String>.homeViewDisplayMode.name, store: userDefaults)
     private var storedDisplayMode = GameCell.CellDisplayMode.full
@@ -237,7 +239,14 @@ struct HomeView: View {
     }
     /// Section bands: full-width headers with one card per game.
     private var usesBands: Bool { bandColumns > 1 }
+    #if targetEnvironment(macCatalyst)
+    private var margin: CGFloat { HomeLayout.bandMargin }
+    private var gamesOnMyMove: Int {
+        userTurnGames.count + ogs.liveGames.filter { ogs.isOnUserTurn(game: $0) }.count
+    }
+    #else
     private var margin: CGFloat { usesBands ? HomeLayout.bandMargin : HomeLayout.listMargin }
+    #endif
 
     /// Games whose clock gives no speed are listed by turn, after the timed
     /// ones, so no game ever drops out of Home. A turn includes accepting
@@ -258,13 +267,20 @@ struct HomeView: View {
     private func sectionHeader<Trailing: View>(
         _ title: String, count: Int? = nil, @ViewBuilder trailing: () -> Trailing = { EmptyView() }
     ) -> some View {
+        #if targetEnvironment(macCatalyst)
+        let heading = Font.system(size: 13, weight: .semibold)
+        let gap: CGFloat = 4
+        #else
+        let heading = Font.title3.bold()
+        let gap: CGFloat = 8
+        #endif
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
         return layout {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: gap) {
                 Text(verbatim: title)
-                    .font(.title3.bold())
+                    .font(heading)
                 if let count {
                     Text(verbatim: count.formatted())
                         .modifier(HomeSecondaryText())
@@ -280,8 +296,13 @@ struct HomeView: View {
             trailing()
                 .modifier(HomeSceneLegibility())
         }
+        #if targetEnvironment(macCatalyst)
+        .font(.system(size: 13))
+        .padding(.top, 14)
+        #else
         .padding(.horizontal, 4)
         .padding(.top, 18)
+        #endif
         .padding(.bottom, 8)
     }
 
@@ -291,6 +312,25 @@ struct HomeView: View {
     private func gameGrid<Item: Identifiable, Cell: View>(
         _ items: [Item], large: Bool = false, @ViewBuilder cell: @escaping (Item, Bool) -> Cell
     ) -> some View {
+        #if targetEnvironment(macCatalyst)
+        if large {
+            let item = GridItem(.flexible(), spacing: MacHomeLayout.spacing, alignment: .top)
+            LazyVGrid(columns: Array(repeating: item, count: MacHomeLayout.columns(for: width)),
+                      spacing: MacHomeLayout.spacing) {
+                ForEach(items) { item in
+                    cell(item, false)
+                        .modifier(HomeCardOnScene())
+                }
+            }
+        } else {
+            LazyVStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    cell(item, index > 0)
+                }
+            }
+            .modifier(HomeCardOnScene())
+        }
+        #else
         let columns = large ? HomeLayout.largeColumns(for: width, margin: margin) : bandColumns
         let gridItems = Array(repeating: GridItem(.flexible(), spacing: HomeLayout.columnSpacing, alignment: .top),
                               count: columns)
@@ -309,10 +349,17 @@ struct HomeView: View {
                 }
             }
         }
+        #endif
     }
 
     @ViewBuilder
     private func gameCell(_ entry: HomeGameEntry, showsSeparator: Bool) -> some View {
+        #if targetEnvironment(macCatalyst)
+        MacHomeGameCard(game: entry.game, style: displayMode == .full ? .tile : .row,
+                        showsSeparator: showsSeparator) {
+            showGameDetail(game: entry.game)
+        }
+        #else
         let identifier = SurroundUITestContract.AccessibilityID.homeGame(entry.game)
         if displayMode == .full {
             HomeGameTile(game: entry.game, opensGame: { showGameDetail(game: entry.game) },
@@ -321,6 +368,7 @@ struct HomeView: View {
             HomeGameRow(game: entry.game, opensGame: { showGameDetail(game: entry.game) },
                         navigationAccessibilityIdentifier: identifier, showsSeparator: showsSeparator)
         }
+        #endif
     }
 
     /// A section of active games; Your move and Their move keep their
@@ -331,6 +379,25 @@ struct HomeView: View {
     ) -> some View {
         if !games.isEmpty || emptyText != nil {
             VStack(alignment: .leading, spacing: 0) {
+                #if targetEnvironment(macCatalyst)
+                sectionHeader(title, count: games.isEmpty ? nil : games.count) {
+                    if games.isEmpty, let emptyText {
+                        Text(verbatim: emptyText).modifier(HomeSecondaryText())
+                    }
+                }
+                if context == .live {
+                    LazyVStack(spacing: MacHomeLayout.spacing) {
+                        ForEach(games.map { HomeGameEntry(game: $0, context: context) }) { entry in
+                            MacHomeGameCard(game: entry.game, style: .live, showsSeparator: false) {
+                                showGameDetail(game: entry.game)
+                            }
+                            .modifier(HomeCard(cornerRadius: 12))
+                        }
+                    }
+                } else if !games.isEmpty {
+                    activeGameGrid(games, context: context)
+                }
+                #else
                 sectionHeader(title, count: games.isEmpty ? nil : games.count)
                 if games.isEmpty, let emptyText {
                     Text(verbatim: emptyText)
@@ -342,14 +409,19 @@ struct HomeView: View {
                         .padding(.vertical, 28)
                         .modifier(HomeCard())
                 } else {
-                    gameGrid(games.map { HomeGameEntry(game: $0, context: context) },
-                             large: displayMode == .full) { entry, separated in
-                        gameCell(entry, showsSeparator: separated)
-                    }
+                    activeGameGrid(games, context: context)
                 }
+                #endif
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.homeSection(context.sectionID))
+        }
+    }
+
+    private func activeGameGrid(_ games: [Game], context: HomeGameEntry.Context) -> some View {
+        gameGrid(games.map { HomeGameEntry(game: $0, context: context) },
+                 large: displayMode == .full) { entry, separated in
+            gameCell(entry, showsSeparator: separated)
         }
     }
 
@@ -453,9 +525,26 @@ struct HomeView: View {
 
     @ViewBuilder
     private var historySection: some View {
+        #if targetEnvironment(macCatalyst)
+        let title = String(localized: "Recently finished")
+        let status = recentFinishedGamesStatus == .empty ? nil : recentFinishedGamesStatus
+        #else
+        let title = String(localized: "Game history", comment: "Homeview")
+        let status = recentFinishedGamesStatus
+        #endif
         VStack(alignment: .leading, spacing: 0) {
-            sectionHeader(String(localized: "Game history", comment: "Homeview")) {
+            sectionHeader(title) {
+                #if targetEnvironment(macCatalyst)
+                if recentFinishedGamesStatus == .empty {
+                    Text("No finished games yet")
+                        .modifier(HomeSecondaryText())
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.homeHistoryEmpty)
+                }
+                #endif
                 Button(action: { nav.home.showingGameHistory = true }) {
+                    #if targetEnvironment(macCatalyst)
+                    Text("Show All")
+                    #else
                     HStack(spacing: 4) {
                         Text("View full history", comment: "Homeview")
                         Image(systemName: "chevron.forward")
@@ -464,15 +553,27 @@ struct HomeView: View {
                     .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
+                    #endif
                 }
                 .buttonStyle(.plain)
+                #if targetEnvironment(macCatalyst)
+                .modifier(MacHomeActionText())
+                #else
                 .modifier(HomeActionText())
+                #endif
                 .accessibilityIdentifier(
                     SurroundUITestContract.AccessibilityID.homeHistoryViewAll
                 )
             }
             if !recentFinishedGames.isEmpty {
                 gameGrid(recentFinishedGames.map { HomeGameEntry(game: $0, context: .history) }) { entry, separated in
+                    #if targetEnvironment(macCatalyst)
+                    // This row shows the result without fetching a board replay.
+                    HistoryGameCell(game: entry.game, inCard: true, showsSeparator: separated, macHome: true) {
+                        showGameDetail(game: entry.game, showsCarousel: false)
+                    }
+                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.homeHistoryGame(entry.game))
+                    #else
                     HistoryGameCell(game: entry.game, inCard: true, showsSeparator: separated, retryPreview: {
                         historyPreviewLoader.retry(game: entry.game, using: ogs)
                     }) {
@@ -483,11 +584,12 @@ struct HomeView: View {
                     )
                     .historyPreviewDemand(for: entry.game, loader: historyPreviewLoader, using: ogs,
                                           query: ogs.user?.id, screenIsVisible: isVisible)
+                    #endif
                 }
             }
-            if let recentFinishedGamesStatus {
+            if let status {
                 GameHistoryLoadStatusView(
-                    status: recentFinishedGamesStatus,
+                    status: status,
                     accessibilityIdentifiers: .init(
                         loading: SurroundUITestContract
                             .AccessibilityID.homeHistoryLoading,
@@ -502,14 +604,24 @@ struct HomeView: View {
                     retry: loadRecentFinishedGames
                 )
                 .frame(maxWidth: .infinity)
+                #if targetEnvironment(macCatalyst)
+                .modifier(HomeCardOnScene())
+                #else
                 .padding(.vertical, 8)
                 .modifier(HomeCard())
+                #endif
                 .padding(.top, recentFinishedGames.isEmpty ? 0 : HomeLayout.rowSpacing)
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.homeSection("history"))
     }
+
+    #if targetEnvironment(macCatalyst)
+    private var liveTitle: String { String(localized: "Live") }
+    #else
+    private var liveTitle: String { String(localized: "Live games", comment: "Homeview") }
+    #endif
 
     var activeGamesView: some View {
         let isFirstLoad = !hasActiveItems && ogs.isLoadingOverview
@@ -523,9 +635,11 @@ struct HomeView: View {
                     showingSupporterTiers = true
                 }
                 .frame(maxWidth: usesBands ? HomeLayout.newGameMaximumWidth : .infinity, alignment: .leading)
+                #if !targetEnvironment(macCatalyst)
                 newGameCapsule
                     .frame(maxWidth: usesBands ? HomeLayout.newGameMaximumWidth : .infinity, alignment: .leading)
                     .padding(.top, 8)
+                #endif
                 searchingCard
                 if isFirstLoad {
                     firstLoadView
@@ -541,7 +655,7 @@ struct HomeView: View {
                     if !ogs.challengesReceived.isEmpty {
                         challengesSection
                     }
-                    gameSection(String(localized: "Live games", comment: "Homeview"),
+                    gameSection(liveTitle,
                                 games: ogs.liveGames, context: .live)
                     gameSection(String(localized: "Your move", comment: "Status indicating that it is the player's turn to move."),
                                 games: userTurnGames, context: .userTurn,
@@ -935,6 +1049,17 @@ struct HomeView: View {
         }
         .toolbar {
             if (ogs.isLoggedIn) {
+                #if targetEnvironment(macCatalyst)
+                // Catalyst detaches custom toolbar views during a push.
+                // Install them again when the Home root becomes visible.
+                if isVisible {
+                    MacHomeToolbar(moveCount: gamesOnMyMove, theme: theme, displayMode: $displayMode,
+                                   showThemes: { showingThemes = true },
+                                   newGame: { nav.home.showingNewGameView = true }) {
+                        preferredSettingsMenu
+                    }
+                }
+                #else
                 if shouldShowSettingsButton {
                     if #available(iOS 26.0, *) {
                         accountMenuToolbarItem.sharedBackgroundVisibility(.hidden)
@@ -943,6 +1068,7 @@ struct HomeView: View {
                     }
                 }
                 appearanceToolbarItem
+                #endif
             }
         }
         .overlay {
@@ -1020,11 +1146,18 @@ struct HomeView: View {
             // A route can push a game (a match found, a notification) while
             // Appearance is open; it should not reappear on Back.
             showingAppearance = false
+            #if targetEnvironment(macCatalyst)
+            showingThemes = false
+            #endif
             historyPreviewLoader.cancel()
         }
         .onChange(of: ogs.isLoggedIn) { _, _ in
             // An automatic logout must not leave Appearance to reopen later.
             showingAppearance = false
+            #if targetEnvironment(macCatalyst)
+            showingThemes = false
+            pendingDemo = nil
+            #endif
         }
         .sheet(isPresented: $showingSupporterTiers) {
             SupporterSheet(isPresented: $showingSupporterTiers, store: .active)
@@ -1057,10 +1190,27 @@ struct HomeView: View {
             ))
             nav.handle(route: route)
         }
+        #if targetEnvironment(macCatalyst)
+        .navigationTitle(ogs.isLoggedIn ? Text("Home") : Text("Welcome"))
+        .toolbar(removing: ogs.isLoggedIn ? .title : nil)
+        .sheet(isPresented: $showingThemes, onDismiss: {
+            guard let pendingDemo else { return }
+            self.pendingDemo = nil
+            if nav.demoGames.presentation == nil { nav.demoGames.open(pendingDemo) }
+        }) {
+            MacHomeThemes(selection: SurroundTheme.storedBinding($gameThemeID), close: { showingThemes = false })
+                .environment(\.openMacDemo, { demo in
+                    pendingDemo = demo
+                    showingThemes = false
+                })
+                .reportsScreenPresentation(handingOver: nav) { showingThemes = false }
+        }
+        #else
         .modifier(ThemeSceneNavigationTitle(
             title: Text(ogs.isLoggedIn ? String(localized: "Active games") : String(localized: "Welcome")),
             theme: theme
         ))
+        #endif
         .surroundTheme(theme)
         .sheet(isPresented: $nav.home.showingNewGameView) {
             AppNavigationStack {

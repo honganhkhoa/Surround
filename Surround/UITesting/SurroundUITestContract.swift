@@ -1266,7 +1266,9 @@ enum SurroundUITestContract {
         static let homeNewGame = "home.newGame"
         /// Home's Appearance button.
         static let homeAppearance = "home.appearance"
-        /// The Compact/Large display mode inside Appearance's popover.
+        /// Opens the Mac theme browser directly from Home.
+        static let homeThemes = "home.themes"
+        /// Compact/Large in Appearance, or Boards/List on the Mac.
         static let homeDisplayMode = "home.displayMode"
         static let homeFirstRun = "home.firstRun"
         static let homeSkeleton = "home.skeleton"

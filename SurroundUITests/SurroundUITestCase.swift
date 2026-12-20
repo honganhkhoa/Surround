@@ -9,6 +9,23 @@ import XCTest
 import UIKit
 
 class SurroundUITestCase: XCTestCase {
+    #if targetEnvironment(macCatalyst)
+    /// Catalyst can retain the SwiftUI label alone on a toolbar item.
+    func macHomeToolbarItem(_ title: String, identifier: String, in window: XCUIElement) -> XCUIElement {
+        window.toolbars.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ OR title BEGINSWITH[c] %@ OR label BEGINSWITH[c] %@",
+            identifier, title, title
+        )).firstMatch
+    }
+
+    func macNewGameClose(in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == 'Close' OR title == 'Close'",
+            SurroundUITestContract.AccessibilityID.newGameClose
+        )).firstMatch
+    }
+    #endif
+
     func registerAppTermination(_ app: XCUIApplication) {
         addTeardownBlock {
             app.terminate()

@@ -936,7 +936,7 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         XCTAssertFalse(query(ID.activityNowRowAction(harborMist), in: app).exists, "A live game's row has no action")
         attach("label \(all.label)\nvalue \(String(describing: all.value))", name: "All activity")
         assertNowSection(at: "900 × 600", rows: [game, challenge], all: all, in: app)
-        assertWindowTitle("Active games", in: app)
+        assertWindowTitle("Home", in: app)
         keepWindowScreenshots("The Mac's Now section at 900 × 600", in: app)
 
         openPopover(byClicking: all, name: "All activity", in: app)
@@ -1009,7 +1009,7 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         app = launchMac([SurroundUITestContract.activityStateLaunchArgument, State.nothingWaiting.rawValue],
                         size: CGSize(width: 900, height: 600))
         assertNoNowSection("Nothing waiting", in: app)
-        assertWindowTitle("Active games", in: app)
+        assertWindowTitle("Home", in: app)
         keepWindowScreenshots("No Now section with nothing waiting", in: app)
         chooseActivityInViewMenu(in: app)
         closeSheet("View > Activity with nothing waiting", in: app)
@@ -1068,13 +1068,13 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         XCTAssertEqual(Int((all.value as? String ?? "").prefix { $0.isNumber }), 3,
                        "All activity counts the challenge the status row displaced: \(String(describing: all.value))")
         assertNowSection(at: "900 × 600, offline", rows: [status, game], all: all, in: app)
-        assertWindowTitle("Active games", in: app)
+        assertWindowTitle("Home", in: app)
         keepWindowScreenshots("The Mac's status row: Reconnecting", in: app)
 
         XCTAssertTrue(waitForLabel("Can’t reach OGS", of: status, timeout: 40), "30 s in, Can’t reach OGS")
         let retry = query(ID.rootConnectionStatusRetry, in: app)
         XCTAssertTrue(retry.exists(within: 10), "Can’t reach OGS offers Retry")
-        assertWindowTitle("Active games", in: app)
+        assertWindowTitle("Home", in: app)
         keepWindowScreenshots("The Mac's status row: Can’t reach OGS with Retry", in: app)
         click(retry, name: "Retry")
         XCTAssertTrue(waitForLabel("Reconnecting to OGS", of: status, timeout: 10), "Retry says Reconnecting again")
@@ -1087,7 +1087,7 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         goBack(in: app)
         element(ID.screenHome, in: app)
         XCTAssertTrue(status.exists(within: 10), "Back on Home, the status row shows again")
-        assertWindowTitle("Active games", in: app)
+        assertWindowTitle("Home", in: app)
         app.terminate()
 
         app = launchMac([SurroundUITestContract.activityStateLaunchArgument, State.nothingWaiting.rawValue] + offline,
@@ -1095,7 +1095,7 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(waitForLabel("Reconnecting to OGS", of: query(ID.rootConnectionStatus, in: app)),
                       "With nothing waiting, offline, the section shows its status row")
         assertNoNowSection("Nothing waiting, offline", in: app)
-        assertWindowTitle("Active games", in: app)
+        assertWindowTitle("Home", in: app)
         keepWindowScreenshots("Nothing waiting, offline: the status row alone", in: app)
     }
 
@@ -1103,29 +1103,8 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
     /// (CompatibilityScreenshotTests), Home last.
     private static let macRootTitles: [(entry: String, title: String)] = [
         (ID.navigationPublicGames, "Public live games"), (ID.navigationMessages, "Messages"),
-        (ID.navigationBrowser, "Web version"), (ID.navigationHome, "Active games"),
+        (ID.navigationBrowser, "Web version"), (ID.navigationHome, "Home"),
     ]
-
-    /// A launch whose window content has `size`, at Home or `screen`.
-    private func launchMac(_ arguments: [String], size: CGSize, screen: String? = ID.screenHome,
-                           file: StaticString = #filePath, line: UInt = #line) -> XCUIApplication {
-        let app = launchApp(additionalLaunchArguments: arguments + [
-            SurroundUITestContract.catalystWindowSizeLaunchArgument, "\(Int(size.width))x\(Int(size.height))",
-        ])
-        XCTAssertTrue(pollUntil(timeout: 15) { self.contentSize(in: app, isAbout: size) },
-                      "The window's content is \(size): \(String(describing: contentSize(in: app)))",
-                      file: file, line: line)
-        if let screen { element(screen, in: app, file: file, line: line) }
-        return app
-    }
-
-    /// The window's content size, as the app's window geometry element says
-    /// it ("900x600|…").
-    private func contentSize(in app: XCUIApplication) -> CGSize? {
-        let value = query(ID.catalystWindowGeometry, in: app).value as? String ?? ""
-        let size = value.split(separator: "|").first?.split(separator: "x").compactMap { Double($0) } ?? []
-        return size.count == 2 ? CGSize(width: size[0], height: size[1]) : nil
-    }
 
     /// The section in the sidebar's 220 pt column: its rows in order below
     /// the last tab row, then All activity at the window's bottom.
@@ -1161,8 +1140,7 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         XCTAssertFalse(pollUntil(timeout: 3) { section.exists }, "\(name): no Now section", file: file, line: line)
     }
 
-    /// The main window's title, exactly as the desktop capture contract pins
-    /// it: no subtitle joins it.
+    /// Use the desktop capture contract for the main window's title.
     private func assertWindowTitle(_ expected: String, in app: XCUIApplication,
                                    file: StaticString = #filePath, line: UInt = #line) {
         var title = ""
@@ -1257,30 +1235,6 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
     }
 
-    /// Drags the window's bottom right corner until its content is `size`,
-    /// as a person resizes it: a live resize.
-    private func resizeMacWindow(toContent size: CGSize, in app: XCUIApplication,
-                                 file: StaticString = #filePath, line: UInt = #line) {
-        for _ in 0..<4 {
-            guard let current = contentSize(in: app), !contentSize(in: app, isAbout: size) else { break }
-            let delta = CGVector(dx: size.width - current.width, dy: size.height - current.height)
-            let corner = mainWindow(app).coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
-                .withOffset(CGVector(dx: -2, dy: -2))
-            corner.click(forDuration: 0.6, thenDragTo: corner.withOffset(delta))
-            _ = pollUntil(timeout: 3) { self.contentSize(in: app, isAbout: size) }
-        }
-        XCTAssertTrue(contentSize(in: app, isAbout: size),
-                      "A live resize brings the window's content to \(size): \(String(describing: contentSize(in: app)))",
-                      file: file, line: line)
-    }
-
-    /// The window's content is `size` to within 6 points either way: a live
-    /// resize stops a few points short, as it gave 1198 × 759 and 1196 × 758
-    /// for 1200 × 760, and a corrective drag that small doesn't take.
-    private func contentSize(in app: XCUIApplication, isAbout size: CGSize) -> Bool {
-        guard let measured = contentSize(in: app) else { return false }
-        return abs(measured.width - size.width) <= 6 && abs(measured.height - size.height) <= 6
-    }
     #endif
 
     // MARK: The minimized tab bar

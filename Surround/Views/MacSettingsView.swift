@@ -14,6 +14,28 @@ enum MacSettingsDestination {
     case game(Int)
 }
 
+/// Home and Settings open the same fixed-size browser. Done stays put
+/// while the navigation stack pushes a theme or the Supporter page.
+struct MacBrowserSheet<Content: View>: View {
+    let doneID: String
+    let close: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            AppNavigationStack { content() }
+            Divider()
+            Button("Done", action: close)
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier(doneID)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding()
+        }
+        .frame(width: 600, height: 600)
+        .presentationSizing(.fitted)
+    }
+}
+
 /// Settings shares the main window's account, but owns its presentations.
 struct MacSettingsView: View {
     private typealias ID = SurroundUITestContract.AccessibilityID
@@ -133,19 +155,10 @@ struct MacSettingsView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(ID.screenSettings)
         .sheet(item: $sheet, onDismiss: openPendingDestination) { page in
-            VStack(spacing: 0) {
-                AppNavigationStack {
-                    destination(page)
-                }
-                Divider()
-                Button("Done") { sheet = nil }
-                    .keyboardShortcut(.defaultAction)
-                    .accessibilityIdentifier(page.isAccount ? "settings.mac.done" : ID.themeSheetDone)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding()
+            MacBrowserSheet(doneID: page.isAccount ? "settings.mac.done" : ID.themeSheetDone,
+                            close: { sheet = nil }) {
+                destination(page)
             }
-            .frame(width: 600, height: 600)
-            .presentationSizing(.fitted)
             .environmentObject(ogs)
             .environmentObject(sgs)
             .environment(\.openMacDemo, { dismissAndOpen(.demo($0)) })

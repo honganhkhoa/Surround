@@ -281,6 +281,7 @@
 		BC08721725E791A8006CA8B9 /* OGSAutomatchEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC08721425E7919F006CA8B9 /* OGSAutomatchEntry.swift */; };
 		BC08721825E791A9006CA8B9 /* OGSAutomatchEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC08721425E7919F006CA8B9 /* OGSAutomatchEntry.swift */; };
 		BC0F1C40252451B300E3E66B /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0F1C3F252451B300E3E66B /* SettingsView.swift */; };
+		24B011AB21ED4973A6CA7C02 /* MacHomeToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61014D89257742A3B8E6972B /* MacHomeToolbar.swift */; };
 		FBF8218A63B048FC8F8259D0 /* MacSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAF3F5440C304A12B6775FA6 /* MacSettingsView.swift */; };
 		87643174A644461D93169A57 /* MacSettingsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C67FF70AE504BB4AB34E0AA /* MacSettingsWindow.swift */; };
 		BC0F1C4D2526EF6700E3E66B /* OGSChallenge.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0F1C4C2526EF6600E3E66B /* OGSChallenge.swift */; };
@@ -879,6 +880,7 @@
 		BC042B4524AB2DD10050B2D1 /* TimeUtilities.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = TimeUtilities.swift; sourceTree = "<group>"; };
 		BC08721425E7919F006CA8B9 /* OGSAutomatchEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OGSAutomatchEntry.swift; sourceTree = "<group>"; };
 		BC0F1C3F252451B300E3E66B /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		61014D89257742A3B8E6972B /* MacHomeToolbar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacHomeToolbar.swift; sourceTree = "<group>"; };
 		BAF3F5440C304A12B6775FA6 /* MacSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSettingsView.swift; sourceTree = "<group>"; };
 		0C67FF70AE504BB4AB34E0AA /* MacSettingsWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSettingsWindow.swift; sourceTree = "<group>"; };
 		BC0F1C4C2526EF6600E3E66B /* OGSChallenge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OGSChallenge.swift; sourceTree = "<group>"; };
@@ -1339,6 +1341,7 @@
 				BCFA11510000000000000009 /* HomeRules.swift */,
 				BCA4904124E3FCC1002F4336 /* ThirdPartyLoginView.swift */,
 				BC0F1C3F252451B300E3E66B /* SettingsView.swift */,
+				61014D89257742A3B8E6972B /* MacHomeToolbar.swift */,
 				BAF3F5440C304A12B6775FA6 /* MacSettingsView.swift */,
 				0C67FF70AE504BB4AB34E0AA /* MacSettingsWindow.swift */,
 				A7E5E1000000000000000002 /* ThemeSettings.swift */,
@@ -2113,6 +2116,7 @@
 				BC5EEC5E25A41D7900675761 /* ChatLog.swift in Sources */,
 				BC4F7D4D25CEA69D0075C080 /* RulesPickerView.swift in Sources */,
 				BC0F1C40252451B300E3E66B /* SettingsView.swift in Sources */,
+				24B011AB21ED4973A6CA7C02 /* MacHomeToolbar.swift in Sources */,
 				FBF8218A63B048FC8F8259D0 /* MacSettingsView.swift in Sources */,
 				87643174A644461D93169A57 /* MacSettingsWindow.swift in Sources */,
 				A7E5E1000000000000000001 /* ThemeSettings.swift in Sources */,

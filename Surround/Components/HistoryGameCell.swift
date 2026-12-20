@@ -23,6 +23,10 @@ struct HistoryGameCell: View {
     /// Home's cards inset the row; a grouped panel separates its rows.
     var inCard = false
     var showsSeparator = false
+    #if targetEnvironment(macCatalyst)
+    /// Home lists recent results from the history response without loading replays.
+    var macHome = false
+    #endif
     var retryPreview: (() -> Void)? = nil
     var action: () -> Void
     @EnvironmentObject var ogs: OGSService
@@ -409,7 +413,89 @@ struct HistoryGameCell: View {
         }
     }
 
+    #if targetEnvironment(macCatalyst)
+    private var resultColor: Color {
+        switch userResult {
+        case .win: theme.clockAgreementAccent(panelSurface, scheme: colorScheme)
+        case .loss: theme.clockSuddenDeathAccent(panelSurface, scheme: colorScheme)
+        default: theme.detailSecondaryForeground
+        }
+    }
+
+    /// The sign in Go notation belongs to the winning color. A loss by
+    /// 5.5 points still reads W+5.5 if White won.
+    private var resultNotation: String? {
+        guard userResult == .win || userResult == .loss,
+              let userStoneColor, let gameOutcome else {
+            return resultTitle == nil ? outcomeText : nil
+        }
+        let winner = userResult == .win ? userStoneColor : userStoneColor.opponentColor()
+        let side = winner == .black ? String(localized: "B+") : String(localized: "W+")
+        if let pointDifference {
+            return side + gameDetailPoints(pointDifference)
+        }
+        switch gameOutcome.lowercased() {
+        case "resignation", "resign", "r": return side + String(localized: "Resign")
+        default: return outcomeText.map { side + $0 }
+        }
+    }
+
+    private func dateLabel(_ date: Date) -> Text {
+        if Calendar.current.isDateInToday(date) { return Text("Today") }
+        if Calendar.current.isDateInYesterday(date) { return Text("Yesterday") }
+        if Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year) {
+            return Text(date, format: .dateTime.month(.abbreviated).day())
+        }
+        return Text(date, format: .dateTime.year().month(.abbreviated).day())
+    }
+
+    private var macHomeRow: some View {
+        let board = ActivityRowContents.board(width: game.width, height: game.height)
+        let summary = [board, resultNotation].compactMap { $0 }.joined(separator: " · ")
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(verbatim: resultTitle ?? "—")
+                .fontWeight(.semibold)
+                .foregroundStyle(resultColor)
+                .frame(minWidth: 44, alignment: .leading)
+            if let opponent {
+                let extra = opponentRengoTeamSize.flatMap { $0 > 1 ? $0 - 1 : nil }
+                HomePlayerName(player: opponent, surface: nil, extra: extra,
+                               nameFont: .system(size: 13, weight: .medium), rankFont: .system(size: 13))
+            } else {
+                let players = [game.blackPlayer, game.whitePlayer].compactMap { $0?.usernameAndRank }
+                Text(verbatim: displayGameName ?? players.joined(separator: " · "))
+            }
+            Spacer(minLength: 0)
+            Text(verbatim: summary)
+                .modifier(HomeSecondaryText())
+            if let ended = game.historySummary?.ended {
+                dateLabel(ended)
+                    .modifier(HomeSecondaryText())
+                    .frame(minWidth: 100, alignment: .trailing)
+            }
+        }
+        .font(.system(size: 13))
+        .lineLimit(1)
+        .padding(8)
+        .modifier(MacHomeCellSurface(showsSeparator: showsSeparator))
+    }
+    #endif
+
     var body: some View {
+        #if targetEnvironment(macCatalyst)
+        if macHome {
+            Button(action: action) { macHomeRow }
+                .buttonStyle(.plain)
+                .contextMenu { historyMenu }
+        } else {
+            boardRow
+        }
+        #else
+        boardRow
+        #endif
+    }
+
+    private var boardRow: some View {
         Button(action: action) {
             Group {
                 if dynamicTypeSize.isAccessibilitySize {

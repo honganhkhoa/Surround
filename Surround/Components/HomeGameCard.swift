@@ -38,6 +38,9 @@ enum HomeGameNote: Equatable {
 struct HomeGameFacts {
     let game: Game
     let user: OGSUser?
+    #if targetEnvironment(macCatalyst)
+    var isConnected = true
+    #endif
 
     /// The user's side; nil for a game the user only watches.
     var userColor: StoneColor? { game.userStoneColor }
@@ -53,7 +56,13 @@ struct HomeGameFacts {
     }
 
     func clock(_ color: StoneColor) -> GameDetailClockState {
-        GameDetailClockState(game: game, color: color)
+        #if targetEnvironment(macCatalyst)
+        if !isConnected {
+            return GameDetailClockState(game: game, color: color,
+                                        clockOverride: game.disconnectedClock, isConnected: false)
+        }
+        #endif
+        return GameDetailClockState(game: game, color: color)
     }
 
     var note: HomeGameNote? {
@@ -301,7 +310,7 @@ struct HomeClockChip<Leading: View>: View {
 
 // MARK: - Opponent name
 
-private struct HomePlayerName: View {
+struct HomePlayerName: View {
     let player: OGSUser
     let surface: StoneColor?
     var extra: Int? = nil
@@ -536,6 +545,281 @@ struct HomeGameTile: View {
         .modifier(GamePlayerProfileMenu(game: game))
     }
 }
+
+#if targetEnvironment(macCatalyst)
+// MARK: - Mac Home
+
+/// Highlight the space around the board, leaving the board and stones untouched.
+struct MacHomeCellSurface: ViewModifier {
+    let showsSeparator: Bool
+    var cornerRadius: CGFloat = 0
+    @Environment(\.surroundTheme) private var theme
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(theme.foreground.opacity(hovering ? 0.065 : 0))
+            }
+            .overlay(alignment: .top) {
+                if showsSeparator {
+                    Rectangle().fill(GameDetailSurfaceStyle(role: .panelBorder)).frame(height: 0.5)
+                }
+            }
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+    }
+}
+
+/// Unlike a filled action, this text sits directly on the panel or the
+/// scene. Use the theme's accent for lettering on that surface.
+struct MacHomeActionText: ViewModifier {
+    @Environment(\.surroundTheme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(theme.homeChipAccent(colorScheme == .dark ? .black : .white))
+    }
+}
+
+struct MacHomeGameCard: View {
+    enum Style { case live, tile, row }
+
+    @ObservedObject var game: Game
+    let style: Style
+    var showsSeparator = false
+    let opensGame: () -> Void
+
+    @EnvironmentObject private var ogs: OGSService
+    @Environment(\.surroundTheme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var facts: HomeGameFacts {
+        HomeGameFacts(game: game, user: ogs.user, isConnected: ogs.socketStatus == .connected)
+    }
+
+    private var identifier: String { SurroundUITestContract.AccessibilityID.homeGame(game) }
+
+    var body: some View {
+        Group {
+            switch style {
+            case .live: liveCard
+            case .tile: tile
+            case .row: row
+            }
+        }
+        .modifier(MacHomeCellSurface(showsSeparator: showsSeparator, cornerRadius: style == .row ? 0 : 10))
+        .onTapGesture(perform: opensGame)
+        .modifier(GamePlayerProfileMenu(game: game))
+    }
+
+    private var metadata: String {
+        var parts = [String]()
+        if style == .live {
+            switch game.resolvedSpeed {
+            case .live: parts.append(String(localized: "Live"))
+            case .rapid: parts.append(String(localized: "Rapid"))
+            case .blitz: parts.append(String(localized: "Blitz"))
+            default: break
+            }
+        }
+        parts.append(ActivityRowContents.board(width: game.width, height: game.height))
+        if let data = game.gameData {
+            if style != .tile {
+                let control = data.timeControl.system.shortDescription
+                if !control.isEmpty { parts.append(control) }
+            }
+            parts.append(String(localized: "Move \(game.currentPosition.lastMoveNumber)"))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private var liveLowTime: Bool {
+        guard style == .live, facts.isConnected, let user = ogs.user,
+              let live = ActivityModel.LiveGame(game: game, userID: user.id) else { return false }
+        return ActivityModel.isLowOnTime(live)
+    }
+
+    private var board: some View {
+        var label = [facts.accessibilityLabel, metadata].joined(separator: ". ")
+        if liveLowTime { label += ". " + String(localized: "Low on time") }
+        return HomeBoardButton(game: game, opensGame: opensGame,
+                               accessibilityIdentifier: identifier, accessibilityLabel: label)
+            .help(Text(verbatim: label))
+    }
+
+    @ViewBuilder
+    private var player: some View {
+        if let opponent = facts.opponent {
+            HomePlayerName(player: opponent, surface: nil, extra: facts.opponentTeamExtra,
+                           nameFont: .system(size: style == .live ? 15 : 13, weight: .semibold),
+                           rankFont: .system(size: style == .live ? 14 : 13),
+                           accessibilityIdentifier: "\(identifier).playerInfo")
+        } else {
+            Text(verbatim: game.gameName ?? String(localized: "Loading game…"))
+                .lineLimit(1)
+                .accessibilityIdentifier("\(identifier).playerInfo")
+        }
+    }
+
+    /// The envelope is its own control, independent of the row's game action.
+    @ViewBuilder
+    private var plan: some View {
+        if !game.isUserTurn, !game.conditionalMoveBranches.isEmpty, let gameID = game.ogsID {
+            ConditionalMovesButton(game: game, context: .home(gameID: gameID),
+                                   usesHomeLineStyle: true, showsHomeLineTitle: false)
+        }
+    }
+
+    private var status: String? {
+        guard let note = facts.note else { return nil }
+        return switch note {
+        case .stoneRemoval, .paused, .teammateMove, .userNextOnTeam: note.text
+        default: nil
+        }
+    }
+
+    private var liveCard: some View {
+        HStack(spacing: 16) {
+            board.frame(width: 100, height: 100)
+            VStack(alignment: .leading, spacing: 4) {
+                player
+                Text(verbatim: metadata)
+                    .font(.system(size: 12))
+                    .modifier(HomeSecondaryText())
+                    .lineLimit(2)
+                HStack(spacing: 8) {
+                    let text = status ?? facts.turnText
+                    if !text.isEmpty {
+                        let ink = facts.awaitsUser
+                            ? theme.homeChipAccent(colorScheme == .dark ? .black : .white)
+                            : theme.detailSecondaryForeground
+                        HStack(spacing: 5) {
+                            Circle().frame(width: 6, height: 6)
+                            Text(verbatim: text).font(.system(size: 12, weight: .medium)).lineLimit(2)
+                        }
+                        .foregroundStyle(ink)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(ink.opacity(0.14), in: Capsule())
+                    }
+                    plan
+                }
+                .padding(.top, 5)
+            }
+            Spacer(minLength: 0)
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+                liveClockRow(facts.topColor)
+                liveClockRow(facts.bottomColor)
+            }
+            .padding(.trailing, 10)
+        }
+        .padding(10)
+    }
+
+    private func liveClockRow(_ color: StoneColor) -> some View {
+        let state = facts.clock(color)
+        let player = game.currentPlayer(with: color)
+        let name = player?.id == ogs.user?.id ? state.roleName : player?.username ?? state.roleName
+        return GridRow {
+            Text(verbatim: name)
+                .font(.system(size: 13))
+                .lineLimit(1)
+                .modifier(HomeSecondaryText())
+            clock(color)
+                .gridColumnAlignment(.trailing)
+        }
+    }
+
+    private var tile: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            board.aspectRatio(1, contentMode: .fit)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                player
+                Spacer(minLength: 0)
+                clock(correspondenceColor)
+            }
+            .padding(.top, 6)
+            HStack(spacing: 4) {
+                Text(verbatim: metadata)
+                    .font(.system(size: 11))
+                    .modifier(HomeSecondaryText())
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                plan
+            }
+            if let status {
+                Text(verbatim: status)
+                    .font(.system(size: 11))
+                    .modifier(HomeSecondaryText())
+                    .lineLimit(2)
+            }
+        }
+        .padding(8)
+    }
+
+    private var row: some View {
+        HStack(spacing: 12) {
+            board.frame(width: 48, height: 48)
+            VStack(alignment: .leading, spacing: 3) {
+                player
+                Text(verbatim: [status, metadata].compactMap { $0 }.joined(separator: " · "))
+                    .font(.system(size: 12))
+                    .modifier(HomeSecondaryText())
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 0)
+            plan
+            clock(correspondenceColor)
+        }
+        .padding(8)
+    }
+
+    /// The one time under a correspondence board follows the side to move.
+    /// In scoring, show the acceptance countdown for the side still to act.
+    private var correspondenceColor: StoneColor {
+        if game.gamePhase == .stoneRemoval {
+            return facts.awaitsUser ? facts.bottomColor : facts.topColor
+        }
+        return facts.clock(.black).isToMove ? .black : .white
+    }
+
+    private func clockText(_ color: StoneColor) -> String {
+        guard let left = facts.chipTimeLeft(color) else { return facts.chipTime(color) }
+        let time = GameControlClock(timeLeft: left)
+        if style == .live || time.seconds < 60 { return time.text }
+        // Keep days and hours, or hours and minutes. Never round up a deadline.
+        let precision = time.seconds >= 86_400 ? 3600 : 60
+        return durationString(seconds: time.seconds / precision * precision)
+    }
+
+    private func clock(_ color: StoneColor) -> some View {
+        let state = facts.clock(color)
+        let low = color == facts.userColor && (style == .live ? liveLowTime : facts.userLowOnTime)
+        let warning = low || (state.running && state.suddenDeath)
+        let active = state.isScoring ? facts.isConnected && !state.accepted
+            : state.running && (style == .live || facts.awaitsUser)
+        let accent = theme.clockSuddenDeathAccent(colorScheme == .dark ? .black : .white, scheme: colorScheme)
+        let normal = style == .live ? theme.foreground : theme.detailSecondaryForeground
+        return HStack(spacing: 3) {
+            if warning {
+                Image(systemName: "exclamationmark.circle").font(.caption)
+            }
+            Text(verbatim: clockText(color))
+                .font(.system(size: style == .live ? 16 : 13, weight: .semibold))
+                .monospacedDigit()
+            if let detail = facts.chipDetail(color) {
+                Text(verbatim: detail).font(.caption)
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .layoutPriority(1)
+        .foregroundStyle(warning ? accent : (active ? theme.homeChipAccent(colorScheme == .dark ? .black : .white) : normal))
+    }
+}
+#endif
 
 // MARK: - Board
 

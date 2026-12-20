@@ -267,6 +267,10 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
 
         for scene in scenes {
             let app = launchApp(for: scene, forceEnglishLocale: true)
+            #if targetEnvironment(macCatalyst)
+            let close = macNewGameClose(in: app)
+            let homeNewGame = macHomeToolbarItem("New Game", identifier: SurroundUITestContract.AccessibilityID.homeNewGame, in: app)
+            #else
             let close = app.buttons
                 .matching(
                     identifier: SurroundUITestContract.AccessibilityID
@@ -279,6 +283,7 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
                         .homeNewGame
                 )
                 .firstMatch
+            #endif
             let readinessMarker = app.descendants(matching: .any)
                 .matching(
                     identifier: SurroundUITestContract.AccessibilityID
@@ -291,15 +296,24 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
                     close.waitForExistence(timeout: 10),
                     "Expected Close in the \(scene.rawValue) sheet."
                 )
+                #if targetEnvironment(macCatalyst)
+                XCTAssertTrue(close.label == "Close" || close.title == "Close")
+                close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+                #else
                 XCTAssertEqual(close.label, "Close")
                 XCTAssertTrue(close.isHittable)
                 close.tap()
+                #endif
 
                 let sheetDismissed = XCTNSPredicateExpectation(
                     predicate: NSPredicate { _, _ in
-                        homeNewGame.isHittable
+                        #if targetEnvironment(macCatalyst)
+                        return homeNewGame.exists && !close.exists && !readinessMarker.exists
+                        #else
+                        return homeNewGame.isHittable
                             && !close.exists
                             && !readinessMarker.exists
+                        #endif
                     },
                     object: app
                 )
@@ -310,7 +324,11 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
                 )
 
                 if dismissal == 0 {
+                    #if targetEnvironment(macCatalyst)
+                    homeNewGame.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+                    #else
                     homeNewGame.tap()
+                    #endif
                     element(
                         SurroundUITestContract.AccessibilityID
                             .compatibilityScreen(scene),
@@ -1226,7 +1244,7 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
         let expectedTitle: String
         switch scene {
         case .home:
-            expectedTitle = "Active games"
+            expectedTitle = "Home"
         case .publicGames:
             expectedTitle = "Public live games"
         case .messagesInbox:

@@ -1301,6 +1301,120 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     }
 
     #if targetEnvironment(macCatalyst)
+    func testMacHomeLayoutAndThemes() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.homeStatesLaunchArgument,
+            Contract.appearanceLaunchArgument, "dark",
+            Contract.newThemesLaunchArgument,
+            Contract.themeAccessLaunchArgument, "free",
+        ], size: CGSize(width: 1200, height: 760))
+        let window = mainWindow(app)
+        XCTAssertTrue(pollUntil(timeout: 10) { window.title == "Home" })
+        // Five correspondence turns, including scoring, plus the live game.
+        let heading = window.toolbars.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS %@ OR title CONTAINS %@", "6 games on your move", "6 games on your move"
+        )).firstMatch
+        XCTAssertTrue(heading.exists(within: 5))
+        XCTAssertFalse(window.descendants(matching: .any).matching(identifier: id.homeAppearance).firstMatch.exists)
+        let live = element(id.homeGame(Contract.fixtureGameID), in: app, matching: .button)
+        let boards = [Contract.homeStatesLowTimeGameID, Contract.homeStatesPausedGameID,
+                      Contract.homeStatesStoneRemovalGameID, Contract.homeStatesUnknownClockGameID,
+                      Contract.homeStatesUnknownClockScoringGameID].map {
+            element(id.homeGame($0), in: app, matching: .button)
+        }
+        func firstRowCount() -> Int {
+            let frames = boards.map(\.frame)
+            let top = frames.map(\.minY).min() ?? 0
+            return frames.filter { abs($0.minY - top) < 2 }.count
+        }
+        XCTAssertEqual(live.frame.width, 100, accuracy: 1)
+        let columns = firstRowCount()
+        XCTAssertGreaterThan(columns, 1)
+        let themes = macHomeControl("Themes", identifier: id.homeThemes, in: app)
+        func hasNews() -> Bool {
+            let description = [themes.title, themes.label, String(describing: themes.value ?? "")]
+            return description.contains { $0.contains("4") }
+                || window.toolbars.descendants(matching: .any).matching(identifier: id.themeNewCount).firstMatch.exists
+        }
+        keepWindowScreenshots("Home – Boards in Dark Mode at 1200 × 760", in: app)
+        XCTAssertTrue(hasNews(), "Themes counts the four new themes before the first visit.")
+        click(themes, name: "Themes")
+        let sheet = element(id.screenAllThemes, in: app)
+        keepWindowScreenshots("Home – All Themes", in: app)
+        click(element(id.themeSheetDone, in: app), name: "Done")
+        XCTAssertTrue(pollUntil(timeout: 10) { !sheet.exists && themes.exists && !hasNews() },
+                      "Opening All Themes clears the badge.")
+
+        func choose(_ title: String) {
+            click(macHomeControl(title, identifier: title, in: app), name: title)
+        }
+        choose("List")
+        XCTAssertTrue(pollUntil(timeout: 10) { abs(boards[0].frame.width - 48) < 1 })
+        keepWindowScreenshots("Home – List in Dark Mode at 1200 × 760", in: app)
+        // Popping a game can leave an empty toolbar even though Home has
+        // returned and the window still has its correct title.
+        click(live, name: "Open the live game")
+        element(id.gameDetail(Contract.fixtureGameID), in: app)
+        goBack(in: app)
+        XCTAssertTrue(heading.exists(within: 10))
+        XCTAssertTrue(themes.exists(within: 5))
+        resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
+        XCTAssertEqual(boards[0].frame.width, 48, accuracy: 1, "Resizing keeps List selected.")
+        for (title, identifier) in [("Themes", id.homeThemes), ("New Game", id.homeNewGame),
+                                    ("Preferred Settings", id.homePreferredSettings)] {
+            let item = macHomeControl(title, identifier: identifier, in: app)
+            XCTAssertFalse(item.frame.isEmpty)
+            XCTAssertTrue(window.frame.contains(item.frame), "\(title) is inside the narrow window.")
+        }
+        choose("Boards")
+        XCTAssertTrue(pollUntil(timeout: 10) { boards[0].frame.width >= 159 })
+        XCTAssertLessThan(firstRowCount(), columns, "The grid wraps as the window narrows.")
+        for board in boards {
+            XCTAssertGreaterThanOrEqual(board.frame.width, 159)
+            XCTAssertEqual(board.frame.width, board.frame.height, accuracy: 1)
+            XCTAssertLessThanOrEqual(board.frame.maxX, window.frame.maxX)
+        }
+        keepWindowScreenshots("Home – Boards at 900 × 600 after a live resize", in: app)
+    }
+
+    func testMacHomeNewGameAndPreferredSettings() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.home.rawValue,
+        ], size: CGSize(width: 1200, height: 760))
+        element(id.homeGame(Contract.screenshotNextGameID), in: app)
+        keepWindowScreenshots("Home – Correspondence and history", in: app)
+        tap(id.homeNewGame, in: app)
+        let quickMatch = element(id.quickMatchRecap, in: app)
+        click(macNewGameClose(in: app), name: "Close New Game")
+        XCTAssertTrue(pollUntil(timeout: 10) { !quickMatch.exists })
+        tap(id.homePreferredSettings, in: app)
+        let edit = macPreferredSettingMenuItem(id.homePreferredSettingsEdit, title: "Edit Preferred Settings", in: app)
+        edit.click()
+        element(id.screenPreferredSettings, in: app)
+        element(id.preferredSetting(0), in: app)
+    }
+
+    private func macPreferredSettingMenuItem(_ identifier: String, title: String, in app: XCUIApplication,
+                                            file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let item = app.menuItems.matching(NSPredicate(
+            format: "identifier == %@ OR title BEGINSWITH %@ OR label BEGINSWITH %@ OR value BEGINSWITH %@",
+            identifier, title, title, title
+        )).firstMatch
+        if !item.exists(within: 5) {
+            let hierarchy = XCTAttachment(string: app.debugDescription)
+            hierarchy.name = "Preferred Settings – missing \(title)"
+            hierarchy.lifetime = .keepAlways
+            add(hierarchy)
+            XCTFail("Expected \(title) in Preferred Settings.", file: file, line: line)
+        }
+        return item
+    }
+
     private func closeMacDemo(in app: XCUIApplication) {
         // The native Mac toolbar can keep just the label of the SwiftUI button.
         let close = app.toolbars.buttons.matching(NSPredicate(
@@ -1363,6 +1477,27 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         element(id.screenHome, in: app)
     }
 
+    func testMacHomeThemeTrialReturnsToHome() {
+        let id = SurroundUITestContract.AccessibilityID.self
+        // Start at minimum size too. Catalyst lays the toolbar out before
+        // restoring window geometry, which can lose custom toolbar items.
+        let app = launchMac([SurroundUITestContract.themeAccessLaunchArgument, "free"],
+                            size: CGSize(width: 900, height: 600))
+        let themes = macHomeControl("Themes", identifier: id.homeThemes, in: app)
+        click(themes, name: "Themes")
+        let browser = element(id.screenAllThemes, in: app)
+        tryFrostAndPineDemo(in: app, browser: browser)
+        XCTAssertFalse(browser.exists, "Dismissing the trial must leave the theme browser closed.")
+        XCTAssertTrue(pollUntil(timeout: 10) { self.mainWindow(app).title == "Home" })
+        // Opening a fresh sheet proves Home is usable and the browser starts
+        // on its root with the original theme still selected.
+        click(themes, name: "Reopen Themes")
+        XCTAssertTrue(browser.exists(within: 10))
+        XCTAssertTrue(element(id.themeOption("standard"), in: app).isSelected)
+        click(element(id.themeSheetDone, in: app), name: "Done")
+        XCTAssertTrue(pollUntil(timeout: 10) { !browser.exists })
+    }
+
     func testMacSettingsThemeTrialAndReopen() {
         let id = SurroundUITestContract.AccessibilityID.self
         let app = launchApp(additionalLaunchArguments: [
@@ -1371,20 +1506,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         element(id.screenHome, in: app)
         let settings = openMacSettings(in: app)
         selectMacSettingsTab("Appearance", in: app)
-        let frost = element(id.themeOption("frostPine"), in: app)
-        XCTAssertEqual(frost.value as? String, "Locked")
-        click(frost, name: "Frost & Pine")
-        let page = element(id.screenThemePage, in: app)
-        element(id.themeSheetDone, in: app)
-        click(element(id.themeTryDemo, in: app), name: "Try Frost & Pine")
-        let demo = element(id.screenDemoGame, in: app)
-        XCTAssertFalse(page.exists, "The theme sheet closes before handing off the demo.")
-        XCTAssertEqual(element(id.demoCaption, in: app).label,
-                       "Trying Frost & Pine. Your theme stays Classic until you unlock it.")
-        XCTAssertEqual(element(id.demoTheme("frostPine"), in: app).value as? String, "Locked, Showing now")
-        closeMacDemo(in: app)
-        XCTAssertTrue(pollUntil(timeout: 10) { !demo.exists })
-        element(id.screenHome, in: app)
+        tryFrostAndPineDemo(in: app)
 
         // Bring Settings back from behind the main window. Close the scene
         // and request a fresh one as soon as the old window disappears.
@@ -1397,6 +1519,34 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         selectMacSettingsTab("Appearance", in: app)
         XCTAssertTrue(element(id.themeOption("standard"), in: app).isSelected)
         XCTAssertEqual(element(id.themeOption("frostPine"), in: app).value as? String, "Locked")
+    }
+
+    private func tryFrostAndPineDemo(in app: XCUIApplication, browser: XCUIElement? = nil) {
+        let id = SurroundUITestContract.AccessibilityID.self
+        let frost = element(id.themeOption("frostPine"), in: app)
+        if let browser {
+            // Debug-only themes may fill several rows above More themes.
+            for _ in 0..<6 where !browser.frame.contains(frost.frame) || frost.frame.isEmpty {
+                browser.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+                    .scroll(byDeltaX: 0, deltaY: -200)
+            }
+            XCTAssertTrue(browser.frame.contains(frost.frame))
+        }
+        // All Themes includes the offline product price. The smaller
+        // Settings grid gives just the entitlement.
+        XCTAssertEqual(frost.value as? String, browser == nil ? "Locked" : "Locked, $2.99")
+        click(frost, name: "Frost & Pine")
+        let page = element(id.screenThemePage, in: app)
+        element(id.themeSheetDone, in: app)
+        click(element(id.themeTryDemo, in: app), name: "Try Frost & Pine")
+        let demo = element(id.screenDemoGame, in: app)
+        XCTAssertFalse(page.exists, "The theme sheet closes before handing off the demo.")
+        XCTAssertEqual(element(id.demoCaption, in: app).label,
+                       "Trying Frost & Pine. Your theme stays Classic until you unlock it.")
+        XCTAssertEqual(element(id.demoTheme("frostPine"), in: app).value as? String, "Locked, Showing now")
+        closeMacDemo(in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !demo.exists })
+        element(id.screenHome, in: app)
     }
 
     private func checkMacMenus(in app: XCUIApplication) {
@@ -2236,6 +2386,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         if chatInputHasKeyboardFocus(in: app) {
             dismissSoftwareKeyboardIfNeeded(in: app)
         }
+        #if targetEnvironment(macCatalyst)
+        goBack(in: app)
+        #else
         // The in-game control's base form shares the label iOS 18 gives Back.
         let backs = app.buttons.matching(NSPredicate(
             format: "identifier == %@ OR (identifier != %@ AND (label == %@ OR label == %@))",
@@ -2250,6 +2403,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                        "Expected the game's visible Back control.")
         guard let back else { return }
         tap(back, description: "Return to Home", in: app)
+        #endif
         element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
         element(SurroundUITestContract.AccessibilityID.homeGamePlayerInfo(
             SurroundUITestContract.fixtureGameID
@@ -3194,6 +3348,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         }
 
         func backToHome() {
+            #if targetEnvironment(macCatalyst)
+            goBack(in: app)
+            XCTAssertTrue(pollUntil(timeout: 10) { self.mainWindow(app).title == "Home" })
+            #else
             // iOS 18 exposes the destination title; newer UIKit uses BackButton.
             // Trailing toolbar controls can overflow, so match Back directly,
             // never the in-game control's base form, which shares the label.
@@ -3209,6 +3367,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             // Identify Home by its navigation bar and screen, even when its
             // New game button is scrolled offscreen after returning from history.
             XCTAssertTrue(app.navigationBars["Active games"].exists(within: 10))
+            #endif
             element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
             XCTAssertFalse(app.descendants(matching: .any)
                 .matching(identifier: SurroundUITestContract.AccessibilityID.screenGameHistory)
@@ -4638,9 +4797,6 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.catalystWindowSizeLaunchArgument,
             "1440x760",
         ]
-        let idiom = "catalyst"
-        #else
-        let idiom = "ipad"
         #endif
         let app = launchApp(
             additionalLaunchArguments: launchArguments,
@@ -4689,11 +4845,15 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             bottomBoardFrame.minX,
             "The two planned games must occupy neighboring grid columns."
         )
+        #if targetEnvironment(macCatalyst)
+        XCTAssertGreaterThanOrEqual(topBoardFrame.width, 159, "Mac tiles keep a 160 pt board within rounding.")
+        #else
         XCTAssertGreaterThan(
             topBoardFrame.width,
             250,
             "The alignment regression must exercise full-size game cards."
         )
+        #endif
         XCTAssertEqual(topBoardFrame.minY, bottomBoardFrame.minY, accuracy: 1)
         XCTAssertEqual(topBoardFrame.maxY, bottomBoardFrame.maxY, accuracy: 1)
         XCTAssertEqual(
@@ -4741,25 +4901,28 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 "The no-plan game must wrap below the planned games."
             )
         }
-        // Large tiles put the user's clock below the board whichever color
-        // they play, and the plan button rides in that chip.
+        // Planned moves sit below the board whichever color the user plays.
         XCTAssertGreaterThan(
             topPlanButton.frame.midY,
             topBoardFrame.maxY,
-            "The Black user's conditional-plan button must sit in their chip below the board."
+            "The Black user's conditional-plan button must sit below the board."
         )
         XCTAssertGreaterThan(
             bottomPlanButton.frame.midY,
             bottomBoardFrame.maxY,
-            "The White user's conditional-plan button must sit in their chip below the board."
+            "The White user's conditional-plan button must sit below the board."
         )
         XCTAssertEqual(
             topPlanButton.frame.midY,
             bottomPlanButton.frame.midY,
             accuracy: 1,
-            "Neighboring tiles keep their chips level."
+            "Neighboring tiles keep their plan buttons level."
         )
-        keepScreenshot("home-board-alignment-\(idiom)", in: app)
+        #if targetEnvironment(macCatalyst)
+        keepWindowScreenshots("Home – planned moves at 1440 × 760", in: app)
+        #else
+        keepScreenshot("home-board-alignment-ipad", in: app)
+        #endif
 
         XCTAssertFalse(
             app.descendants(matching: .button)
@@ -4772,8 +4935,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         )
     }
 
-    /// New game's star opens the saved setups: each one starts a challenge
-    /// with the same actions as its card, and the last item opens the editor.
+    /// New game's menu opens saved setups. Each one starts a challenge with
+    /// the same actions as its card, and the last item opens the editor.
     func testPreferredSettingsMenuStartsFromSavedSetups() {
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
@@ -4781,20 +4944,36 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.CompatibilityScene.home.rawValue,
         ])
         func menuItem(_ identifier: String, label: String) -> XCUIElement {
-            app.buttons.matching(NSPredicate(
+            #if targetEnvironment(macCatalyst)
+            return macPreferredSettingMenuItem(identifier, title: label, in: app)
+            #else
+            return app.buttons.matching(NSPredicate(
                 format: "identifier == %@ OR label BEGINSWITH %@", identifier, label
             )).firstMatch
+            #endif
         }
 
         tap(SurroundUITestContract.AccessibilityID.homePreferredSettings, in: app)
         let setup = menuItem(SurroundUITestContract.AccessibilityID.homePreferredSetting(0), label: "9×9")
         XCTAssertTrue(setup.exists(within: 10), "The menu lists the saved setups.")
+        #if targetEnvironment(macCatalyst)
+        setup.hover()
+        XCTAssertTrue(app.menuItems["Create open challenge"].firstMatch.exists(within: 10))
+        let chooseOpponent = app.menuItems["Select your opponent…"].firstMatch
+        XCTAssertTrue(chooseOpponent.exists(within: 10))
+        chooseOpponent.click()
+        #else
         tap(setup, description: "Open the first saved setup", in: app)
         XCTAssertTrue(app.buttons["Create open challenge"].firstMatch.exists(within: 10))
         let chooseOpponent = app.buttons["Select your opponent…"].firstMatch
         XCTAssertTrue(chooseOpponent.exists(within: 10))
         tap(chooseOpponent, description: "Choose an opponent for the saved setup", in: app)
+        #endif
         let picker = element(SurroundUITestContract.AccessibilityID.screenOpponentPicker, in: app)
+        #if targetEnvironment(macCatalyst)
+        keepWindowScreenshots("Home – preferred settings opponent picker", in: app)
+        goBack(in: app)
+        #else
         keepScreenshot("home-preferred-settings-picker", in: app)
         let pickerNavigationBar = app.navigationBars["Select your opponent"].firstMatch
         XCTAssertTrue(pickerNavigationBar.exists(within: 10))
@@ -4805,18 +4984,27 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             "BackButton", "Active games", "Back"
         )).firstMatch
         tap(back, description: "Return to Home without choosing", in: app)
+        #endif
         let pickerDismissed = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"), object: picker
         )
         XCTAssertEqual(waitWithFinalCheck(for: [pickerDismissed], timeout: 10), .completed,
                        "Back must leave the opponent picker without selecting a player.")
+        #if targetEnvironment(macCatalyst)
+        _ = macHomeControl("New Game", identifier: SurroundUITestContract.AccessibilityID.homeNewGame, in: app)
+        #else
         element(SurroundUITestContract.AccessibilityID.homeNewGame, in: app, matching: .button)
+        #endif
 
         tap(SurroundUITestContract.AccessibilityID.homePreferredSettings, in: app)
         let edit = menuItem(SurroundUITestContract.AccessibilityID.homePreferredSettingsEdit,
                             label: "Edit Preferred Settings")
         XCTAssertTrue(edit.exists(within: 10))
+        #if targetEnvironment(macCatalyst)
+        edit.click()
+        #else
         tap(edit, description: "Open the Preferred Settings editor", in: app)
+        #endif
         element(SurroundUITestContract.AccessibilityID.screenPreferredSettings, in: app)
         element(SurroundUITestContract.AccessibilityID.preferredSetting(0), in: app)
     }
@@ -4859,9 +5047,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         )
     }
 
-    /// Home's layout rule (canvas "Home Redesign", Direction C): the phone's
-    /// Compact rows keep 120 pt boards in one grouped list; a wide iPad puts
-    /// Large tiles side by side and never shrinks a board below 266 pt.
+    /// Phones keep 120 pt boards in one grouped list. Wide layouts put
+    /// tiles side by side with a 266 pt minimum on iPad and 160 pt on Mac.
     func testHomeLayoutKeepsBoardSizesAcrossWidths() {
         #if targetEnvironment(macCatalyst)
         let isPhone = false
@@ -4894,14 +5081,22 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                            "The phone lists a section's games in one column.")
         } else {
             for board in [first, second] {
+                #if targetEnvironment(macCatalyst)
+                XCTAssertGreaterThanOrEqual(board.frame.width, 159, "Mac tiles keep a 160 pt board within rounding.")
+                #else
                 XCTAssertGreaterThanOrEqual(board.frame.width, 266,
                                             "Large tiles keep boards at the detailed size.")
+                #endif
             }
             XCTAssertEqual(first.frame.minY, second.frame.minY, accuracy: 1,
                            "A wide Home bands a section's tiles side by side.")
             XCTAssertNotEqual(first.frame.minX, second.frame.minX, accuracy: 1)
         }
+        #if targetEnvironment(macCatalyst)
+        keepWindowScreenshots("Home – correspondence board sizes", in: app)
+        #else
         keepScreenshot("home-layout-\(isPhone ? "iphone" : "ipad")", in: app)
+        #endif
     }
 
     func testConditionalVariationsOpenAndJumpToAnalyze() {
