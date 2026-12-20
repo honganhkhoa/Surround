@@ -9,6 +9,9 @@ import SwiftUI
 import UIKit
 import URLImage
 import Combine
+#if DEBUG && MAIN_APP
+import os
+#endif
 
 struct SearchBar: UIViewRepresentable {
     typealias UIViewType = UISearchBar
@@ -181,22 +184,31 @@ struct UserSelectionView: View {
                     }
                 }
             }
+            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.opponentSearchResults)
         } else {
             if self.searchRequestByKeyword[self.searchText] != nil {
                 ProgressView().padding()
+                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.opponentSearchLoading)
             } else {
                 Text("No players found.").padding()
+                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.opponentSearchEmpty)
             }
         }
     }
     
     var body: some View {
         VStack(spacing: 0) {
+            // The picker's identifier marks the search bar and the friends
+            // list, as it did from the stack. From the stack SwiftUI also
+            // gave it to each search state below, where it would take the
+            // place of the state's own identifier.
             SearchBar(text: $searchText, placeholder: String(localized: "Search by user name"))
+                .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.screenOpponentPicker)
             
             if searchText.count == 0 {
                 if !ogs.friends.isEmpty || ogs.friendsLoading || ogs.friendsError != nil {
                     friendList
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.screenOpponentPicker)
                 }
             } else {
                 searchResult
@@ -204,15 +216,24 @@ struct UserSelectionView: View {
             Spacer()
         }
         .navigationBarTitleDisplayMode(.inline)
-        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.screenOpponentPicker)
+        .background(alignment: .topLeading) {
+            // Only a UI-test run reads the search's state here. Other runs
+            // keep depending on what the picker shows, as before.
+            if SurroundUITestContract.isEnabled {
+                OpponentSearchStateElement(query: searchText,
+                                           resultCount: searchResultByKeyword[searchText]?.count,
+                                           hasRequest: searchRequestByKeyword[searchText] != nil)
+            }
+        }
         .onAppear {
             guard selection == nil else { return }
             if let rootSelection, navigation.selections[rootSelection.selection.id] != nil { return }
             rootSelection = navigation.registerRootPicker(user: user)
         }
-        .onChange(of: searchText) { _, keyword in
+        .onChange(of: searchText) { previous, keyword in
             if keyword.count > 0 {
                 if searchRequestByKeyword[keyword] == nil {
+                    OpponentSearchLog.searchStarted(keyword, previous: previous)
                     searchRequestByKeyword[keyword] = ogs.searchByUsername(keyword: keyword).sink(receiveCompletion: { _ in
                         searchRequestByKeyword[keyword] = nil
                     }, receiveValue: { users in
@@ -221,6 +242,59 @@ struct UserSelectionView: View {
                 }
             }
         }
+    }
+}
+
+/// Hidden, and only in UI-test runs: what the picker's search holds for the
+/// text in its field, such as `query="Bamboo" result=none request=no`.
+/// `result` counts the players a search for that text found, or is `none`
+/// when none has answered; `request` says whether a search for it is
+/// stored. The offline fixtures answer before the picker stores the
+/// request, so there a result comes with `request=yes`. "No players found."
+/// shows for `result=none request=no`.
+private struct OpponentSearchStateElement: View {
+    let query: String
+    let resultCount: Int?
+    let hasRequest: Bool
+
+    private var value: String {
+        "query=\(String(reflecting: query)) result=\(resultCount.map { String($0) } ?? "none")"
+            + " request=\(hasRequest ? "yes" : "no")"
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .accessibilityElement()
+            .accessibilityLabel(Text(verbatim: "Opponent search state"))
+            .accessibilityValue(Text(verbatim: value))
+            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.opponentSearchState)
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+    }
+}
+
+/// One line at each search the picker starts, in UI-test runs only, under
+/// subsystem com.honganhkhoa.Surround, category OpponentSearch:
+/// `OPPONENT-SEARCH start #6 query="Bamboo" previous="Bambo"`. `#6` counts
+/// the searches this launch started; `previous` is the old value SwiftUI
+/// passed to the change action. A notice is a Default line: the simulator's
+/// log kept those for the whole of a CI step, but the app's Info lines only
+/// for about its last minute.
+private enum OpponentSearchLog {
+    #if DEBUG && MAIN_APP
+    private static let log = Logger(subsystem: "com.honganhkhoa.Surround", category: "OpponentSearch")
+    private static var starts = 0
+    #endif
+
+    static func searchStarted(_ query: String, previous: String) {
+        #if DEBUG && MAIN_APP
+        guard SurroundUITestContract.isEnabled else { return }
+        starts += 1
+        let line = "OPPONENT-SEARCH start #\(starts) query=\(String(reflecting: query))"
+            + " previous=\(String(reflecting: previous))"
+        log.notice("\(line, privacy: .public)")
+        #endif
     }
 }
 

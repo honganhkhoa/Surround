@@ -132,8 +132,9 @@ common_arguments=(
 # Activity bar step 30. The supervisor interrupts xcodebuild four minutes
 # before each limit, which leaves xcodebuild the time to write its result
 # bundle and the supervisor the time to keep its evidence: at most 1:45 of
-# signal grace and under a minute of bounded collection. Change these with
-# the workflow's limits.
+# signal grace, under a minute of failure evidence, and reads of the
+# simulator's log that end by two minutes past the deadline. Change these
+# with the workflow's limits.
 #
 # Each deadline holds the step and one rerun of its longest journey at the
 # slowest a hosted iOS 26 iPhone ran them from November 20 to 30, 2026. The
@@ -194,17 +195,24 @@ boot_simulator() {
 }
 
 # Runs the selected tests under the supervisor into one result bundle; its
-# failure evidence goes beside the bundle. The supervisor counts its deadline
+# evidence goes beside the bundle. The supervisor counts its deadline
 # from its own start, so it gets what the wait for the boot left: the deadline
 # stays where it was in the step.
 run_supervised_tests() {
   local deadline_seconds="$1" allowance_seconds="$2" result_name="$3"
   shift 3
   local result_bundle="TestResults/SurroundUITests-${result_label}-${result_name}.xcresult"
+  local supervisor_arguments=(--simulator "$simulator_id")
+  # backboardd dropped the popover's touch events in this step only, on
+  # December 4 and 5, 2026: the supervisor watches for drops here and samples
+  # SpringBoard and the app when they come (TESTING.md).
+  if [[ "$result_name" == GameControl ]]; then
+    supervisor_arguments+=(--watch-dropped-events)
+  fi
   mkdir -p TestResults
   boot_simulator
   python3 .github/ci-tools/supervise-ipad-ui-test-part.py \
-    --simulator "$simulator_id" \
+    "${supervisor_arguments[@]}" \
     --deadline-seconds "$((deadline_seconds - SECONDS))" \
     --diagnostics "${result_bundle%.xcresult}-Diagnostics" \
     -- \
