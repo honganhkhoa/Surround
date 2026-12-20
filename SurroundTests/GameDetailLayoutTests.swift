@@ -2302,6 +2302,178 @@ final class GameDetailLayoutTests: XCTestCase {
         }
     }
 
+    /// Analyze's panel slides from the same edge as chat's, and as far.
+    @MainActor
+    func testAnalyzeSlidesFromTheSameEdgeAsChat() {
+        let fromLeading = CGSize(width: -16, height: 0), fromTop = CGSize(width: 0, height: -16)
+        let layouts: [(size: CGSize, compact: Bool, division: CGRect?, offset: CGSize)] = [
+            (CGSize(width: 1376, height: 932), false, nil, fromLeading),
+            (CGSize(width: 1032, height: 1276), false, nil, fromTop),
+            (CGSize(width: 750, height: 330), true, nil, fromLeading),
+            (CGSize(width: 402, height: 720), true, nil, fromTop),
+            (CGSize(width: 1100, height: 730), false, CGRect(x: 540, y: 0, width: 20, height: 730), fromLeading),
+            (CGSize(width: 730, height: 1100), false, CGRect(x: 0, y: 540, width: 730, height: 20), fromTop)
+        ]
+        for (size, compact, division, offset) in layouts {
+            let analyze = plan(size, compact: compact, analyze: true, division: division)
+            let chat = plan(size, compact: compact, chat: true, division: division)
+            XCTAssertEqual(GameDetailPanelTransition(panel: analyze[.analysis], board: analyze[.board]).offset,
+                           offset, "Analyze at \(size)")
+            XCTAssertEqual(GameDetailPanelTransition(panel: chat[.chat], board: chat[.board]).offset,
+                           offset, "Chat at \(size)")
+        }
+    }
+
+    /// Someone who opens chat to write taps its message field before the panel
+    /// has settled. A plain UIView in Analyze's slot stands in for the field:
+    /// both panels use GameDetailPanelTransition.
+    @MainActor
+    func testAnArrivingPanelTakesTaps() throws {
+        let screen = try analyzeScreen(isShown: false)
+        defer { screen.close() }
+
+        // UIKit gives a view no taps while its opacity is below 0.01. A linear
+        // fade passes that 0.6 seconds into its 60.
+        withAnimation(.linear(duration: 60)) { screen.isShown = true }
+        screen.run(until: { screen.panelTakesTaps })
+        XCTAssertTrue(screen.panelTakesTaps, "A panel takes taps while it fades in.")
+    }
+
+    /// The plan that closes a panel leaves no room for it, yet a fading panel
+    /// has to keep its size and place, also while it slides: the slide is only
+    /// drawn. See GameDetailPanelSlot and GameDetailPanelTransition.
+    @MainActor
+    func testALeavingPanelKeepsItsFrame() throws {
+        let screen = try analyzeScreen(isShown: true)
+        defer { screen.close() }
+
+        // A minute's fade, so that a slow machine also looks at it in the
+        // middle.
+        withAnimation(.linear(duration: 60)) { screen.isShown = false }
+        screen.run(until: { !screen.panelTakesTaps })
+        XCTAssertFalse(screen.panelTakesTaps, "A tap on a fading panel could open it again.")
+        screen.run(until: { screen.panelFrame != screen.openFrame }, seconds: 1)
+        XCTAssertEqual(screen.panelFrame, screen.openFrame, "A fading panel keeps its size and place.")
+    }
+
+    /// Entering Zen can move the content, so Analyze then leaves without a
+    /// fade. See GameDetailPanelSlot.
+    @MainActor
+    func testAPanelLeavesAtOnceWhenAsked() throws {
+        let screen = try analyzeScreen(isShown: true, leavesAtOnce: true)
+        defer { screen.close() }
+
+        withAnimation(.linear(duration: 60)) { screen.isShown = false }
+        screen.run(until: { screen.panelFrame == nil })
+        XCTAssertNil(screen.panelFrame, "The panel goes without a fade.")
+    }
+
+    /// Analyze's panel slot on screen, open or closed, and settled.
+    @MainActor
+    private func analyzeScreen(isShown: Bool, leavesAtOnce: Bool = false) throws -> PanelSlotScreen {
+        let size = CGSize(width: 1024, height: 700)
+        let open = plan(size, analyze: true), closed = plan(size)
+        XCTAssertTrue(closed[.analysis].isEmpty, "The closed plan has no room for Analyze.")
+        let screen = try PanelSlotScreen(size: size, open: open, closed: closed, isShown: isShown,
+                                         leavesAtOnce: leavesAtOnce)
+        if isShown {
+            screen.run(until: { screen.panelFrame == screen.openFrame && screen.panelTakesTaps })
+            XCTAssertEqual(screen.panelFrame, screen.openFrame, "An open panel fills its slot.")
+            XCTAssertTrue(screen.panelTakesTaps, "An open panel takes taps.")
+        } else {
+            // The closed slot has to be drawn before it opens: a panel that is
+            // there from the start arrives without a transition.
+            screen.run(until: { screen.panelTakesTaps }, seconds: 0.2)
+            XCTAssertFalse(screen.panelTakesTaps, "A closed slot has nothing to tap.")
+        }
+        return screen
+    }
+
+    /// One panel slot on screen. SwiftUI animates only a view in a window, and
+    /// the test host has no scene, so the slot gets a window of its own.
+    @MainActor
+    private final class PanelSlotScreen: ObservableObject {
+        @Published var isShown: Bool
+        private let open: GameDetailLayoutPlan
+        private let closed: GameDetailLayoutPlan
+        private let leavesAtOnce: Bool
+        private let panel = UIView()
+        private var lastPanelFrame: CGRect?
+        private let window: UIWindow
+
+        init(size: CGSize, open: GameDetailLayoutPlan, closed: GameDetailLayoutPlan, isShown: Bool,
+             leavesAtOnce: Bool) throws {
+            self.open = open
+            self.closed = closed
+            self.isShown = isShown
+            self.leavesAtOnce = leavesAtOnce
+            // UIKit deprecates a window without a scene from iOS 26, which the
+            // Mac build already targets, so there the test skips without one.
+            #if targetEnvironment(macCatalyst)
+            guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+                throw XCTSkip("The test host has no scene to show a window in.")
+            }
+            window = UIWindow(windowScene: scene)
+            #else
+            window = UIWindow(frame: CGRect(origin: .zero, size: size))
+            #endif
+            window.rootViewController = UIHostingController(rootView: Content(screen: self))
+            window.isHidden = false
+        }
+
+        var openFrame: CGRect { open[.analysis] }
+
+        /// Where the panel's content is laid out; nil once SwiftUI has removed it.
+        var panelFrame: CGRect? {
+            panel.window == nil ? nil : lastPanelFrame
+        }
+
+        var panelTakesTaps: Bool {
+            window.hitTest(CGPoint(x: openFrame.midX, y: openFrame.midY), with: nil) === panel
+        }
+
+        /// Runs the screen at least once before it looks, however slow the
+        /// machine is.
+        func run(until condition: () -> Bool, seconds: TimeInterval = 20) {
+            let end = Date(timeIntervalSinceNow: seconds)
+            repeat {
+                window.layoutIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+            } while !condition() && Date() < end
+        }
+
+        func close() {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        private struct Content: View {
+            @ObservedObject var screen: PanelSlotScreen
+
+            var body: some View {
+                let plan = screen.isShown ? screen.open : screen.closed
+                let transition = GameDetailPanelTransition(panel: plan[.analysis], board: plan[.board])
+                GameDetailLayout(plan: plan) {
+                    GameDetailPanelSlot(slot: .analysis, plan: plan, isShown: screen.isShown,
+                                        transition: transition, leavesAtOnce: screen.leavesAtOnce) {
+                        Panel(view: screen.panel)
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                                screen.lastPanelFrame = $0
+                            }
+                    }
+                }
+                .ignoresSafeArea()
+            }
+        }
+
+        private struct Panel: UIViewRepresentable {
+            let view: UIView
+
+            func makeUIView(context: Context) -> UIView { view }
+            func updateUIView(_ view: UIView, context: Context) {}
+        }
+    }
+
     private func assertClockPresentation(_ actual: GameDetailLayoutPlan,
                                          equals expected: GameDetailLayoutPlan,
                                          file: StaticString = #filePath, line: UInt = #line) {
