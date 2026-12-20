@@ -1464,6 +1464,10 @@ def process_times(pid):
         return str(error)
 
 
+def is_priority_query(activity):
+    return any(key in activity for key in PRIORITY_QUERY_IDS)
+
+
 class StackCaptures:
     """Samples the processes a stalled activity waits on, one capture at a
     time, on a thread of its own; the console is never held up by one."""
@@ -1507,7 +1511,7 @@ class StackCaptures:
         if kind in APP_STALLS and self.probe_read is not None and not self.probe_read.is_set():
             self.before_probe += 1
             return
-        other_query = kind == "ownGameQuery" and not any(key in activity for key in PRIORITY_QUERY_IDS)
+        other_query = kind == "ownGameQuery" and not is_priority_query(activity)
         if (self.counts[kind] >= STACK_CAPTURE_LIMITS[kind] or self.busy()
                 or (other_query and self.other_queries >= OTHER_QUERY_LIMIT)):
             self.skipped[kind] = self.skipped.get(kind, 0) + 1
@@ -1574,6 +1578,12 @@ class StackCaptures:
                     # A wait or query can end during process discovery. Check even the first round.
                     if kind in APP_STALLS and not still():
                         record["activityEndedBeforeRound"] = number
+                        if kind == "ownGameQuery" and number == 1:
+                            # Keep the discovery record, but no sample used these slots.
+                            with self.lock:
+                                self.counts[kind] -= 1
+                                if not is_priority_query(record["activity"]):
+                                    self.other_queries -= 1
                         break
                     taken = {"atUTC": utc_stamp()}
                     if kind == "appIdleWait":

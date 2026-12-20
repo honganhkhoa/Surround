@@ -2810,6 +2810,39 @@ class SupervisorProcessTests(unittest.TestCase):
         capture, = captures.records
         self.assertEqual((capture["rounds"], capture["activityEndedBeforeRound"]), ([], 1))
 
+    def test_own_game_queries_return_only_the_slots_reserved_before_the_first_round(self):
+        # The popover check on December 18 ended after 15.34 s. At 5.7 s
+        # for process discovery it spent the last slot before the timeout.
+        popover = DETAIL_QUERY.replace("game.detail.26268398", "game.activeGames.popover")
+        for name, expired in (("popover", popover), ("entry", ENTRY_QUERY)):
+            with self.subTest(name=name):
+                captures = supervise.StackCaptures(UDID, self.diagnostics / name, threading.Event())
+                self.addCleanup(captures.finish, 0)
+                watch = supervise.StallWatch(captures.request, watch_own_game_queries=True)
+
+                def jobs(directory, record):
+                    if len(captures.records) == 2:
+                        watch.feed(expired + " (retry 1)", 36)
+                    return {"app": APP_PID}
+
+                with mock.patch.object(captures, "jobs", jobs), mock.patch.object(
+                        captures, "sample", return_value={"callGraph": False}) as sample:
+                    watch.feed(OWN_GAME_STARTED, 0)
+                    for index, line in enumerate((HOME_FIND, expired, popover, HOME_FIND, ENTRY_FIND, DETAIL_QUERY)):
+                        if index == 2:
+                            watch.reset()
+                            watch.feed(OWN_GAME_STARTED, 39)
+                        watch.feed(line, index * 20 + 1)
+                        watch.check(index * 20 + 11)
+                        captures.future.result(timeout=5)
+                self.assertEqual([r["activity"] for r in captures.records],
+                                 [supervise.ACTIVITY.match(line)[1] for line in (HOME_FIND, expired, popover, ENTRY_FIND)])
+                ended = captures.records[1]
+                self.assertEqual((ended["rounds"], ended["activityEndedBeforeRound"]), ([], 1))
+                # A launched sample still counts even if it produced no call graph.
+                self.assertEqual(sample.call_count, 3)
+                self.assertEqual(captures.skipped, {"ownGameQuery": 2})
+
     def test_own_game_queries_have_a_separate_capture_limit(self):
         captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
         self.addCleanup(captures.finish, 0)
