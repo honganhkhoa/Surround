@@ -431,7 +431,7 @@ private struct GameDetailClockCard: View {
             && cardWidth >= 160 && !dynamicTypeSize.isAccessibilitySize
     }
     private var leadingContentPadding: CGFloat {
-        if inlineDetail == .macToolbar { return 6 }
+        if inlineDetail == .macToolbar { return 12 }
         return spaciousCompact ? 14 : (style == .full ? (columnCard ? 10 : 12) : 8)
     }
     private var trailingContentPadding: CGFloat {
@@ -589,6 +589,9 @@ private struct GameDetailClockCard: View {
 
     private var statusBadgeSlot: some View {
         statusBadge.opacity(hasUndoMenu ? 0 : 1)
+            // The Mac keeps the full turn label ahead of the flexible time
+            // fields, including when the opponent has a day-long countdown.
+            .layoutPriority(inlineDetail == .macToolbar ? 1 : 0)
             .anchorPreference(key: GameDetailClockUndoAnchor.self, value: .bounds) { $0 }
     }
 
@@ -644,7 +647,8 @@ private struct GameDetailClockCard: View {
             }
             .font(.system(size: (inlineDetail == .macToolbar ? 11 : 12) * scale, weight: .semibold))
             .lineLimit(1).minimumScaleFactor(0.7)
-            .padding(.horizontal, 6).padding(.vertical, 2)
+            .padding(.horizontal, inlineDetail == .macToolbar ? 8 : 6)
+            .padding(.vertical, inlineDetail == .macToolbar ? 3 : 2)
             .foregroundStyle(.white)
             .background(badgeBackground, in: Capsule())
             }
@@ -803,7 +807,7 @@ private struct GameDetailClockCard: View {
     }
 
     private func inlineContent(showsTimeDetail: Bool) -> some View {
-        HStack(spacing: inlineDetail == .macToolbar ? 3 : 4) {
+        HStack(spacing: inlineDetail == .macToolbar ? 6 : 4) {
             if inlineDetail == .macToolbar {
                 Stone(color: color)
                     .frame(width: 12, height: 12)
@@ -859,7 +863,10 @@ private struct GameDetailClockCard: View {
     }
 
     @ViewBuilder private func inlineDetailText(showsTimeDetail: Bool) -> some View {
-        if showsTimeDetail || !hasOptionalInlineTimeDetail {
+        // The pause applies to both clocks. In the Mac toolbar the waiting
+        // side carries the reason, leaving the other side room for the turn.
+        let sharesPauseReason = inlineDetail == .macToolbar && state.paused && state.isToMove
+        if !sharesPauseReason && (showsTimeDetail || !hasOptionalInlineTimeDetail) {
             inlineValue { clock in
                 Text(clock.paused ? clock.pauseReason : clock.inlineTimeDetail)
                     .font(inlineDetail == .macToolbar ? .system(size: 10, weight: .medium) : detailFont)

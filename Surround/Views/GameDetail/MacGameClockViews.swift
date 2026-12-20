@@ -16,23 +16,14 @@ struct MacGameToolbarClocks: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        HStack(spacing: 6) {
-            GameDetailClockPair(game: game, topLeftPlayerColor: topLeftPlayerColor,
-                                style: .inline, isInToolbar: true,
-                                blocksGameActions: blocksGameActions, connection: connection)
-            Text("Move \(game.currentPosition.lastMoveNumber)")
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .frame(width: 52, alignment: .leading)
-                .accessibilityIdentifier("game.mac.moveNumber")
-        }
-        .frame(width: Self.width, height: Self.height)
-        .environment(\.boardAppearance, theme.board(for: theme.colorScheme ?? colorScheme))
-        .environment(\.colorScheme, theme.colorScheme ?? colorScheme)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("game.mac.toolbarClocks")
+        GameDetailClockPair(game: game, topLeftPlayerColor: topLeftPlayerColor,
+                            style: .inline, isInToolbar: true,
+                            blocksGameActions: blocksGameActions, connection: connection)
+            .frame(width: Self.width, height: Self.height, alignment: .leading)
+            .environment(\.boardAppearance, theme.board(for: theme.colorScheme ?? colorScheme))
+            .environment(\.colorScheme, theme.colorScheme ?? colorScheme)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("game.mac.toolbarClocks")
     }
 }
 #endif

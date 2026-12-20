@@ -1899,8 +1899,7 @@ private struct GameToolbarLayout: ViewModifier {
         case .rapid: String(localized: "Rapid")
         default: String(localized: "Correspondence")
         }
-        return [speed, ActivityRowContents.board(width: game.width, height: game.height),
-                String(localized: "Move \(game.currentPosition.lastMoveNumber)")].joined(separator: " · ")
+        return [speed, ActivityRowContents.board(width: game.width, height: game.height)].joined(separator: " · ")
     }
 
     @ToolbarContentBuilder private var macGameHeading: some ToolbarContent {

@@ -1330,6 +1330,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             keepWindowScreenshots("Game – \(name)", in: app)
             if !settled { keepHierarchy(of: app, name: name) }
             XCTAssertTrue(settled, "Expected both clocks \(inToolbar ? "in the toolbar" : "beside the board") and the requested panels at \(name)", line: line)
+            XCTAssertFalse(toolbar.matching(identifier: "game.mac.moveNumber").firstMatch.exists, line: line)
+            if !inToolbar {
+                let moveCount = NSPredicate(format: "label MATCHES %@ OR title MATCHES %@",
+                                            ".*Move [0-9]+$", ".*Move [0-9]+$")
+                XCTAssertFalse(toolbar.matching(moveCount).firstMatch.exists, line: line)
+            }
             let frame = board.frame
             XCTAssertGreaterThanOrEqual(frame.width, 399, line: line)
             XCTAssertEqual(frame.height, frame.width, accuracy: 1, line: line)
@@ -1452,6 +1458,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             guard ready else { return }
             XCTAssertTrue(gameChatControl(in: app).isSelected, line: line)
             XCTAssertEqual(gameAnalyzeControl(in: app).isSelected, analysis, line: line)
+            XCTAssertTrue((clocks[0].value as? String)?.hasPrefix("Their move") == true, line: line)
+            XCTAssertGreaterThanOrEqual(clocks[1].frame.minX - clocks[0].frame.maxX, 7, line: line)
+            XCTAssertLessThanOrEqual(clocks[1].frame.maxX, conditional.frame.minX, line: line)
             let frames = modes.map(\.frame).sorted { $0.minX < $1.minX }
             for frame in frames {
                 XCTAssertGreaterThanOrEqual(min(frame.width, frame.height), 32, "\(frame)", line: line)
@@ -1470,6 +1479,24 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         assertSelected(id.gameAnalysisPosition(baseMoveNumber: Contract.conditionalMovesFixtureRootMoveNumber,
                                                movePath: Contract.conditionalMovesFixturePaths[1]), in: app)
         checkToolbar(width: 962, analysis: true)
+    }
+
+    func testMacPausedToolbarClocks() {
+        typealias Contract = SurroundUITestContract
+        let app = launchMac([
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.activeGameBoard.rawValue,
+            Contract.gameDetailDesignArtboardLaunchArgument, "79",
+            Contract.gameDetailClockStateLaunchArgument, "paused",
+        ], size: CGSize(width: 900, height: 600), screen: Contract.AccessibilityID.gameBoard)
+        let toolbar = macToolbarItems(in: mainWindow(app))
+        let clocks = ["game.clock.black", "game.clock.white"].map { toolbar.matching(identifier: $0).firstMatch }
+        XCTAssertTrue(pollUntil(timeout: 10) { clocks.allSatisfy { $0.exists && !$0.frame.isEmpty } })
+        keepWindowScreenshots("Game – Paused correspondence clocks", in: app)
+        let values = clocks.compactMap { $0.value as? String }
+        XCTAssertEqual(values.filter { $0.hasPrefix("Their move") }.count, 1)
+        XCTAssertEqual(values.filter { $0.contains("Weekend") }.count, 2,
+                       "Each player’s clock still announces the shared pause reason.")
     }
 
     func testMacHomeLayoutAndThemes() {
