@@ -1017,7 +1017,7 @@ For a focused check of the Mac Home toolbar, replace the last argument above wit
 -only-testing:SurroundUITests/SurroundUITests/testPreferredSettingsMenuStartsFromSavedSetups
 ```
 
-The layout journey opens Themes directly from Home, checks that visiting All Themes clears the badge, switches to List and resizes the window from `1200x760` to `900x600` before switching back to Boards. Its window screenshots show both modes in Dark Mode and the theme browser. The theme trial opens a locked theme in a demo game, returns to Home and reopens the browser to check the saved selection. The remaining journeys exercise both halves of New Game, including a saved setup’s opponent picker and the Preferred Settings editor.
+The layout journey opens Themes directly from Home, checks that visiting All Themes clears the badge, switches to List and resizes the window from `1200x760` to `900x600` before switching back to Boards. Its window screenshots show both modes in Dark Mode and the theme browser. The theme trial starts at `900x600`, selects Surround Studio and Classic by clicking their previews, then scrolls between the tiles to reach Frost & Pine. It tries the locked theme in a demo game, returns to Home and reopens the browser to check the saved selection. The remaining journeys exercise both halves of New Game, including a saved setup’s opponent picker and the Preferred Settings editor.
 
 For a focused check of Mac menus and Settings, use these three selectors.
 

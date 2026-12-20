@@ -32,6 +32,11 @@ struct MacBrowserSheet<Content: View>: View {
                 .padding()
         }
         .frame(width: 600, height: 600)
+        // Give the sheet its own opaque surface. With the default
+        // presentation background, Catalyst drops wheel events over
+        // the spaces between theme tiles.
+        .background(Color(uiColor: .systemBackground))
+        .presentationBackground(.clear)
         .presentationSizing(.fitted)
     }
 }

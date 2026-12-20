@@ -110,7 +110,11 @@ struct ThemePreviewTile: View {
                         .strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.75)
                 }
             }
+            // In a Catalyst sheet, excluding the preview from hit testing
+            // also excludes its area from the enclosing tile button.
+            #if !targetEnvironment(macCatalyst)
             .allowsHitTesting(false)
+            #endif
             .accessibilityHidden(true)
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.themePreview(theme.rawValue))
     }

@@ -1486,6 +1486,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let themes = macHomeControl("Themes", identifier: id.homeThemes, in: app)
         click(themes, name: "Themes")
         let browser = element(id.screenAllThemes, in: app)
+        // Click the previews themselves. A tile can remain visible to
+        // accessibility while ignoring pointer clicks on its artwork.
+        let studio = element(id.themeOption("surroundStudio"), in: app)
+        let classic = element(id.themeOption("standard"), in: app)
+        click(studio, name: "Surround Studio")
+        XCTAssertTrue(pollUntil(timeout: 5) { studio.isSelected })
+        click(classic, name: "Classic")
+        XCTAssertTrue(pollUntil(timeout: 5) { classic.isSelected })
         tryFrostAndPineDemo(in: app, browser: browser)
         XCTAssertFalse(browser.exists, "Dismissing the trial must leave the theme browser closed.")
         XCTAssertTrue(pollUntil(timeout: 10) { self.mainWindow(app).title == "Home" })

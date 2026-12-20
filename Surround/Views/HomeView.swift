@@ -66,6 +66,8 @@ struct HomeView: View {
     @State var displayMode: GameCell.CellDisplayMode
     #if targetEnvironment(macCatalyst)
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var didActivateToolbar = false
     @State private var showingThemes = false
     @State private var pendingDemo: DemoGamePresentation?
     // The Settings window can change Home's layout while this view stays mounted.
@@ -1052,7 +1054,7 @@ struct HomeView: View {
                 #if targetEnvironment(macCatalyst)
                 // Catalyst detaches custom toolbar views during a push.
                 // Install them again when the Home root becomes visible.
-                if isVisible {
+                if isVisible && didActivateToolbar {
                     MacHomeToolbar(moveCount: gamesOnMyMove, theme: theme, displayMode: $displayMode,
                                    showThemes: { showingThemes = true },
                                    newGame: { nav.home.showingNewGameView = true }) {
@@ -1193,6 +1195,15 @@ struct HomeView: View {
         #if targetEnvironment(macCatalyst)
         .navigationTitle(ogs.isLoggedIn ? Text("Home") : Text("Welcome"))
         .toolbar(removing: ogs.isLoggedIn ? .title : nil)
+        // At launch Catalyst can leave the custom controls on a detached
+        // navigation bar. Install them after the first activation and
+        // keep them mounted when another window becomes key.
+        .task(id: scenePhase) {
+            guard scenePhase == .active, !didActivateToolbar else { return }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            didActivateToolbar = true
+        }
         .sheet(isPresented: $showingThemes, onDismiss: {
             guard let pendingDemo else { return }
             self.pendingDemo = nil
