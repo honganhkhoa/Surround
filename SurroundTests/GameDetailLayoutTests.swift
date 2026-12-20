@@ -2,6 +2,67 @@ import XCTest
 import SwiftUI
 
 final class GameDetailLayoutTests: XCTestCase {
+    private func macPlan(_ width: CGFloat, _ height: CGFloat, chat: Bool = true,
+                         analysis: Bool = true, zen: Bool = false) -> GameDetailLayoutPlan {
+        GameDetailLayoutPlan(
+            size: CGSize(width: width, height: height), compact: false, zen: zen,
+            analyze: analysis, chat: chat, hidesBoard: false, keyboard: false,
+            accessibility: false, foldsClock: false, composerHeight: 50, usesMacLayout: true
+        )
+    }
+
+    func testMacClocksUseOnlySpaceLeftAfterSizingBoardAndPanels() {
+        let both = macPlan(1200, 760)
+        XCTAssertEqual(both[.board].width, 628)
+        XCTAssertTrue(both.clocksInHeader)
+        XCTAssertEqual(both[.clocks], .zero)
+        let chat = macPlan(1200, 760, analysis: false)
+        XCTAssertEqual(chat[.board].width, both[.board].width)
+        XCTAssertTrue(chat.stackedClocks)
+        XCTAssertFalse(chat.clocksInHeader)
+        XCTAssertEqual(chat[.clocks].width, 220)
+        XCTAssertTrue(chat[.analysis].isEmpty)
+        XCTAssertEqual(chat[.clocks].maxX + 16, chat[.board].minX)
+        XCTAssertEqual(chat[.clocks].midY, chat[.board].midY)
+
+        let firstStack = macPlan(1382, 760)
+        let lastHeader = macPlan(1381, 760)
+        XCTAssertTrue(lastHeader.clocksInHeader)
+        XCTAssertEqual(firstStack[.clocks].width, 176)
+        XCTAssertEqual(firstStack[.board].size, lastHeader[.board].size)
+        XCTAssertEqual(macPlan(1040, 760)[.board].width, 478)
+    }
+
+    func testMacOpenPanelsSetBoardMinimumAndStayOnScreenWhileResizing() {
+        let minimum = MacGamePanels(chat: true, analysis: true).minimumWidth
+        XCTAssertEqual(minimum, 962)
+        XCTAssertEqual(macPlan(minimum, 600)[.board].width, 400)
+        for chat in [false, true] {
+            for analysis in [false, true] {
+                let width = max(900, MacGamePanels(chat: chat, analysis: analysis).minimumWidth)
+                for w in [width, 1040, 1200, 1440] {
+                    for h in [CGFloat(600), 760, 1000] {
+                        let layout = macPlan(w, h, chat: chat, analysis: analysis)
+                        let board = layout[.board]
+                        XCTAssertGreaterThanOrEqual(board.width, 400)
+                        XCTAssertEqual(board.width, board.height)
+                        XCTAssertEqual(layout[.chat].width, chat ? 280 : 0)
+                        XCTAssertEqual(layout[.composer].height, chat ? 50 : 0)
+                        XCTAssertEqual(layout[.analysis].width, analysis ? 250 : 0)
+                        XCTAssertEqual(layout[.analysisControls].height, analysis ? 52 : 0)
+                        XCTAssertEqual(layout[.opponent].minX, board.minX)
+                        XCTAssertEqual(layout[.actions].maxX, board.maxX)
+                        XCTAssertEqual(layout.clocksInHeader, layout[.clocks].isEmpty)
+                        assertOccupiedSlotsFit(layout, in: CGSize(width: w, height: h))
+                    }
+                }
+            }
+        }
+        let zen = macPlan(962, 760, zen: true)
+        XCTAssertTrue(zen[.chat].isEmpty && zen[.analysis].isEmpty)
+        XCTAssertTrue(zen[.opponent].isEmpty)
+    }
+
     // The logic-test target has no localization catalog. Match the visible
     // English app labels, including the catalog's short scoring action, and
     // the showing chip's two fixed captions.

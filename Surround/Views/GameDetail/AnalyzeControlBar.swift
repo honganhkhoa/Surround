@@ -5,6 +5,16 @@
 
 import SwiftUI
 
+// Catalyst adds its own button margins and menu chevrons outside the label.
+// Keep all five controls inside the 250 pt panel, including those margins.
+private enum AnalyzeControlLabel {
+    #if targetEnvironment(macCatalyst)
+    static let size: CGFloat = 20
+    #else
+    static let size = AnalyzeControlBarMetrics.controlTarget
+    #endif
+}
+
 struct AnalyzeControlBar: View {
     private enum ConditionalMoveQuickActionPresentation {
         case labeled
@@ -185,7 +195,12 @@ struct AnalyzeControlBar: View {
                 )
             }
         }
+        #if targetEnvironment(macCatalyst)
+        .controlSize(.small)
+        .padding(.horizontal, 8)
+        #else
         .padding(.horizontal, AnalyzeControlBarMetrics.padding)
+        #endif
         .frame(maxWidth: .infinity, minHeight: 52)
         .modifier(AnalyzeControlBarSurface())
         .accessibilityElement(children: .contain)
@@ -403,7 +418,7 @@ struct AnalyzeControlBar: View {
         } label: {
             Label("More analysis actions", systemImage: "ellipsis.circle")
                 .labelStyle(IconOnlyLabelStyle())
-                .frame(width: 44, height: 44)
+                .frame(width: AnalyzeControlLabel.size, height: AnalyzeControlLabel.size)
         }
         .contentShape(RoundedRectangle(cornerRadius: 10))
         .hoverEffect(.highlight)
@@ -498,7 +513,7 @@ struct AnalyzeControlBar: View {
         } label: {
             Label(title, systemImage: systemImage)
                 .labelStyle(IconOnlyLabelStyle())
-                .frame(width: AnalyzeControlBarMetrics.controlTarget, height: AnalyzeControlBarMetrics.controlTarget)
+                .frame(width: AnalyzeControlLabel.size, height: AnalyzeControlLabel.size)
         }
         .contentShape(RoundedRectangle(cornerRadius: 10))
         .hoverEffect(.highlight)
@@ -585,7 +600,7 @@ private struct MarkerToolMenu: View {
                     Image(systemName: toolSystemImage(tool))
                 }
             }
-            .frame(width: 44, height: 44)
+            .frame(width: AnalyzeControlLabel.size, height: AnalyzeControlLabel.size)
             .foregroundColor(tool == .moves ? .primary : .accentColor)
             .background {
                 RoundedRectangle(cornerRadius: 10)

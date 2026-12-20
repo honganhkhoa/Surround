@@ -524,7 +524,7 @@ private struct CompatibilityScreenshotRootView: View {
             AppNavigationStack {
                 GameDetailView(
                     currentGame: .constant(primaryGame),
-                    interaction: GameDetailInteraction(panel: .analyze)
+                    interaction: GameDetailInteraction.forGame(panel: .analyze)
                 )
             }
         case .zenMode:
@@ -546,7 +546,7 @@ private struct CompatibilityScreenshotRootView: View {
                 GameDetailView(
                     currentGame: .constant(finishedGame),
                     allowsActiveGamesCarousel: false,
-                    interaction: GameDetailInteraction(panel: .analyze)
+                    interaction: GameDetailInteraction.forGame(panel: .analyze)
                 )
             }
         case .publicGameSpectator:

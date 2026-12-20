@@ -1301,6 +1301,121 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     }
 
     #if targetEnvironment(macCatalyst)
+    func testMacGamePanelsAndClocks() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.homeStatesLaunchArgument,
+            Contract.themeLaunchArgument, "nebulaPearl",
+        ], size: CGSize(width: 900, height: 600))
+        let window = mainWindow(app)
+        let live = element(id.homeGame(Contract.fixtureGameID), in: app, matching: .button)
+        click(live, name: "Open the live game")
+        element(id.gameDetail(Contract.fixtureGameID), in: app)
+        let board = element(id.gameBoard, in: app)
+        let chat = element(id.gameChatLog, in: app)
+        let tree = window.descendants(matching: .any).matching(identifier: id.gameAnalyzeTreeScroll).firstMatch
+        let clockIDs = ["game.clock.black", "game.clock.white"]
+        let toolbar = macToolbarItems(in: window)
+        let toolbarClocks = clockIDs.map { toolbar.matching(identifier: $0).firstMatch }
+        let clocks = clockIDs.map { window.descendants(matching: .any).matching(identifier: $0).firstMatch }
+
+        func checkLayout(_ name: String, analysis: Bool, inToolbar: Bool, line: UInt = #line) {
+            let settled = pollUntil(timeout: 10) {
+                guard tree.exists == analysis, chat.exists, board.exists,
+                      clocks.allSatisfy({ $0.exists && !$0.frame.isEmpty }),
+                      toolbarClocks.allSatisfy({ $0.exists == inToolbar }) else { return false }
+                return !chat.frame.isEmpty && (!analysis || !tree.frame.isEmpty)
+            }
+            keepWindowScreenshots("Game – \(name)", in: app)
+            if !settled { keepHierarchy(of: app, name: name) }
+            XCTAssertTrue(settled, "Expected both clocks \(inToolbar ? "in the toolbar" : "beside the board") and the requested panels at \(name)", line: line)
+            let frame = board.frame
+            XCTAssertGreaterThanOrEqual(frame.width, 399, line: line)
+            XCTAssertEqual(frame.height, frame.width, accuracy: 1, line: line)
+            XCTAssertGreaterThanOrEqual(chat.frame.minX, frame.maxX - 1, line: line)
+            if analysis {
+                XCTAssertLessThanOrEqual(tree.frame.maxX, frame.minX + 1, line: line)
+            }
+            for clock in clocks {
+                XCTAssertTrue(window.frame.contains(clock.frame), line: line)
+                if inToolbar {
+                    XCTAssertLessThan(clock.frame.maxY, frame.minY, line: line)
+                } else {
+                    XCTAssertLessThanOrEqual(clock.frame.maxX, frame.minX + 1, line: line)
+                }
+            }
+        }
+
+        func toggleAnalysis() {
+            click(gameAnalyzeControl(in: app), name: "Analysis")
+        }
+        checkLayout("Chat at 900 × 600", analysis: false, inToolbar: true)
+        XCTAssertEqual(contentSize(in: app), CGSize(width: 900, height: 600))
+        toggleAnalysis()
+        let minimum = CGSize(width: 962, height: 600)
+        XCTAssertTrue(pollUntil(timeout: 10) { self.contentSize(in: app) == minimum },
+                      "Opening Analysis beside Chat must grow the window to \(minimum). Got \(String(describing: contentSize(in: app)))")
+        checkLayout("Both panels at the minimum", analysis: true, inToolbar: true)
+        XCTAssertEqual(board.frame.width, 400, accuracy: 1)
+        for control in [id.gameAnalyzeActionsMenu, id.gameAnalyzeMarkerMenu, id.gameAnalyzeBackToFork,
+                        id.gameAnalyzePrevious, id.gameAnalyzeNext] {
+            let frame = element(control, in: app).frame
+            XCTAssertGreaterThanOrEqual(frame.minX, window.frame.minX, control)
+            XCTAssertLessThanOrEqual(frame.maxX, window.frame.minX + 250, control)
+        }
+
+        resizeMacWindow(toContent: CGSize(width: 1200, height: 760), in: app)
+        checkLayout("Both panels at the default size", analysis: true, inToolbar: true)
+        let fullBoard = board.frame.width
+        XCTAssertGreaterThan(fullBoard, 600)
+        toggleAnalysis()
+        checkLayout("Chat at the default size", analysis: false, inToolbar: false)
+        XCTAssertEqual(board.frame.width, fullBoard, accuracy: 1)
+        toggleAnalysis()
+        XCTAssertTrue(pollUntil(timeout: 10) { tree.exists && toolbarClocks.allSatisfy(\.exists) })
+
+        let wide = CGSize(width: 1440, height: 760)
+        resizeMacWindow(toContent: wide, in: app, fromLeft: window.frame.maxX > wide.width + 8)
+        checkLayout("Both panels in a wide window", analysis: true, inToolbar: false)
+        XCTAssertEqual(board.frame.width, fullBoard, accuracy: 6, "Moving the clocks must not shrink the board.")
+
+        // The sidebar returns on demand without replacing either game panel.
+        let sidebar = macToolbarItem("Toggle sidebar", identifier: id.gameSidebarToggle, in: window)
+        let leadingEdge = tree.frame.minX
+        click(sidebar, name: "Show the sidebar")
+        XCTAssertTrue(pollUntil(timeout: 8) { tree.frame.minX > leadingEdge + 100 && chat.exists })
+        click(sidebar, name: "Hide the sidebar")
+        XCTAssertTrue(pollUntil(timeout: 8) { abs(tree.frame.minX - leadingEdge) < 2 })
+        setGameChatVisible(false, in: app)
+        XCTAssertTrue(tree.exists, "Closing Chat keeps Analysis open.")
+        resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
+        XCTAssertGreaterThanOrEqual(board.frame.width, 400)
+        // A corner drag can stop a few points short of 600 pt. Opening Chat
+        // should change only the width and leave that actual height alone.
+        let draggedHeight = contentSize(in: app)?.height
+        let previousWindow = window.frame
+        XCTAssertTrue(toolbarClocks.allSatisfy(\.exists), "The title bar keeps its clocks after a live resize.")
+        openGameChat(in: app)
+        let grew = pollUntil(timeout: 10) {
+            guard let size = self.contentSize(in: app) else { return false }
+            return size.width == minimum.width && size.height == draggedHeight && tree.exists
+                && toolbarClocks.allSatisfy(\.exists)
+        }
+        if !grew {
+            keepWindowScreenshots("Game – Reopened Chat", in: app)
+            keepHierarchy(of: app, name: "Game – Reopened Chat")
+        }
+        XCTAssertTrue(grew, "Expected width \(minimum.width) and retained height \(String(describing: draggedHeight)), got \(String(describing: contentSize(in: app))). Window \(previousWindow) became \(window.frame).")
+        XCTAssertEqual(board.frame.width, 400, accuracy: 1)
+        click(toolbarClocks[0], name: "Open clock details from the toolbar")
+        element("game.details", in: app)
+        app.typeKey(.escape, modifierFlags: [])
+        goBack(in: app)
+        element(id.screenHome, in: app)
+        resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
+    }
+
     func testMacHomeLayoutAndThemes() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
@@ -1313,7 +1428,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let window = mainWindow(app)
         XCTAssertTrue(pollUntil(timeout: 10) { window.title == "Home" })
         // Five correspondence turns, including scoring, plus the live game.
-        let heading = macHomeToolbarItems(in: window).matching(NSPredicate(
+        let heading = macToolbarItems(in: window).matching(NSPredicate(
             format: "label CONTAINS %@ OR title CONTAINS %@", "6 games on your move", "6 games on your move"
         )).firstMatch
         XCTAssertTrue(heading.exists(within: 5))
@@ -1357,7 +1472,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         func hasNews() -> Bool {
             let description = [themes.title, themes.label, String(describing: themes.value ?? "")]
             return description.contains { $0.contains("4") }
-                || macHomeToolbarItems(in: window).matching(identifier: id.themeNewCount).firstMatch.exists
+                || macToolbarItems(in: window).matching(identifier: id.themeNewCount).firstMatch.exists
         }
         keepWindowScreenshots("Home – Boards in Dark Mode at 1200 × 760", in: app)
         XCTAssertTrue(hasNews(), "Themes counts the four new themes before the first visit.")
@@ -2421,7 +2536,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
     private func openFixtureGameFromHome(in app: XCUIApplication) {
         let gameID = SurroundUITestContract.fixtureGameID
+        #if targetEnvironment(macCatalyst)
+        let game = element(SurroundUITestContract.AccessibilityID.homeGame(gameID), in: app, matching: .button)
+        click(game, name: "Open game")
+        #else
         tap(SurroundUITestContract.AccessibilityID.homeGamePlayerInfo(gameID), in: app)
+        #endif
         element(SurroundUITestContract.AccessibilityID.gameDetail(gameID), in: app)
         element(SurroundUITestContract.AccessibilityID.gameBoard, in: app)
     }
@@ -2462,9 +2582,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let app = launchApp()
         let chat = app.scrollViews[SurroundUITestContract.AccessibilityID.gameChatLog]
         openFixtureGameFromHome(in: app)
+        #if targetEnvironment(macCatalyst)
+        XCTAssertTrue(chat.exists(within: 10), "Chat starts open on the Mac.")
+        #else
         XCTAssertFalse(chat.exists, "Chat starts closed without a saved choice.")
-
         openGameChat(in: app)
+        #endif
         element(SurroundUITestContract.AccessibilityID.gameChatLog, in: app)
         returnHomeFromFixtureGame(in: app)
         openFixtureGameFromHome(in: app)
@@ -4462,6 +4585,22 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar,
                 in: app
             )
+            #if targetEnvironment(macCatalyst)
+            XCTAssertTrue(chatLog.exists, "Opening Analysis keeps Chat visible.")
+            assertNotSelected(moveID, in: app)
+            let board = element(SurroundUITestContract.AccessibilityID.gameBoard, in: app)
+            let analyzedPosition = board.value as? String
+            XCTAssertNotNil(analyzedPosition)
+            keepWindowScreenshots("Game – Analysis with a conversation", in: app)
+            tapChatItem(moveID, in: app, matching: .button)
+            assertSelected(moveID, in: app)
+            XCTAssertNotEqual(board.value as? String, analyzedPosition)
+            XCTAssertTrue(analyzeControlBar.exists, "A preview keeps Analysis open.")
+            keepWindowScreenshots("Game – Preview a move from Chat", in: app)
+            click(element("game.chat.preview.return", in: app), name: "Return to Analysis")
+            assertNotSelected(moveID, in: app)
+            XCTAssertEqual(board.value as? String, analyzedPosition, "Dismissing the preview restores Analysis.")
+            #else
             XCTAssertFalse(app.scrollViews[SurroundUITestContract.AccessibilityID.gameChatLog].exists,
                            "Analyze replaces the selected Chat preview")
 
@@ -4476,6 +4615,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 .completed,
                 "Selecting a chat preview should exit Analyze mode"
             )
+            #endif
         }
     }
 
@@ -4620,11 +4760,16 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         assertSelected(lineID, in: app)
         let plainChatLineBoardValue = draft.mainBoard.value as? String
         XCTAssertNotNil(plainChatLineBoardValue)
+        #if targetEnvironment(macCatalyst)
+        XCTAssertEqual(plainChatLineBoardValue, draft.sharedSourceBoardValue,
+                       "A plain chat line has no position to override Analysis.")
+        #else
         XCTAssertEqual(
             plainChatLineBoardValue,
             "position:101:cq",
             "Expected a plain chat line to render the current-game fallback board."
         )
+        #endif
         assertVariationSharingDraftIsIntact(draft)
 
         tapChatItem(lineID, in: app, matching: .button)
@@ -4632,7 +4777,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertEqual(
             draft.mainBoard.value as? String,
             plainChatLineBoardValue,
-            "Expected plain-line deselection to preserve the fallback board."
+            "Deselecting a plain line must leave the board unchanged."
         )
         assertVariationSharingDraftIsIntact(draft)
 
@@ -4648,6 +4793,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
         tapChatItem(moveID, in: app, matching: .button)
         assertNotSelected(moveID, in: app)
+        #if targetEnvironment(macCatalyst)
+        XCTAssertEqual(draft.mainBoard.value as? String, draft.sharedSourceBoardValue,
+                       "Dismissing the chat preview must restore the Analysis position.")
+        #endif
         assertVariationSharingDraftIsIntact(draft)
     }
 
@@ -4656,13 +4805,17 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     ) {
         let app = draft.app
 
-        // Sharing opens Chat in place of Analyze. Returning to Analyze hides
-        // the composer; the draft must survive navigating there and back.
+        #if targetEnvironment(macCatalyst)
+        element(SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar, in: app)
+        assertVariationSharingDraftIsIntact(draft)
+        #else
+        // Returning to Analyze hides the composer on iPhone and iPad.
         setGameAnalyzing(true, in: app)
         XCTAssertFalse(
             app.textFields[SurroundUITestContract.AccessibilityID.gameChatInput].exists,
             "Expected Analyze to replace the sharing composer."
         )
+        #endif
         // tapAnalysisPosition verifies the exact Button's stable selection.
         tapAnalysisPosition(draft.selectedAnalysisPosition, in: app)
         let selectedAnalyzeBoardValue = draft.mainBoard.value as? String
@@ -4741,8 +4894,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     ) {
         let app = draft.app
 
-        // Sharing opened Chat in place of Analyze; return to pick another branch.
-        // Leaving Zen focused the composer again, and leaving Chat ends that.
+        // Return to Analyze if sharing replaced it with Chat.
         setGameAnalyzing(true, in: app)
         // The Analyze part left the shared branch selected, and Zen keeps it.
         assertSelected(draft.selectedAnalysisPosition, in: app)
@@ -5798,16 +5950,22 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             focusMode: .requireExistingFocus
         )
 
-        XCTAssertFalse(app.descendants(matching: .any).matching(identifier:
-            SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar).firstMatch.exists,
-            "Sharing opens Chat as the only panel")
+        assertAnalysisWhileSharing(in: app)
         dismissSoftwareKeyboardIfNeeded(in: app)
-        XCTAssertFalse(app.descendants(matching: .any).matching(identifier:
-            SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar).firstMatch.exists,
-            "Dismissing the keyboard keeps Chat selected")
+        assertAnalysisWhileSharing(in: app)
         XCTAssertEqual(variationNameInput.value as? String, "Focused variation")
         setGameAnalyzing(true, in: app)
         assertSelected(selectedIdentifier, in: app)
+    }
+
+    private func assertAnalysisWhileSharing(in app: XCUIApplication, line: UInt = #line) {
+        let controls = app.descendants(matching: .any)
+            .matching(identifier: SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar).firstMatch
+        #if targetEnvironment(macCatalyst)
+        XCTAssertTrue(controls.exists, "Analysis stays open beside Chat.", line: line)
+        #else
+        XCTAssertFalse(controls.exists, "Sharing opens Chat as the only panel.", line: line)
+        #endif
     }
 
     func testShareVariationUsesSelectedChannelAndStaysInChatAfterSending() {
@@ -5913,11 +6071,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         )
         XCTAssertTrue(app.scrollViews[SurroundUITestContract.AccessibilityID.gameChatLog].exists,
                       "Sending the variation must keep Chat open.")
-        XCTAssertFalse(app.descendants(matching: .any).matching(identifier:
-            SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar).firstMatch.exists)
+        assertAnalysisWhileSharing(in: app)
         dismissSoftwareKeyboardIfNeeded(in: app)
-        // Every device shows one requested panel. Returning to Analyze
-        // must reveal the same branch that was just shared.
+        // The branch that was just shared must still be selected.
         setGameAnalyzing(true, in: app)
         element(
             SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar,

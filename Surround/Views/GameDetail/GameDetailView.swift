@@ -79,10 +79,10 @@ struct GameDetailView: View {
     @State private var verticalToolbarOutsideZen = false
     @State private var hasActiveVerticalDisplayDivision = false
     @State var zenMode = false
-    @State var interaction = GameDetailInteraction()
+    @State var interaction = GameDetailInteraction.forGame()
     @State private var hasRestoredChatPanel = false
     @AppStorage(SettingKey<Bool>.regularGameChatVisible.name, store: userDefaults)
-    private var regularGameChatVisible = false
+    private var regularGameChatVisible = SettingKey<Bool>.regularGameChatVisible.defaultValue
     @State private var showsCompactChatBoard = true
     @State private var variationShareDraft: VariationShareDraft?
     @State private var selectedChatChannel = OGSChatSendChannel.main
@@ -975,6 +975,11 @@ struct GameDetailView: View {
 
     var body: some View {
         measuredContent
+        #if targetEnvironment(macCatalyst)
+        .macGameWindow(minimumGameWidth: MacGamePanels(
+            chat: interaction.isChatVisible, analysis: interaction.isAnalyzing
+        ).minimumWidth)
+        #endif
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             contentWidth = width
             restoreChatPanelIfNeeded(contentWidth: width)
@@ -1232,6 +1237,7 @@ struct GameDetailView: View {
         return AnyView(
             result.modifier(GameToolbarLayout(
                 game: currentGame,
+                gameTitle: navigationTitle,
                 gameControlState: gameControlState,
                 connection: connection,
                 activityResults: nav.activityResults,
@@ -1257,8 +1263,10 @@ struct GameDetailView: View {
                 exitZenMode: exitZenMode,
                 restoresChatPanel: restoresChatPanel
             ))
-            // Games use the whole window; the native sidebar overlays it.
+            #if !targetEnvironment(macCatalyst)
+            // Catalyst controls its tiled sidebar through the game window.
             .appTabBarHidden(true)
+            #endif
             // Content and toolbar items (header chips and their details, the
             // header identity) share one profile action: the chat hand-off
             // ends composer focus before the push, so UIKit cannot restore it.
@@ -1502,6 +1510,7 @@ extension EnvironmentValues {
 /// Navigation owns these items, including their Liquid Glass, safe-area insets,
 /// native vertical placement, and overflow. Game content never imitates a bar.
 private struct GameToolbarLayout: ViewModifier {
+    @Environment(\.openPlayerProfile) private var openPlayerProfile
     @Environment(\.surroundTheme) private var theme
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
     private var gameThemeID = SurroundTheme.standard.rawValue
@@ -1512,6 +1521,7 @@ private struct GameToolbarLayout: ViewModifier {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var game: Game
+    let gameTitle: String
     @ObservedObject var gameControlState: GameControlState
     /// The window's connection status, for the title slot's capsule and
     /// the header clocks' mark.
@@ -1604,7 +1614,17 @@ private struct GameToolbarLayout: ViewModifier {
     /// present chat again.
     private func setChatVisible(_ visible: Bool) {
         if !visible && chatIsPresented { endChatInput() }
-        withAnimation { interaction.setChatVisible(visible) }
+        changePanel { interaction.setChatVisible(visible) }
+    }
+
+    private func changePanel(_ change: () -> Void) {
+        #if targetEnvironment(macCatalyst)
+        // Catalyst already animates a window that grows to its new minimum.
+        // Avoid a competing layout animation while its toolbar is moving.
+        change()
+        #else
+        withAnimation { change() }
+        #endif
     }
 
     private func endChatInput() {
@@ -1631,15 +1651,26 @@ private struct GameToolbarLayout: ViewModifier {
             get: { analyzingIsPresented },
             set: { selected in
                 if selected && chatIsPresented { endChatInput() }
-                withAnimation { interaction.setAnalyzing(selected) }
+                changePanel { interaction.setAnalyzing(selected) }
             }
         )) {
+            #if targetEnvironment(macCatalyst)
+            Label(game.analysisAvailable ? "Analysis" : "Playback",
+                  systemImage: game.analysisAvailable ? "arrow.triangle.branch" : "arrow.left.and.right")
+                .padding(.horizontal, 6)
+                .foregroundStyle(.primary)
+            #else
             Label(game.analysisAvailable ? "Analyze mode" : "Playback mode",
                   systemImage: game.analysisAvailable ? "arrow.triangle.branch" : "arrow.left.and.right")
                 .modifier(GameToolbarMinimumTouchTarget())
+            #endif
         }
         .toggleStyle(.button)
+        #if targetEnvironment(macCatalyst)
+        .labelStyle(.titleAndIcon)
+        #else
         .labelStyle(.iconOnly)
+        #endif
         .modifier(GameDetailLegacyTint(color: theme.usesCustomDetailTint && !analyzingIsPresented
             ? theme.foreground : .accentColor))
         .accessibilityIdentifier(
@@ -1658,10 +1689,19 @@ private struct GameToolbarLayout: ViewModifier {
                 set: { selected in setChatVisible(selected) }
             )) {
                 Label("Chat", systemImage: nativeChatSymbol)
+                    #if targetEnvironment(macCatalyst)
+                    .padding(.horizontal, 6)
+                    .foregroundStyle(.primary)
+                    #else
                     .modifier(GameToolbarMinimumTouchTarget())
+                    #endif
             }
             .toggleStyle(.button)
+            #if targetEnvironment(macCatalyst)
+            .labelStyle(.titleAndIcon)
+            #else
             .labelStyle(.iconOnly)
+            #endif
             .badge(chatIsPresented ? 0 : game.chatUnreadCount)
             // iOS 27's native toolbar can retain a rendered badge after its
             // accessibility value clears. Recreate the item when it changes.
@@ -1870,12 +1910,57 @@ private struct GameToolbarLayout: ViewModifier {
         }
     }
 
+    #if targetEnvironment(macCatalyst)
+    private var macSubtitle: String {
+        let speed: String = switch game.resolvedSpeed {
+        case .live: String(localized: "Live")
+        case .blitz: String(localized: "Blitz")
+        case .rapid: String(localized: "Rapid")
+        default: String(localized: "Correspondence")
+        }
+        return [speed, ActivityRowContents.board(width: game.width, height: game.height),
+                String(localized: "Move \(game.currentPosition.lastMoveNumber)")].joined(separator: " · ")
+    }
+
+    @ToolbarContentBuilder private var macGameHeading: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            // Keep one hosted slot at its full width from the first frame.
+            MacToolbarControls {
+                if showsClocksInHeader {
+                    MacGameToolbarClocks(game: game, topLeftPlayerColor: topLeftPlayerColor,
+                                         blocksGameActions: gameControlState.blocksGameActions,
+                                         connection: headerClockConnection)
+                        .environmentObject(ogs)
+                        .environmentObject(nav)
+                        .environment(\.openPlayerProfile, openPlayerProfile)
+                        .environment(\.surroundTheme, theme)
+                } else {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(verbatim: gameTitle).font(.system(size: 15, weight: .semibold))
+                        Text(verbatim: macSubtitle).font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                    .frame(width: MacGameToolbarClocks.width, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                }
+            }
+            .frame(width: MacGameToolbarClocks.width, height: MacGameToolbarClocks.height)
+        }
+        .sharedBackgroundVisibility(.hidden)
+    }
+    #endif
+
     @ToolbarContentBuilder private var principalItems: some ToolbarContent {
         // Independent conditions (one is true at most): Xcode 26.2 cannot
         // type-check nested conditions inside an else-if chain here.
+        #if targetEnvironment(macCatalyst)
+        if principalItem != .status { macGameHeading }
+        #else
         if principalItem == .clocks {
             ToolbarItem(placement: .principal) { headerClocks }
         }
+        #endif
         if principalItem == .status {
             ToolbarItem(placement: .principal) {
                 GameConnectionStatusCapsule(connection: connection, socket: ogs.socketStatus)
@@ -2185,12 +2270,16 @@ private struct GameToolbarLayout: ViewModifier {
             // SwiftUI also places custom principal content in its title
             // slot. Remove only an unused slot, preserving clocks, the
             // connection status and player identity when they occupy it.
-            .toolbar(removing: isVerticalToolbar || principalItem == .none ? .title : nil)
+            .toolbar(removing: isVerticalToolbar || principalItem == .none
+                     || (Self.isCatalyst && principalItem == .clocks) ? .title : nil)
             .environment(\.compactGameModesInToolbar, !zenMode)
             // Where Exit is drawn in the content, Zen's circle beside it.
             .environment(\.gameControlZen, control.zenCircle)
             .toolbar {
                 if zenMode {
+                    #if targetEnvironment(macCatalyst)
+                    if showsClocksInHeader { macGameHeading }
+                    #endif
                     zenItems(control.zen)
                 } else {
                     principalItems

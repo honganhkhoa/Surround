@@ -269,7 +269,7 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
             let app = launchApp(for: scene, forceEnglishLocale: true)
             #if targetEnvironment(macCatalyst)
             let close = macNewGameClose(in: app)
-            let homeNewGame = macHomeToolbarItem("New Game", identifier: SurroundUITestContract.AccessibilityID.homeNewGame, in: app)
+            let homeNewGame = macToolbarItem("New Game", identifier: SurroundUITestContract.AccessibilityID.homeNewGame, in: app)
             #else
             let close = app.buttons
                 .matching(

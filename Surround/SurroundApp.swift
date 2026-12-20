@@ -93,15 +93,7 @@ struct SurroundApp: App {
     private var appContent: some View {
         MainViewWrapper()
             #if targetEnvironment(macCatalyst)
-            .frame(
-                minWidth: CatalystDesktopWindowMetrics.minimumWidth,
-                idealWidth: CatalystDesktopWindowMetrics.defaultContentWidth,
-                maxWidth: .infinity,
-                minHeight: CatalystDesktopWindowMetrics.minimumHeight,
-                idealHeight: CatalystDesktopWindowMetrics.defaultContentHeight,
-                maxHeight: .infinity
-            )
-            .background(CatalystWindowResizeConfigurator())
+            .modifier(CatalystMainWindow())
             #endif
             .modifier(WholeAppThemeAppearance())
             .modifier(FixtureColorScheme(colorScheme: Self.fixtureColorScheme))
@@ -159,6 +151,130 @@ struct FixtureColorScheme: ViewModifier {
 }
 
 #if targetEnvironment(macCatalyst)
+/// The same root that establishes the window's ordinary content minimum
+/// raises it while a game needs room for its board and open panels.
+private struct CatalystMainWindow: ViewModifier {
+    @StateObject private var gameWindow = CatalystGameWindow()
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.catalystGameWindow, gameWindow)
+            .frame(
+                minWidth: gameWindow.minimumWidth,
+                idealWidth: max(gameWindow.minimumWidth, CatalystDesktopWindowMetrics.defaultContentWidth),
+                maxWidth: .infinity,
+                minHeight: CatalystDesktopWindowMetrics.minimumHeight,
+                idealHeight: CatalystDesktopWindowMetrics.defaultContentHeight,
+                maxHeight: .infinity
+            )
+            .background(CatalystWindowResizeConfigurator())
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var catalystGameWindow: CatalystGameWindow?
+}
+
+/// Owned by one main window. The Now section supplies that window's tab
+/// controller when it installs the sidebar, including after a sign-in change.
+@MainActor
+final class CatalystGameWindow: ObservableObject {
+    @Published private(set) var minimumWidth = CatalystDesktopWindowMetrics.minimumWidth
+    private weak var tabs: UITabBarController?
+    private var sidebarWasHidden: Bool?
+    private var visibleRoute: UUID?
+    private var gameWidth: CGFloat = 0
+    fileprivate var hasSidebar: Bool { tabs != nil }
+
+    func attach(to controller: UITabBarController) {
+        guard tabs !== controller else { return }
+        tabs = controller
+        if visibleRoute != nil { hideSidebar() }
+    }
+
+    fileprivate func enter(_ route: UUID, minimumGameWidth: CGFloat) {
+        guard route != visibleRoute else { return }
+        visibleRoute = route
+        gameWidth = minimumGameWidth
+        hideSidebar()
+    }
+
+    private func hideSidebar() {
+        if let tabs {
+            if sidebarWasHidden == nil { sidebarWasHidden = tabs.sidebar.isHidden }
+            tabs.sidebar.isHidden = true
+        }
+        updateMinimum()
+    }
+
+    fileprivate func toggleSidebar() {
+        guard let tabs, visibleRoute != nil else { return }
+        tabs.sidebar.isHidden.toggle()
+        updateMinimum()
+    }
+
+    fileprivate func update(_ route: UUID, minimumGameWidth: CGFloat? = nil) {
+        guard route == visibleRoute else { return }
+        if let minimumGameWidth { gameWidth = minimumGameWidth }
+        updateMinimum()
+    }
+
+    fileprivate func leave(_ route: UUID) {
+        // A previous destination can disappear after its successor arrived.
+        guard route == visibleRoute else { return }
+        visibleRoute = nil
+        if let sidebarWasHidden { tabs?.sidebar.isHidden = sidebarWasHidden }
+        sidebarWasHidden = nil
+        minimumWidth = CatalystDesktopWindowMetrics.minimumWidth
+    }
+
+    private func updateMinimum() {
+        // The sidebar is tiled on the Mac. Its bottom bar spans the column,
+        // even when there are no Now rows. Read it again after a toggle.
+        let sidebarWidth = tabs?.sidebar.isHidden == false ? (tabs?.sidebar.bottomBarView?.bounds.width ?? 0) : 0
+        let width = max(CatalystDesktopWindowMetrics.minimumWidth, gameWidth + sidebarWidth)
+        guard minimumWidth != width else { return }
+        // The scene uses contentMinSize. Let Catalyst apply the new width
+        // without issuing a second resize during the toolbar transition.
+        minimumWidth = width
+    }
+}
+
+private struct MacGameWindowModifier: ViewModifier {
+    @Environment(\.catalystGameWindow) private var window
+    @State private var route = UUID()
+    let minimumGameWidth: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                if window?.hasSidebar == true {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { window?.toggleSidebar() } label: {
+                            Label("Toggle sidebar", systemImage: "sidebar.left")
+                        }
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameSidebarToggle)
+                    }
+                }
+            }
+            .onAppear { window?.enter(route, minimumGameWidth: minimumGameWidth) }
+            .onChange(of: minimumGameWidth) { _, width in
+                // Finish the toolbar action before the window starts resizing.
+                DispatchQueue.main.async { window?.update(route, minimumGameWidth: width) }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in
+                window?.update(route)
+            }
+            .onDisappear { window?.leave(route) }
+    }
+}
+
+extension View {
+    func macGameWindow(minimumGameWidth: CGFloat) -> some View {
+        modifier(MacGameWindowModifier(minimumGameWidth: minimumGameWidth))
+    }
+}
+
 /// Keeps the SwiftUI-derived content minimum while correcting Catalyst's
 /// transient default-size ceiling as the scene moves between displays.
 private struct CatalystWindowResizeConfigurator: UIViewRepresentable {

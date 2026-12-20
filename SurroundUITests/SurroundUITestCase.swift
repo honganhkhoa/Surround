@@ -10,14 +10,14 @@ import UIKit
 
 class SurroundUITestCase: XCTestCase {
     #if targetEnvironment(macCatalyst)
-    /// Home's controls belong to the window toolbar, including after resizing.
-    func macHomeToolbarItems(in window: XCUIElement) -> XCUIElementQuery {
+    /// The controls belong to the window toolbar, including after resizing.
+    func macToolbarItems(in window: XCUIElement) -> XCUIElementQuery {
         window.toolbars.descendants(matching: .any)
     }
 
     /// Catalyst can retain the SwiftUI label alone on a toolbar item.
-    func macHomeToolbarItem(_ title: String, identifier: String, in window: XCUIElement) -> XCUIElement {
-        macHomeToolbarItems(in: window).matching(NSPredicate(
+    func macToolbarItem(_ title: String, identifier: String, in window: XCUIElement) -> XCUIElement {
+        macToolbarItems(in: window).matching(NSPredicate(
             format: "identifier == %@ OR title BEGINSWITH[c] %@ OR label BEGINSWITH[c] %@",
             identifier, title, title
         )).firstMatch
@@ -95,17 +95,28 @@ class SurroundUITestCase: XCTestCase {
     }
 
     func gameAnalyzeControl(in app: XCUIApplication) -> XCUIElement {
+        #if targetEnvironment(macCatalyst)
+        macToolbarItems(in: app).matching(NSPredicate(
+            format: "identifier == %@ OR title IN %@ OR label IN %@",
+            SurroundUITestContract.AccessibilityID.gameAnalyzeToggle, ["Analysis", "Playback"], ["Analysis", "Playback"]
+        )).firstMatch
+        #else
         app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier == %@ OR identifier == %@",
             SurroundUITestContract.AccessibilityID.gameAnalyzeToggle,
             SurroundUITestContract.AccessibilityID.gameDisplayModePicker + ".analyze"
         )).firstMatch
+        #endif
     }
 
     func gameChatControl(in app: XCUIApplication) -> XCUIElement {
+        #if targetEnvironment(macCatalyst)
+        macToolbarItem("Chat", identifier: SurroundUITestContract.AccessibilityID.gameDisplayModePicker + ".chat", in: app)
+        #else
         app.descendants(matching: .any).matching(identifier:
             SurroundUITestContract.AccessibilityID.gameDisplayModePicker + ".chat"
         ).firstMatch
+        #endif
     }
 
     func gameToolbarToggleIsOn(_ control: XCUIElement) -> Bool {
@@ -266,6 +277,20 @@ class SurroundUITestCase: XCTestCase {
             writeToggleTiming(result: "already")
             return
         }
+        #if targetEnvironment(macCatalyst)
+        let target = control
+        // Catalyst reports toolbar items as unhittable even when their
+        // screen coordinates work. Verify the destination after the click.
+        guard pollUntil(timeout: 5, condition: { target.exists && !target.frame.isEmpty }) else {
+            writeToggleTiming(result: "noToggle")
+            keepHierarchy(of: app, name: "Missing game mode")
+            XCTFail("Missing game toolbar control", file: file, line: line)
+            return
+        }
+        toggleTiming?.via = "toolbar"
+        toggleTiming?.tapStarted = ToggleTiming.now
+        target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        #else
         var target = control
         let overflows = app.buttons.matching(NSPredicate(
             format: "identifier IN %@ OR label == %@",
@@ -307,9 +332,6 @@ class SurroundUITestCase: XCTestCase {
         XCTAssertTrue(actionReachable,
                       "Expected the native game mode action", file: file, line: line)
         toggleTiming?.tapStarted = ToggleTiming.now
-        #if targetEnvironment(macCatalyst)
-        target.click()
-        #else
         target.tap()
         #endif
         toggleTiming?.tapEnded = ToggleTiming.now
@@ -645,6 +667,12 @@ class SurroundUITestCase: XCTestCase {
         _ frame: CGRect,
         in app: XCUIApplication
     ) -> CGRect {
+        #if targetEnvironment(macCatalyst)
+        // XCUIApplication.frame can be empty on the Mac. The panel is
+        // already laid out below the toolbar and above its composer.
+        let window = app.windows.matching(identifier: "SceneWindow").firstMatch
+        return frame.intersection(window.exists ? window.frame : app.windows.firstMatch.frame)
+        #else
         let viewport = frame.intersection(app.frame)
         guard !viewport.isNull, !viewport.isEmpty else { return .zero }
 
@@ -682,9 +710,18 @@ class SurroundUITestCase: XCTestCase {
             x: viewport.minX, y: top, width: viewport.width,
             height: max(0, bottom - top)
         )
+        #endif
     }
 
     func chatInputHasKeyboardFocus(in app: XCUIApplication) -> Bool {
+        #if targetEnvironment(macCatalyst)
+        // The debug description includes the surrounding window's focused
+        // group. Query the composer itself.
+        return app.textFields.matching(NSPredicate(
+            format: "identifier == %@ AND hasKeyboardFocus == true",
+            SurroundUITestContract.AccessibilityID.gameChatInput
+        )).firstMatch.exists
+        #else
         let input = app.textFields
             .matching(
                 identifier:
@@ -693,6 +730,7 @@ class SurroundUITestCase: XCTestCase {
             .firstMatch
         return input.exists
             && input.debugDescription.contains("Keyboard Focused")
+        #endif
     }
 
     func softwareKeyboardIsVisible(

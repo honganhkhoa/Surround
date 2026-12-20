@@ -245,6 +245,7 @@ struct GameControlRow: View {
     /// The chat variation or move this screen shows on the board, if any.
     var chatPreview: GameBoardShowing?
     var endChatPreview: () -> Void = {}
+    var previewOnly = false
 
     @Setting(.autoSubmitForLiveGames) var autoSubmitForLiveGames: Bool
     @Setting(.autoSubmitForCorrespondenceGames) var autoSubmitForCorrespondenceGames: Bool
@@ -637,7 +638,11 @@ struct GameControlRow: View {
 
     var body: some View {
         Group {
-            if #available(iOS 26, *) {
+            if previewOnly {
+                // The board returns to Analysis. The game's live actions
+                // and score estimate don't belong to this position.
+                if let chatPreview { showingChip(chatPreview) }
+            } else if #available(iOS 26, *) {
                 GlassEffectContainer(spacing: 4) { actionButtons }
             } else {
                 actionButtons

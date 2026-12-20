@@ -8,6 +8,26 @@
 import SwiftUI
 import Combine
 
+#if targetEnvironment(macCatalyst)
+private struct MacGamePanelHeading: ViewModifier {
+    let title: LocalizedStringKey
+
+    func body(content: Content) -> some View {
+        VStack(spacing: 0) {
+            Text(title)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 36)
+            Divider()
+            content
+        }
+        .background(GameDetailAppearance.panel)
+    }
+}
+#endif
+
 struct SingleGameView: View {
     var compact: Bool
     @ObservedObject var game: Game
@@ -140,6 +160,7 @@ struct SingleGameView: View {
                     interaction.beginChatPreview()
                     if newSelection?.preview.position != nil {
                         showsCompactChatBoard.wrappedValue = true
+                        if interaction.isAnalyzing { analysisEstimate.clear() }
                         // One thing at a time: a variation or a move on the
                         // board ends an estimate of the game's position, one
                         // that is still on its way too.
@@ -194,6 +215,7 @@ struct SingleGameView: View {
     private var analysisToolSelection: Binding<AnalyzeBoardTool> {
         Binding(get: { analyzeBoardTool }, set: { tool in
             interaction.setAnalyzing(true)
+            selectedChatItem = nil
             analyzeBoardTool = tool
         })
     }
@@ -318,6 +340,7 @@ struct SingleGameView: View {
                     newPosition: $analyticsPendingPosition,
                     allowsSelfCapture: game.gameData?.allowSelfCapture ?? false,
                     surfaceIsInScene: theme.usesSceneBoardSurface,
+                    highlightCoordinates: selectedChatPreview?.coordinates ?? [],
                     boardTool: analysisToolSelection,
                     markups: analyzeMarkupsBinding(for: analyticsPosition),
                     showsEstimate: estimateBoard != nil
@@ -560,6 +583,7 @@ struct SingleGameView: View {
         }
         analyticsPendingMove = nil
         analyticsPendingPosition = nil
+        selectedChatItem = nil
         analysisEstimate.estimate(analyticsPosition, on: game.computeQueue)
     }
 
@@ -804,7 +828,8 @@ struct SingleGameView: View {
                        connectionWords: connection.status.gameActionWords(hasConnected: connection.hasConnected,
                                                                           socket: ogs.socketStatus),
                        chatPreview: chatPreviewShowing,
-                       endChatPreview: { selectedChatItem = nil })
+                       endChatPreview: { selectedChatItem = nil },
+                       previewOnly: showsAnalysisPanel)
     }
 
 
@@ -843,7 +868,7 @@ struct SingleGameView: View {
         // also take the stack's 10 pt spacing, which your name needs (iPhone
         // 15 Pro: "Submit move" left it 105 of its 110 pt).
         return layout {
-            if !showsAnalysisPanel {
+            if !showsAnalysisPanel || showsChatPreview {
                 actionRow(horizontal: !plan.verticalActions || plan.horizontalActionsInColumn,
                           columnRow: plan.columnActionRow,
                           wrapsMainAction: plan.wrapsMainAction,
@@ -852,6 +877,9 @@ struct SingleGameView: View {
                           alignsMoreToTrailing: plan.trailsMoreInColumn)
                     .layoutPriority(stacksCorner ? 1 : 0)
             }
+            #if targetEnvironment(macCatalyst)
+            if !compact && !zenMode { Spacer(minLength: 0) }
+            #endif
             if !plan.hidesActionIdentity {
                 GameDetailPlayerIdentity(game: game, color: topLeftPlayerColor.opponentColor(),
                                          vertical: stacksCorner && plan.verticalOpponentIdentity,
@@ -861,7 +889,8 @@ struct SingleGameView: View {
                                          columnPadding: columnStyle.padding,
                                          compactColumn: plan.compactColumnIdentity,
                                          columnSecondLine: columnChipSecondLine(plan),
-                                         wrapsName: plan.wrapsColumnNames)
+                                         wrapsName: plan.wrapsColumnNames,
+                                         showsCaptures: Self.isCatalyst && plan.clocksInHeader)
                     .frame(maxWidth: stacksCorner ? .infinity : nil,
                            alignment: stacksCorner && !plan.compactColumnIdentity ? .leading : .trailing)
                     .layoutPriority(stacksCorner ? 0 : 1)
@@ -935,8 +964,12 @@ struct SingleGameView: View {
     private func analysisPanel(plan: GameDetailLayoutPlan) -> some View {
         AnalyzeTreeView(game: game, selectedPosition: analysisPositionSelection,
                         vertical: plan.verticalAnalysisTree)
+            #if targetEnvironment(macCatalyst)
+            .modifier(MacGamePanelHeading(title: game.analysisAvailable ? "Analysis" : "Playback"))
+            #else
             .background(GameDetailAppearance.panel, in: RoundedRectangle(cornerRadius: 12))
             .clipShape(RoundedRectangle(cornerRadius: 12))
+            #endif
     }
 
     /// The display's fold across the game's content, divided or not (Book and
@@ -1027,7 +1060,8 @@ struct SingleGameView: View {
                 dynamicTypeSize: dynamicTypeSize, secondLine: false),
             columnDetail: columnDetail(fullCards: true), compactColumnDetail: columnDetail(fullCards: false),
             chromeBandTop: chromeBandTop, boardDepth: boardDepthPlacement,
-            alignsPlayerChipsToGrid: theme == .reefLight)
+            alignsPlayerChipsToGrid: theme == .reefLight,
+            usesMacLayout: Self.isCatalyst && !compact)
     }
 
     /// How the board draws inside its slot. Every board this screen shows has the game's size.
@@ -1068,7 +1102,9 @@ struct SingleGameView: View {
             // an empty slot. Chat is never open in Zen: entering Zen fades it
             // out in place rather than shrinking it into an empty slot.
             let chatPlan = showsChatPanel ? plan
-                : layoutPlan(in: geometry, columnStyle: columnStyle, analyze: false, chat: true, zen: false)
+                : layoutPlan(in: geometry, columnStyle: columnStyle,
+                             analyze: interaction.allowsConcurrentPanels && showsAnalysisPanel,
+                             chat: true, zen: false)
             let chatTransition = GameDetailPanelTransition(panel: chatPlan[.chat], board: chatPlan[.board])
             let analysisTransition = GameDetailPanelTransition(panel: plan[.analysis], board: plan[.board])
             let opponentFacesBoard = plan.verticalActions
@@ -1103,7 +1139,8 @@ struct SingleGameView: View {
                                              columnPadding: columnStyle.padding,
                                              compactColumn: plan.compactColumnIdentity,
                                              columnSecondLine: columnChipSecondLine(plan),
-                                             wrapsName: plan.wrapsColumnNames)
+                                             wrapsName: plan.wrapsColumnNames,
+                                             showsCaptures: Self.isCatalyst && plan.clocksInHeader)
                         .koiPondControlReservation(theme == .koiPond && !plan[.opponent].isEmpty)
                         .layoutPriority(1)
                 }
@@ -1128,7 +1165,12 @@ struct SingleGameView: View {
                 GameDetailInformationCard(game: game)
                     .gameDetailSlot(.information, plan: plan)
                 Group { if showsChatPanel {
-                    conversationPanel.clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
+                    conversationPanel
+                        #if targetEnvironment(macCatalyst)
+                        .modifier(MacGamePanelHeading(title: "Chat"))
+                        #else
+                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
+                        #endif
                         .transition(chatTransition)
                 } }
                     .modifier(SummitMistAtmosphereExclusion())
@@ -1339,8 +1381,8 @@ struct SingleGameView: View {
             guard game.conditionalMoveBranches.contains(where: { $0.id == branch.id }) else { return }
             showConditionalVariation(branch)
         }
-        .onChange(of: displayedPanel) { oldValue, newValue in
-            if oldValue == .chat && newValue != .chat {
+        .onChange(of: interaction.isChatVisible) { _, visible in
+            if !visible {
                 selectedChatItem = nil
                 // A task switch dismisses input; replacing its adaptive host
                 // during rotation still preserves focus through the session.

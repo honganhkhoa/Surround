@@ -260,7 +260,11 @@ extension SettingKey {
 
     /// The last chat-panel choice made in a regular Game Detail layout.
     static var regularGameChatVisible: SettingKey<Bool> {
+        #if targetEnvironment(macCatalyst)
+        return .init(name: "regularGameChatVisible", defaultValue: true)
+        #else
         return .init(name: "regularGameChatVisible", defaultValue: false)
+        #endif
     }
     
     static var hasUsedAddToConditionalMoves: SettingKey<Bool> {

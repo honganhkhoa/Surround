@@ -939,6 +939,7 @@ extension ActivityNowRowMetrics {
 /// controller; never from layout or a timer. MainView places it behind its
 /// TabView, and it connects the window's Activity command to the section.
 struct ActivityMacNowSectionHost: UIViewControllerRepresentable {
+    @Environment(\.catalystGameWindow) private var gameWindow
     let nav: NavigationService
     let isLoggedIn: Bool
     let menuTarget: ActivityMenuTarget
@@ -967,6 +968,7 @@ struct ActivityMacNowSectionHost: UIViewControllerRepresentable {
         private let host = UIHostingController(rootView: AnyView(EmptyView()))
         private let openers = ActivityNowOpeners()
         weak var anchor: AnchorController?
+        private weak var gameWindow: CatalystGameWindow?
         private var isLoggedIn: Bool?
         private var isInstalled = false
 
@@ -976,6 +978,7 @@ struct ActivityMacNowSectionHost: UIViewControllerRepresentable {
         }
 
         func update(_ parent: ActivityMacNowSectionHost) {
+            gameWindow = parent.gameWindow
             host.rootView = parent.content(openers)
             parent.menuTarget.connect(nav: parent.nav, openers: openers) { [weak self] in self?.anchor?.view.window }
             let signInChanged = isLoggedIn.map { $0 != parent.isLoggedIn } ?? false
@@ -1013,6 +1016,7 @@ struct ActivityMacNowSectionHost: UIViewControllerRepresentable {
                 return
             }
             isInstalled = true
+            gameWindow?.attach(to: tabs)
             guard tabs.sidebar.bottomBarView !== host.view else {
                 log("kept", reason: reason)
                 return

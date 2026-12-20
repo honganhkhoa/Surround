@@ -37,6 +37,19 @@ enum GameDetailClockStyle {
     }
 }
 
+/// Side panels use the same width when sizing the scene and laying out the game.
+/// The 400 pt minimum is a board slot, before any theme's shadow insets.
+struct MacGamePanels {
+    let chat: Bool
+    let analysis: Bool
+
+    static let boardMinimum: CGFloat = 400
+    static let inset: CGFloat = 16
+    var leading: CGFloat { analysis ? 250 : 0 }
+    var trailing: CGFloat { chat ? 280 : 0 }
+    var minimumWidth: CGFloat { leading + trailing + Self.boardMinimum + 2 * Self.inset }
+}
+
 /// Geometry only: neither names nor the currently visible action can move the board.
 /// All children keep the same structural slots while their frames rearrange.
 struct GameDetailLayoutPlan {
@@ -116,10 +129,11 @@ struct GameDetailLayoutPlan {
          columnDetail: GameDetailColumnDetailLayouts = .init(),
          compactColumnDetail: GameDetailColumnDetailLayouts = .init(),
          chromeBandTop: CGFloat? = nil,
-         boardDepth: BoardDepthPlacement? = nil, alignsPlayerChipsToGrid: Bool = false) {
-        // One panel on every arrangement, independent of the window size.
+         boardDepth: BoardDepthPlacement? = nil, alignsPlayerChipsToGrid: Bool = false,
+         usesMacLayout: Bool = false) {
+        // The phone and iPad layouts share a single panel.
         let analyze = analyze && !zen
-        let chat = chat && !zen && !analyze
+        let chat = chat && !zen && (!analyze || usesMacLayout)
         let composerHeight = chat ? max(0, composerHeight) : 0
         let width = max(0, size.width), height = max(0, size.height)
         guard width > 0, height > 0 else { return }
@@ -186,7 +200,7 @@ struct GameDetailLayoutPlan {
         let analysisControlHeight: CGFloat = 52
         let preferredTreeHeight: CGFloat = 190
         let preferredAnalysisHeight = preferredTreeHeight + gap + analysisControlHeight
-        hidesIdentity = zen || (division == nil && ((compact && accessibility)
+        hidesIdentity = zen || (!usesMacLayout && division == nil && ((compact && accessibility)
             || ((chat || analyze) && (!landscape || compact))))
         // A chat variation or an estimate on the board changes none of this:
         // its chip stands in the main action's place (GameControlRow).
@@ -260,7 +274,10 @@ struct GameDetailLayoutPlan {
 
         // Only an active Book fold splits the scene. Open is one canvas.
         let split = division
-        if let split, split.minX < width, split.minY < height,
+        if usesMacLayout {
+            layoutMac(size: size, panels: MacGamePanels(chat: chat, analysis: analyze),
+                      zen: zen, boardDepth: boardDepth)
+        } else if let split, split.minX < width, split.minY < height,
            split.maxX >= 0, split.maxY >= 0 {
             let inset: CGFloat = 8
             let isVertical = split.height > split.width
@@ -901,7 +918,7 @@ struct GameDetailLayoutPlan {
         if !self[.analysis].isEmpty && self[.analysisControls].isEmpty {
             let panel = self[.analysis]
             let controlHeight = min(analysisControlHeight, panel.height)
-            let controlGap = min(gap, max(0, panel.height - controlHeight))
+            let controlGap = usesMacLayout ? 0 : min(gap, max(0, panel.height - controlHeight))
             frames[.analysisControls] = rect(panel.minX, panel.maxY - controlHeight, panel.width, controlHeight)
             frames[.analysis] = rect(panel.minX, panel.minY, panel.width, panel.height - controlHeight - controlGap)
         }
@@ -971,6 +988,46 @@ struct GameDetailLayoutPlan {
         // do not expose those obsolete positions as occupied layout geometry.
         for slot in Slot.allCases where self[slot].isEmpty {
             frames[slot] = .zero
+        }
+    }
+
+    /// Size the square before considering clocks. Only the space left over
+    /// can buy a clock column, so moving it never changes the board size.
+    private mutating func layoutMac(size: CGSize, panels: MacGamePanels, zen: Bool,
+                                    boardDepth: BoardDepthPlacement?) {
+        let inset = MacGamePanels.inset
+        let width = max(0, size.width - panels.leading - panels.trailing - 2 * inset)
+        let top: CGFloat = zen ? 16 : 66
+        let bottom: CGFloat = 66
+        let side = max(0, min(width, size.height - top - bottom))
+        let spare = width - side
+        let clockWidth = min(220, spare - inset)
+        clocksInHeader = clockWidth < 176
+        let columnWidth = clocksInHeader ? 0 : clockWidth + inset
+        let groupX = panels.leading + inset + (spare - columnWidth) / 2
+        let board = CGRect(x: groupX + columnWidth, y: top + (size.height - top - bottom - side) / 2,
+                           width: side, height: side)
+        frames[.board] = board
+        let drawn = boardDepth?.visibleBoard(in: board) ?? board
+        if !zen {
+            frames[.opponent] = CGRect(x: drawn.minX, y: board.minY - 54, width: drawn.width, height: 44)
+        }
+        frames[.actions] = CGRect(x: drawn.minX, y: board.maxY + 6, width: drawn.width, height: 52)
+        if !clocksInHeader {
+            stackedClocks = true
+            let cardHeight: CGFloat = clockWidth < fullClockFooterWidth ? 110 : GameDetailClockStyle.full.cardHeight
+            let pairHeight = 2 * cardHeight * fullClockScale + 8
+            frames[.clocks] = CGRect(x: groupX, y: board.midY - pairHeight / 2,
+                                     width: clockWidth, height: pairHeight)
+        }
+        // The common layout pass splits off the composer and the tree controls.
+        if panels.analysis {
+            verticalAnalysisTree = true
+            frames[.analysis] = CGRect(x: 0, y: 0, width: panels.leading, height: size.height)
+        }
+        if panels.chat {
+            frames[.chat] = CGRect(x: size.width - panels.trailing, y: 0,
+                                   width: panels.trailing, height: size.height)
         }
     }
 

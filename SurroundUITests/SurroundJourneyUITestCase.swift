@@ -315,6 +315,10 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
             click(macHomeControl(title, identifier: identifier, in: app), name: title, file: file, line: line)
             return
         }
+        if identifier == id.gameAnalyzeToggle {
+            click(gameAnalyzeControl(in: app), name: "Analysis", file: file, line: line)
+            return
+        }
         #endif
         let element = element(
             identifier,
@@ -459,10 +463,15 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
                     targetFrame,
                     in: chatLogFrame
                 ) {
+                    #if targetEnvironment(macCatalyst)
+                    // As for click(_:name:), use the visible screen point.
+                    return target
+                    #else
                     if targetFrame.height > chatLogFrame.height
                         || target.isHittable {
                         return target
                     }
+                    #endif
                 }
             }
 
@@ -1166,15 +1175,17 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         return size.count == 2 ? CGSize(width: size[0], height: size[1]) : nil
     }
 
-    /// Drags the window's bottom right corner until its content is `size`,
-    /// as a person resizes it: a live resize.
+    /// Drag a bottom corner to resize the window. Grow toward the left
+    /// when the restored window is already near the display's right edge.
     func resizeMacWindow(toContent size: CGSize, in app: XCUIApplication,
+                         fromLeft: Bool = false,
                          file: StaticString = #filePath, line: UInt = #line) {
         for _ in 0..<4 {
             guard let current = contentSize(in: app), !contentSize(in: app, isAbout: size) else { break }
-            let delta = CGVector(dx: size.width - current.width, dy: size.height - current.height)
-            let corner = mainWindow(app).coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
-                .withOffset(CGVector(dx: -2, dy: -2))
+            let delta = CGVector(dx: (size.width - current.width) * (fromLeft ? -1 : 1),
+                                 dy: size.height - current.height)
+            let corner = mainWindow(app).coordinate(withNormalizedOffset: CGVector(dx: fromLeft ? 0 : 1, dy: 1))
+                .withOffset(CGVector(dx: fromLeft ? 2 : -2, dy: -2))
             corner.click(forDuration: 0.6, thenDragTo: corner.withOffset(delta))
             _ = pollUntil(timeout: 3) { self.contentSize(in: app, isAbout: size) }
         }
@@ -1195,7 +1206,7 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     /// to this window's toolbar so a Home card or a menu item cannot match.
     func macHomeControl(_ title: String, identifier: String, in app: XCUIApplication,
                         file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
-        let item = macHomeToolbarItem(title, identifier: identifier, in: mainWindow(app))
+        let item = macToolbarItem(title, identifier: identifier, in: mainWindow(app))
         if !item.exists(within: 5) {
             let hierarchy = XCTAttachment(string: app.debugDescription)
             hierarchy.name = "Home – missing \(title)"

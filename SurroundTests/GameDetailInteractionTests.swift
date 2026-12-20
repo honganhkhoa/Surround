@@ -1,6 +1,29 @@
 import XCTest
 
 final class GameDetailInteractionTests: XCTestCase {
+    func testMacChatAndAnalysisRemainIndependentUntilReset() {
+        var interaction = GameDetailInteraction(panel: .chat, allowsConcurrentPanels: true)
+        interaction.setAnalyzing(true)
+        XCTAssertTrue(interaction.isChatVisible)
+        interaction.beginChatInteraction()
+        interaction.beginChatPreview()
+        XCTAssertTrue(interaction.isAnalyzing)
+        XCTAssertTrue(interaction.isChatVisible)
+        interaction.setChatVisible(false)
+        XCTAssertTrue(interaction.isAnalyzing)
+        XCTAssertFalse(interaction.isChatVisible)
+        interaction.beginChatInteraction()
+        interaction.setAnalyzing(false)
+        XCTAssertFalse(interaction.isAnalyzing)
+        XCTAssertTrue(interaction.isChatVisible)
+        XCTAssertEqual(interaction.analysisResetRevision, 0)
+        interaction.setAnalyzing(true)
+        interaction.resetPanels()
+        XCTAssertFalse(interaction.isChatVisible)
+        XCTAssertFalse(interaction.isAnalyzing)
+        XCTAssertEqual(interaction.analysisResetRevision, 1)
+    }
+
     func testPlayStartsWithBothPanelsClosed() {
         let interaction = GameDetailInteraction()
         XCTAssertEqual(interaction.panel, .playerInfo)

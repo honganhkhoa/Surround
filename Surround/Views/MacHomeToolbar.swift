@@ -11,7 +11,7 @@ import SwiftUI
 /// A toolbar item moves between UIKit windows when a full-screen demo
 /// closes. Use a content view without a parent view controller so UIKit
 /// can reattach the item to the main window.
-private struct MacToolbarControls<Content: View>: UIViewRepresentable {
+struct MacToolbarControls<Content: View>: UIViewRepresentable {
     @ViewBuilder let content: () -> Content
 
     private var configuration: some UIContentConfiguration {

@@ -60,7 +60,7 @@ struct MacSettingsView: View {
     @AppStorage(SettingKey<String>.homeViewDisplayMode.name, store: userDefaults)
     private var homeDisplayMode = GameCell.CellDisplayMode.full
     @AppStorage(SettingKey<Bool>.regularGameChatVisible.name, store: userDefaults)
-    private var showsChat = false
+    private var showsChat = SettingKey<Bool>.regularGameChatVisible.defaultValue
 
     @AppStorage(.hidesRank) private var hidesRank: Bool
     @AppStorage(.profileShowsRatings) private var showsRatings: Bool

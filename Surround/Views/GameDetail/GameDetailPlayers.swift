@@ -81,6 +81,10 @@ struct GameDetailClockPair: View {
 
     @ViewBuilder private var cards: some View {
         if isInToolbar && style == .inline && !stacked {
+            #if targetEnvironment(macCatalyst)
+            // The Mac reserves room for both clocks and the turn badge.
+            clockCards(currentOnly: false, detail: .macToolbar)
+            #else
             // A title slot gets what Back and the bar items leave, which can be
             // less than the layout plan expects. Fit the chips before painting:
             // a pair shows the glow alone; a single chip drops its turn label,
@@ -96,6 +100,7 @@ struct GameDetailClockPair: View {
                     .fixedSize(horizontal: true, vertical: false)
                 clockCards(currentOnly: true, detail: .countdownOnly)
             }
+            #endif
         } else {
             clockCards(currentOnly: showsCurrentPlayerOnly, detail: .full)
         }
@@ -117,6 +122,9 @@ struct GameDetailClockPair: View {
     private var scale: CGFloat { min(textScale, 1.65) }
 
     private var cardHeight: CGFloat {
+        #if targetEnvironment(macCatalyst)
+        if isInToolbar && style == .inline && !stacked { return MacGameToolbarClocks.height }
+        #endif
         if style == .full && columnCards {
             return ceil(GameDetailColumnDetailLayouts.fullCardHeight(grown: columnCardsGrow) * scale)
         }
@@ -299,7 +307,7 @@ struct GameDetailClockPair: View {
 
 /// What a title-slot chip keeps when the native bar leaves it less room.
 enum GameDetailInlineChipDetail {
-    case full, withoutStatusLabel, countdownOnly
+    case full, withoutStatusLabel, countdownOnly, macToolbar
 }
 
 /// What a clock pair says about the window's connection, besides the
@@ -395,10 +403,17 @@ private struct GameDetailClockCard: View {
         // An estimate stays readable when a title chip drops its turn label
         // or time metadata to fit the navigation bar. A lost connection shows
         // on chips that hide every other status too (Analyze's).
-        state.showsEstimateBadge
+        inlineDetail == .macToolbar || state.showsEstimateBadge
             || ((showsStatus || state.showsConnectionMark) && (style != .inline || inlineDetail == .full))
     }
-    private var clockCornerRadius: CGFloat { spaciousCompact ? 14 : 12 }
+    private var clockCornerRadius: CGFloat {
+        inlineDetail == .macToolbar ? height / 2 : (spaciousCompact ? 14 : 12)
+    }
+    /// Only the mobile inline chips share the toolbar's glass and reserve
+    /// extra space around the face for a larger touch target.
+    private var mobileHeaderChip: Bool { style == .inline && inlineDetail != .macToolbar }
+    private var faceHeight: CGFloat { mobileHeaderChip ? max(34, height - 10) : height }
+    private var undoTargetHeight: CGFloat { inlineDetail == .macToolbar ? height : 44 }
     private var compactWoodClock: Bool { theme == .whittledWoodland && style == .compact }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: clockCornerRadius) }
     private var compactPaperCorner: Bool { style != .full }
@@ -416,7 +431,8 @@ private struct GameDetailClockCard: View {
             && cardWidth >= 160 && !dynamicTypeSize.isAccessibilitySize
     }
     private var leadingContentPadding: CGFloat {
-        spaciousCompact ? 14 : (style == .full ? (columnCard ? 10 : 12) : 8)
+        if inlineDetail == .macToolbar { return 6 }
+        return spaciousCompact ? 14 : (style == .full ? (columnCard ? 10 : 12) : 8)
     }
     private var trailingContentPadding: CGFloat {
         GameDetailClockPair.trailingContentPadding(theme: theme, leading: leadingContentPadding,
@@ -473,7 +489,7 @@ private struct GameDetailClockCard: View {
                 .padding(.leading, leadingContentPadding)
                 .padding(.trailing, trailingContentPadding)
                 .frame(minWidth: 44, maxWidth: style == .inline && !cardWidth.isFinite ? nil : .infinity)
-                .frame(height: style == .inline ? max(34, height - 10) : height)
+                .frame(height: faceHeight)
                 .background {
                     surface
                         .overlay {
@@ -501,7 +517,7 @@ private struct GameDetailClockCard: View {
                 }
                 .modifier(GameDetailClearGlass(shape: shape,
                                                enabled: theme.allowsGlassOnPlayerSurfaces
-                                                   && (style != .inline || theme != .sakuraStream)
+                                                   && (!mobileHeaderChip || theme != .sakuraStream)
                                                    && !reduceTransparency
                                                    && (!theme.usesLightSceneSurfaces || contrast != .increased),
                                                tint: showsThemeGlass ? theme.clockGlassTint(color) : nil))
@@ -521,7 +537,7 @@ private struct GameDetailClockCard: View {
                 GeometryReader { geometry in
                     let frame = geometry[anchor]
                     undoMenu
-                        .frame(width: max(44, frame.width), height: max(44, frame.height))
+                        .frame(width: max(44, frame.width), height: max(undoTargetHeight, frame.height))
                         .position(x: frame.midX, y: frame.midY)
                 }
             }
@@ -568,7 +584,7 @@ private struct GameDetailClockCard: View {
     }
 
     private var undoMenuLabel: some View {
-        statusBadge.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        statusBadge.frame(minWidth: 44, minHeight: undoTargetHeight).contentShape(Rectangle())
     }
 
     private var statusBadgeSlot: some View {
@@ -594,7 +610,7 @@ private struct GameDetailClockCard: View {
 
     @ViewBuilder private var statusBadge: some View {
         if !badgeTitle.isEmpty {
-            if style == .inline {
+            if mobileHeaderChip {
                 HStack(spacing: 4) {
                     if theme != .koiPond || !mirrored { inlineStatusDivider }
                     if state.showsConnectionMark {
@@ -626,7 +642,7 @@ private struct GameDetailClockCard: View {
                 Text(verbatim: badgeTitle)
                 if hasUndoMenu { Image(systemName: "chevron.down").font(.system(size: 8 * scale, weight: .semibold)) }
             }
-            .font(.system(size: 12 * scale, weight: .semibold))
+            .font(.system(size: (inlineDetail == .macToolbar ? 11 : 12) * scale, weight: .semibold))
             .lineLimit(1).minimumScaleFactor(0.7)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .foregroundStyle(.white)
@@ -639,10 +655,10 @@ private struct GameDetailClockCard: View {
         Rectangle().fill(foreground.opacity(0.3)).frame(width: 1, height: 12 * scale)
     }
 
-    /// Scene clocks in a glass theme; header chips already sit on the bar's
-    /// glass, and accessibility settings keep the solid surfaces.
+    /// Mac toolbar items hide the bar's shared background and keep each
+    /// clock's own glass. Mobile header chips already sit on the bar's glass.
     private var showsThemeGlass: Bool {
-        guard theme.allowsGlassOnPlayerSurfaces, theme.usesGlassControls, style != .inline,
+        guard theme.allowsGlassOnPlayerSurfaces, theme.usesGlassControls, !mobileHeaderChip,
               !reduceTransparency, contrast != .increased else {
             return false
         }
@@ -787,8 +803,17 @@ private struct GameDetailClockCard: View {
     }
 
     private func inlineContent(showsTimeDetail: Bool) -> some View {
-        HStack(spacing: 4) {
-            if state.isScoring {
+        HStack(spacing: inlineDetail == .macToolbar ? 3 : 4) {
+            if inlineDetail == .macToolbar {
+                Stone(color: color)
+                    .frame(width: 12, height: 12)
+                    .overlay(Circle().strokeBorder(foreground.opacity(0.5), lineWidth: 0.75))
+                    .accessibilityHidden(true)
+            }
+            if state.isScoring && inlineDetail == .macToolbar {
+                scoreValue
+                clockIndicator.labelStyle(.titleAndIcon)
+            } else if state.isScoring {
                 Image(systemName: state.accepted ? "checkmark.circle.fill" : "hourglass")
                     .foregroundStyle(state.accepted ? agreementColor : accent)
                 scoreValue
@@ -836,8 +861,10 @@ private struct GameDetailClockCard: View {
     @ViewBuilder private func inlineDetailText(showsTimeDetail: Bool) -> some View {
         if showsTimeDetail || !hasOptionalInlineTimeDetail {
             inlineValue { clock in
-                Text(clock.paused ? clock.pauseReason : clock.inlineTimeDetail).font(detailFont)
+                Text(clock.paused ? clock.pauseReason : clock.inlineTimeDetail)
+                    .font(inlineDetail == .macToolbar ? .system(size: 10, weight: .medium) : detailFont)
             }
+            .layoutPriority(inlineDetail == .macToolbar && hasOptionalInlineTimeDetail ? -1 : 0)
         }
     }
 
@@ -890,6 +917,12 @@ private struct GameDetailClockCard: View {
     /// or badge. A turn, undo request or reconnect must not add/remove metadata
     /// while the same matched pair remains in place.
     private var inlineTimeDetailFits: Bool {
+        // A pair of day-and-hour countdowns needs the room for the turn
+        // badge. Keep the increment in clock details for both players.
+        if inlineDetail == .macToolbar,
+           case .Fischer(let initial, let increment, let maximum) = game.gameData?.timeControl.system {
+            return max(initial, increment, maximum) < 86_400
+        }
         guard cardWidth.isFinite, let reservation = inlineTimeDetailReservation else {
             return true
         }
@@ -1369,6 +1402,8 @@ struct GameDetailPlayerIdentity: View {
     var columnSecondLine = true
     /// A row chip in a short column, whose name may take two lines.
     var wrapsName = false
+    /// Toolbar clocks leave their capture counts on the Mac's player chips.
+    var showsCaptures = false
     @Environment(\.openPlayerProfile) private var openPlayerProfile
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.surroundTheme) private var theme
@@ -1388,6 +1423,15 @@ struct GameDetailPlayerIdentity: View {
         theme.identitySecondary(color)
     }
     private var nameColor: Color { roleColor(player) }
+    private var macPlayerChip: Bool {
+        #if targetEnvironment(macCatalyst)
+        return !vertical && !navigationHeader && !compactHeader && !avatarOnly
+        #else
+        return false
+        #endif
+    }
+    /// The Mac's 44 pt chip includes both 4 pt insets.
+    private var targetHeight: CGFloat { macPlayerChip ? 36 : 44 }
     /// A row chip at accessibility sizes: 44 pt avatar, 22/20 pt text, 64 pt row.
     private var accessibleRow: Bool {
         !vertical && !navigationHeader && !compactHeader && dynamicTypeSize.isAccessibilitySize
@@ -1401,7 +1445,7 @@ struct GameDetailPlayerIdentity: View {
     var body: some View {
         Group {
             if game.rengo {
-                Button { showsTeam = true } label: { identityContent.frame(minHeight: 44).contentShape(Rectangle()) }
+                Button { showsTeam = true } label: { identityContent.frame(minHeight: targetHeight).contentShape(Rectangle()) }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text(verbatim: team.map(\.usernameAndRank).joined(separator: ", ")))
                     .accessibilityValue(Text("Next: \(player?.username ?? "—")"))
@@ -1698,10 +1742,11 @@ struct GameDetailPlayerIdentity: View {
                     }
                 }
                 #endif
-            // With ranks hidden (and no Rengo line) there is no second line
-            // at all, so the name is not followed by an empty gap.
-            if Self.hasSecondLine(game: game, color: color, hidesRank: hidesRank)
-                && (!compactColumn || columnSecondLine) {
+            // Captures can still occupy the second line with ranks hidden.
+            // Omit the whole line when none of its parts are visible.
+            let hasRankOrTeam = Self.hasSecondLine(game: game, color: color, hidesRank: hidesRank)
+            let hasCaptures = macPlayerChip && showsCaptures
+            if (hasRankOrTeam || hasCaptures) && (!compactColumn || columnSecondLine) {
                 HStack(spacing: 4) {
                     if !hidesRank, let player {
                         Text(verbatim: player.formattedRank).fixedSize()
@@ -1718,6 +1763,13 @@ struct GameDetailPlayerIdentity: View {
                                 .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
                         }
                     }
+                    if hasCaptures {
+                        if hasRankOrTeam { Text(verbatim: "·") }
+                        Text("\(GameDetailClockState(game: game, color: color).captures) captures")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .accessibilityIdentifier("game.mac.captures.\(color == .black ? "black" : "white")")
+                    }
                 }.font(accessibleRow ? .system(size: 20) : .footnote).foregroundStyle(secondaryColor)
                 #if DEBUG && MAIN_APP
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnWidths.secondLine = $0 }
@@ -1731,7 +1783,7 @@ struct GameDetailPlayerIdentity: View {
     }
 
     private var avatar: some View {
-        let size: CGFloat = vertical ? columnAvatarSize : (compactHeader ? 32 : (accessibleRow ? 44 : 40))
+        let size: CGFloat = vertical ? columnAvatarSize : (compactHeader || macPlayerChip ? 32 : (accessibleRow ? 44 : 40))
         return ZStack {
             if game.rengo, team.count > 1 {
                 framedAvatar(team[1], size: size)
@@ -1761,7 +1813,7 @@ struct GameDetailPlayerIdentity: View {
         if !game.rengo, let player, player.id > 0, let openPlayerProfile {
             Button { openPlayerProfile(player) } label: { content().contentShape(Rectangle()) }
                 .buttonStyle(.plain)
-                .frame(minWidth: isAvatar ? 44 : 0, minHeight: 44)
+                .frame(minWidth: isAvatar ? targetHeight : 0, minHeight: targetHeight)
                 .accessibilityLabel(Text("View \(player.username)’s profile"))
                 .accessibilityValue(Text(verbatim: player.usernameAndRank))
                 .accessibilityIdentifier(isAvatar
