@@ -1274,20 +1274,42 @@ extension View {
     /// it has gone (`NavigationService.Presentation`). For the content's
     /// root. `close` closes one whose state the navigation does not hold,
     /// as the demo game's.
+    ///
+    /// The content also takes `navigation` as its environment object. On the
+    /// Mac a sheet's or a cover's content is built once before its
+    /// presenter's environment reaches it, when the window's root or a
+    /// screen inside another sheet, cover or popover presents it. An
+    /// `AppNavigationStack` at the content's root reads the window's
+    /// navigation in that first build, and the app stops if it is not
+    /// there.
     func reportsPresentation(_ presentation: NavigationService.Presentation,
                              to navigation: NavigationService, whenParentCloses: (() -> Void)? = nil,
                              close: (() -> Void)? = nil) -> some View {
         modifier(PresentationReport(presentation: presentation, navigation: navigation,
                                     whenParentCloses: whenParentCloses, close: close))
+            .environmentObject(navigation)
     }
 
     /// The same for a sheet or a popover that one screen presents
     /// (`NavigationService.Presentation.ofAScreen`): every `sheet` and
     /// `popover` that `reportsPresentation(_:to:)` does not cover. `close`
     /// closes it, as its own Done would. For the content's root, in any
-    /// view: the window's navigation comes from the environment.
+    /// view: the window's navigation comes from the environment. Content
+    /// with an `AppNavigationStack` at its root takes
+    /// `reportsScreenPresentation(handingOver:close:)` instead.
     func reportsScreenPresentation(close: @escaping () -> Void) -> some View {
         modifier(PresentationReport(presentation: .ofAScreen, navigation: nil, close: close))
+    }
+
+    /// The same for one whose content has an `AppNavigationStack` at its
+    /// root. It reports as `reportsScreenPresentation(close:)` does, and the
+    /// content also takes `navigation` as its environment object, for the
+    /// Mac's first build (`reportsPresentation(_:to:)`). `navigation` is the
+    /// window's, from the presenting view's environment.
+    func reportsScreenPresentation(handingOver navigation: NavigationService,
+                                   close: @escaping () -> Void) -> some View {
+        modifier(PresentationReport(presentation: .ofAScreen, navigation: nil, close: close))
+            .environmentObject(navigation)
     }
 
     /// The same for an alert or a confirmation dialog that one screen
