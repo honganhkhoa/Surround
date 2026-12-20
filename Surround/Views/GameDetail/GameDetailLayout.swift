@@ -1045,17 +1045,14 @@ struct GameDetailSlotKey: LayoutValueKey {
 
 struct GameDetailLayout: Layout {
     var plan: GameDetailLayoutPlan
-    /// Places the chat and composer slots; see chatPlan in SingleGameView.
-    var chatPlan: GameDetailLayoutPlan? = nil
     /// The board's frame is the layout's animatable value: when a panel opens
     /// or closes, the board is placed at each in-between frame and redraws at
     /// that size, so one board moves (rule 19) instead of a drawing at its new
     /// size inside a frame that is still animating.
     var boardFrame: CGRect
 
-    init(plan: GameDetailLayoutPlan, chatPlan: GameDetailLayoutPlan? = nil) {
+    init(plan: GameDetailLayoutPlan) {
         self.plan = plan
-        self.chatPlan = chatPlan
         self.boardFrame = plan[.board]
     }
 
@@ -1070,8 +1067,7 @@ struct GameDetailLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         for view in subviews {
             let slot = view[GameDetailSlotKey.self]
-            let frame = slot == .board ? boardFrame
-                : (slot == .chat || slot == .composer ? chatPlan ?? plan : plan)[slot]
+            let frame = slot == .board ? boardFrame : plan[slot]
             view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                        anchor: .topLeading, proposal: ProposedViewSize(frame.size))
         }
@@ -1153,23 +1149,23 @@ struct GameDetailPanelTransition: Transition {
     }
 }
 
-/// A slot whose panel arrives and leaves at full size. Its size, clip and
-/// transition sit inside the condition, so a leaving panel keeps its last ones.
-/// It also stays where it was, although the plan has already emptied the slot.
+/// A slot whose panel, Analyze's or chat's, arrives and leaves at full size.
+/// Its size, clip and transition sit inside the condition, so a leaving panel
+/// keeps its last ones. It also stays where it was, although the plan has
+/// already emptied the slot.
 ///
 /// With `gameDetailSlot` around the condition instead, the emptied slot shrinks
 /// the leaving panel. Analyze's tree was then laid out up to 34 times while it
 /// closed, and in CI the app sometimes froze at that moment. The stacks of one
 /// freeze were in SwiftUI's lazy-stack prefetching (iPadOS 26.5, December 2026).
-///
-/// Chat keeps its size another way: its slots always hold the frames it has
-/// when open; see chatPlan in SingleGameView.
 struct GameDetailPanelSlot<Panel: View>: View {
     let slot: GameDetailLayoutPlan.Slot
     let plan: GameDetailLayoutPlan
     let isShown: Bool
     let transition: GameDetailPanelTransition
-    /// Drops the transition when what hides the panel also moves it.
+    /// Drops the transition when what hides the panel also moves it, as entering
+    /// Zen does. While chat still faded on its way into Zen, its list was laid
+    /// out up to 341 times, instead of once or twice (traced on iOS 26.5).
     let leavesAtOnce: Bool
     @ViewBuilder let panel: () -> Panel
 
@@ -1183,16 +1179,15 @@ struct GameDetailPanelSlot<Panel: View>: View {
                     .transition(transition)
             }
         }
-        // Using a leaving panel could open it again, as a tap on Analyze's
-        // tree does.
+        // Using a leaving panel could open it again: picking a move in
+        // Analyze's tree or a message in chat shows that panel.
         .allowsHitTesting(isShown)
         .accessibilityHidden(!isShown)
         .transaction(value: isShown) { transaction in
             if !isShown && leavesAtOnce { transaction.animation = nil }
         }
-        // SwiftUI draws a leaving view, such as chat's closing panel, behind
-        // its siblings. This ZStack does not leave, so it steps behind them
-        // itself.
+        // SwiftUI draws a leaving view behind its siblings. This ZStack does
+        // not leave, so it steps behind them itself.
         .zIndex(isShown ? 0 : -1)
         .layoutValue(key: GameDetailSlotKey.self, value: slot)
     }

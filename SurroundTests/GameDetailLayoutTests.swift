@@ -2356,8 +2356,8 @@ final class GameDetailLayoutTests: XCTestCase {
         XCTAssertEqual(screen.panelFrame, screen.openFrame, "A fading panel keeps its size and place.")
     }
 
-    /// Entering Zen can move the content, so Analyze then leaves without a
-    /// fade. See GameDetailPanelSlot.
+    /// Entering Zen can move the content, so Analyze and chat then leave
+    /// without a fade. See GameDetailPanelSlot.
     @MainActor
     func testAPanelLeavesAtOnceWhenAsked() throws {
         let screen = try analyzeScreen(isShown: true, leavesAtOnce: true)
