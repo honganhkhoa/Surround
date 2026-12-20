@@ -11,6 +11,9 @@ import SwiftUI
 enum CatalystDesktopWindowMetrics {
     static let defaultContentWidth: CGFloat = 1_200
     static let defaultContentHeight: CGFloat = 760
+    // Catalyst sizes a new scene with a 32 pt title bar. Home's native
+    // toolbar brings it to 52 pt after activation, keeping the outer frame.
+    static let defaultWindowHeight = defaultContentHeight + (52 - 32)
     static let minimumWidth: CGFloat = 900
     static let minimumHeight: CGFloat = 600
 }
@@ -61,7 +64,7 @@ struct SurroundApp: App {
         #if targetEnvironment(macCatalyst)
         .defaultSize(
             width: CatalystDesktopWindowMetrics.defaultContentWidth,
-            height: CatalystDesktopWindowMetrics.defaultContentHeight
+            height: CatalystDesktopWindowMetrics.defaultWindowHeight
         )
         .windowResizability(.contentMinSize)
         // View > Activity, the keyboard's way to the window's Activity.

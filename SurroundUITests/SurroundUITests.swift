@@ -1338,6 +1338,22 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let columns = firstRowCount()
         XCTAssertGreaterThan(columns, 1)
         let themes = macHomeControl("Themes", identifier: id.homeThemes, in: app)
+        func resizeToMinimum(line: UInt = #line) {
+            // Drag past the minimum so a single drag reaches the exact
+            // size even if the pointer stops a few points short.
+            let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+                .withOffset(CGVector(dx: -2, dy: -2))
+            corner.click(forDuration: 0.6, thenDragTo: corner.withOffset(CGVector(dx: -350, dy: -210)))
+            XCTAssertTrue(pollUntil(timeout: 5) {
+                self.contentSize(in: app) == CGSize(width: 900, height: 600)
+            }, "One live resize should reach the minimum content size.", line: line)
+        }
+        let titleBarY = themes.frame.midY - window.frame.minY
+        func checkTitleBar(line: UInt = #line) {
+            XCTAssertTrue(heading.exists(within: 5), line: line)
+            XCTAssertTrue(themes.exists(within: 5), line: line)
+            XCTAssertEqual(themes.frame.midY - window.frame.minY, titleBarY, accuracy: 1, line: line)
+        }
         func hasNews() -> Bool {
             let description = [themes.title, themes.label, String(describing: themes.value ?? "")]
             return description.contains { $0.contains("4") }
@@ -1359,17 +1375,19 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 10) { abs(boards[0].frame.width - 120) < 1 })
         checkRowBoard(boards[0])
         checkRowBoard(live)
+        checkTitleBar()
         keepWindowScreenshots("Home – List in Dark Mode at 1200 × 760", in: app)
         // Popping a game can leave an empty toolbar even though Home has
         // returned and the window still has its correct title.
         click(live, name: "Open the live game")
         element(id.gameDetail(Contract.fixtureGameID), in: app)
         goBack(in: app)
-        XCTAssertTrue(heading.exists(within: 10))
-        XCTAssertTrue(themes.exists(within: 5))
-        resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
+        checkTitleBar()
+        resizeToMinimum()
         checkRowBoard(boards[0])
         checkRowBoard(live)
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.09, dy: 0.64)).hover()
+        checkTitleBar()
         keepWindowScreenshots("Home – List at 900 × 600 after a live resize", in: app)
         for (title, identifier) in [("Themes", id.homeThemes), ("New Game", id.homeNewGame),
                                     ("Preferred Settings", id.homePreferredSettings)] {
@@ -1385,7 +1403,16 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             XCTAssertEqual(board.frame.width, board.frame.height, accuracy: 1)
             XCTAssertLessThanOrEqual(board.frame.maxX, window.frame.maxX)
         }
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.09, dy: 0.64)).hover()
+        checkTitleBar()
         keepWindowScreenshots("Home – Boards at 900 × 600 after a live resize", in: app)
+        choose("List")
+        XCTAssertTrue(pollUntil(timeout: 10) { abs(boards[0].frame.width - 120) < 1 })
+        checkTitleBar()
+        resizeMacWindow(toContent: CGSize(width: 1100, height: 710), in: app)
+        checkTitleBar()
+        resizeToMinimum()
+        checkTitleBar()
     }
 
     func testMacHomeNewGameAndPreferredSettings() {

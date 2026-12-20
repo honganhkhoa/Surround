@@ -756,7 +756,10 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
         }
 
         private func scheduleGeometryUpdateIfReady() {
+            // Size the window at launch only. Requesting that size again
+            // during a live resize can dislodge Catalyst's title bar items.
             guard ownsWindowScene,
+                  !geometryUpdateCompleted,
                   !geometryRequestInFlight,
                   !geometryRetryScheduled,
                   geometryUpdateAttempts < 3,
@@ -767,16 +770,6 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
                 return
             }
 
-            guard let contentSize = requestedContentSize else {
-                geometryUpdateCompleted = true
-                return
-            }
-            if geometryUpdateCompleted,
-               contentSizeApproximatelyMatches(bounds.size, contentSize) {
-                return
-            }
-
-            geometryUpdateCompleted = false
             geometryRequestInFlight = true
             DispatchQueue.main.async { [weak self] in
                 self?.requestGeometryUpdate()
@@ -825,9 +818,7 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
                 currentContentSize,
                 contentSize
             ) {
-                updateAccessibilityGeometry()
-                geometryRequestInFlight = false
-                geometryUpdateCompleted = true
+                validateLaunchSize(contentSize, attempt: geometryUpdateAttempts)
                 return
             }
 
@@ -890,6 +881,12 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
                 )
                 retryGeometryUpdate()
             }
+            validateLaunchSize(contentSize, attempt: requestAttempt)
+        }
+
+        // Even a restored window that starts at the requested size can
+        // change as the native toolbar is installed.
+        private func validateLaunchSize(_ contentSize: CGSize, attempt requestAttempt: Int) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 [weak self] in
                 guard let self,
