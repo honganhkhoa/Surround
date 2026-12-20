@@ -309,6 +309,7 @@ run_supervised_tests() {
   python3 .github/ci-tools/supervise-ipad-ui-test-part.py \
     --simulator "$simulator_id" \
     --deadline-seconds "$deadline_seconds" \
+    --watch-own-game-queries \
     --diagnostics "${result_bundle%.xcresult}-Diagnostics" \
     -- \
     xcodebuild test-without-building \

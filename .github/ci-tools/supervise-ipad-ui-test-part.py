@@ -798,12 +798,24 @@ TEST_CASE_RESULT = re.compile(
 # December 1, backboardd held a tap's first touch for 11.4 to 15.5 s, while
 # XCTest confirmed the event itself at 5 s and moved on. So the app is sampled
 # when its idle wait stays quiet for 20 s, and backboardd, SpringBoard and
-# testmanagerd when a synthesized event does for 4 s. Only an activity line or
-# a test's start or end counts as news; xcodebuild's own notes do not.
+# testmanagerd when a synthesized event does for 4 s. xcodebuild's own notes
+# do not end an activity.
 ACTIVITY = re.compile(r"^\s*t\s*=\s*[0-9.]+s\s+(.+?)\s*$")
 APP_IDLE_WAIT = "Wait for {} to idle".format(TESTED_BUNDLES[0])
 SYNTHESIZE_EVENT = "Synthesize event"
-QUIET_SECONDS = {"appIdleWait": 20, "touchConfirmation": 4}
+# The iPad journey can stall on the first query after opening a game or
+# bringing up its popover. Match the actual XCTest activity, excluding
+# retries. The checkpoint is printed once per phase in each cycle.
+OWN_GAME_TEST = "SurroundUITests/SurroundUITests/testOwnGameNavigationAndSwitchingRemainResponsive"
+OWN_GAME_CHECKPOINT = re.compile(
+    r"^\[OwnGameFreezeRegression\] cycle=(?P<cycle>\d+/\d+) phase=(?P<phase>\S+) "
+    r"orientation=(?P<orientation>\d+) state=(?P<state>\w+)\b")
+OWN_GAME_QUERIES = {
+    "open-own-game": 'Checking existence of `"game.detail.26268398" Any`',
+    "switch-own-game": 'Checking existence of `"game.activeGames.entry.26268399" Button`',
+}
+QUIET_SECONDS = {"appIdleWait": 20, "touchConfirmation": 4, "ownGameQuery": 10}
+APP_STALLS = ("appIdleWait", "ownGameQuery")
 # In the popover's failures (December 4 and 5, 2026) SpringBoard went silent
 # for 2.5 to 3.7 s at a drag's first move, its event queue overflowed, and
 # backboardd dropped 49 touch events. No confirmation was late, so the quiet
@@ -822,12 +834,12 @@ DROP_WATCH_STREAM_SECONDS = 60
 # Drops this close together are one burst, and ask for one capture.
 DROP_BURST_SECONDS = 10
 DROP_WATCH_FAILURE_LIMIT = 5
-STACK_CAPTURE_LIMITS = {"appIdleWait": 3, "touchConfirmation": 6, "droppedEvents": 3}
+STACK_CAPTURE_LIMITS = {"appIdleWait": 3, "touchConfirmation": 6, "droppedEvents": 3, "ownGameQuery": 3}
 # A quiet synthesized event samples testmanagerd too, which hands XCTest's
 # events on to backboardd: in the preflight's failure of PR run 47371086726
 # (December 5, 2026) it logged the event 7.3 s after XCTest began it.
 CAPTURE_ROLES = {"appIdleWait": ("app",), "touchConfirmation": ("backboardd", "SpringBoard", "testmanagerd"),
-                 "droppedEvents": ("SpringBoard", "app")}
+                 "droppedEvents": ("SpringBoard", "app"), "ownGameQuery": ("app",)}
 # Each round samples for SAMPLE_SECONDS, and the rounds start
 # SAMPLE_PERIOD_SECONDS apart, each on its own time: a round never waits for
 # the one before it to read its symbols. They count from the first, which
@@ -844,7 +856,7 @@ CAPTURE_ROLES = {"appIdleWait": ("app",), "touchConfirmation": ("backboardd", "S
 # first hosted run both iOS 26.5 idle-wait captures that sampled began their
 # first round 3.3 to 4.2 s after their wait had ended, after job lists of 4.4
 # and 9.6 s.
-CAPTURE_ROUNDS = {"appIdleWait": 3, "touchConfirmation": 3, "droppedEvents": 1}
+CAPTURE_ROUNDS = {"appIdleWait": 3, "touchConfirmation": 3, "droppedEvents": 1, "ownGameQuery": 1}
 SAMPLE_PERIOD_SECONDS = 5
 SAMPLE_SECONDS = 2
 # `sample` suspends the process at each of its samples, 10 ms apart, takes
@@ -891,8 +903,8 @@ SIMULATOR_JOBS = {"backboardd": "com.apple.backboardd", "SpringBoard": "com.appl
 # later read is fast: right away, so usually during the tests, otherwise
 # during the step's end reads, and it is stopped if it still runs
 # CAPTURE_FINISH_SECONDS after them. Until a probe of the job has written a
-# call graph, the job captures no idle wait: on iOS 26.5 each such capture
-# that sampled held the only capture worker for 150 s and kept nothing. The
+# call graph, the job skips idle waits and own-game queries. On iOS 26.5 each
+# idle wait sampled held the only capture worker for 150 s and kept nothing. The
 # marker in RUNNER_TEMP holds the probe's record for the job's later steps. A
 # later step probes again when the probe before it found no backboardd, was
 # stopped with its step, failed, or left no outcome, but a job probes at most
@@ -1467,7 +1479,7 @@ class StackCaptures:
         self.probe_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         self.probe_future = None
         self.probe_record = None
-        # In CI an idle-wait capture is passed over, and counted in
+        # In CI an app stall is passed over, and counted in
         # before_probe, until this is set, once a probe of the job has written
         # a call graph (stack_probe); a wait passed over is not sampled later,
         # even if it outlasts the probe. Outside CI nothing probes and nothing
@@ -1480,18 +1492,18 @@ class StackCaptures:
     def busy(self):
         return self.future is not None and not self.future.done()
 
-    def request(self, kind, test, activity, quiet, still):
+    def request(self, kind, test, activity, quiet, still, checkpoint=None):
         """Sample for `kind` unless its limit is reached or another capture is running.
 
         `still()` says whether the activity is still the console's latest.
         """
         with self.lock:
-            self.request_locked(kind, test, activity, quiet, still)
+            self.request_locked(kind, test, activity, quiet, still, checkpoint)
 
-    def request_locked(self, kind, test, activity, quiet, still):
+    def request_locked(self, kind, test, activity, quiet, still, checkpoint):
         if self.stop.is_set():
             return
-        if kind == "appIdleWait" and self.probe_read is not None and not self.probe_read.is_set():
+        if kind in APP_STALLS and self.probe_read is not None and not self.probe_read.is_set():
             self.before_probe += 1
             return
         if self.counts[kind] >= STACK_CAPTURE_LIMITS[kind] or self.busy():
@@ -1502,6 +1514,8 @@ class StackCaptures:
         record = {"kind": kind, "test": test, "activity": activity,
                   "quietSeconds": None if quiet is None else round(quiet, 1),
                   "atUTC": utc_stamp(), "directory": "stacks/" + name}
+        if checkpoint is not None:
+            record["checkpoint"] = checkpoint
         self.records.append(record)
         what = ("{} stayed quiet for {:.0f} s".format(activity, quiet) if quiet is not None
                 else "backboardd dropped touch events")
@@ -1552,8 +1566,8 @@ class StackCaptures:
                 for number in range(1, rounds + 1):
                     if number > 1 and self.stop.wait(max(0, started + (number - 1) * self.period - time.monotonic())):
                         break
-                    # An idle wait can end while the job list is read, so the first round asks too.
-                    if kind == "appIdleWait" and not still():
+                    # A wait or query can end during process discovery. Check even the first round.
+                    if kind in APP_STALLS and not still():
                         record["activityEndedBeforeRound"] = number
                         break
                     taken = {"atUTC": utc_stamp()}
@@ -1566,7 +1580,7 @@ class StackCaptures:
                         role, number)) for role in roles}))
                 for taken, futures in submitted:
                     samples = {role: future.result() for role, future in futures.items()}
-                    if kind == "appIdleWait":
+                    if kind in APP_STALLS:
                         taken["sample"] = samples["app"]
                     else:
                         taken["samples"] = samples
@@ -1662,19 +1676,20 @@ class StallWatch:
     too long. Each app idle wait that does joins `idle_waits`, as {"test",
     "start", "end" (epoch seconds), "endedWith" (the line that ended it)}."""
 
-    def __init__(self, request, scale=1, idle_waits=None):
+    def __init__(self, request, scale=1, idle_waits=None, watch_own_game_queries=False):
         self.request = request
+        self.watch_own_game_queries = watch_own_game_queries
         self.quiet = {kind: seconds * scale for kind, seconds in QUIET_SECONDS.items()}
         self.idle_waits = [] if idle_waits is None else idle_waits
         self.reset()
 
     def reset(self):
-        self.test = self.activity = None
-        self.news = 0  # Counts activity lines and test starts and ends.
+        self.test = self.activity = self.checkpoint = None
 
     def close(self, now, line=None):
-        """End the idle wait under way, if one was kept, at `now`: by `line`, or with its attempt."""
+        """End the current activity and any recorded idle wait, even when an attempt exits mid-test."""
         wait = (self.activity or {}).get("wait")
+        self.activity = None
         if wait is not None and wait["end"] is None:
             wait.update(end=wall_time(now), endedWith=line)
 
@@ -1683,28 +1698,38 @@ class StallWatch:
         activity = ACTIVITY.match(text)
         if started or ENDED_TEST_CASE.search(text):
             self.close(now, text.strip()[:200])
-            self.news += 1
             self.test = "/".join(started.group(1, 2, 3)) if started else None
-            self.activity = None
+            self.checkpoint = None
         elif activity:
-            self.close(now, activity.group(1)[:200])
-            self.news += 1
-            self.activity = {"description": activity.group(1), "since": now, "news": self.news, "asked": False}
+            description = activity.group(1)
+            self.close(now, description[:200])
+            kind = {APP_IDLE_WAIT: "appIdleWait", SYNTHESIZE_EVENT: "touchConfirmation"}.get(description)
+            self.activity = {"description": description, "since": now, "kind": kind, "asked": False}
+            if self.checkpoint and description == OWN_GAME_QUERIES.get(self.checkpoint["phase"]):
+                # Consume even a fast first check. Later polls in this phase are out of scope.
+                self.activity.update(kind="ownGameQuery", checkpoint=self.checkpoint)
+                self.checkpoint = None
+        elif self.watch_own_game_queries and self.test == OWN_GAME_TEST:
+            checkpoint = OWN_GAME_CHECKPOINT.match(text)
+            if checkpoint:
+                if (self.activity or {}).get("kind") == "ownGameQuery":
+                    self.close(now, text)
+                self.checkpoint = checkpoint.groupdict()
 
     def check(self, now):
         activity = self.activity
         if self.test is None or activity is None or activity["asked"]:
             return
-        kind = {APP_IDLE_WAIT: "appIdleWait", SYNTHESIZE_EVENT: "touchConfirmation"}.get(activity["description"])
+        kind = activity["kind"]
         if kind and now - activity["since"] >= self.quiet[kind]:
             activity["asked"] = True
             if kind == "appIdleWait":
                 activity["wait"] = {"test": self.test, "start": wall_time(activity["since"]), "end": None,
                                     "endedWith": None}
                 self.idle_waits.append(activity["wait"])
-            news = activity["news"]
+            # Use identity so even an identical query in a rerun cannot revive a pending sample.
             self.request(kind, self.test, activity["description"], now - activity["since"],
-                         lambda: self.news == news)
+                         lambda: self.activity is activity, activity.get("checkpoint"))
 
 
 class DropWatch:
@@ -2833,7 +2858,7 @@ def stack_probe(captures):
     no backboardd, was stopped with its step, failed, or left no outcome, up
     to PROBE_ATTEMPTS probes in the job; otherwise copied from the marker. A
     probe cut at its own limit is not repeated. Until a probe of the job has
-    written a call graph, `captures` takes no idle-wait capture. None outside
+    written a call graph, `captures` skips idle waits and own-game queries. None outside
     CI, where nothing probes or is passed over."""
     if os.environ.get("GITHUB_ACTIONS") != "true" or not os.environ.get("RUNNER_TEMP"):
         return None
@@ -2879,7 +2904,7 @@ def run(args):
     idle_waits = []  # The stall watch's, kept should the watch fail.
     try:
         host.start()
-        supervisor.watch = StallWatch(captures.request, args.stall_scale, idle_waits)
+        supervisor.watch = StallWatch(captures.request, args.stall_scale, idle_waits, args.watch_own_game_queries)
         status["stackProbe"] = stack_probe(captures)
         if drops is not None:
             drops.start()
@@ -3036,7 +3061,10 @@ def main():
                         help="Seconds the simulator's log may take to say which touches it cancelled")
     parser.add_argument("--stall-scale", type=float, default=1,
                         help="Scales the quiet times after which stacks are sampled (20 s for the app's idle "
-                             "wait, 4 s for a synthesized event) and the time between their rounds")
+                             "wait, 4 s for a synthesized event, 10 s for an own-game query) and the time "
+                             "between their rounds")
+    parser.add_argument("--watch-own-game-queries", action="store_true",
+                        help="Sample the app when the iPad journey stalls looking for Game Detail or the second game")
     parser.add_argument("--watch-dropped-events", action="store_true",
                         help="Stream backboardd's category Common and sample SpringBoard and the app when it "
                              "drops touch events")
