@@ -121,7 +121,12 @@ class SurroundUITestCase: XCTestCase {
 
     func gameToolbarToggleIsOn(_ control: XCUIElement) -> Bool {
         guard control.exists else { return false }
+        #if targetEnvironment(macCatalyst)
+        // Hosted buttons expose selection separately from the unread count.
+        return control.isSelected
+        #else
         return control.isSelected || (control.value as? String) == "1"
+        #endif
     }
 
     func setGameAnalyzing(

@@ -1416,6 +1416,62 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
     }
 
+    func testMacGameModeButtons() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let gameID = Contract.conditionalMovesFixtureGameID
+        // A live game and Flowing Ink each add an item beside the three modes.
+        let app = launchMac([
+            Contract.liveGameBannerNavigationLaunchArgument,
+            Contract.liveGameBannerConditionalMovesLaunchArgument,
+            Contract.themeLaunchArgument, "flowingInk",
+        ], size: CGSize(width: 900, height: 600))
+        let window = mainWindow(app)
+        let game = app.buttons.matching(identifier: id.homeGame(gameID)).firstMatch
+        for _ in 0..<5 {
+            if game.exists && !game.frame.isEmpty && window.frame.contains(game.frame) { break }
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.6))
+                .scroll(byDeltaX: 0, deltaY: -200)
+        }
+        click(game, name: "Open the game with conditional moves")
+        element(id.gameDetail(gameID), in: app)
+        let chat = element(id.gameChatLog, in: app)
+        let toolbar = macToolbarItems(in: window)
+        let conditional = macToolbarItem("Conditional moves", identifier: id.gameConditionalButton, in: window)
+        let modes = [conditional, gameAnalyzeControl(in: app), gameChatControl(in: app)]
+        let clocks = ["game.clock.black", "game.clock.white"].map { toolbar.matching(identifier: $0).firstMatch }
+
+        func checkToolbar(width: CGFloat, analysis: Bool, line: UInt = #line) {
+            let ready = pollUntil(timeout: 10) {
+                self.contentSize(in: app)?.width == width && chat.exists
+                    && (modes + clocks).allSatisfy { $0.exists && !$0.frame.isEmpty && window.frame.contains($0.frame) }
+            }
+            keepWindowScreenshots("Game – Conditional moves at \(Int(width)) pt", in: app)
+            if !ready { keepHierarchy(of: app, name: "Game mode buttons") }
+            XCTAssertTrue(ready, "Expected three modes and both clocks in the toolbar with Chat open.", line: line)
+            guard ready else { return }
+            XCTAssertTrue(gameChatControl(in: app).isSelected, line: line)
+            XCTAssertEqual(gameAnalyzeControl(in: app).isSelected, analysis, line: line)
+            let frames = modes.map(\.frame).sorted { $0.minX < $1.minX }
+            for frame in frames {
+                XCTAssertGreaterThanOrEqual(min(frame.width, frame.height), 32, "\(frame)", line: line)
+            }
+            for (left, right) in zip(frames, frames.dropFirst()) {
+                XCTAssertGreaterThanOrEqual(right.minX - left.maxX, 5, "\(left) beside \(right)", line: line)
+            }
+        }
+        checkToolbar(width: 900, analysis: false)
+        click(conditional, name: "Conditional moves")
+        element(id.gameConditionalPopover, in: app)
+        element(id.gameConditionalPopoverTitle, in: app)
+        let branch = id.gameConditionalVariation(Contract.conditionalMovesFixtureBranchIDs[1])
+        click(element(branch, in: app, matching: .button), name: "Analyze the second conditional variation")
+        element(id.gameAnalyzeControlBar, in: app)
+        assertSelected(id.gameAnalysisPosition(baseMoveNumber: Contract.conditionalMovesFixtureRootMoveNumber,
+                                               movePath: Contract.conditionalMovesFixturePaths[1]), in: app)
+        checkToolbar(width: 962, analysis: true)
+    }
+
     func testMacHomeLayoutAndThemes() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

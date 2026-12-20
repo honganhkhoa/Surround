@@ -1238,6 +1238,7 @@ struct GameDetailView: View {
             result.modifier(GameToolbarLayout(
                 game: currentGame,
                 gameTitle: navigationTitle,
+                windowWidth: windowGeometry?.windowSize.width ?? geometry.size.width,
                 gameControlState: gameControlState,
                 connection: connection,
                 activityResults: nav.activityResults,
@@ -1522,6 +1523,7 @@ private struct GameToolbarLayout: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var game: Game
     let gameTitle: String
+    let windowWidth: CGFloat
     @ObservedObject var gameControlState: GameControlState
     /// The window's connection status, for the title slot's capsule and
     /// the header clocks' mark.
@@ -1617,6 +1619,11 @@ private struct GameToolbarLayout: ViewModifier {
         changePanel { interaction.setChatVisible(visible) }
     }
 
+    private func setAnalyzing(_ selected: Bool) {
+        if selected && chatIsPresented { endChatInput() }
+        changePanel { interaction.setAnalyzing(selected) }
+    }
+
     private func changePanel(_ change: () -> Void) {
         #if targetEnvironment(macCatalyst)
         // Catalyst already animates a window that grows to its new minimum.
@@ -1647,30 +1654,13 @@ private struct GameToolbarLayout: ViewModifier {
             }
             .modifier(GameToolbarMinimumTouchTarget())
         }
-        Toggle(isOn: Binding(
-            get: { analyzingIsPresented },
-            set: { selected in
-                if selected && chatIsPresented { endChatInput() }
-                changePanel { interaction.setAnalyzing(selected) }
-            }
-        )) {
-            #if targetEnvironment(macCatalyst)
-            Label(game.analysisAvailable ? "Analysis" : "Playback",
-                  systemImage: game.analysisAvailable ? "arrow.triangle.branch" : "arrow.left.and.right")
-                .padding(.horizontal, 6)
-                .foregroundStyle(.primary)
-            #else
+        Toggle(isOn: Binding(get: { analyzingIsPresented }, set: setAnalyzing)) {
             Label(game.analysisAvailable ? "Analyze mode" : "Playback mode",
                   systemImage: game.analysisAvailable ? "arrow.triangle.branch" : "arrow.left.and.right")
                 .modifier(GameToolbarMinimumTouchTarget())
-            #endif
         }
         .toggleStyle(.button)
-        #if targetEnvironment(macCatalyst)
-        .labelStyle(.titleAndIcon)
-        #else
         .labelStyle(.iconOnly)
-        #endif
         .modifier(GameDetailLegacyTint(color: theme.usesCustomDetailTint && !analyzingIsPresented
             ? theme.foreground : .accentColor))
         .accessibilityIdentifier(
@@ -1689,19 +1679,10 @@ private struct GameToolbarLayout: ViewModifier {
                 set: { selected in setChatVisible(selected) }
             )) {
                 Label("Chat", systemImage: nativeChatSymbol)
-                    #if targetEnvironment(macCatalyst)
-                    .padding(.horizontal, 6)
-                    .foregroundStyle(.primary)
-                    #else
                     .modifier(GameToolbarMinimumTouchTarget())
-                    #endif
             }
             .toggleStyle(.button)
-            #if targetEnvironment(macCatalyst)
-            .labelStyle(.titleAndIcon)
-            #else
             .labelStyle(.iconOnly)
-            #endif
             .badge(chatIsPresented ? 0 : game.chatUnreadCount)
             // iOS 27's native toolbar can retain a rendered badge after its
             // accessibility value clears. Recreate the item when it changes.
@@ -2252,10 +2233,29 @@ private struct GameToolbarLayout: ViewModifier {
 
     /// Wide windows and the Mac: modes, the control and utilities at the top.
     @ToolbarContentBuilder private func wideControlItems(_ slot: GameActiveGamesSlot) -> some ToolbarContent {
-        // Wide windows keep the modes and the control at the top.
+        #if targetEnvironment(macCatalyst)
+        let layout = MacGameModeLayout(windowWidth: windowWidth, conditional: showsConditionalMoves,
+                                       flowingInk: SurroundTheme.current(storedID: gameThemeID).isFlowingInk)
+        ToolbarItem(placement: .topBarTrailing) {
+            // Native toolbar conversion strips the label insets and substitutes
+            // the system tint. Keep the three buttons in one hosted item.
+            MacToolbarControls {
+                MacGameModeButtons(game: game, layout: layout, isAnalyzing: analyzingIsPresented,
+                                   showsChat: chatIsPresented, setAnalyzing: setAnalyzing,
+                                   setChatVisible: setChatVisible) { selectedConditionalVariation = $0 }
+                    .environment(\.surroundTheme, theme)
+                    .environmentObject(ogs)
+                    .environmentObject(nav)
+                    .screenPresentationsReport(to: nav)
+            }
+            .frame(width: layout.width, height: MacGameModeLayout.height)
+        }
+        .sharedBackgroundVisibility(.hidden)
+        #else
         GameVerticalToolbarGroup(placement: .topBarTrailing) {
             modeButtons
         }
+        #endif
         GameActiveGamesSlotItems(slot: slot)
         ToolbarItemGroup(placement: .topBarTrailing) {
             utilityButtons
