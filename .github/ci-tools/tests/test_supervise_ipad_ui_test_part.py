@@ -61,6 +61,15 @@ QUERY_TIMEOUT_CONSOLE = ("Test Case '-[SurroundUITests.MessagesNavigationUITests
                          "testMessagesSearchLoadingFailureAndRetryKeepNavigationStable]' failed (129.486 seconds).")
 QUERY_TIMEOUT_STARTED = ("Test Case '-[SurroundUITests.MessagesNavigationUITests "
                          "testMessagesSearchLoadingFailureAndRetryKeepNavigationStable]' started.")
+OWN_GAME = "SurroundUITests/SurroundUITests/testOwnGameNavigationAndSwitchingRemainResponsive"
+OWN_GAME_STARTED = ("Test Case '-[SurroundUITests.SurroundUITests "
+                    "testOwnGameNavigationAndSwitchingRemainResponsive]' started.")
+OPEN_GAME = "[OwnGameFreezeRegression] cycle=2/4 phase=open-own-game orientation=1 state=outage uptime=4508.1"
+SWITCH_GAME = OPEN_GAME.replace("open-own-game", "switch-own-game")
+DETAIL_QUERY = '    t =   219.72s         Checking existence of `"game.detail.26268398" Any`'
+ENTRY_QUERY = '    t =   246.42s         Checking existence of `"game.activeGames.entry.26268399" Button`'
+ENTRY_FIND = '    t =   166.95s         Find the "game.activeGames.entry.26268399" Button'
+HOME_FIND = '    t =    32.75s         Find the "screen.home" ScrollView'
 # What XCTest printed before CI run 40534450628's continuity timeout, which matched a main-thread hang.
 NOT_IDLE = "    t =   124.85s App animations complete notification not received, will attempt to continue."
 APP_IDLE_WAIT = "    t =    64.82s     Wait for com.honganhkhoa.Surround to idle"
@@ -1583,6 +1592,96 @@ PID    COMMAND          %CPU      TIME     STATE    MEM
         # Only the app's idle waits are kept.
         self.assertEqual(len(watch.idle_waits), 1)
 
+    def test_own_game_queries_require_the_ipad_opt_in_and_exact_test_and_exclude_xctest_retries(self):
+        for enabled, lines in [
+                (False, [OWN_GAME_STARTED, OPEN_GAME, DETAIL_QUERY]),
+                (False, [OWN_GAME_STARTED, ENTRY_FIND]),
+                (True, [CANCELLED_TOUCH_STARTED, OPEN_GAME, DETAIL_QUERY]),
+                (True, [OWN_GAME_STARTED, SWITCH_GAME, CANCELLED_TOUCH_STARTED, ENTRY_FIND]),
+                (True, [OWN_GAME_STARTED, OPEN_GAME, '    t = 12.34s Tap "Home" Button']),
+                (True, [OWN_GAME_STARTED, SWITCH_GAME, ENTRY_QUERY + " (retry 1)"]),
+                (True, [OWN_GAME_STARTED, ENTRY_FIND + " (retry 2)"])]:
+            with self.subTest(enabled=enabled, lines=lines):
+                asked = []
+                watch = supervise.StallWatch(lambda *args: asked.append(args), watch_own_game_queries=enabled)
+                for now, line in enumerate(lines):
+                    watch.feed(line, now)
+                    watch.check(now)
+                watch.check(60)
+                self.assertEqual(asked, [])
+
+    def test_own_game_queries_include_later_polls_and_finds_in_the_same_phase(self):
+        # In run 445 the first check took 9.27 s, then a second took 20.40 s and Find took 31.76 s.
+        asked = []
+        watch = supervise.StallWatch(lambda *args: asked.append(args), watch_own_game_queries=True)
+        watch.feed(OWN_GAME_STARTED, 0)
+        watch.feed(SWITCH_GAME, 130)
+        watch.feed(ENTRY_QUERY.replace("246.42", "137.28"), 137.28)
+        watch.check(146.55)
+        self.assertEqual(asked, [])
+        watch.feed(ENTRY_QUERY.replace("246.42", "146.55"), 146.55)
+        watch.check(166.95)
+        watch.feed(ENTRY_FIND, 166.95)
+        watch.check(198.71)
+        self.assertEqual([a[2] for a in asked], ['Checking existence of `"game.activeGames.entry.26268399" Button`',
+                                                'Find the "game.activeGames.entry.26268399" Button'])
+        self.assertEqual([a[5]["phase"] for a in asked], ["switch-own-game"] * 2)
+        self.assertFalse(asked[0][4]())
+        self.assertTrue(asked[1][4]())
+
+    def test_own_game_queries_span_the_whole_journey_and_keep_the_latest_checkpoint(self):
+        asked = []
+        watch = supervise.StallWatch(lambda *args: asked.append(args), watch_own_game_queries=True)
+        watch.feed(OWN_GAME_STARTED, 0)
+        watch.feed(HOME_FIND, 1)
+        watch.check(11)
+        watch.feed(OPEN_GAME.replace("open-own-game", "open-live-game"), 12)
+        watch.feed(DETAIL_QUERY.replace("26268398", "26268404"), 13)
+        watch.check(23)
+        watch.feed(OWN_GAME_STARTED, 24)
+        watch.feed(ENTRY_FIND, 25)
+        watch.check(35)
+        self.assertEqual([a[0] for a in asked], ["ownGameQuery"] * 3)
+        self.assertIsNone(asked[0][5])
+        self.assertEqual(asked[1][5]["phase"], "open-live-game")
+        self.assertIsNone(asked[2][5])
+        self.assertEqual([a[4]() for a in asked], [False, False, True])
+
+    def test_own_game_queries_sample_once_at_ten_seconds_and_expire_with_the_activity(self):
+        asked = []
+        watch = supervise.StallWatch(lambda *args: asked.append(args), watch_own_game_queries=True)
+        watch.feed(OWN_GAME_STARTED, 0)
+        watch.feed(OPEN_GAME, 1)
+        watch.feed('    t = 12.34s Tap "Home" Button', 2)
+        watch.feed(DETAIL_QUERY, 3)
+        watch.check(12.99)
+        self.assertEqual(asked, [])
+        watch.check(13)
+        watch.check(15)
+        detail, = asked
+        self.assertEqual(detail[:4], ("ownGameQuery", OWN_GAME, 'Checking existence of `"game.detail.26268398" Any`', 10))
+        self.assertTrue(detail[4]())
+        watch.feed(SWITCH_GAME, 16)
+        self.assertFalse(detail[4]())
+        watch.feed(ENTRY_QUERY, 17)
+        watch.check(27)
+        self.assertTrue(asked[1][4]())
+        watch.feed(ENTRY_QUERY + " (retry 1)", 48)
+        watch.check(60)
+        self.assertFalse(asked[1][4]())
+        self.assertEqual(len(asked), 2)
+        self.assertEqual(watch.idle_waits, [])
+
+        # A new attempt can print exactly the same sequence without ending the previous test.
+        for _ in range(2):
+            watch.reset()
+            for line in (OWN_GAME_STARTED, OPEN_GAME, DETAIL_QUERY):
+                watch.feed(line, 0)
+            watch.check(10)
+            self.assertTrue(asked[-1][4]())
+            self.assertFalse(asked[-2][4]())
+            watch.close(11)
+            self.assertFalse(asked[-1][4]())
 
     def test_pace_lines_give_each_stall_its_length_from_its_begin_time(self):
         end = datetime(2026, 11, 28, 10, 24, 10, tzinfo=timezone.utc).timestamp()
@@ -1739,9 +1838,10 @@ class SupervisorProcessTests(unittest.TestCase):
         return [(line.split()[0], int(line.split()[1])) for line in path.read_text().splitlines()] if path.exists() else []
 
     def command(self, deadline=600, min_rerun=0, interrupt_grace=5, touch_log_limit=20, stall_scale=1,
-                watch_drops=False):
+                watch_drops=False, watch_queries=False):
         return [sys.executable, str(SCRIPT), "--simulator", UDID, "--deadline-seconds", str(deadline)] + (
-                ["--watch-dropped-events"] if watch_drops else []) + [
+                ["--watch-dropped-events"] if watch_drops else []) + (
+                ["--watch-own-game-queries"] if watch_queries else []) + [
                 "--diagnostics", str(self.diagnostics), "--min-rerun-seconds", str(min_rerun),
                 "--touch-log-seconds", str(touch_log_limit), "--stall-scale", str(stall_scale),
                 "--interrupt-grace-seconds", str(interrupt_grace), "--terminate-grace-seconds", "0.5",
@@ -2661,6 +2761,131 @@ class SupervisorProcessTests(unittest.TestCase):
 
     def samples(self):
         return self.calls("sample.jsonl")
+
+    def test_an_own_game_query_samples_only_the_app_once_and_still_reruns_on_timeout(self):
+        failure = dict(QUERY_TIMEOUT_SUMMARY["testFailures"][0], testIdentifierString=OWN_GAME.split("/", 1)[1] + "()",
+                       testName=OWN_GAME.rsplit("/", 1)[1] + "()")
+        first = self.query_timeout(summary=dict(QUERY_TIMEOUT_SUMMARY, testFailures=[failure]),
+                                   console=[OWN_GAME_STARTED, SWITCH_GAME, ENTRY_QUERY,
+                                            [3, OWN_GAME_STARTED.replace("started.", "failed (361.288 seconds).")]])
+        result = self.run_supervisor({"first": first, "rerun": {"exit": 0, "summary": PASSED_SUMMARY}},
+                                     stall_scale=0.05, watch_queries=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        status = self.status()
+        self.assertEqual(status["rerun"]["causes"], ["queryTimeout"])
+        self.assertIn("-only-testing:" + OWN_GAME, self.calls()[1])
+        capture, = status["stacks"]["captures"]
+        self.assertEqual((capture["kind"], capture["test"]), ("ownGameQuery", OWN_GAME))
+        self.assertEqual(capture["checkpoint"], {"cycle": "2/4", "phase": "switch-own-game",
+                                                 "orientation": "1", "state": "outage"})
+        taken, = capture["rounds"]
+        self.assertTrue(taken["sample"]["callGraph"])
+        self.assertEqual(self.samples(), [[str(APP_PID), "2", "10", "-file",
+                                           str(self.diagnostics / capture["directory"] / "app-1.txt")]])
+
+    def test_an_own_game_query_waits_for_the_probe_and_rechecks_after_process_discovery(self):
+        captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+        self.addCleanup(captures.finish, 0)
+        captures.probe_read = threading.Event()
+        watch = supervise.StallWatch(captures.request, watch_own_game_queries=True)
+        watch.feed(OWN_GAME_STARTED, 0)
+        watch.feed(OPEN_GAME, 1)
+        watch.feed(DETAIL_QUERY, 2)
+        watch.check(12)
+        self.assertEqual((captures.before_probe, captures.records), (1, []))
+        captures.probe_read.set()
+        watch.check(13)
+        self.assertEqual(captures.records, [])
+
+        def jobs(*args):
+            watch.feed(ENTRY_QUERY + " (retry 1)", 46)
+            return {"app": APP_PID}
+
+        with mock.patch.object(captures, "jobs", jobs), mock.patch.object(captures, "sample") as sample:
+            watch.feed(SWITCH_GAME, 14)
+            watch.feed(ENTRY_QUERY, 15)
+            watch.check(25)
+            captures.future.result(timeout=5)
+            sample.assert_not_called()
+        capture, = captures.records
+        self.assertEqual((capture["rounds"], capture["activityEndedBeforeRound"]), ([], 1))
+
+    def test_own_game_queries_return_only_the_slots_reserved_before_the_first_round(self):
+        # The popover check on December 18 ended after 15.34 s. At 5.7 s
+        # for process discovery it spent the last slot before the timeout.
+        popover = DETAIL_QUERY.replace("game.detail.26268398", "game.activeGames.popover")
+        for name, expired in (("popover", popover), ("entry", ENTRY_QUERY)):
+            with self.subTest(name=name):
+                captures = supervise.StackCaptures(UDID, self.diagnostics / name, threading.Event())
+                self.addCleanup(captures.finish, 0)
+                watch = supervise.StallWatch(captures.request, watch_own_game_queries=True)
+
+                def jobs(directory, record):
+                    if len(captures.records) == 2:
+                        watch.feed(expired + " (retry 1)", 36)
+                    return {"app": APP_PID}
+
+                with mock.patch.object(captures, "jobs", jobs), mock.patch.object(
+                        captures, "sample", return_value={"callGraph": False}) as sample:
+                    watch.feed(OWN_GAME_STARTED, 0)
+                    for index, line in enumerate((HOME_FIND, expired, popover, HOME_FIND, ENTRY_FIND, DETAIL_QUERY)):
+                        if index == 2:
+                            watch.reset()
+                            watch.feed(OWN_GAME_STARTED, 39)
+                        watch.feed(line, index * 20 + 1)
+                        watch.check(index * 20 + 11)
+                        captures.future.result(timeout=5)
+                self.assertEqual([r["activity"] for r in captures.records],
+                                 [supervise.ACTIVITY.match(line)[1] for line in (HOME_FIND, expired, popover, ENTRY_FIND)])
+                ended = captures.records[1]
+                self.assertEqual((ended["rounds"], ended["activityEndedBeforeRound"]), ([], 1))
+                # A launched sample still counts even if it produced no call graph.
+                self.assertEqual(sample.call_count, 3)
+                self.assertEqual(captures.skipped, {"ownGameQuery": 2})
+
+    def test_own_game_queries_have_a_separate_capture_limit(self):
+        captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+        self.addCleanup(captures.finish, 0)
+        with mock.patch.object(captures, "capture"):
+            for _ in range(4):
+                captures.request("ownGameQuery", OWN_GAME, DETAIL_QUERY, 10, lambda: True)
+                captures.future.result(timeout=5)
+            captures.request("appIdleWait", OWN_GAME, APP_IDLE_WAIT, 20, lambda: True)
+            captures.future.result(timeout=5)
+        self.assertEqual([record["kind"] for record in captures.records], ["ownGameQuery"] * 3 + ["appIdleWait"])
+        self.assertEqual(captures.skipped, {"ownGameQuery": 1})
+
+    def test_own_game_queries_leave_room_for_either_priority_identifier_across_attempts(self):
+        other = DETAIL_QUERY.replace("26268398", "262683980")
+        for priority in (DETAIL_QUERY, ENTRY_FIND):
+            with self.subTest(priority=priority):
+                captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+                self.addCleanup(captures.finish, 0)
+                watch = supervise.StallWatch(captures.request, watch_own_game_queries=True)
+                with mock.patch.object(captures, "capture"):
+                    for attempt in ((HOME_FIND, other), (HOME_FIND, priority, ENTRY_QUERY)):
+                        watch.reset()
+                        watch.feed(OWN_GAME_STARTED, 0)
+                        for index, line in enumerate(attempt):
+                            watch.feed(line, index * 12 + 1)
+                            watch.check(index * 12 + 11)
+                            if captures.future is not None:
+                                captures.future.result(timeout=5)
+                self.assertEqual([r["activity"] for r in captures.records],
+                                 [supervise.ACTIVITY.match(line)[1] for line in (HOME_FIND, other, priority)])
+                self.assertEqual(captures.skipped, {"ownGameQuery": 2})
+
+    def test_own_game_queries_skipped_while_busy_do_not_use_the_two_other_slots(self):
+        captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+        self.addCleanup(captures.finish, 0)
+        with mock.patch.object(captures, "busy", return_value=True):
+            captures.request("ownGameQuery", OWN_GAME, HOME_FIND, 10, lambda: True)
+        with mock.patch.object(captures, "capture"):
+            for line in (ENTRY_QUERY, HOME_FIND, HOME_FIND):
+                captures.request("ownGameQuery", OWN_GAME, line, 10, lambda: True)
+                captures.future.result(timeout=5)
+        self.assertEqual([r["activity"] for r in captures.records], [ENTRY_QUERY, HOME_FIND, HOME_FIND])
+        self.assertEqual(captures.skipped, {"ownGameQuery": 1})
 
     def test_a_quiet_idle_wait_samples_the_app_three_times_and_decides_nothing(self):
         # Scaled by 0.05, the app is sampled after 1 s of quiet, its rounds starting 0.25 s apart.
