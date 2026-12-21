@@ -253,6 +253,9 @@ struct ChatLog: View {
     }
 
     private func rememberUserPosition(atEnd: Bool) {
+        // The list is the reader's now, as after a touch: where Chat sent it
+        // is behind it, and the reader's next move counts at once.
+        placeKeeper.listHasSettled()
         pinsReadingAnchor = false
         setFollowsLatestMessages(atEnd)
         session.recordScrollPosition(
@@ -352,9 +355,9 @@ struct ChatLog: View {
             }
         } else if let readingAnchor {
             // A reconnect takes all lines away and brings them back one by
-            // one. The reader's is in its place once enough others follow it.
-            // Out of order, it can come back before the first line held.
-            window.reachBack(to: readingAnchor, in: shown)
+            // one. The window waits for the reader's, which is in its place
+            // once enough others follow it.
+            window.keep(readingAnchor, in: shown)
             let isGone = !shown.contains { $0.id == readingAnchor }
             let isOnItsWay = pinsReadingAnchor && (placeKeeper.isSettling
                 ? firstVisibleLineID != readingAnchor
@@ -574,10 +577,14 @@ struct ChatLog: View {
                 .onAppear {
                     isVisible = true
                     leaveHiddenLines(of: game.chatLog, hidingPlayers: game.chatHiddenPlayerIDs)
-                    setFollowsLatestMessages(session.isAtEndOfChat)
-                    if readingAnchor != nil {
+                    if let readingAnchor {
+                        // A replay may have yet to bring the reader's line
+                        // back: the window waits for it.
+                        if followsLatestMessages { followsLatestMessages = false }
+                        window.keep(readingAnchor, in: game.visibleChatLog)
                         placeReadingAnchor()
                     } else {
+                        setFollowsLatestMessages(session.isAtEndOfChat)
                         scrollToLatestMessageIfFollowing()
                         game.markAllChatAsRead()
                     }

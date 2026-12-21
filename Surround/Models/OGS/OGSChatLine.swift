@@ -204,6 +204,20 @@ struct ChatLogWindow: Equatable {
         return true
     }
 
+    /// Chat brings the reader back to `anchor`, the line they were at, and
+    /// keeps it there as lines change. A reconnect takes all lines away and
+    /// brings them back one by one. Until the reader's line is back, the
+    /// window waits: held before, it would keep the first lines replayed
+    /// and all that follow them. Then it holds as many before it as on
+    /// opening.
+    mutating func keep(_ anchor: OGSChatLine.ID, in lines: [OGSChatLine]) {
+        if firstLineID != nil {
+            reachBack(to: anchor, in: lines)
+        } else if lines.contains(where: { $0.id == anchor }) {
+            hold(in: lines, anchor: anchor)
+        }
+    }
+
     /// The first line is one that a block now hides: `line` is the next one.
     mutating func begin(at line: OGSChatLine.ID) {
         firstLineID = line

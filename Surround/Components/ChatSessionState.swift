@@ -324,25 +324,28 @@ final class ChatLogPlaceKeeper {
 
     /// Whether the list settles only for new lines that it follows. Chat then
     /// moves it to its end and nowhere else.
-    private(set) var settlesForNewLines = false
+    var settlesForNewLines: Bool {
+        isSettling && isForNewLines && movesForAnotherReason == nil
+    }
+
+    private var isForNewLines = false
+
+    /// For a second after Chat sent the list elsewhere, or its size changed,
+    /// the list can still move without the reader. New lines that keep it
+    /// settling do not make that second longer.
+    private var movesForAnotherReason: Task<Void, Never>?
 
     func earlierLinesWillJoin() {
         expectsEarlierLines = true
     }
 
-    /// The list was sent to a line. It has a second to get there, counted in
-    /// steps: on a slow device one layout alone can take longer. New lines
-    /// that come while it settles for another reason leave that reason.
+    /// The list was sent to a line. It has a second to get there.
     func listWillSettle(forNewLines: Bool = false, then action: @escaping () -> Void) {
-        settlesForNewLines = forNewLines && (settlesForNewLines || !isSettling)
+        isForNewLines = forNewLines
+        if !forNewLines { listMovesForAnotherReason() }
         settling?.cancel()
-        settling = Task {
-            for _ in 1...10 { try? await Task.sleep(for: .milliseconds(100)) }
-            // Asked here, as the list can be sent on after the last step ended
-            // and before the main thread gets to this.
-            guard !Task.isCancelled else { return }
+        settling = afterASecond { [self] in
             settling = nil
-            settlesForNewLines = false
             action()
         }
     }
@@ -350,13 +353,31 @@ final class ChatLogPlaceKeeper {
     /// A turn or the keyboard changed the list's size. Its offset can follow
     /// a moment later, without the reader.
     func listWasResized() {
-        settlesForNewLines = false
+        listMovesForAnotherReason()
     }
 
     func listHasSettled() {
         settling?.cancel()
         settling = nil
-        settlesForNewLines = false
+        movesForAnotherReason?.cancel()
+        movesForAnotherReason = nil
+        isForNewLines = false
+    }
+
+    private func listMovesForAnotherReason() {
+        movesForAnotherReason?.cancel()
+        movesForAnotherReason = afterASecond { [self] in movesForAnotherReason = nil }
+    }
+
+    /// Counted in steps: on a slow device one layout alone can take longer.
+    private func afterASecond(_ action: @escaping () -> Void) -> Task<Void, Never> {
+        Task {
+            for _ in 1...10 { try? await Task.sleep(for: .milliseconds(100)) }
+            // Asked here, as the list can be sent on after the last step ended
+            // and before the main thread gets to this.
+            guard !Task.isCancelled else { return }
+            action()
+        }
     }
 
     /// Whether less than `distance` of the content is above what the list

@@ -212,20 +212,41 @@ final class ChatLogWindowTests: XCTestCase {
         XCTAssertEqual(window.firstLineID, "line-\(300 - opening)")
     }
 
+    /// Chat reopened at the reader's line, 950 of 1,000, while a replay had
+    /// brought back only the first 20. Held then, the window would keep them
+    /// and all that follow: it waits for the reader's line.
+    func testTheWindowWaitsForTheReadersLineThatAReplayBringsBack() throws {
+        var window = ChatLogWindow()
+        let chat = try lines(0..<1000)
+        for count in 20...chat.count {
+            window.keep("line-950", in: Array(chat.prefix(count)))
+            if count == 950 { XCTAssertNil(window.firstLineID, "Not before the reader's line is back.") }
+        }
+        XCTAssertEqual(window.firstLineID, "line-\(950 - opening)")
+        XCTAssertEqual(chat.count - window.start(in: chat, anchor: "line-950"), 1000 - 950 + opening)
+    }
+
     /// Chat reopened at the reader's line while a replay had brought back only
     /// the latest lines. Out of order, the reader's line can come after them.
     func testAHeldWindowReachesBackToTheReadersLineThatAReplayBringsLate() throws {
         var window = ChatLogWindow()
-        let chat = try lines(0..<200)
-        window.hold(in: Array(chat.suffix(opening)), anchor: "line-120")
-        XCTAssertEqual(window.firstLineID, "line-150")
-        XCTAssertEqual(window.start(in: chat, anchor: "line-120"), 150, "Held without the reader's line.")
+        let chat = try lines(0..<200), latest = Array(chat.suffix(opening))
+        window.keep("line-120", in: latest)
+        XCTAssertNil(window.firstLineID, "Not held without the reader's line.")
+        window.keep("line-120", in: [chat[120]] + latest)
+        XCTAssertEqual(window.firstLineID, "line-120", "No line before it is back yet.")
+        window.keep("line-120", in: chat)
+        XCTAssertEqual(window.start(in: chat, anchor: "line-120"), 120, "Earlier lines join as the reader goes back.")
 
+        // A window held after the reader's line reaches back to it.
+        window.begin(at: "line-150")
         XCTAssertFalse(window.reachBack(to: "line-170", in: chat), "A line the window holds.")
         XCTAssertFalse(window.reachBack(to: "gone", in: chat))
-        XCTAssertTrue(window.reachBack(to: "line-120", in: chat))
+        window.keep("line-120", in: chat)
         XCTAssertEqual(window.start(in: chat, anchor: "line-120"), 120 - opening)
         XCTAssertFalse(window.reachBack(to: "line-120", in: chat))
+        XCTAssertFalse(window.reachBack(to: "line-\(120 - opening)", in: chat), "The first line held.")
+        XCTAssertEqual(window.firstLineID, "line-\(120 - opening)")
 
         var unheld = ChatLogWindow()
         XCTAssertFalse(unheld.reachBack(to: "line-120", in: chat), "Without a first line, the window finds the reader's line itself.")
@@ -268,12 +289,14 @@ final class ChatLogWindowTests: XCTestCase {
 /// Who moved Chat's list to its end or away from it.
 final class GameChatEndTests: XCTestCase {
     /// A list 400 points tall over 2,000 points of messages.
-    private func end(at offset: CGFloat, contentHeight: CGFloat = 2000) -> GameChatEnd {
+    private func end(
+        at offset: CGFloat, contentHeight: CGFloat = 2000, height: CGFloat = 400, bottomInset: CGFloat = 0
+    ) -> GameChatEnd {
         GameChatEnd(ScrollGeometry(
             contentOffset: CGPoint(x: 0, y: offset),
             contentSize: CGSize(width: 300, height: contentHeight),
-            contentInsets: EdgeInsets(),
-            containerSize: CGSize(width: 300, height: 400)
+            contentInsets: EdgeInsets(top: 0, leading: 0, bottom: bottomInset, trailing: 0),
+            containerSize: CGSize(width: 300, height: height)
         ))
     }
 
@@ -320,10 +343,15 @@ final class GameChatEndTests: XCTestCase {
             "A finger on the list."
         )
         XCTAssertFalse(end(at: 1500).isReadersMove(from: nil, interacting: false, settling: false, followsNewLines: false))
-        // The keyboard or a turn changes a size.
-        XCTAssertFalse(
-            end(at: 1500, contentHeight: 2100).isReadersMove(from: end(at: 1600), interacting: false, settling: true, followsNewLines: true)
-        )
+        // The keyboard or a turn changes a size: of the messages, of the
+        // list, or of the space at its bottom.
+        let resized = [
+            end(at: 1500, contentHeight: 2100), end(at: 1200, height: 300), end(at: 1200, bottomInset: 300),
+        ]
+        for moved in resized {
+            XCTAssertFalse(moved.isReached)
+            XCTAssertFalse(moved.isReadersMove(from: end(at: 1600), interacting: false, settling: true, followsNewLines: true))
+        }
     }
 }
 
@@ -400,6 +428,24 @@ final class ChatLogPlaceKeeperTests: XCTestCase {
         keeper.listWillSettle(forNewLines: true) {}
         keeper.listHasSettled()
         XCTAssertFalse(keeper.settlesForNewLines, "A touch.")
+    }
+
+    /// After a turn, or as Chat opens, the list can move without the reader
+    /// for a second. New lines that come faster keep it settling, but not for
+    /// that reason: a second on, leaving the end is the reader's doing again.
+    func testNewLinesDoNotMakeTheSecondAfterATurnLonger() throws {
+        let keeper = ChatLogPlaceKeeper()
+        keeper.listWasResized()
+        keeper.listWillSettle {}
+        let turned = Date.now
+        var since: TimeInterval?
+        while since == nil, Date.now < turned + 10 {
+            keeper.listWillSettle(forNewLines: true) {}
+            if keeper.settlesForNewLines { since = Date.now.timeIntervalSince(turned) }
+            RunLoop.main.run(until: .now + 0.4)
+        }
+        let time = try XCTUnwrap(since, "New lines every 0.4 s kept the turn's reason for 10 s.")
+        XCTAssertGreaterThanOrEqual(time, 1)
     }
 
     /// The time to settle is for the layouts after a turn. On a slow device
