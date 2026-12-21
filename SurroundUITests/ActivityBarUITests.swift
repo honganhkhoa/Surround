@@ -1464,8 +1464,8 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
                         file: StaticString = #filePath, line: UInt = #line) -> XCUIApplication {
         var arguments = [SurroundUITestContract.activityStateLaunchArgument, state.rawValue]
         #if DEBUG
-        if caller == "testTheBarHidesWithTheKeyboard()",
-           ProcessInfo.processInfo.environment["SURROUND_UI_KEYBOARD_IDLE"] == "1", isPhone, !isDuo {
+        if SurroundUITestContract.probesKeyboardIdle(in: caller, environment: ProcessInfo.processInfo.environment),
+           isPhone, !isDuo {
             arguments.append(SurroundUITestContract.keyboardIdleProbeLaunchArgument)
         }
         #endif

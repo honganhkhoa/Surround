@@ -1534,6 +1534,12 @@ extension SurroundUITestContract {
         (environment["SURROUND_UI_NOTICES_HOST_PROBE"] ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
     }
 
+    /// The iPhone runner passes the checked Swift method name without parentheses.
+    static func probesKeyboardIdle(in caller: String, environment: [String: String]) -> Bool {
+        guard let method = environment["SURROUND_UI_KEYBOARD_IDLE"] else { return false }
+        return caller == method + "()"
+    }
+
     /// Opens the Activity list once at launch, over the offline root:
     /// `--surround-activity-open sheet`, or `game-popover`, which opens game
     /// 26268404 and then its in-game control's popover. It needs an
