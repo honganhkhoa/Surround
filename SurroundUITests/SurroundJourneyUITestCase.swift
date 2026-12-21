@@ -319,6 +319,11 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
             click(gameAnalyzeControl(in: app), name: "Analysis", file: file, line: line)
             return
         }
+        if identifier == id.gameAnalyzeActionsMenu {
+            let actions = element(identifier, in: app, file: file, line: line)
+            click(actions, name: "More analysis actions", file: file, line: line)
+            return
+        }
         #endif
         let element = element(
             identifier,

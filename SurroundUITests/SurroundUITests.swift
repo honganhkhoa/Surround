@@ -183,6 +183,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
+        #if targetEnvironment(macCatalyst)
+        // AppKit exposes a menu item's subtitle as part of its title.
+        if menuItem.title.contains(subtitle) { return }
+        #endif
         let combinedMenuItemText = [
             menuItem.identifier,
             menuItem.label,
@@ -234,7 +238,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #if targetEnvironment(macCatalyst)
         let confirmationButton = app.sheets
             .buttons
-            .matching(identifier: "Delete branch")
+            .matching(NSPredicate(format: "title == %@ OR identifier == %@", "Delete branch", "Delete branch"))
             .firstMatch
         let appeared = confirmationButton.exists(within: 10)
         if !appeared {
@@ -250,13 +254,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             file: file,
             line: line
         )
-        tap(
-            confirmationButton,
-            description: "Delete branch confirmation",
-            in: app,
-            file: file,
-            line: line
-        )
+        click(confirmationButton, name: "Delete branch confirmation", file: file, line: line)
         #else
         tap(
             SurroundUITestContract.AccessibilityID.gameAnalyzeConfirmDelete,
@@ -307,7 +305,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             .scrollView,
             identifier: SurroundUITestContract.AccessibilityID.gameAnalyzeTreeScroll
         ).allElementsBoundByIndex
-        let frames = [app.frame, analysisTree.frame]
+        #if targetEnvironment(macCatalyst)
+        // Catalyst reports screen coordinates for the tree, but no frame
+        // for the application. Clip to the actual game window.
+        let windowFrame = mainWindow(app).frame
+        #else
+        let windowFrame = app.frame
+        #endif
+        let frames = [windowFrame, analysisTree.frame]
             + ancestorScrollViews.map { $0.frame }
         var viewport = CGRect.infinite
         for frame in frames {
@@ -1561,6 +1566,11 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(hasNews(), "Themes counts the four new themes before the first visit.")
         click(themes, name: "Themes")
         let sheet = element(id.screenAllThemes, in: app)
+        let first = element(id.themeOption("standard"), in: app).frame
+        let fourth = element(id.themeOption("nebulaPearl"), in: app).frame
+        let fifth = element(id.themeOption("flowingInk"), in: app).frame
+        XCTAssertEqual(fourth.minY, first.minY, accuracy: 1, "The sheet fits four themes across.")
+        XCTAssertGreaterThan(fifth.minY, first.maxY - 1, "The next theme starts a new row.")
         keepWindowScreenshots("Home – All Themes", in: app)
         click(element(id.themeSheetDone, in: app), name: "Done")
         XCTAssertTrue(pollUntil(timeout: 10) { !sheet.exists && themes.exists && !hasNews() },
@@ -1594,10 +1604,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             XCTAssertTrue(window.frame.contains(item.frame), "\(title) is inside the narrow window.")
         }
         choose("Boards")
-        XCTAssertTrue(pollUntil(timeout: 10) { boards[0].frame.width >= 159 })
+        XCTAssertTrue(pollUntil(timeout: 10) { boards[0].frame.width >= 266 })
         XCTAssertLessThan(firstRowCount(), columns, "The grid wraps as the window narrows.")
         for board in boards {
-            XCTAssertGreaterThanOrEqual(board.frame.width, 159)
+            XCTAssertGreaterThanOrEqual(board.frame.width, 266)
             XCTAssertEqual(board.frame.width, board.frame.height, accuracy: 1)
             XCTAssertLessThanOrEqual(board.frame.maxX, window.frame.maxX)
         }
@@ -5059,26 +5069,31 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    private var homeConditionalLaunchArguments: [String] {
+        var launchArguments = [
+            SurroundUITestContract.compatibilityScreenshotLaunchArgument,
+            SurroundUITestContract.compatibilitySceneLaunchArgument,
+            SurroundUITestContract.CompatibilityScene.home.rawValue,
+        ]
+        #if targetEnvironment(macCatalyst)
+        // Leave room for the plan buttons below the second band of large boards.
+        launchArguments += [
+            SurroundUITestContract.catalystWindowSizeLaunchArgument,
+            "1440x840",
+        ]
+        #endif
+        return launchArguments
+    }
+
     func testHomeBoardsStayAlignedWithConditionalMoveButtons() throws {
         try XCTSkipIf(
             UIDevice.current.userInterfaceIdiom == .phone,
             "Full Home game cards require the regular-width iPad or Mac layout."
         )
-
-        var launchArguments = [
-            SurroundUITestContract.compatibilityScreenshotLaunchArgument,
-            SurroundUITestContract.compatibilitySceneLaunchArgument,
-            SurroundUITestContract.CompatibilityScene.home.rawValue,
-            SurroundUITestContract.homeBoardAlignmentLaunchArgument,
-        ]
-        #if targetEnvironment(macCatalyst)
-        launchArguments += [
-            SurroundUITestContract.catalystWindowSizeLaunchArgument,
-            "1440x760",
-        ]
-        #endif
         let app = launchApp(
-            additionalLaunchArguments: launchArguments,
+            additionalLaunchArguments: homeConditionalLaunchArguments + [
+                SurroundUITestContract.homeBoardAlignmentLaunchArgument,
+            ],
             orientation: .landscapeRight
         )
 
@@ -5135,7 +5150,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             "The two planned games must occupy neighboring grid columns."
         )
         #if targetEnvironment(macCatalyst)
-        XCTAssertGreaterThanOrEqual(topBoardFrame.width, 159, "Mac tiles keep a 160 pt board within rounding.")
+        XCTAssertGreaterThanOrEqual(topBoardFrame.width, 266, "Large boards keep detailed stones.")
         #else
         XCTAssertGreaterThan(
             topBoardFrame.width,
@@ -5208,7 +5223,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             "Neighboring tiles keep their plan buttons level."
         )
         #if targetEnvironment(macCatalyst)
-        keepWindowScreenshots("Home – planned moves at 1440 × 760", in: app)
+        keepWindowScreenshots("Home – planned moves at 1440 × 840", in: app)
         #else
         keepScreenshot("home-board-alignment-ipad", in: app)
         #endif
@@ -5337,7 +5352,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     }
 
     /// Phones keep 120 pt boards in one grouped list. Wide layouts put
-    /// tiles side by side with a 266 pt minimum on iPad and 160 pt on Mac.
+    /// tiles side by side with a 266 pt minimum on iPad and Mac.
     func testHomeLayoutKeepsBoardSizesAcrossWidths() {
         #if targetEnvironment(macCatalyst)
         let isPhone = false
@@ -5370,12 +5385,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                            "The phone lists a section's games in one column.")
         } else {
             for board in [first, second] {
-                #if targetEnvironment(macCatalyst)
-                XCTAssertGreaterThanOrEqual(board.frame.width, 159, "Mac tiles keep a 160 pt board within rounding.")
-                #else
                 XCTAssertGreaterThanOrEqual(board.frame.width, 266,
                                             "Large tiles keep boards at the detailed size.")
-                #endif
             }
             XCTAssertEqual(first.frame.minY, second.frame.minY, accuracy: 1,
                            "A wide Home bands a section's tiles side by side.")
@@ -5402,24 +5413,38 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #endif
         let gameID = SurroundUITestContract.conditionalMovesFixtureGameID
         let app = launchApp(
-            additionalLaunchArguments: [
-                SurroundUITestContract.compatibilityScreenshotLaunchArgument,
-                SurroundUITestContract.compatibilitySceneLaunchArgument,
-                SurroundUITestContract.CompatibilityScene.home.rawValue,
-            ],
+            additionalLaunchArguments: homeConditionalLaunchArguments,
             orientation: orientation
         )
 
-        let homeButton = elementAfterScrolling(
-            SurroundUITestContract.AccessibilityID
-                .homeConditionalButton(gameID),
-            in: app,
-            matching: .button
-        )
-        XCTAssertEqual(homeButton.label, "Conditional moves")
+        func press(_ button: XCUIElement, _ name: String, line: UInt = #line) {
+            #if targetEnvironment(macCatalyst)
+            click(button, name: name, line: line)
+            #else
+            tap(button, description: name, in: app, line: line)
+            #endif
+        }
+
+        let id = SurroundUITestContract.AccessibilityID.self
+        #if targetEnvironment(macCatalyst)
+        let window = mainWindow(app)
+        // A larger board can put its plan below the fold. Scroll inside
+        // the Home pane and click the visible button at its centre.
+        let homeButton = app.buttons.matching(identifier: id.homeConditionalButton(gameID)).firstMatch
+        for _ in 0..<5 {
+            if homeButton.exists && !homeButton.frame.isEmpty && window.frame.contains(homeButton.frame) { break }
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.6))
+                .scroll(byDeltaX: 0, deltaY: -200)
+        }
+        XCTAssertTrue(window.frame.contains(homeButton.frame))
+        let homeDismissalPoint = window.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.1))
+        #else
+        let homeButton = elementAfterScrolling(id.homeConditionalButton(gameID), in: app, matching: .button)
         scrollIntoTappableArea(homeButton, in: app)
         let homeDismissalPoint = popoverDismissalPoint(in: app, navigationTitle: "Active games")
-        tap(homeButton, description: "Home Conditional button", in: app)
+        #endif
+        XCTAssertEqual(homeButton.label, "Conditional moves")
+        press(homeButton, "Home Conditional button")
         XCTAssertFalse(
             app.descendants(matching: .any)
                 .matching(
@@ -5470,29 +5495,22 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             restoring: [SurroundUITestContract.AccessibilityID.screenHome]
         )
 
-        let gameButton = elementAfterScrolling(
-            SurroundUITestContract.AccessibilityID.homeGame(gameID),
-            in: app,
-            matching: .button
-        )
+        #if targetEnvironment(macCatalyst)
+        let gameButton = element(id.homeGame(gameID), in: app, matching: .button)
+        #else
+        let gameButton = elementAfterScrolling(id.homeGame(gameID), in: app, matching: .button)
         scrollIntoTappableArea(gameButton, in: app)
-        tap(gameButton, description: "conditional fixture board", in: app)
-        element(
-            SurroundUITestContract.AccessibilityID.gameDetail(gameID),
-            in: app
-        )
+        #endif
+        press(gameButton, "conditional fixture board")
+        element(id.gameDetail(gameID), in: app)
 
-        let detailButton = element(
-            SurroundUITestContract.AccessibilityID.gameConditionalButton,
-            in: app,
-            matching: .button
-        )
+        #if targetEnvironment(macCatalyst)
+        let detailButton = macToolbarItem("Conditional moves", identifier: id.gameConditionalButton, in: window)
+        #else
+        let detailButton = element(id.gameConditionalButton, in: app, matching: .button)
+        #endif
         XCTAssertEqual(detailButton.label, "Conditional moves")
-        tap(
-            detailButton,
-            description: "Game Detail Conditional moves button",
-            in: app
-        )
+        press(detailButton, "Game Detail Conditional moves button")
         element(
             SurroundUITestContract.AccessibilityID.gameConditionalPopover,
             in: app
@@ -5505,13 +5523,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertEqual(detailPopoverTitle.label, "Conditional moves plan")
         let selectedPath = SurroundUITestContract
             .conditionalMovesFixturePaths[1]
-        tap(
-            SurroundUITestContract.AccessibilityID.gameConditionalVariation(
-                SurroundUITestContract.conditionalMovesFixtureBranchIDs[1]
-            ),
-            in: app,
-            matching: .button
-        )
+        let variationID = id.gameConditionalVariation(SurroundUITestContract.conditionalMovesFixtureBranchIDs[1])
+        press(element(variationID, in: app, matching: .button), "Analyze the second conditional variation")
 
         element(
             SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar,
@@ -5690,6 +5703,20 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             "Expected the server echo to restore the selected conditional variation."
         )
 
+        #if targetEnvironment(macCatalyst)
+        // The Mac's 250 pt Analysis pane uses the narrow bar. Add and
+        // Remove stay in More, including after the first successful Add.
+        XCTAssertFalse(quickAddConditional.exists)
+        XCTAssertFalse(quickRemoveConditional.exists)
+        tap(id.gameAnalyzeActionsMenu, in: app)
+        let restoredRemove = analyzeMenuItem(id.gameAnalyzeRemoveConditional,
+                                             catalystTitle: "Remove from conditional moves", in: app)
+        XCTAssertTrue(restoredRemove.isEnabled)
+        XCTAssertFalse(analyzeMenuItem(id.gameAnalyzeAddConditional,
+                                       catalystTitle: "Add to conditional moves", in: app).isEnabled)
+        dismissAnalyzeActionsMenu(containing: restoredRemove, in: app,
+                                  restoring: [id.gameDetail(gameID), id.gameAnalyzeTreeScroll])
+        #else
         let quickRemoveAfterAdd = element(
             SurroundUITestContract.AccessibilityID
                 .gameAnalyzeQuickRemoveConditional,
@@ -5771,6 +5798,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             in: app,
             matching: .button
         )
+        #endif
         keepScreenshot("conditional-analyze-detail-\(idiom)", in: app)
 
         tap(
@@ -5785,14 +5813,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let conditionalDeleteWarning =
             "This removes the selected move and every move after it in this branch. "
             + "Conditional-move variations in this branch will also be removed."
-        let conditionalDeleteWarningText = app.staticTexts
-            .matching(
-                NSPredicate(
-                    format: "label == %@",
-                    conditionalDeleteWarning
-                )
-            )
+        #if targetEnvironment(macCatalyst)
+        let conditionalDeleteWarningText = app.sheets.staticTexts
+            .matching(NSPredicate(format: "value == %@ OR label == %@", conditionalDeleteWarning, conditionalDeleteWarning))
             .firstMatch
+        #else
+        let conditionalDeleteWarningText = app.staticTexts
+            .matching(NSPredicate(format: "label == %@", conditionalDeleteWarning)).firstMatch
+        #endif
         XCTAssertTrue(
             conditionalDeleteWarningText.exists(within: 10),
             "Expected Delete branch to warn about registered conditional variations."
