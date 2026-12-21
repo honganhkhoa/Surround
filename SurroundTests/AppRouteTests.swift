@@ -266,6 +266,106 @@ final class AppRouteTests: XCTestCase {
     }
 
     @MainActor
+    func testAGamePickedInGameHistoryTakesThePlaceOfAnOpenOnItsWayToHome() throws {
+        let navigation = NavigationService()
+        let picked = makeGame(41)
+        navigation.requestGameOpen(try route(.publicGames, game: 98))
+        navigation.showHistoryGame(picked)
+        XCTAssertEqual(navigation.pendingGameOpen?.rootView, .publicGames,
+                       "A pick in Game history leaves an open on its way to Public games.")
+
+        navigation.requestGameOpen(try route(.home, game: 99))
+        navigation.showHistoryGame(picked)
+
+        XCTAssertNil(navigation.pendingGameOpen,
+                     "Game history is Home's: the open's game would take its place when it arrived.")
+        XCTAssertTrue(navigation.gameHistory.activeGame === picked)
+    }
+
+    /// An open's game shows in the open's tab when it comes, unless another
+    /// open took the open's place meanwhile.
+    @MainActor
+    func testAnOpensGameShowsInItsTabWhenItArrives() throws {
+        let navigation = NavigationService()
+        navigation.home.activeGameShowsCarousel = false
+        navigation.requestGameOpen(try route(.home, game: 40))
+        let replaced = try XCTUnwrap(navigation.pendingGameOpen)
+        navigation.requestGameOpen(try route(.home, game: 41))
+        let latest = try XCTUnwrap(navigation.pendingGameOpen)
+
+        navigation.finishGameOpen(replaced, with: makeGame(40))
+        XCTAssertNil(navigation.home.activeGame, "An open whose place another took shows nothing")
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 41)
+
+        navigation.finishGameOpen(latest, with: makeGame(41))
+        XCTAssertEqual(navigation.home.activeGame?.ogsID, 41)
+        XCTAssertTrue(navigation.home.activeGameShowsCarousel, "A game that has not finished shows its carousel")
+        XCTAssertNil(navigation.pendingGameOpen)
+
+        navigation.requestGameOpen(try route(.publicGames, game: 42))
+        navigation.finishGameOpen(try XCTUnwrap(navigation.pendingGameOpen), with: makeGame(42))
+        XCTAssertEqual(navigation.publicGames.activeGame?.ogsID, 42)
+        XCTAssertEqual(navigation.home.activeGame?.ogsID, 41, "Home keeps its game")
+        XCTAssertNil(navigation.pendingGameOpen)
+
+        navigation.requestGameOpen(try route(.home, game: 43))
+        let finished = makeGame(43)
+        finished.gamePhase = .finished
+        navigation.finishGameOpen(try XCTUnwrap(navigation.pendingGameOpen), with: finished)
+        XCTAssertEqual(navigation.home.activeGame?.ogsID, 43)
+        XCTAssertFalse(navigation.home.activeGameShowsCarousel, "A finished game shows none")
+    }
+
+    /// An open's game that comes while the window's account is covered by a
+    /// superchat shows, and an open held under the cover, which came later,
+    /// still runs once the cover lowers: an arrival ends no open but its own.
+    @MainActor
+    func testAGameThatArrivesLeavesTheOpenHeldUnderTheCover() throws {
+        let cover = Cover(isRaised: false)
+        let navigation = window(store: SuperchatStore(preferences: nil), cover: cover)
+        navigation.requestGameOpen(try route(.home, game: 40))
+        let request = try XCTUnwrap(navigation.pendingGameOpen)
+        cover.isRaised = true
+        navigation.goToActiveGame(game: makeGame(45))
+
+        navigation.finishGameOpen(request, with: makeGame(40))
+        XCTAssertEqual(navigation.home.activeGame?.ogsID, 40)
+        XCTAssertNil(navigation.pendingGameOpen)
+
+        cover.isRaised = false
+        navigation.replayHeldNavigation()
+        XCTAssertEqual(navigation.home.activeGame?.ogsID, 45, "The open held under the cover runs")
+    }
+
+    /// The same while the window is being cleared, where a pick would end
+    /// the open held under the cover. An open of another of Home's games
+    /// runs at once while Home's game is on top, and starts the clearing.
+    @MainActor
+    func testAGameThatArrivesAsTheWindowIsClearedLeavesTheOpenHeldUnderTheCover() throws {
+        try skipOnTheMac()
+        let cover = Cover(isRaised: false)
+        let navigation = window(store: SuperchatStore(preferences: nil), cover: cover)
+        let covering = Covering()
+        navigation.windowPresentations = covering
+        navigation.looksAgain = covering.looksAgain
+        navigation.home.activeGame = makeGame(39)
+        navigation.requestGameOpen(try route(.home, game: 40))
+        let request = try XCTUnwrap(navigation.pendingGameOpen)
+        XCTAssertTrue(navigation.isClearingTheWindow)
+        cover.isRaised = true
+        navigation.goToActiveGame(game: makeGame(45))
+
+        navigation.finishGameOpen(request, with: makeGame(40))
+        XCTAssertEqual(navigation.home.activeGame?.ogsID, 40)
+        covering.goes()
+        XCTAssertFalse(navigation.isClearingTheWindow)
+
+        cover.isRaised = false
+        navigation.replayHeldNavigation()
+        XCTAssertEqual(navigation.home.activeGame?.ogsID, 45, "The open held under the cover runs")
+    }
+
+    @MainActor
     func testActiveGameTapReturnsHomeFromEveryOtherSection() throws {
         let liveGame = Game(
             width: 9,
@@ -1211,6 +1311,182 @@ final class AppRouteTests: XCTestCase {
 
         navigation.goToActiveGame(game: makeGame(46))
         XCTAssertEqual(navigation.home.activeGame?.ogsID, 46, "Its next open runs")
+    }
+
+    /// A game the user picks while the window is being cleared for an open,
+    /// as in the moment between a sheet going and the open running, is the
+    /// latest thing they asked for. The open that waited never runs: of
+    /// whatever kind, it would replace the pick, in its tab or by taking the
+    /// window to another.
+    @MainActor
+    func testAPickWhileTheWindowIsClearedEndsTheOpenThatWaits() throws {
+        try skipOnTheMac()
+        let picks: [(name: String, rootView: RootView,
+                     pick: @MainActor (NavigationService, StackRouter, Game) -> Void,
+                     shown: @MainActor (NavigationService, StackRouter) -> Game?)] = [
+            ("A pick on Home", .home, { nav, _, game in nav.showHomeGame(game) }, { nav, _ in nav.home.activeGame }),
+            ("A pick in Public games", .publicGames,
+             { nav, _, game in nav.showPublicGame(game) }, { nav, _ in nav.publicGames.activeGame }),
+            ("A pick in Game history", .home,
+             { nav, _, game in nav.showHistoryGame(game) }, { nav, _ in nav.gameHistory.activeGame }),
+            ("A pick on a profile on Home", .home,
+             { nav, stack, game in stack.openGame(game, using: nav) }, { _, stack in self.topGame(of: stack) }),
+            ("A pick on a profile in Public games", .publicGames,
+             { nav, stack, game in stack.openGame(game, using: nav) }, { _, stack in self.topGame(of: stack) }),
+        ]
+        for (pickName, rootView, pick, shown) in picks {
+            for (name, open, hasRun) in everyOpen {
+                let (navigation, covering) = coveredWindow()
+                navigation.main.rootView = rootView
+                let stack = stackWithAProfile(on: rootView)
+                try open(navigation)
+                // UIKit has taken the sheet away; one more look has to find nothing.
+                covering.goes(looks: NavigationService.emptyLooksInARow - 1)
+                XCTAssertFalse(hasRun(navigation), "\(name) waits")
+                let picked = makeGame(41)
+
+                pick(navigation, stack, picked)
+                XCTAssertTrue(navigation.isClearingTheWindow, "\(pickName) after \(name): the clearing goes on")
+                covering.goes()
+
+                XCTAssertFalse(hasRun(navigation), "\(pickName) ends \(name), which never runs")
+                XCTAssertTrue(shown(navigation, stack) === picked, "\(pickName) stays after \(name)")
+                XCTAssertEqual(navigation.main.rootView, rootView, "\(pickName) after \(name)")
+                XCTAssertFalse(navigation.isClearingTheWindow, "\(pickName) after \(name)")
+                XCTAssertFalse(covering.isLookedAt(), "\(pickName) after \(name): the looking ends")
+            }
+        }
+    }
+
+    /// An open that comes after the pick is later still: it waits for the
+    /// clearing under way, and runs once the window is clear. The pick is in
+    /// Public games: after one on Home, an open to Home only changes the game
+    /// Home shows, and runs at once.
+    @MainActor
+    func testAnOpenAfterAPickWaitsAndRuns() throws {
+        try skipOnTheMac()
+        let (navigation, covering) = coveredWindow()
+        navigation.main.rootView = .publicGames
+        navigation.goToActiveGame(game: makeGame(45))
+        // UIKit has taken the sheet away, so a clearing that the pick ended
+        // would leave nothing for the next open to wait for.
+        covering.goes(looks: NavigationService.emptyLooksInARow - 1)
+        navigation.showPublicGame(makeGame(41))
+        navigation.openGame(46, closesNewGame: true)
+        XCTAssertNil(navigation.pendingGameOpen, "It waits for the clearing under way")
+        XCTAssertEqual(covering.dismissals, [true], "UIKit is asked once")
+
+        covering.goes()
+        XCTAssertEqual(navigation.main.rootView, .home)
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 46)
+        XCTAssertNil(navigation.home.activeGame, "Only the latest open runs")
+        XCTAssertEqual(navigation.publicGames.activeGame?.ogsID, 41, "Public games keeps the pick")
+    }
+
+    /// The control of Home's game switches it in place, which is a pick on
+    /// Home: an open that waits never runs. With Home's game on top only an
+    /// open that leaves the game waits; one that changes it runs at once.
+    @MainActor
+    func testASwitchByHomesGameControlEndsTheOpenThatWaits() throws {
+        try skipOnTheMac()
+        let opens: [(name: String, open: @MainActor (NavigationService) throws -> Void,
+                     hasRun: @MainActor (NavigationService) -> Bool)] = [
+            ("A link to Home", { XCTAssertTrue($0.handle(appURL: try self.link(.home))) },
+             { $0.home.activeGame == nil }),
+            ("A link to a public game", { XCTAssertTrue($0.handle(appURL: try self.link(.publicGames, game: 43))) },
+             { $0.pendingGameOpen?.ogsGameID == 43 }),
+            ("All messages", { $0.openMessagesInbox() }, { $0.main.rootView == .privateMessages }),
+        ]
+        for (name, open, hasRun) in opens {
+            let (navigation, covering) = coveredWindow()
+            navigation.home.activeGame = makeGame(40)
+            try open(navigation)
+            covering.goes(looks: NavigationService.emptyLooksInARow - 1)
+            XCTAssertFalse(hasRun(navigation), "\(name) waits")
+            let picked = makeGame(41)
+
+            GameControlSwitch.inPlace.perform(picked, navigation: navigation) { navigation.home.activeGame = $0 }
+            covering.goes()
+
+            XCTAssertFalse(hasRun(navigation), "The switch ends \(name), which never runs")
+            XCTAssertTrue(navigation.home.activeGame === picked, "The switch stays after \(name)")
+            XCTAssertEqual(navigation.main.rootView, .home, name)
+            XCTAssertFalse(covering.isLookedAt(), "\(name): the looking ends")
+        }
+    }
+
+    /// A game picked in a sheet or a popover, as on a profile there, goes
+    /// with it as the window is cleared, so the open that waits still runs.
+    @MainActor
+    func testAPickInASheetLeavesTheOpenThatWaits() throws {
+        try skipOnTheMac()
+        let (navigation, covering) = coveredWindow()
+        navigation.goToActiveGame(game: makeGame(45))
+        stackWithAProfile(on: nil).openGame(makeGame(41), using: navigation)
+        covering.goes()
+        XCTAssertEqual(navigation.home.activeGame?.ogsID, 45, "The open runs")
+    }
+
+    /// A game picked on a profile on a tab's own stack takes the place of an
+    /// open on its way to that tab, as a pick in the tab's list does, and
+    /// leaves one on its way to another. One picked in a sheet ends nothing.
+    @MainActor
+    func testAPickOnAProfileTakesThePlaceOfAnOpenOnItsWayToItsTab() throws {
+        let navigation = NavigationService()
+        navigation.requestGameOpen(try route(.home, game: 99))
+        stackWithAProfile(on: nil).openGame(makeGame(41), using: navigation)
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 99, "A pick in a sheet ends nothing")
+        stackWithAProfile(on: .publicGames).openGame(makeGame(41), using: navigation)
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 99, "A pick on another tab leaves it")
+
+        let home = stackWithAProfile(on: .home)
+        home.openGame(makeGame(41), using: navigation)
+        XCTAssertNil(navigation.pendingGameOpen, "Its game would replace the pick when it arrived")
+        XCTAssertEqual(topGame(of: home)?.ogsID, 41)
+
+        navigation.requestGameOpen(try route(.home, game: 98))
+        let biography = stackWithAProfile(on: .home)
+        biography.openGame(gameID: 42, using: navigation, service: OGSService.previewInstance())
+        XCTAssertNil(navigation.pendingGameOpen, "A biography's game link is a pick too")
+        XCTAssertEqual(biography.path.last, .game(42))
+    }
+
+    /// Picking the game below a profile again returns to it, and is a pick
+    /// all the same: the open that waits never runs.
+    @MainActor
+    func testAPickOfTheGameBelowAProfileEndsTheOpenThatWaits() throws {
+        try skipOnTheMac()
+        let (navigation, covering) = coveredWindow()
+        let stack = StackRouter()
+        stack.tabRoot = .home
+        let picked = makeGame(41)
+        stack.openGame(picked, using: navigation)
+        stack.openProfile(playerID: 7)
+        navigation.goToActiveGame(game: makeGame(45))
+        covering.goes(looks: NavigationService.emptyLooksInARow - 1)
+
+        stack.openGame(picked, using: navigation)
+        covering.goes()
+
+        XCTAssertEqual(stack.path, [.game(41)], "It returns to the game below the profile")
+        XCTAssertNil(navigation.home.activeGame, "The open that waited never runs")
+        XCTAssertFalse(navigation.isClearingTheWindow)
+    }
+
+    /// A tab's own stack, or with nil a sheet's, with a profile pushed on it.
+    @MainActor
+    private func stackWithAProfile(on rootView: RootView?) -> StackRouter {
+        let stack = StackRouter()
+        stack.tabRoot = rootView
+        stack.openProfile(playerID: 7)
+        return stack
+    }
+
+    /// The game on top of a stack.
+    @MainActor
+    private func topGame(of stack: StackRouter) -> Game? {
+        guard case .game(let id)? = stack.path.last else { return nil }
+        return stack.games[id]
     }
 
     /// Every open takes away what covers the window, through UIKit, and

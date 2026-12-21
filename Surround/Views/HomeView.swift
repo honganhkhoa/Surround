@@ -658,11 +658,7 @@ struct HomeView: View {
     ) {
         guard nav.pendingGameOpen?.id == request.id else { return }
         failedGameOpen = nil
-        showGameDetail(
-            game: game,
-            showsCarousel: game.gamePhase != .finished
-        )
-        nav.clearPendingGameOpen(id: request.id)
+        nav.finishGameOpen(request, with: game)
     }
 
     private func retryFailedGameOpen() {

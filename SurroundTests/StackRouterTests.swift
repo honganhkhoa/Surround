@@ -707,13 +707,13 @@ final class StackRouterTests: XCTestCase {
             }),
         ]
         let opens: [(name: String, rootView: RootView, route: StackRoute, ask: (NavigationService) throws -> Void,
-                     show: (NavigationService) -> Void)] = [
+                     show: (NavigationService) throws -> Void)] = [
             ("A link to a game on Home", .home, .homeGame,
              { $0.handle(route: try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 42))) },
-             { $0.showHomeGame(game) }),
+             { $0.finishGameOpen(try XCTUnwrap($0.pendingGameOpen), with: game) }),
             ("A link to a public game", .publicGames, .publicGame,
              { $0.handle(route: try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 42))) },
-             { $0.showPublicGame(game) }),
+             { $0.finishGameOpen(try XCTUnwrap($0.pendingGameOpen), with: game) }),
             ("A live game's chip or banner", .home, .homeGame,
              { $0.goToActiveGame(game: game) }, { _ in }),
         ]
@@ -735,7 +735,7 @@ final class StackRouterTests: XCTestCase {
                     router.follow(nav.gameHistory.activeGame != nil, of: .historyGame, in: open.rootView, using: nav)
                     if !stackComesFirst { router.reset(in: open.rootView, using: nav) }
                     XCTAssertEqual(router.path, before, "\(context): the screens stay for the game.")
-                    open.show(nav)
+                    try open.show(nav)
                     router.follow(true, of: open.route, in: open.rootView, using: nav)
 
                     XCTAssertEqual(paths, [[open.route]], context)

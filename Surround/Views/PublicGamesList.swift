@@ -64,8 +64,7 @@ struct PublicGamesList: View {
                   nav.pendingGameOpen?.id == request.id else {
                 return
             }
-            nav.publicGames.activeGame = resolution.game
-            nav.clearPendingGameOpen(id: request.id)
+            nav.finishGameOpen(request, with: resolution.game)
         } catch {
             guard !Task.isCancelled,
                   nav.pendingGameOpen?.id == request.id else {

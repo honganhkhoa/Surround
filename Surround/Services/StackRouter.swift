@@ -374,6 +374,11 @@ final class StackRouter: ObservableObject {
     /// does: a game opened from a profile there closes the list and opens
     /// in the window instead of being pushed.
     var gameOpenOverride: ((Int) -> Void)?
+    /// The tab whose own stack this is, which that stack sets as it appears;
+    /// nil in a sheet, a cover or a popover. A game picked on a tab's stack
+    /// takes the place of the opens that would replace it
+    /// (`NavigationService.gameIsPicked(on:)`).
+    var tabRoot: RootView?
     /// The connection status of the Activity list in this stack, while the
     /// list is in it. The cards the list pushes dim their actions by it, as
     /// its rows do, and a conversation pushed above it is Activity's.
@@ -391,26 +396,30 @@ final class StackRouter: ObservableObject {
     }
 
     /// Opening a game already below the profile returns to that same screen,
-    /// retaining its analysis, chat draft and connection owner.
+    /// retaining its analysis, chat draft and connection owner. On a tab's
+    /// own stack the game is a pick on that tab.
     func openGame(_ game: Game, using navigation: NavigationService) {
         guard let gameID = game.ogsID, gameID > 0 else { return }
         if let gameOpenOverride {
             gameOpenOverride(gameID)
             return
         }
+        if let tabRoot { navigation.gameIsPicked(on: tabRoot) }
         if returnToExistingGame(gameID: gameID, using: navigation) { return }
         games[gameID] = game
         present(.game(gameID))
     }
 
-    /// A biography's game link stays in its originating stack. Cached models
-    /// retain their connection owner; an uncached destination loads REST detail.
+    /// A biography's game link stays in its originating stack, where it is a
+    /// pick like any other. Cached models retain their connection owner; an
+    /// uncached destination loads REST detail.
     func openGame(gameID: Int, using navigation: NavigationService, service: OGSService) {
         guard gameID > 0 else { return }
         if let gameOpenOverride {
             gameOpenOverride(gameID)
             return
         }
+        if let tabRoot { navigation.gameIsPicked(on: tabRoot) }
         if returnToExistingGame(gameID: gameID, using: navigation) { return }
         if let game = service.knownProfileGame(gameID: gameID)
             ?? service.cachedOverviewGame(gameID: gameID) {
@@ -1303,6 +1312,7 @@ struct AppNavigationStack<Content: View>: View {
         .environment(\.openPlayerProfile) { navigation.openProfile($0) }
         .environment(\.openPlayerConversation) { navigation.openConversation($0) }
         .onAppear {
+            navigation.tabRoot = rootView
             isVisible = true
             updateActivity()
             reportGameRoutes()

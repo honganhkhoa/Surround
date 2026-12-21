@@ -535,6 +535,42 @@ final class ChatSessionStateTests: XCTestCase {
         XCTAssertTrue(session.showsFailureAlert(composerID: returning))
     }
 
+    /// A failure is told as its alert shows: at once when it comes over its
+    /// page with Chat open, and it then goes with its page. One that comes
+    /// while Chat is closed has not been told, even after an earlier one was:
+    /// it stays as its page goes, and shows when Chat does.
+    func testAFailureThatCameWithChatClosedWaitsForChat() {
+        let session = ChatSessionState(), composer = UUID(), next = UUID(), returning = UUID()
+        session.composerAppeared(id: composer, shareFocusRequestID: nil)
+        session.failure = .messageSend
+        XCTAssertTrue(session.showsFailureAlert(composerID: composer))
+        session.gamePresentationDisappeared()
+        XCTAssertNil(session.failure, "Told at once, it goes with its page.")
+
+        // One that is told and closed, on a composer another layout drew.
+        session.setGamePresentationActive(true)
+        session.composerAppeared(id: composer, shareFocusRequestID: nil)
+        session.failure = .variationRetryable
+        session.composerAppeared(id: next, shareFocusRequestID: nil)
+        session.failureAlertClosed(composerID: next)
+        XCTAssertNil(session.failure)
+
+        // Chat closes, and then a send fails.
+        session.composerDisappeared(id: next)
+        session.failure = .messageSend
+        XCTAssertFalse(session.showsFailureAlert(composerID: next))
+
+        session.gamePresentationDisappeared()
+        XCTAssertEqual(session.failure, .messageSend, "It has not been told, so it stays.")
+
+        session.setGamePresentationActive(true)
+        XCTAssertEqual(session.failure, .messageSend)
+        session.composerAppeared(id: returning, shareFocusRequestID: nil)
+        XCTAssertTrue(session.showsFailureAlert(composerID: returning))
+        session.gamePresentationDisappeared()
+        XCTAssertNil(session.failure, "Once told, it goes with its page.")
+    }
+
     func testReturningToRetainedMainRouteSubmitsOnlyItsPublicDraft() {
         let store = GameChatSessionStore()
         let home = store.session(for: .OGS(101), accountID: 7)

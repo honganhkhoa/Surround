@@ -58,7 +58,9 @@ final class ChatSessionState: ObservableObject {
         setMessage(message, in: channel)
     }
     @Published private(set) var isSending = false
-    @Published var failure: Failure?
+    @Published var failure: Failure? {
+        didSet { isFailureTold = showsFailure }
+    }
     @Published private(set) var wantsInputFocus = false
     @Published private(set) var focusRestorationRevision = 0
     @Published private(set) var composerPresentationID = UUID()
@@ -87,6 +89,10 @@ final class ChatSessionState: ObservableObject {
     private var sendID: UUID?
     private var activeComposerID: UUID?
     private var isGamePresentationActive = true
+    /// Whether the failure's alert has shown, as the failure came or since.
+    /// Only a told failure goes with its page: one that came while the page
+    /// was away, or while its chat was closed, waits until the chat shows.
+    private var isFailureTold = false
     private var hasFocusIntent = false
     private var consumedShareFocusRequestID: UUID?
     private(set) var focusRevision = 0
@@ -174,7 +180,8 @@ final class ChatSessionState: ObservableObject {
         sizeTransitionFocus = nil
         isGamePresentationActive = false
         activeComposerID = nil
-        failure = nil // Its alert goes with the page, so it has been told.
+        // An alert that showed goes with the page, and its failure with it.
+        if isFailureTold { failure = nil }
         if hasFocusIntent {
             dismissInput()
         }
@@ -209,9 +216,17 @@ final class ChatSessionState: ObservableObject {
         if isActiveComposer(composerID) { failure = nil }
     }
 
-    /// The composer has become the active one, which nothing publishes.
+    /// The failure's alert shows now: over its page, with its chat.
+    private var showsFailure: Bool {
+        failure != nil && activeComposerID.map(isActiveComposer) == true
+    }
+
+    /// The composer has become the active one, which nothing publishes. Its
+    /// alert then shows, and the failure has been told.
     private func askForFailureAlert() {
-        if failure != nil { objectWillChange.send() }
+        guard failure != nil else { return }
+        if showsFailure { isFailureTold = true }
+        objectWillChange.send()
     }
 
     func shouldRestoreInputFocus(composerID: UUID, revision: Int) -> Bool {

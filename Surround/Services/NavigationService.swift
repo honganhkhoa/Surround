@@ -488,6 +488,17 @@ class NavigationService: ObservableObject {
         heldInternalNavigation = nil
         clearing = nil
     }
+
+    /// The user picked a game on a tab. The pick is the latest thing they
+    /// asked for, so an open that waits for the window to be cleared, such
+    /// as a link tapped as a sheet closed, never runs: of whatever kind, it
+    /// would replace the pick a moment later, in its tab or by taking the
+    /// window to another. The clearing goes on, and ends with nothing to
+    /// run: a sheet that SwiftUI shows late, once the one over it has gone,
+    /// goes too. Under a superchat's cover nothing can be picked.
+    private func endOpenThatWaits() {
+        if clearing != nil { heldInternalNavigation = nil }
+    }
     #endif
 
     /// A visible Game Detail shows a live game that has not ended, whoever
@@ -619,20 +630,62 @@ class NavigationService: ObservableObject {
         pendingGameOpen = nil
     }
 
-    /// Shows a game the user picks on Home. It takes the place of an open
-    /// still on its way there, such as a link's game being fetched, which
-    /// would otherwise replace the pick when it arrives.
+    /// The user picked a game on `rootView`'s tab: in one of the window's
+    /// lists, on a profile pushed on the tab's own stack, or with the control
+    /// of Home's game. The pick takes the place of an open still on its way
+    /// to that tab, such as a link's game being fetched, which would replace
+    /// the pick when it arrived, and of an open that waits for the window to
+    /// be cleared. An open on its way to another tab stays: its game shows
+    /// there, and the window stays here. A game picked on a stack in a sheet
+    /// or a popover, as on a profile there, is not one: it goes with its
+    /// presentation as the window is cleared, and the open still runs. The
+    /// popover of the control of Home's game is not such a stack: its picker
+    /// and its live rows change Home's game in place, a pick on Home.
+    func gameIsPicked(on rootView: RootView) {
+        #if MAIN_APP || TESTING
+        endOpenThatWaits()
+        #endif
+        if pendingGameOpen?.rootView == rootView { pendingGameOpen = nil }
+    }
+
+    /// Shows a game the user picks on Home (`gameIsPicked(on:)`).
     func showHomeGame(_ game: Game, showsCarousel: Bool = true) {
-        if pendingGameOpen?.rootView == .home { pendingGameOpen = nil }
+        gameIsPicked(on: .home)
         home.activeGameShowsCarousel = showsCarousel
         home.activeGame = game
     }
 
-    /// Shows a game the user picks in Public games. Like a pick on Home, it
-    /// takes the place of an open still on its way there.
+    /// Shows a game the user picks in Public games (`gameIsPicked(on:)`).
     func showPublicGame(_ game: Game) {
-        if pendingGameOpen?.rootView == .publicGames { pendingGameOpen = nil }
+        gameIsPicked(on: .publicGames)
         publicGames.activeGame = game
+    }
+
+    /// Shows a game the user picks in their own Game history, which is
+    /// Home's: an open's game would take Game history's place when it
+    /// arrived (`gameIsPicked(on:)`).
+    func showHistoryGame(_ game: Game) {
+        gameIsPicked(on: .home)
+        gameHistory.activeGame = game
+    }
+
+    /// The game an open was on its way to show has come: it shows in the
+    /// open's tab, and the open ends, unless something took its place
+    /// meanwhile. Unlike a pick it leaves an open that waits, such as one
+    /// held under a superchat's cover: that one came later, and runs in its
+    /// turn.
+    func finishGameOpen(_ request: PendingGameOpen, with game: Game) {
+        guard pendingGameOpen?.id == request.id else { return }
+        pendingGameOpen = nil
+        switch request.rootView {
+        case .home:
+            home.activeGameShowsCarousel = game.gamePhase != .finished
+            home.activeGame = game
+        case .publicGames:
+            publicGames.activeGame = game
+        default:
+            break
+        }
     }
 
     private func dismissTrackedNavigation(
