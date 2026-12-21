@@ -457,6 +457,10 @@ case "$phase" in
         part_test_case="$messages_test_case"
         part_test_source="$messages_test_source"
         part_result_name="Messages"
+        # Only the hosted Messages parts guarantee a full-size iPad at launch.
+        if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+          export TEST_RUNNER_SURROUND_UI_FULL_SIZE_IPAD=1
+        fi
         ;;
     esac
     if [[ "$part" == "1" ]]; then
