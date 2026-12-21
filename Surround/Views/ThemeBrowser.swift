@@ -144,7 +144,7 @@ struct AllThemesLink: View {
     private var seenThemes = ""
     @State private var showingAllThemes = false
     /// For the sheet below: a presented stack takes the window's navigation
-    /// from its presenter (`reportsScreenPresentation(handingOver:close:)`).
+    /// from its presenter (`takesNavigation(of:)`).
     @EnvironmentObject private var nav: NavigationService
 
     init(selection: Binding<SurroundTheme>, route: AllThemesRoute = .sheet, store: SurroundService = .active) {
@@ -211,7 +211,7 @@ struct AllThemesLink: View {
                             }
                         }
                 }
-                .reportsScreenPresentation(handingOver: nav) { showingAllThemes = false }
+                .takesNavigation(of: nav)
             }
         }
     }
@@ -237,7 +237,7 @@ struct ThemeStrip: View {
     @State private var showingSupporter = false
     @State private var rowWidth: CGFloat = 0
     /// For the sheets below: a presented stack takes the window's navigation
-    /// from its presenter (`reportsScreenPresentation(handingOver:close:)`).
+    /// from its presenter (`takesNavigation(of:)`).
     @EnvironmentObject private var nav: NavigationService
     /// Tiles grow with the text size, and fewer show.
     @ScaledMetric(relativeTo: .caption) private var textScale: CGFloat = 1
@@ -295,7 +295,7 @@ struct ThemeStrip: View {
                     ThemePageSheet(theme: theme, store: store) {
                         page = nil
                     }
-                    .reportsScreenPresentation(handingOver: nav) { page = nil }
+                    .takesNavigation(of: nav)
                 }
         }
     }
@@ -334,7 +334,7 @@ struct ThemeStrip: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
         .sheet(isPresented: $showingSupporter) {
             SupporterSheet(isPresented: $showingSupporter, store: store)
-                .reportsScreenPresentation(handingOver: nav) { showingSupporter = false }
+                .takesNavigation(of: nav)
         }
     }
 
@@ -481,7 +481,6 @@ struct RestoreThemePurchases: View {
         } message: {
             Text("No Supporter tier or theme purchase was found for this Apple Account.", comment: "Message of the alert after Restore Purchases found nothing")
         }
-        .reportsScreenDialog(isPresented: foundNothing) { foundNothing = false }
     }
 }
 
@@ -899,7 +898,7 @@ struct ThemePageDebugOpener: ViewModifier {
                 ThemePageSheet(theme: theme, store: store) {
                     page = nil
                 }
-                .reportsScreenPresentation(handingOver: nav) { page = nil }
+                .takesNavigation(of: nav)
             }
     }
 }

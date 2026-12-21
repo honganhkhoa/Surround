@@ -1171,10 +1171,9 @@ extension EnvironmentValues {
 ///
 /// As the root of a sheet's, a cover's or a popover's content it takes the
 /// window's navigation from its presenter, not from the environment it
-/// inherits: `reportsPresentation(_:to:)` and
-/// `reportsScreenPresentation(handingOver:close:)` hand it over. On the Mac
-/// the content's first build can come before that environment, and this
-/// body reads the navigation.
+/// inherits: `takesNavigation(of:)` hands it over. On the Mac the content's
+/// first build can come before that environment, and this body reads the
+/// navigation.
 struct AppNavigationStack<Content: View>: View {
     @EnvironmentObject private var nav: NavigationService
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)

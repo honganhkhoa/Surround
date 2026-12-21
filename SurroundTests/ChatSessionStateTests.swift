@@ -497,6 +497,44 @@ final class ChatSessionStateTests: XCTestCase {
         XCTAssertEqual(home.message(in: .malkovich), "Hidden-from-opponent note")
     }
 
+    /// A failure's alert shows over the page with the chat only, and it is
+    /// told once, whoever closes it.
+    func testAFailuresAlertStaysWithItsPageAndIsToldOnce() {
+        let session = ChatSessionState(), composer = UUID(), next = UUID(), returning = UUID()
+        session.composerAppeared(id: composer, shareFocusRequestID: nil)
+        session.failure = .variationRetryable
+        XCTAssertTrue(session.showsFailureAlert(composerID: composer))
+
+        // Another layout draws the composer anew.
+        var publishes = 0
+        let changes = session.objectWillChange.sink { publishes += 1 }
+        defer { changes.cancel() }
+        session.composerAppeared(id: next, shareFocusRequestID: nil)
+        XCTAssertEqual(publishes, 1, "The new one draws again and asks for the alert.")
+        session.failureAlertClosed(composerID: composer)
+        XCTAssertTrue(session.showsFailureAlert(composerID: next), "The old one's alert goes with it and ends nothing.")
+
+        // An open clears the window, and then leaves the page.
+        session.failureAlertClosed(composerID: next)
+        XCTAssertNil(session.failure)
+
+        // Another of Home's games takes the place of this one under the alert.
+        session.failure = .variationRetryable
+        session.gamePresentationDisappeared()
+        session.failureAlertClosed(composerID: next)
+        XCTAssertNil(session.failure, "It does not come up again with its game.")
+
+        // One that comes while the page is away waits for it.
+        session.failure = .messageSend
+        publishes = 0
+        session.composerAppeared(id: returning, shareFocusRequestID: nil)
+        XCTAssertFalse(session.showsFailureAlert(composerID: returning), "The page that is left draws its next composer.")
+        XCTAssertEqual(publishes, 0)
+        session.setGamePresentationActive(true)
+        XCTAssertEqual(publishes, 1)
+        XCTAssertTrue(session.showsFailureAlert(composerID: returning))
+    }
+
     func testReturningToRetainedMainRouteSubmitsOnlyItsPublicDraft() {
         let store = GameChatSessionStore()
         let home = store.session(for: .OGS(101), accountID: 7)

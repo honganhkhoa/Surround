@@ -226,7 +226,6 @@ struct AnalyzeControlBar: View {
                 Text("This removes the selected move and every move after it in this branch.")
             }
         }
-        .reportsScreenDialog(isPresented: pendingDeletion != nil) { pendingDeletion = nil }
     }
 
     private func controlBarContent(

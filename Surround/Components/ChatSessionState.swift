@@ -158,6 +158,7 @@ final class ChatSessionState: ObservableObject {
     func composerAppeared(id: UUID, shareFocusRequestID: UUID?) {
         activeComposerID = id
         guard isGamePresentationActive else { return }
+        askForFailureAlert()
         requestShareFocus(shareFocusRequestID)
     }
 
@@ -173,6 +174,7 @@ final class ChatSessionState: ObservableObject {
         sizeTransitionFocus = nil
         isGamePresentationActive = false
         activeComposerID = nil
+        failure = nil // Its alert goes with the page, so it has been told.
         if hasFocusIntent {
             dismissInput()
         }
@@ -184,6 +186,7 @@ final class ChatSessionState: ObservableObject {
     func setGamePresentationActive(_ active: Bool) {
         if active {
             isGamePresentationActive = true
+            askForFailureAlert()
         } else {
             gamePresentationDisappeared()
         }
@@ -191,6 +194,24 @@ final class ChatSessionState: ObservableObject {
 
     func isActiveComposer(_ id: UUID) -> Bool {
         isGamePresentationActive && activeComposerID == id
+    }
+
+    /// A failure's alert shows over the page with the chat only, never over
+    /// the game that took its place.
+    func showsFailureAlert(composerID: UUID) -> Bool {
+        failure != nil && isActiveComposer(composerID)
+    }
+
+    /// The alert has gone, by its button or with everything else as an open
+    /// clears the window. Either way the failure has been told. A composer
+    /// that another layout has replaced ends nothing: the next one tells it.
+    func failureAlertClosed(composerID: UUID) {
+        if isActiveComposer(composerID) { failure = nil }
+    }
+
+    /// The composer has become the active one, which nothing publishes.
+    private func askForFailureAlert() {
+        if failure != nil { objectWillChange.send() }
     }
 
     func shouldRestoreInputFocus(composerID: UUID, revision: Int) -> Bool {

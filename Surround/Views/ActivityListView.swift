@@ -1081,7 +1081,7 @@ struct ActivitySheetPresenter: ViewModifier {
                             }
                         }
                 }
-                .reportsPresentation(.activityList, to: nav)
+                .takesNavigation(of: nav)
                 .environmentObject(ogs)
                 .environmentObject(nav)
                 .presentationDetents([.large])
@@ -1155,7 +1155,7 @@ struct ActivityPopoverPresenter: View {
                 connection: connection
             )
         }
-        .reportsPresentation(.activityList, to: nav)
+        .takesNavigation(of: nav)
         .environmentObject(ogs)
         .environmentObject(nav)
         .frame(idealWidth: 400, idealHeight: 620)

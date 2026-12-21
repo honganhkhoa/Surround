@@ -727,7 +727,6 @@ struct HomeView: View {
         .popover(isPresented: $showingAppearance) {
             HomeAppearanceOptions(displayMode: $displayMode)
                 .presentationCompactAdaptation(.popover)
-                .reportsScreenPresentation { showingAppearance = false }
         }
     }
 
@@ -967,7 +966,6 @@ struct HomeView: View {
         } message: {
             Text("The game may have ended or could not be loaded. Please try again.")
         }
-        .reportsScreenDialog(isPresented: failedGameOpen != nil, close: cancelFailedGameOpen)
         .stackDestination(isPresented: Binding(
             get: { nav.home.activeGame != nil },
             set: {
@@ -1018,7 +1016,7 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showingSupporterTiers) {
             SupporterSheet(isPresented: $showingSupporterTiers, store: .active)
-                .reportsScreenPresentation(handingOver: nav) { showingSupporterTiers = false }
+                .takesNavigation(of: nav)
         }
         .onChange(of: ogs.user?.id) { _, _ in
             resetRecentFinishedGames()
@@ -1077,7 +1075,7 @@ struct HomeView: View {
                     .environmentObject(ogs)
                     .environmentObject(nav)
             }
-            .reportsPresentation(.newGame, to: nav)
+            .takesNavigation(of: nav)
             .presentationSizing(.page)
         }
         .sheet(isPresented: $nav.home.showingPreferredSettings) {
@@ -1094,7 +1092,7 @@ struct HomeView: View {
                     .environmentObject(ogs)
                     .environmentObject(nav)
             }
-            .reportsPresentation(.settings, to: nav)
+            .takesNavigation(of: nav)
         }
         .sheet(isPresented: $nav.home.showingSettings) {
             AppNavigationStack {
@@ -1110,7 +1108,7 @@ struct HomeView: View {
                     .environmentObject(ogs)
                     .environmentObject(nav)
             }
-            .reportsPresentation(.settings, to: nav)
+            .takesNavigation(of: nav)
         }
         // A Task, not a task(id:). A task(id:) doesn't run while Home's own
         // game covers Home, so an open from that game, such as Activity's,
@@ -1124,7 +1122,12 @@ struct HomeView: View {
             if let request, request.id == pendingGameOpenTask?.requestID { return }
             pendingGameOpenTask?.task.cancel()
             pendingGameOpenTask = nil
-            guard let request else { return }
+            guard let request else {
+                // A later open took its place, so a failure whose alert has
+                // not come up, as under Home's own game, never shows.
+                failedGameOpen = nil
+                return
+            }
             let task = Task {
                 await resolvePendingGameOpen(request)
                 if pendingGameOpenTask?.requestID == request.id { pendingGameOpenTask = nil }

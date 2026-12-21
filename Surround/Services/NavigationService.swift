@@ -255,14 +255,12 @@ class NavigationService: ObservableObject {
     /// what each shows; correspondence and spectator screens still need
     /// notices. Each window has its own service.
     @Published var gameDetailNotificationContexts: [UUID: GameDetailNotificationContext] = [:]
-    #if MAIN_APP
+    #if MAIN_APP || TESTING
     /// This window's demo game, while it is open. It lives here, above the
     /// screens that open it: they are rebuilt when the window's layout
     /// changes (the Duo folded, unfolded or turned), and the demo stays open
     /// with its board. A constant, so it never publishes through this service.
     let demoGames = DemoGameCoordinator()
-    #endif
-    #if MAIN_APP || TESTING
     /// This window's screens that hide Activity's bar: Game Detail and
     /// conversations, pushed or in Messages' side pane. A constant, so its
     /// changes never publish through this service. Only Activity's hosts
@@ -308,76 +306,13 @@ class NavigationService: ObservableObject {
     /// is covered by a moderator superchat.
     var navigationHold: NavigationHold?
 
-    /// A sheet or a popover of this window that an open closes as it runs.
-    enum Presentation: CaseIterable {
-        /// The Activity list as a sheet or a popover, a game's control's
-        /// popover among them.
-        case activityList
-        case newGame
-        /// The iPad's account sheet.
-        case accountSheet
-        /// Home's Settings, and its preferred settings.
-        case settings
-        /// A sheet, a popover, an alert or a confirmation dialog that one
-        /// screen presents and keeps the state of, such as a game's
-        /// settings, a player's details, Home's Appearance or "Delete
-        /// branch?". An open that resets the stacks pops its screen, and it
-        /// closes with the screen. Only the screen can close it before
-        /// that, so it reports how (`reportsScreenPresentation(close:)`,
-        /// `reportsScreenDialog(isPresented:close:)`).
-        case ofAScreen
-        /// The window's demo game, a cover over everything else. Inside a
-        /// sheet it goes with the sheet, as what a screen presents does.
-        /// Where a tab's own screen presents it, it is still the window's
-        /// (`DemoGameCoordinator`): when that screen is popped or its tab is
-        /// left, the window's root presents it again, over what the open
-        /// has just shown. So there every open closes it first, a game
-        /// open too.
-        case demoGame
-    }
-
-    /// What the app itself asked for while covered, or while the window
-    /// still showed something that the open closes.
+    /// What the app itself asked for while covered, or while the window was
+    /// being cleared for it.
     enum HeldNavigation {
         case route(AppRoute)
-        case gameOpen(AppRoute, closesNewGame: Bool, closesAccountSheet: Bool)
+        case gameOpen(AppRoute, closesNewGame: Bool)
         case activeGame(Game)
         case messagesInbox
-
-        /// What it closes of what the window presents. A game open resets
-        /// no stack and lists nothing that a screen presents: it closes
-        /// that only where it shows its game in the tab on screen
-        /// (`showsItsGameInTheTabOnScreen`). The others reset every stack,
-        /// and so close that too.
-        var closes: Set<Presentation> {
-            switch self {
-            case .gameOpen(_, let closesNewGame, let closesAccountSheet):
-                var closes: Set<Presentation> = [.activityList]
-                if closesNewGame { closes.insert(.newGame) }
-                if closesAccountSheet { closes.insert(.accountSheet) }
-                return closes
-            case .route, .activeGame, .messagesInbox:
-                return Set(Presentation.allCases)
-            }
-        }
-    }
-
-    /// One presentation on screen, as its content reported it.
-    private struct ReportedPresentation {
-        let presentation: Presentation
-        /// The reported presentation whose content presents this one. This
-        /// one goes with it.
-        let enclosing: UUID?
-        /// Stop a window-owned cover moving to another host when the
-        /// presentation it belongs to is told to close.
-        let whenParentCloses: (() -> Void)?
-        /// Closes a screen's own presentation.
-        let close: (() -> Void)?
-        /// An alert or a confirmation dialog. It has no content whose
-        /// disappearance says that it has gone: it is reported by its
-        /// flag, and the window says when it has gone
-        /// (`windowPresentsSomething`).
-        let isDialog: Bool
     }
     /// The latest link, widget or notification tap this window received,
     /// with its app-wide ticket.
@@ -385,152 +320,129 @@ class NavigationService: ObservableObject {
     /// This window's latest internal open.
     private(set) var heldInternalNavigation: HeldNavigation?
 
-    /// What this window presents now: each from its content's appearance to
-    /// its disappearance, which comes once the sheet or the popover has gone
-    /// (`reportsPresentation(_:to:)`, `reportsScreenPresentation(close:)`).
-    private var presentationsOnScreen: [UUID: ReportedPresentation] = [:]
-    /// Those of them that an open told to close and that have not gone yet:
-    /// the outermost ones, since what is inside one goes with it. Every open
-    /// waits for all of them, the one that closed them and any that takes
-    /// its place.
-    private var closingPresentations: Set<UUID> = []
-    /// The wait that is under way: for those to go, for the main-queue turn
-    /// after the last of them went, or for the window to present nothing.
-    private var presentationWait: UUID?
-
-    /// How long an open waits for a presentation that never reports it has
-    /// gone. A sheet goes in about half a second, and a game's control's
-    /// popover in about a second and a half.
-    static var longestPresentationWait: TimeInterval = 3
-    private static let presentationLog = Logger(subsystem: "com.honganhkhoa.Surround", category: "Navigation")
-    /// Whether UIKit presents anything over this window now. Set by the
-    /// window's root (`readsPresentationWindow(for:)`); with none, as in
-    /// tests, nothing does.
-    var windowPresentsSomething: (() -> Bool)?
+    /// What covers this window's screens. Set by the window's root
+    /// (`letsOpensClearItsWindow(of:)`); with none, as in most tests, every
+    /// open runs at once.
+    var windowPresentations: (any WindowPresentations)?
+    /// The clearing of the window that is under way, and that an open waits
+    /// for.
+    private var clearing: UUID?
+    /// Nothing may come up by itself meanwhile, such as the review prompt.
+    var isClearingTheWindow: Bool { clearing != nil }
+    /// Something would not leave the window, and the open that waited runs
+    /// all the same.
+    private var runsOverTheWindow = false
+    /// Puts off the next look at what is left in the window. Tests look when
+    /// they like.
+    var looksAgain: (@escaping () -> Void) -> Void = {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: $0)
+    }
+    /// How many looks UIKit gets: ten seconds of the app's own time. While
+    /// the app stands still it takes no look, so a slow device gets longer.
+    static let longestClearing = 200
+    /// How many looks in a row have to find nothing. SwiftUI shows a sheet
+    /// that was asked for under another one 50 ms after that one has gone,
+    /// and one look, or a second, can fall in between.
+    static let emptyLooksInARow = 3
+    private static let log = Logger(subsystem: "com.honganhkhoa.Surround", category: "Navigation")
     /// Whether Home's stack shows Home's game on top, with no screen pushed
     /// over it. Set by Home's stack (`AppNavigationStack`); with none, as in
     /// tests, it does while Home has a game.
     var homesGameIsOnTop: (() -> Bool)?
-    /// Until when the open that waits also waits for the window to present
-    /// nothing: it closed an alert or a dialog, or a sheet with one on it.
-    /// In the system's uptime, which a change of the clock doesn't move.
-    private var dialogWaitDeadline: TimeInterval?
-    /// How often an open that waits for an alert or a dialog to go asks.
-    static var dialogPoll: TimeInterval = 0.05
-    /// Runs an open that waited: a main-queue turn after what it waited for
-    /// reported that it had gone. The report comes from inside SwiftUI's
-    /// update for the disappearance, and the open pops a screen, switches
-    /// tabs and pushes a game, which it starts outside that update. Tests
-    /// run it at once.
-    var runsAfterPresentations: (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }
-
-    /// A presentation's content is on screen, or an alert's or a dialog's
-    /// flag is set (`isDialog`). `enclosing` is the reported presentation
-    /// whose content presents it, and `close` closes a screen's own.
-    func presentationAppeared(_ presentation: Presentation, whenParentCloses: (() -> Void)? = nil,
-                              id: UUID, inside enclosing: UUID? = nil, close: (() -> Void)? = nil,
-                              isDialog: Bool = false) {
-        presentationsOnScreen[id] = ReportedPresentation(presentation: presentation, enclosing: enclosing,
-                                                         whenParentCloses: whenParentCloses,
-                                                         close: close, isDialog: isDialog)
-        // A cover can first appear as the app returns from the background,
-        // after an incoming link has already closed its sheet.
-        if let whenParentCloses, isInsideWhatIsClosing(id) { whenParentCloses() }
-        // An alert or a dialog that first shows on something an open has
-        // already told to close goes with it, like one that was there
-        // before: the open that waits also waits for the window.
-        if isDialog, isInsideWhatIsClosing(id) {
-            dialogWaitDeadline = ProcessInfo.processInfo.systemUptime + Self.longestPresentationWait
-        }
-    }
-
-    private func isInsideWhatIsClosing(_ id: UUID) -> Bool {
-        guard let enclosing = presentationsOnScreen[id]?.enclosing, presentationsOnScreen[enclosing] != nil
-        else { return false }
-        return closingPresentations.contains(enclosing) || isInsideWhatIsClosing(enclosing)
-    }
-
-    /// It has gone, and what its content presented with it. An open that
-    /// waits tries again once everything that was told to close has gone
-    /// (`runsAfterPresentations`). A sheet inside a sheet that closes
-    /// reports that it has gone at once, then appears and goes once more
-    /// (iOS 27.1), so only the outer one's going counts for it.
-    func presentationDisappeared(_ id: UUID) {
-        guard presentationsOnScreen.removeValue(forKey: id) != nil else { return }
-        removePresentations(inside: id)
-        closingPresentations.formIntersection(presentationsOnScreen.keys)
-        guard let wait = presentationWait, closingPresentations.isEmpty else { return }
-        runsAfterPresentations { [weak self] in
-            guard let self, self.presentationWait == wait else { return }
-            self.replayHeldNavigation()
-        }
-    }
-
-    private func removePresentations(inside enclosing: UUID) {
-        for (id, reported) in presentationsOnScreen where reported.enclosing == enclosing {
-            presentationsOnScreen[id] = nil
-            removePresentations(inside: id)
-        }
-    }
 
     private func holdsInternal(_ navigation: HeldNavigation) -> Bool {
         if navigationHold?.isCovered == true {
             heldInternalNavigation = navigation
             return true
         }
-        #if !targetEnvironment(macCatalyst)
-        // An open first closes what it closes of the window's sheets and
-        // popovers, and runs once those have gone. SwiftUI can make the bar
-        // items of a game that is pushed while a sheet or a popover opens
-        // or closes more than once, and an earlier set stays, in no bar.
-        // Its copy of the game's control then asks for the control's
-        // popover whenever the bar's own does: UIKit throws as it starts
-        // the one that hangs from a button with no view, or the two
-        // popovers close each other and the window can present nothing
-        // more. Seen on every iPhone, where the control is a bottom bar
-        // item; the Mac, where it never is, runs every open at once. An
-        // open that resets the stacks, as a link's, a notification's and a
-        // found match's do, would close what a screen presents as it pops
-        // the screen and pushes the game, so it closes that first too. So
-        // does a game open that shows its game in the tab on screen.
-        let closesMore = !changesHomesGameInPlace(navigation)
-            && closeWhatIsOnScreen(of: navigation.closes, andOfTheTabsScreens: showsItsGameInTheTabOnScreen(navigation))
-        if !closingPresentations.isEmpty {
-            // Its own, or an earlier open's: all of it goes first, also
-            // what this open would have left on screen. A link closes
-            // Home's Settings, an accepted challenge's game takes the
-            // link's place, and Settings is closing all the same.
-            if closesMore || presentationWait == nil { waitForWhatIsClosing() }
-        } else if presentationWait == nil {
-            // Nothing is closing and no open waits. An alert or a dialog
-            // that an open closed may still be on its way out.
-            guard aDialogIsStillGoing() else { return false }
-            askAboutTheDialogAgain()
-        }
-        // A wait is under way. This open takes the place of the one that
-        // waited, and runs when that one would have.
-        heldInternalNavigation = navigation
-        // It also takes the place of an open still on its way, such as a
-        // game being fetched, as it will when it runs. Left until then, the
-        // fetch could finish within the wait and show that game, pushed
-        // while what this open closed was still going.
-        if pendingGameOpen != nil { pendingGameOpen = nil }
-        return true
-        #else
+        #if targetEnvironment(macCatalyst)
         return false
+        #else
+        return MainActor.assumeIsolated { waitsForTheWindow(navigation) }
         #endif
     }
 
+    /// Every open comes to the front: it first takes away whatever covers the
+    /// window's screens, and runs once nothing is left. Says whether it waits
+    /// for that.
+    ///
+    /// SwiftUI can make the bar items of a game that is pushed while a sheet
+    /// or a popover opens or closes more than once, and an earlier set stays,
+    /// in no bar. Its copy of the game's control then asks for the control's
+    /// popover whenever the bar's own does: UIKit throws as it starts the one
+    /// that hangs from a button with no view, or the two popovers close each
+    /// other and the window can present nothing more. Seen on every iPhone,
+    /// where the control is a bottom bar item; the Mac, where it never is,
+    /// runs every open at once.
+    @MainActor
+    private func waitsForTheWindow(_ navigation: HeldNavigation) -> Bool {
+        // It pushes and pops no screen, so it runs at once, while the window
+        // is being cleared: a row of a game's control's popover changes the
+        // game as the popover closes.
+        let runsAtOnce = changesHomesGameInPlace(navigation)
+        if clearing == nil {
+            guard !runsOverTheWindow, let windowPresentations, !windowPresentations.names.isEmpty else { return false }
+            let id = UUID()
+            clearing = id
+            clear(windowPresentations, for: id)
+            closeDemoGame()
+        }
+        // The latest open counts. It takes the place of one that waits, and
+        // of one still on its way, such as a game being fetched, which could
+        // otherwise arrive and be pushed while the window is being cleared.
+        heldInternalNavigation = runsAtOnce ? nil : navigation
+        if pendingGameOpen != nil { pendingGameOpen = nil }
+        return !runsAtOnce
+    }
+
+    /// Takes away everything that covers the window's screens, then runs the
+    /// open that waited: once nothing is left, or after the longest clearing.
+    @MainActor
+    private func clear(_ window: any WindowPresentations, for id: UUID, look: Int = 1, dismissals: Int = 0,
+                       emptyLooks: Int = 0) {
+        // UIKit ignores a dismissal while something is on its way in or out.
+        // After three of them something keeps coming up, and the rest go
+        // without their animations.
+        let dismisses = emptyLooks == 0 && !window.isMoving
+        if dismisses { window.dismiss(animated: dismissals < 3) }
+        looksAgain { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.clearing == id else { return }
+                let left = window.names
+                let emptyLooks = left.isEmpty ? emptyLooks + 1 : 0
+                guard emptyLooks == Self.emptyLooksInARow || look == Self.longestClearing else {
+                    return self.clear(window, for: id, look: look + 1,
+                                      dismissals: dismissals + (dismisses ? 1 : 0), emptyLooks: emptyLooks)
+                }
+                if !left.isEmpty {
+                    // Every open that finds it there waits this long, so say
+                    // what it is.
+                    let names = left.map { $0.prefix(60) }.joined(separator: ", ")
+                    Self.log.error("An open ran while the window still presented \(names, privacy: .public)")
+                }
+                self.clearing = nil
+                self.runsOverTheWindow = !left.isEmpty
+                self.replayHeldNavigation()
+                self.runsOverTheWindow = false
+            }
+        }
+    }
+
+    /// The demo game is the window's, not the screen's that opened it: left
+    /// open as that screen goes, another one would present it again, over
+    /// what the open shows.
+    private func closeDemoGame() {
+        MainActor.assumeIsolated { demoGames.close(demoGames.presentation) }
+    }
+
     /// Whether an open only changes the game of the Game Detail that Home's
-    /// route already shows, on top of Home's stack. It pushes and pops no
-    /// screen, so it has nothing to wait for: a row of a game's control's
-    /// popover changes the game at once. With a profile pushed over Home's
-    /// game the same open pops that screen, with whatever it presents, so it
-    /// waits like any other.
+    /// route already shows, on top of Home's stack. With a profile pushed
+    /// over Home's game the same open pops that screen, so it waits like any
+    /// other.
     private func changesHomesGameInPlace(_ navigation: HeldNavigation) -> Bool {
         guard main.rootView == .home, home.activeGame != nil, homesGameIsOnTop?() ?? true else { return false }
         switch navigation {
-        case .gameOpen(let route, _, _), .route(let route):
+        case .gameOpen(let route, _), .route(let route):
             return route.rootView == .home && route.ogsGameID != nil
         case .activeGame:
             return true
@@ -539,140 +451,12 @@ class NavigationService: ObservableObject {
         }
     }
 
-    /// Whether a game open shows its game in the tab on screen. It resets
-    /// no stack, yet it changes that tab's screens: it pushes the game
-    /// over the tab's root, pops what is pushed over the game, or, on
-    /// Home, makes a game that was not shown yet the only screen. So it
-    /// first closes what a tab's screen presents, whether that screen goes
-    /// or stays under the game. A profile's page in Safari would go with
-    /// the profile, as when an accepted challenge's answer comes after its
-    /// list has closed. Home's Appearance would stay until Home closes it
-    /// under the game, which is harmless while it is fully open. But the
-    /// open cannot tell that it is: pushed 0.2 s after Appearance began to
-    /// open, or 0.3 s after a tap outside it, the game got three sets of
-    /// bar items (iOS 27.0). Told to close and waited for, it has gone
-    /// either way. An open for another tab leaves what the tab on screen
-    /// presents.
-    private func showsItsGameInTheTabOnScreen(_ navigation: HeldNavigation) -> Bool {
-        guard case .gameOpen(let route, _, _) = navigation else { return false }
-        return route.rootView == main.rootView
-    }
-
-    /// Tells everything on screen of `kinds` to close that is not closing
-    /// yet, and says whether there was any. With `tabsScreens`, also what a
-    /// tab's screen presents: not what a screen inside a sheet does, which
-    /// a game open leaves in place with its sheet. What a screen presents
-    /// inside a presentation that goes is left to go with it, and has
-    /// gone once that one has: Settings' Supporter sheet with Settings,
-    /// an alert on New game with New game. Closing both would ask UIKit
-    /// to dismiss a sheet that is already going. The window's own flags
-    /// are not spared like that: every kind on screen has its flag
-    /// cleared, so the Activity list inside the iPad's account sheet is
-    /// told to close with the sheet. Its flag left set would name a list
-    /// that is no longer there. The demo game over a tab's own screen
-    /// closes for every open, a game open too: the open leaves that tab
-    /// or pops that screen, and the window's root would present the demo
-    /// again (`Presentation.demoGame`).
-    private func closeWhatIsOnScreen(of kinds: Set<Presentation>, andOfTheTabsScreens tabsScreens: Bool) -> Bool {
-        func isClosed(_ reported: ReportedPresentation) -> Bool {
-            if kinds.contains(reported.presentation) { return true }
-            guard reported.presentation == .demoGame || (tabsScreens && reported.presentation == .ofAScreen)
-            else { return false }
-            return reported.enclosing.map { presentationsOnScreen[$0] == nil } ?? true
-        }
-        func goes(_ id: UUID) -> Bool {
-            guard let reported = presentationsOnScreen[id] else { return false }
-            return closingPresentations.contains(id) || isClosed(reported)
-                || reported.enclosing.map(goes) == true
-        }
-        let closes = presentationsOnScreen.filter { id, reported in
-            isClosed(reported) && !closingPresentations.contains(id)
-                && reported.enclosing.map(goes) != true
-        }
-        guard !closes.isEmpty else { return false }
-        // An alert or a dialog reports only that it was told to close, and
-        // one on a sheet that closes reports nothing more. So the open also
-        // waits until the window presents nothing, which is how what goes
-        // here leaves it.
-        if presentationsOnScreen.contains(where: { $0.value.isDialog && goes($0.key) }) {
-            dialogWaitDeadline = ProcessInfo.processInfo.systemUptime + Self.longestPresentationWait
-        }
-        closingPresentations.formUnion(closes.keys)
-        // The outer sheet is still the only one told to dismiss. Its demo
-        // must stay with it even if the window outlives the sheet's host.
-        for (id, reported) in presentationsOnScreen {
-            if let stopHandoff = reported.whenParentCloses, isInsideWhatIsClosing(id) { stopHandoff() }
-        }
-        let onScreen = kinds.intersection(presentationsOnScreen.values.map(\.presentation))
-        if onScreen.contains(.activityList), main.activity != nil { main.activity = nil }
-        if onScreen.contains(.newGame), home.showingNewGameView { home.showingNewGameView = false }
-        if onScreen.contains(.accountSheet), main.accountSheet != nil { main.accountSheet = nil }
-        if onScreen.contains(.settings) {
-            if home.showingSettings { home.showingSettings = false }
-            if home.showingPreferredSettings { home.showingPreferredSettings = false }
-        }
-        // What a screen presents closes as its own Done would.
-        closes.values.forEach { $0.close?() }
-        return true
-    }
-
-    /// Starts the wait for what is closing. Should some of it never report
-    /// that it has gone, the open runs anyway.
-    private func waitForWhatIsClosing() {
-        let wait = UUID()
-        presentationWait = wait
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.longestPresentationWait) { [weak self] in
-            guard let self, self.presentationWait == wait else { return }
-            // A sheet or a popover whose content never reports makes every
-            // open that closes it wait this long, so say when it happens.
-            // Only what was told to close is forgotten: what an open left
-            // on screen is still there, and a later open that closes it
-            // waits for it.
-            let silent = self.closingPresentations.filter { self.presentationsOnScreen[$0] != nil }
-            if !silent.isEmpty {
-                Self.presentationLog.error(
-                    "An open ran without \(silent.count) presentation(s) reporting that they had gone"
-                )
-            }
-            for id in silent {
-                self.presentationsOnScreen[id] = nil
-                self.removePresentations(inside: id)
-            }
-            self.closingPresentations.removeAll()
-            self.replayHeldNavigation()
-        }
-    }
-
-    /// Whether an alert or a dialog that an open closed is still on its way
-    /// out, by what the window presents. Past the longest wait the open
-    /// runs anyway, and the app says so.
-    private func aDialogIsStillGoing() -> Bool {
-        guard let deadline = dialogWaitDeadline else { return false }
-        if windowPresentsSomething?() == true {
-            if ProcessInfo.processInfo.systemUptime < deadline { return true }
-            Self.presentationLog.error("An open ran while the window still presented an alert or a dialog")
-        }
-        dialogWaitDeadline = nil
-        return false
-    }
-
-    /// The open that waits for an alert or a dialog tries again shortly.
-    private func askAboutTheDialogAgain() {
-        let wait = UUID()
-        presentationWait = wait
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.dialogPoll) { [weak self] in
-            guard let self, self.presentationWait == wait else { return }
-            self.replayHeldNavigation()
-        }
-    }
-
-    /// The window's cover lowered, or something an open waited for has gone.
-    /// The app's latest tap wins; otherwise this window's latest internal
-    /// open runs. Older taps are dropped. What runs waits again while the
-    /// window still shows something that it closes.
+    /// The window's cover lowered, or the window has been cleared. The app's
+    /// latest tap wins; otherwise this window's latest internal open runs.
+    /// Older taps are dropped. What runs waits again while the window is
+    /// being cleared.
     func replayHeldNavigation() {
         guard navigationHold?.isCovered != true else { return }   // covered again: keep both
-        presentationWait = nil
         let tap = heldTap
         let internalNavigation = heldInternalNavigation
         heldTap = nil
@@ -683,8 +467,8 @@ class NavigationService: ObservableObject {
         }
         switch internalNavigation {
         case .route(let route): handle(route: route)
-        case .gameOpen(let route, let closesNewGame, let closesAccountSheet):
-            requestGameOpen(route, closesNewGame: closesNewGame, closesAccountSheet: closesAccountSheet)
+        case .gameOpen(let route, let closesNewGame):
+            requestGameOpen(route, closesNewGame: closesNewGame)
         case .activeGame(let game): goToActiveGame(game: game)
         case .messagesInbox: openMessagesInbox()
         case nil: break
@@ -692,15 +476,12 @@ class NavigationService: ObservableObject {
     }
 
     /// The window's views went away: it closed, or the system disconnected
-    /// its scene. What it held is lost, so no later lowering replays it, and
-    /// nothing it presented is on screen.
+    /// its scene. What it held is lost, so no later lowering replays it, nor
+    /// the end of a clearing that was under way.
     func dropHeldNavigation() {
         heldTap = nil
         heldInternalNavigation = nil
-        presentationsOnScreen.removeAll()
-        closingPresentations.removeAll()
-        presentationWait = nil
-        dialogWaitDeadline = nil
+        clearing = nil
     }
     #endif
 
@@ -785,25 +566,22 @@ class NavigationService: ObservableObject {
         }
     }
 
-    /// Publishes a game-open request without applying the broad dismissal
-    /// policy used for external URLs, so internal flows such as challenge
-    /// acceptance keep the navigation they own. `closesNewGame` closes New
-    /// game with the open, and `closesAccountSheet` the iPad's account
-    /// sheet, so each waits with it while the window is covered.
-    func requestGameOpen(_ route: AppRoute, closesNewGame: Bool = false, closesAccountSheet: Bool = false) {
+    /// Publishes a game-open request that leaves every tab's stack as it is,
+    /// as a link's does not. On an iPhone or an iPad whatever covers the
+    /// window has gone by then. The Mac takes nothing away, so there
+    /// `closesNewGame` says whether New game closes with the open.
+    func requestGameOpen(_ route: AppRoute, closesNewGame: Bool = false) {
         #if MAIN_APP || TESTING
-        if holdsInternal(.gameOpen(route, closesNewGame: closesNewGame, closesAccountSheet: closesAccountSheet)) {
-            return
-        }
+        if holdsInternal(.gameOpen(route, closesNewGame: closesNewGame)) { return }
         #endif
         guard let ogsGameID = route.ogsGameID else { return }
         #if MAIN_APP || TESTING
         // The game opens in the window, so the Activity list over it goes
         // with the open, and waits with it while the window is covered.
         if main.activity != nil { main.activity = nil }
+        closeDemoGame()
         #endif
         if closesNewGame { home.showingNewGameView = false }
-        if closesAccountSheet { main.accountSheet = nil }
 
         main.rootView = route.rootView
         pendingGameOpen = PendingGameOpen(
@@ -846,6 +624,7 @@ class NavigationService: ObservableObject {
 
         #if MAIN_APP || TESTING
         main.activity = nil
+        closeDemoGame()
         #endif
         main.accountSheet = nil
 
@@ -1171,12 +950,10 @@ extension NavigationService {
 
     /// Opens a game from Activity on Home's route: a live Accept, the
     /// correspondence row, Open game, and a game opened from a profile the
-    /// list pushed. The account sheet closes, as a game in the iPad Profile
-    /// sheet can open its control's popover there. `closesNewGame` closes
-    /// New game too.
+    /// list pushed.
     func openGame(_ gameID: Int, closesNewGame: Bool) {
         guard let route = AppRoute(rootView: .home, ogsGameID: gameID) else { return }
-        requestGameOpen(route, closesNewGame: closesNewGame, closesAccountSheet: true)
+        requestGameOpen(route, closesNewGame: closesNewGame)
     }
 }
 
@@ -1258,6 +1035,20 @@ extension OGSFriendshipAction {
 }
 #endif
 
+#if MAIN_APP || TESTING
+/// What a window presents over its screens: sheets, popovers, covers, alerts,
+/// dialogs, menus, and the system's own, such as the share sheet.
+@MainActor
+protocol WindowPresentations: AnyObject {
+    /// The classes of what there is, the outermost first.
+    var names: [String] { get }
+    /// Whether any of it is still on its way in or out.
+    var isMoving: Bool { get }
+    /// Asks for all of it to go.
+    func dismiss(animated: Bool)
+}
+#endif
+
 #if MAIN_APP
 /// What a window's Activity results ask of it. Announcing is
 /// AppAnnouncer+System.swift's `announce(_:)`, so this is app-only.
@@ -1269,146 +1060,48 @@ extension NavigationService: ActivityNavigating {
 }
 
 extension View {
-    /// Tells this window's navigation while the content of a sheet, a
-    /// popover or a cover is on screen, so an open that closes it runs once
-    /// it has gone (`NavigationService.Presentation`). For the content's
-    /// root. `close` closes one whose state the navigation does not hold,
-    /// as the demo game's.
-    ///
-    /// The content also takes `navigation` as its environment object. On the
-    /// Mac a sheet's or a cover's content is built once before its
-    /// presenter's environment reaches it, when the window's root or a
-    /// screen inside another sheet, cover or popover presents it. An
-    /// `AppNavigationStack` at the content's root reads the window's
-    /// navigation in that first build, and the app stops if it is not
-    /// there.
-    func reportsPresentation(_ presentation: NavigationService.Presentation,
-                             to navigation: NavigationService, whenParentCloses: (() -> Void)? = nil,
-                             close: (() -> Void)? = nil) -> some View {
-        modifier(PresentationReport(presentation: presentation, navigation: navigation,
-                                    whenParentCloses: whenParentCloses, close: close))
-            .environmentObject(navigation)
+    /// Hands the window's navigation to the content of a sheet, a popover or
+    /// a cover with an `AppNavigationStack` at its root. On the Mac such
+    /// content is built once before its presenter's environment reaches it,
+    /// when the window's root or a screen inside another sheet, cover or
+    /// popover presents it. The stack reads the window's navigation in that
+    /// first build, and the app stops if it is not there.
+    func takesNavigation(of window: NavigationService) -> some View {
+        environmentObject(window)
     }
 
-    /// The same for a sheet or a popover that one screen presents
-    /// (`NavigationService.Presentation.ofAScreen`): every `sheet` and
-    /// `popover` that `reportsPresentation(_:to:)` does not cover. `close`
-    /// closes it, as its own Done would. For the content's root, in any
-    /// view: the window's navigation comes from the environment. Content
-    /// with an `AppNavigationStack` at its root takes
-    /// `reportsScreenPresentation(handingOver:close:)` instead.
-    func reportsScreenPresentation(close: @escaping () -> Void) -> some View {
-        modifier(PresentationReport(presentation: .ofAScreen, navigation: nil, close: close))
-    }
-
-    /// The same for one whose content has an `AppNavigationStack` at its
-    /// root. It reports as `reportsScreenPresentation(close:)` does, and the
-    /// content also takes `navigation` as its environment object, for the
-    /// Mac's first build (`reportsPresentation(_:to:)`). `navigation` is the
-    /// window's, from the presenting view's environment.
-    func reportsScreenPresentation(handingOver navigation: NavigationService,
-                                   close: @escaping () -> Void) -> some View {
-        modifier(PresentationReport(presentation: .ofAScreen, navigation: nil, close: close))
-            .environmentObject(navigation)
-    }
-
-    /// The same for an alert or a confirmation dialog that one screen
-    /// presents. Neither has content whose appearance could report it, so
-    /// this follows its flag: `isPresented` is what its own `isPresented`
-    /// reads, and `close` clears that. For the view that presents it.
-    func reportsScreenDialog(isPresented: Bool, close: @escaping () -> Void) -> some View {
-        modifier(DialogReport(isPresented: isPresented, close: close))
-    }
-
-    /// Where the sheets and popovers of the screens inside report. For the
-    /// window's root, and for what UIKit hosts outside its tree.
-    func screenPresentationsReport(to navigation: NavigationService) -> some View {
-        environment(\.presentationReports, PresentationReports(navigation: navigation, enclosing: nil))
-    }
-
-    /// Lets this window's navigation ask UIKit whether the window still
-    /// presents anything (`NavigationService.windowPresentsSomething`). For
-    /// the window's root.
-    func readsPresentationWindow(for navigation: NavigationService) -> some View {
-        background(PresentationWindowReader(navigation: navigation)
+    /// Lets this window's opens take away what covers its screens
+    /// (`NavigationService.windowPresentations`). For the window's root.
+    func letsOpensClearItsWindow(of navigation: NavigationService) -> some View {
+        background(WindowReader(navigation: navigation)
             .frame(width: 0, height: 0).accessibilityHidden(true))
     }
 }
 
-/// Where the content of a sheet or a popover reports itself, and the
-/// reported presentation it is inside.
-struct PresentationReports: Equatable {
-    /// None in previews and in scenes with no window root, where nothing
-    /// reports.
-    fileprivate(set) weak var navigation: NavigationService?
-    fileprivate(set) var enclosing: UUID?
+/// UIKit's own list of what a window presents, from the window's root up. The
+/// app keeps none: SwiftUI clears the flag of whatever UIKit takes away, as it
+/// does when a person swipes a sheet down.
+@MainActor
+final class UIKitWindowPresentations: WindowPresentations {
+    private(set) weak var window: UIWindow?
 
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.navigation === rhs.navigation && lhs.enclosing == rhs.enclosing
+    init(window: UIWindow) { self.window = window }
+
+    private var presented: [UIViewController] {
+        guard let root = window?.rootViewController else { return [] }
+        return Array(sequence(first: root, next: \.presentedViewController).dropFirst())
     }
-}
 
-private struct PresentationReportsKey: EnvironmentKey {
-    static let defaultValue = PresentationReports()
-}
+    var names: [String] { presented.map { "\(type(of: $0))" } }
+    var isMoving: Bool { presented.contains { $0.isBeingPresented || $0.isBeingDismissed } }
 
-extension EnvironmentValues {
-    var presentationReports: PresentationReports {
-        get { self[PresentationReportsKey.self] }
-        set { self[PresentationReportsKey.self] = newValue }
-    }
-}
-
-private struct PresentationReport: ViewModifier {
-    let presentation: NavigationService.Presentation
-    /// The window's navigation where the presenter has it. A screen's own
-    /// content takes the environment's.
-    let navigation: NavigationService?
-    var whenParentCloses: (() -> Void)? = nil
-    let close: (() -> Void)?
-    @Environment(\.presentationReports) private var reports
-    @State private var id = UUID()
-
-    func body(content: Content) -> some View {
-        let navigation = navigation ?? reports.navigation
-        let enclosing = reports.enclosing
-        content
-            .environment(\.presentationReports, PresentationReports(navigation: navigation, enclosing: id))
-            .onAppear {
-                navigation?.presentationAppeared(presentation, whenParentCloses: whenParentCloses,
-                                                 id: id, inside: enclosing, close: close)
-            }
-            .onDisappear { navigation?.presentationDisappeared(id) }
-    }
-}
-
-private struct DialogReport: ViewModifier {
-    let isPresented: Bool
-    let close: () -> Void
-    @Environment(\.presentationReports) private var reports
-    @State private var id = UUID()
-    /// Ends the report with the view's state, should the view go while its
-    /// flag is still set.
-    @StateObject private var lifetime = ViewLifetime()
-
-    func body(content: Content) -> some View {
-        content.onChange(of: isPresented, initial: true) { _, isPresented in
-            guard let navigation = reports.navigation else { return }
-            let id = id
-            if isPresented {
-                navigation.presentationAppeared(.ofAScreen, id: id, inside: reports.enclosing, close: close,
-                                                isDialog: true)
-                lifetime.release = { [weak navigation] in navigation?.presentationDisappeared(id) }
-            } else {
-                navigation.presentationDisappeared(id)
-                lifetime.release = nil
-            }
-        }
+    func dismiss(animated: Bool) {
+        window?.rootViewController?.dismiss(animated: animated)
     }
 }
 
 /// A view of no size that hands the navigation its window.
-private struct PresentationWindowReader: UIViewRepresentable {
+private struct WindowReader: UIViewRepresentable {
     let navigation: NavigationService
 
     func makeUIView(context: Context) -> Probe {
@@ -1432,10 +1125,9 @@ private struct PresentationWindowReader: UIViewRepresentable {
         }
 
         func tellNavigation() {
-            guard let window else { return }
-            navigation?.windowPresentsSomething = { [weak window] in
-                window?.rootViewController?.presentedViewController != nil
-            }
+            guard let window, let navigation,
+                  (navigation.windowPresentations as? UIKitWindowPresentations)?.window !== window else { return }
+            navigation.windowPresentations = UIKitWindowPresentations(window: window)
         }
     }
 }

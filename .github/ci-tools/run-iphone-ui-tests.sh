@@ -55,7 +55,7 @@ readonly navigation_test_cases=(
   SurroundUITests/testMessagesNavigationIsHiddenWhenSignedOut
   SurroundUITests/testMessagesNavigationRemainsAvailableWithoutThreads
 )
-# The game control step: the own-game freeze regression and seven journeys of
+# The game control step: the own-game freeze regression and eight journeys of
 # the in-game control in a phone's bars.
 readonly game_control_test_cases=(
   SurroundUITests/testCompactBottomBarKeepsActiveGamesBeforeTheModes
@@ -63,6 +63,7 @@ readonly game_control_test_cases=(
   GameControlUITests/testTheControlNeverHidesAnalyzeOrChat
   GameControlUITests/testAtTheLargestTextSizeAHoldOpensThePopover
   GameControlUITests/testTheControlOpensAfterActivitysRowLeftAWatchedGame
+  GameControlUITests/testALinkClosesWhateverCoversTheWindow
   DemoGameUITests/testGameTakesTouchesAfterLinkOverLockedThemeDemo
   DemoGameUITests/testGameTakesTouchesAfterLinkOverHomeAppearanceDemo
   DemoGameUITests/testGameTakesTouchesAfterLinkOverHomeAllThemesDemo

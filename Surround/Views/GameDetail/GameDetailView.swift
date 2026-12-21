@@ -184,7 +184,7 @@ struct GameDetailView: View {
                 header: gameControlPicker, switchGame: showGame, connection: connectionStatus
             )
         }
-        .reportsPresentation(.activityList, to: nav)
+        .takesNavigation(of: nav)
         .id(gameControlPopover.listSessionID)
         .environmentObject(ogs)
         .environmentObject(nav)
@@ -1155,7 +1155,7 @@ struct GameDetailView: View {
             // Settings retain the app's accent even when legacy game bars
             // use the meadow foreground for their unbacked controls.
             .modifier(GameDetailLegacyTint(color: .accentColor))
-            .reportsScreenPresentation(handingOver: nav) { showSettings = false }
+            .takesNavigation(of: nav)
         }
         // Catalyst keeps this useful as the Mac window title in Zen mode.
         .navigationTitle(navigationTitle)
