@@ -263,10 +263,10 @@ final class StackRouter: ObservableObject {
     func present(_ route: StackRoute) {
         guard !path.contains(route) else { return }
         switch route {
-        case .homeGame, .gameHistory:
-            // Home's game and history are sibling branches. A banner can open
-            // the game before the history binding finishes clearing; appending
-            // would let that later cleanup remove the new game with its parent.
+        case .homeGame, .gameHistory, .publicGame:
+            // A list's own routes take the place of whatever its stack shows,
+            // in one change of the path (`reset(in:using:)` says why). Home's
+            // game and Game history are siblings: neither lies over the other.
             path = [route]
         default:
             path.append(route)
@@ -286,6 +286,53 @@ final class StackRouter: ObservableObject {
     func reset(preserving route: StackRoute?) {
         if let route, path.contains(route) { returnTo(route) }
         else { path = [] }
+    }
+
+    /// Every tab's stack goes back to its root, or to the game that stays
+    /// open in it. A game that opens in this tab takes the place of its
+    /// screens itself, in one change of the path (`present(_:)`).
+    ///
+    /// Were they to go first and the game to be pushed a moment later, as it
+    /// used to be, SwiftUI on iOS 18 and 26 can write the path back as empty
+    /// after the push: the app lets go of the game, and its page stays on
+    /// screen with nothing in it. It happens when the push is asked for before
+    /// the tab's list is back, some 50 ms after the pop. A game that has to be
+    /// fetched still comes in a second change (`clearTab(for:using:)`), but
+    /// only once OGS has answered, which takes some 300 ms.
+    func reset(in rootView: RootView?, using navigation: NavigationService) {
+        let route: StackRoute? = switch navigation.preservingActiveGameOnReset {
+        case .home: .homeGame
+        case .publicGames: .publicGame
+        default: nil
+        }
+        if let route, !path.contains(route), navigation.opensGame(in: rootView) { return }
+        reset(preserving: route)
+    }
+
+    /// The open that cleared this tab last.
+    private var openThatClearedTab: UUID?
+
+    /// A link's game has to be fetched, so the screens over its tab's list go,
+    /// and the list can say so. The tab's own game stays, while there is one.
+    /// An open does this once: one that failed starts over as the list
+    /// reappears, which can be in the middle of a swipe back.
+    func clearTab(for open: PendingGameOpen, using navigation: NavigationService) {
+        guard open.clearsItsTab, open.id != openThatClearedTab else { return }
+        openThatClearedTab = open.id
+        let route: StackRoute? = switch open.rootView {
+        case .home where navigation.home.activeGame != nil: .homeGame
+        case .publicGames where navigation.publicGames.activeGame != nil: .publicGame
+        default: nil
+        }
+        reset(preserving: route)
+    }
+
+    /// The list at the root of a tab's stack shows one of its own routes, or
+    /// closes it. A game that opens in this tab takes the route's place
+    /// itself, as it does in `reset(in:using:)`.
+    func follow(_ isPresented: Bool, of route: StackRoute, in rootView: RootView?, using navigation: NavigationService) {
+        if isPresented { present(route) }
+        else if !navigation.opensGame(in: rootView) { remove(route) }
     }
 
     func openProfile(_ user: OGSUser, selectionID: UUID? = nil) {
@@ -1266,14 +1313,7 @@ struct AppNavigationStack<Content: View>: View {
             updateActivity()
         }
         .onChange(of: nav.main.rootView) { _, _ in updateActivity() }
-        .onChange(of: nav.navigationResetID) { _, _ in
-            let route: StackRoute? = switch nav.preservingActiveGameOnReset {
-            case .home: .homeGame
-            case .publicGames: .publicGame
-            default: nil
-            }
-            navigation.reset(preserving: route)
-        }
+        .onChange(of: nav.navigationResetID) { _, _ in navigation.reset(in: rootView, using: nav) }
         .onChange(of: nav.pendingGameOpen?.id) { _, _ in
             switch nav.pendingGameOpen?.rootView {
             case .home: navigation.returnTo(.homeGame)
@@ -1441,7 +1481,9 @@ private struct StackGameDestination: View {
 /// Bridges existing external game requests to the stack's explicit routes.
 /// Profile/Challenge use the same path, so adding them cannot discard a game ancestor.
 private struct StackDestinationBinding: ViewModifier {
+    @EnvironmentObject private var nav: NavigationService
     @EnvironmentObject private var navigation: StackRouter
+    @Environment(\.owningTabRoot) private var owningTabRoot
     @Binding var isPresented: Bool
     let route: StackRoute
 
@@ -1452,8 +1494,7 @@ private struct StackDestinationBinding: ViewModifier {
             // on Back, and on iOS 18 it can carry the value from before
             // Back cleared the binding, which would push the route again.
             .onChange(of: isPresented, initial: true) {
-                if isPresented { navigation.present(route) }
-                else { navigation.remove(route) }
+                navigation.follow(isPresented, of: route, in: owningTabRoot, using: nav)
             }
             .onChange(of: navigation.path) { oldPath, newPath in
                 if oldPath.contains(route), !newPath.contains(route) {

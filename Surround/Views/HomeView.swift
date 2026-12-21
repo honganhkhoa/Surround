@@ -627,6 +627,7 @@ struct HomeView: View {
             let resolution = try await resolver.resolve(
                 gameID: request.ogsGameID,
                 onRESTRequired: {
+                    stackRouter.clearTab(for: request, using: nav)
                     openingGameRequestID = request.id
                 }
             )

@@ -691,6 +691,117 @@ final class StackRouterTests: XCTestCase {
         XCTAssertTrue(router.path.isEmpty, "A missing preserved route should return to the stack root.")
     }
 
+    /// A game that opens in a tab takes the place of the tab's screens in one
+    /// change of the path. Two changes close together, to the root and then
+    /// to the game, can leave a game's page with no game in it.
+    @MainActor
+    func testAGameTakesThePlaceOfItsTabsScreensInOneChange() throws {
+        let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(42))
+        let screens: [(name: String, push: (NavigationService, Router) -> Void)] = [
+            ("a profile", { $1.openProfile(self.firstPlayer) }),
+            ("Game history and its game", { nav, router in
+                nav.home.showingGameHistory = true
+                nav.gameHistory.activeGame = Game(width: 19, height: 19, blackName: "", whiteName: "", gameId: .OGS(41))
+                router.present(.gameHistory)
+                router.present(.historyGame)
+            }),
+        ]
+        let opens: [(name: String, rootView: RootView, route: StackRoute, ask: (NavigationService) throws -> Void,
+                     show: (NavigationService) -> Void)] = [
+            ("A link to a game on Home", .home, .homeGame,
+             { $0.handle(route: try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 42))) },
+             { $0.showHomeGame(game) }),
+            ("A link to a public game", .publicGames, .publicGame,
+             { $0.handle(route: try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 42))) },
+             { $0.showPublicGame(game) }),
+            ("A live game's chip or banner", .home, .homeGame,
+             { $0.goToActiveGame(game: game) }, { _ in }),
+        ]
+        for open in opens {
+            for screen in screens {
+                // SwiftUI may tell the tab's stack and its lists in any order.
+                for stackComesFirst in [true, false] {
+                    let context = "\(open.name) over \(screen.name), \(stackComesFirst ? "stack" : "lists") first"
+                    let nav = NavigationService(), router = Router()
+                    screen.push(nav, router)
+                    let before = router.path
+                    var paths: [[StackRoute]] = []
+                    let changes = router.$path.dropFirst().sink { paths.append($0) }
+                    defer { changes.cancel() }
+
+                    try open.ask(nav)
+                    if stackComesFirst { router.reset(in: open.rootView, using: nav) }
+                    router.follow(nav.home.showingGameHistory, of: .gameHistory, in: open.rootView, using: nav)
+                    router.follow(nav.gameHistory.activeGame != nil, of: .historyGame, in: open.rootView, using: nav)
+                    if !stackComesFirst { router.reset(in: open.rootView, using: nav) }
+                    XCTAssertEqual(router.path, before, "\(context): the screens stay for the game.")
+                    open.show(nav)
+                    router.follow(true, of: open.route, in: open.rootView, using: nav)
+
+                    XCTAssertEqual(paths, [[open.route]], context)
+                }
+            }
+        }
+    }
+
+    /// Every stack that no game opens in goes back to its root at once, or to
+    /// the game that stays open in it.
+    @MainActor
+    func testAResetClearsEveryStackThatNoGameOpensIn() throws {
+        let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(41))
+        let link = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 42))
+        func path(in rootView: RootView?, pushed: [StackRoute], after open: (NavigationService) -> Void) -> [StackRoute] {
+            let nav = NavigationService(), router = Router()
+            if pushed.first == .homeGame { nav.home.activeGame = game }
+            pushed.forEach(router.present)
+            router.openProfile(firstPlayer)
+            open(nav)
+            router.reset(in: rootView, using: nav)
+            return router.path
+        }
+        let history: [StackRoute] = [.gameHistory]
+
+        for rootView in [RootView.publicGames, .privateMessages, .settings, nil] {
+            XCTAssertEqual(path(in: rootView, pushed: [], after: { $0.handle(route: link) }), [],
+                           "A link to a game on Home, in \(rootView?.rawValue ?? "a presented stack")")
+        }
+        XCTAssertEqual(path(in: .home, pushed: [.homeGame], after: { $0.handle(route: link) }), [.homeGame],
+                       "The link's game replaces the one that shows, so only the profile over it goes.")
+        XCTAssertEqual(path(in: .home, pushed: history, after: { $0.openMessagesInbox() }), [],
+                       "All messages opens no game on Home.")
+        let home = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: nil))
+        XCTAssertEqual(path(in: .home, pushed: [.homeGame], after: { $0.handle(route: home) }), [],
+                       "A link to Home itself")
+    }
+
+    /// A link's game that has to be fetched clears its tab first, once, and
+    /// leaves the tab's own game up only while there is one.
+    @MainActor
+    func testALinksFetchClearsItsTabOnce() {
+        let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(41))
+        for (rootView, route) in [(RootView.home, StackRoute.homeGame), (.publicGames, .publicGame)] {
+            for hasGame in [true, false] {
+                let context = "\(rootView.rawValue), \(hasGame ? "its game open" : "its game gone")"
+                let nav = NavigationService(), router = Router()
+                if hasGame, rootView == .home { nav.home.activeGame = game }
+                if hasGame, rootView == .publicGames { nav.publicGames.activeGame = game }
+                router.present(route)
+                router.openProfile(firstPlayer)
+
+                router.clearTab(for: PendingGameOpen(rootView: rootView, ogsGameID: 42), using: nav)
+                XCTAssertEqual(router.path.count, 2, "\(context): only a link's open clears its tab.")
+                let link = PendingGameOpen(rootView: rootView, ogsGameID: 42, clearsItsTab: true)
+                router.clearTab(for: link, using: nav)
+                XCTAssertEqual(router.path, hasGame ? [route] : [], context)
+
+                router.openProfile(firstPlayer)
+                let path = router.path
+                router.clearTab(for: link, using: nav)
+                XCTAssertEqual(router.path, path, "\(context): an open that starts over takes no screens away again.")
+            }
+        }
+    }
+
     func testSystemPathPopReleasesChallengeAndPickerState() throws {
         let router = Router()
         router.openProfile(firstPlayer)

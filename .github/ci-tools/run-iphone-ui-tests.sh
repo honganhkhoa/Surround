@@ -49,11 +49,13 @@ fi
 derived_data_path="${derived_data_root%/}/Surround-iPhoneUITests-${simulator_id}"
 
 readonly test_target="SurroundUITests"
-# The navigation step: the compact account journey and Messages' two.
+# The navigation step: the compact account journey, Messages' two, and a link
+# over Game history.
 readonly navigation_test_cases=(
   ProfileUITests/testCompactAccountMenuPushesOwnProfileAndOpensSettings
   SurroundUITests/testMessagesNavigationIsHiddenWhenSignedOut
   SurroundUITests/testMessagesNavigationRemainsAvailableWithoutThreads
+  SurroundUITests/testALinksGameTakesThePlaceOfGameHistory
 )
 # The game control step: the own-game freeze regression and eight journeys of
 # the in-game control in a phone's bars.
@@ -240,7 +242,7 @@ case "$phase" in
       selection_arguments+=("-only-testing:${test_target}/${test_case}")
     done
 
-    echo "Running the iPhone compact account and Messages navigation UI tests."
+    echo "Running the iPhone compact account, Messages and link navigation UI tests."
     run_supervised_tests "$navigation_deadline_seconds" "$short_test_allowance_seconds" Navigation \
       "${selection_arguments[@]}"
     ;;

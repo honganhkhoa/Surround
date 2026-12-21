@@ -96,11 +96,16 @@ struct PendingGameOpen: Identifiable, Equatable {
     let id: UUID
     let rootView: RootView
     let ogsGameID: Int
+    /// Whether the screens over the tab's list go as soon as the game has to
+    /// be fetched, so that the list can say so. The tab's own game stays. A
+    /// link asks for that.
+    let clearsItsTab: Bool
 
-    init(rootView: RootView, ogsGameID: Int, id: UUID = UUID()) {
+    init(rootView: RootView, ogsGameID: Int, clearsItsTab: Bool = false, id: UUID = UUID()) {
         self.id = id
         self.rootView = rootView
         self.ogsGameID = ogsGameID
+        self.clearsItsTab = clearsItsTab
     }
 }
 
@@ -562,15 +567,18 @@ class NavigationService: ObservableObject {
         if route.ogsGameID == nil {
             main.rootView = route.rootView
         } else {
-            requestGameOpen(route)
+            requestGameOpen(route, clearsItsTab: true)
         }
     }
 
-    /// Publishes a game-open request that leaves every tab's stack as it is,
-    /// as a link's does not. On an iPhone or an iPad whatever covers the
-    /// window has gone by then. The Mac takes nothing away, so there
-    /// `closesNewGame` says whether New game closes with the open.
-    func requestGameOpen(_ route: AppRoute, closesNewGame: Bool = false) {
+    /// Publishes a game-open request that leaves every tab's stack as it is
+    /// until the game is there, but for what lies over the tab's own game,
+    /// which goes at once. With `clearsItsTab`, as for a link, the screens
+    /// over the tab's list go too if the game has to be fetched. On an iPhone
+    /// or an iPad whatever covers the window has gone by then. The Mac takes
+    /// nothing away, so there `closesNewGame` says whether New game closes
+    /// with the open.
+    func requestGameOpen(_ route: AppRoute, closesNewGame: Bool = false, clearsItsTab: Bool = false) {
         #if MAIN_APP || TESTING
         if holdsInternal(.gameOpen(route, closesNewGame: closesNewGame)) { return }
         #endif
@@ -586,8 +594,18 @@ class NavigationService: ObservableObject {
         main.rootView = route.rootView
         pendingGameOpen = PendingGameOpen(
             rootView: route.rootView,
-            ogsGameID: ogsGameID
+            ogsGameID: ogsGameID,
+            clearsItsTab: clearsItsTab
         )
+    }
+
+    /// Whether this tab has a game on its own route, or one on its way there.
+    func opensGame(in rootView: RootView?) -> Bool {
+        switch rootView {
+        case .home: home.activeGame != nil || pendingGameOpen?.rootView == .home
+        case .publicGames: publicGames.activeGame != nil || pendingGameOpen?.rootView == .publicGames
+        default: false
+        }
     }
 
     /// Home owns the history branch, including a detail removed by multi-level Back.

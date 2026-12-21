@@ -126,6 +126,8 @@ final class AppRouteTests: XCTestCase {
         XCTAssertNil(navigation.publicGames.activeGame)
         XCTAssertEqual(navigation.pendingGameOpen?.rootView, .home)
         XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 42)
+        XCTAssertEqual(navigation.pendingGameOpen?.clearsItsTab, true,
+                       "The screens over Home's list go if a link's game has to be fetched.")
     }
 
     @MainActor
@@ -607,6 +609,7 @@ final class AppRouteTests: XCTestCase {
         XCTAssertTrue(navigation.home.showingNewGameView, "The Mac keeps New game unless the open closes it.")
         XCTAssertTrue(navigation.home.showingSettings)
         XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 42)
+        XCTAssertEqual(navigation.pendingGameOpen?.clearsItsTab, false, "Home keeps its screens until the game is there.")
     }
 
     @MainActor
