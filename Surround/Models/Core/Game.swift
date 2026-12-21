@@ -483,6 +483,16 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     static func chatLines(_ lines: [OGSChatLine], hidingPlayers playerIDs: Set<Int>) -> [OGSChatLine] {
         playerIDs.isEmpty ? lines : lines.filter { !playerIDs.contains($0.user.id) }
     }
+
+    /// The line with this ID. Where it is hidden, the first after it that
+    /// shows, or else the last before it.
+    static func shownChatLine(for id: OGSChatLine.ID, in lines: [OGSChatLine],
+                              hidingPlayers playerIDs: Set<Int>) -> OGSChatLine? {
+        guard let index = lines.firstIndex(where: { $0.id == id }) else { return nil }
+        func shows(_ line: OGSChatLine) -> Bool { !playerIDs.contains(line.user.id) }
+        return lines[index...].first(where: shows) ?? lines[..<index].last(where: shows)
+    }
+
     var positionByLastMoveNumber = [Int: BoardPosition]()
     
     var rengo: Bool { gameData?.rengo ?? false }

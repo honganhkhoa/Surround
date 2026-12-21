@@ -174,6 +174,9 @@ enum SurroundUITestContract {
         "--surround-attached-software-keyboard-visible"
     static let structuredChatFormatsLaunchArgument =
         "--surround-structured-chat-formats"
+    /// Adds `longChatLineCount` messages to the game's chat, more than Chat
+    /// lays out when it opens.
+    static let longChatLaunchArgument = "--surround-long-chat"
     static let appReviewPresentationLaunchArgument =
         "--surround-app-review-presentation"
     /// DEBUG notices host flags (TESTING.md), which the real hosts read; any
@@ -295,6 +298,13 @@ enum SurroundUITestContract {
         "ui-test-chat-third-person"
     static let structuredChatThirdPersonText =
         "checks the third-person format"
+    static let longChatLineCount = 240
+    /// A line that Chat only lays out once the reader goes back to it.
+    static let longChatEarlierLine = 150
+
+    static func longChatLineID(_ number: Int) -> String {
+        "ui-test-chat-long-\(number)"
+    }
 
     enum Appearance: String, CaseIterable {
         case light
@@ -684,6 +694,12 @@ enum SurroundUITestContract {
             && ProcessInfo.processInfo.arguments.contains(
                 structuredChatFormatsLaunchArgument
             )
+    }
+
+    static var addsLongChatToCompatibilityFixture: Bool {
+        isCapturingCompatibilityScreenshots
+            && !isCapturingAppStoreScreenshots
+            && ProcessInfo.processInfo.arguments.contains(longChatLaunchArgument)
     }
 
     static var compatibilityScene: CompatibilityScene? {

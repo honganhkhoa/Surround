@@ -1,5 +1,5 @@
 import Combine
-import Foundation
+import UIKit
 
 /// One game owns this state; adaptive chat views only present it.
 final class ChatSessionState: ObservableObject {
@@ -297,6 +297,74 @@ final class GameChatSessionStore: ObservableObject {
         for key in discardedKeys {
             sessionObservations.removeValue(forKey: key)?.cancel()
             sessions.removeValue(forKey: key)?.reset()
+        }
+    }
+}
+
+/// Keeps the messages on screen where they are while earlier ones join above
+/// them. SwiftUI does that only for a list at its end. Anywhere else, and in
+/// the middle of a swipe, its offset stays as far from the top as it was, and
+/// the reader would go back by as much as the content grew: far enough to ask
+/// for the next lines, and so on to the start of the chat.
+///
+/// All that the content grows by counts. A new message moves the reader by its
+/// height if it comes in the same frame as earlier ones.
+@MainActor
+final class ChatLogPlaceKeeper {
+    private weak var list: UIScrollView?
+    private var contentSize: NSKeyValueObservation?
+    private var settling: Task<Void, Never>?
+
+    /// The content grows at its top with the next layout.
+    private(set) var expectsEarlierLines = false
+
+    /// Whether the list may still be on its way to the line it was sent to.
+    var isSettling: Bool { settling != nil }
+
+    func earlierLinesWillJoin() {
+        expectsEarlierLines = true
+    }
+
+    /// The list was sent to a line. It has a second to get there, counted in
+    /// steps: on a slow device one layout alone can take longer.
+    func listWillSettle(then action: @escaping () -> Void) {
+        settling?.cancel()
+        settling = Task {
+            for _ in 1...10 { try? await Task.sleep(for: .milliseconds(100)) }
+            // Asked here, as the list can be sent on after the last step ended
+            // and before the main thread gets to this.
+            guard !Task.isCancelled else { return }
+            settling = nil
+            action()
+        }
+    }
+
+    func listHasSettled() {
+        settling?.cancel()
+        settling = nil
+    }
+
+    /// Whether less than `distance` of the content is above what the list
+    /// shows.
+    func isNearTop(within distance: CGFloat) -> Bool {
+        guard let list else { return false }
+        return list.contentOffset.y + list.adjustedContentInset.top < distance
+    }
+
+    func keepPlace(in list: UIScrollView?) {
+        guard list !== self.list else { return }
+        self.list = list
+        expectsEarlierLines = false
+        // The offset moves in the same step as the size, so no frame shows
+        // another place, and a swipe goes on at its speed.
+        contentSize = list?.observe(\.contentSize, options: [.old, .new]) { [weak self] list, change in
+            MainActor.assumeIsolated {
+                guard let self, self.expectsEarlierLines,
+                      let old = change.oldValue?.height, let new = change.newValue?.height,
+                      new != old else { return }
+                self.expectsEarlierLines = false
+                if new > old { list.contentOffset.y += new - old }
+            }
         }
     }
 }
