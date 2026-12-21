@@ -490,13 +490,17 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         guard UIDevice.current.userInterfaceIdiom == .pad else {
             throw XCTSkip("Run on an iPad mini to exercise a fitting portrait transcript becoming scrollable in landscape.")
         }
+        let widthLimit: CGFloat = 800
+        if isFullSizeIPadJob, let width = simulatorPortraitWidth, width >= widthLimit {
+            throw XCTSkip("This full-size iPad is too wide for the iPad mini rotation fixture.")
+        }
         let app = launchMessages(additionalLaunchArguments: [
             SurroundUITestContract.messagesShortHistoryLaunchArgument,
             SurroundUITestContract.messagesIncomingLaunchArgument,
         ], launchEnvironment: ["SURROUND_UI_MESSAGES_SHORT_COUNT": "2",
                                "SURROUND_UI_MESSAGES_REPLAY_HELD": "1",
                                "SURROUND_UI_MESSAGES_REPLAY_INTERVAL": "1"], orientation: .portrait)
-        guard app.windows.firstMatch.frame.width < 800 else {
+        guard app.windows.firstMatch.frame.width < widthLimit else {
             throw XCTSkip("This fitting-to-overflow fixture targets the iPad mini's smaller viewport.")
         }
         try requireColumns(in: app)
@@ -1899,14 +1903,31 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         }
     }
 
+    private var isFullSizeIPadJob: Bool {
+        #if targetEnvironment(macCatalyst)
+        false
+        #else
+        UIDevice.current.userInterfaceIdiom == .pad
+            && ProcessInfo.processInfo.environment["SURROUND_UI_FULL_SIZE_IPAD"] == "1"
+        #endif
+    }
+
+    // UIKit reports 768 × 1024 points in the test runner on both the mini
+    // and the Pro. Use the simulator's display pixels and scale when available.
+    private var simulatorPortraitWidth: CGFloat? {
+        let environment = ProcessInfo.processInfo.environment
+        guard let width = environment["SIMULATOR_MAINSCREEN_WIDTH"].flatMap(Int.init),
+              let height = environment["SIMULATOR_MAINSCREEN_HEIGHT"].flatMap(Int.init),
+              let scale = environment["SIMULATOR_MAINSCREEN_SCALE"].flatMap(Double.init),
+              scale.isFinite, scale > 0 else { return nil }
+        return CGFloat(min(width, height)) / CGFloat(scale)
+    }
+
     private func launchCompactMessages(additionalLaunchArguments: [String] = [],
                                        launchEnvironment: [String: String] = [:]) throws -> XCUIApplication {
-        #if !targetEnvironment(macCatalyst)
-        if UIDevice.current.userInterfaceIdiom == .pad,
-           ProcessInfo.processInfo.environment["SURROUND_UI_FULL_SIZE_IPAD"] == "1" {
+        if isFullSizeIPadJob {
             throw XCTSkip("Compact Messages requires a single column. This iPad job launches in two columns.")
         }
-        #endif
         let app = launchMessages(additionalLaunchArguments: additionalLaunchArguments,
                                  launchEnvironment: launchEnvironment)
         try requireCompact(in: app)
