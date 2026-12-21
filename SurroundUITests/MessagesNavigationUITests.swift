@@ -2076,7 +2076,18 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         }
     }
 
+    /// These journeys run in a full iPad window, which has room for both
+    /// columns. A missing one, or a search field that takes no tap, is a fault
+    /// there, which a skip would hide.
     private func requireColumns(in app: XCUIApplication) throws {
+        #if !targetEnvironment(macCatalyst)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            let appeared = pollUntil(timeout: stateSettleTimeout) { usesColumns(in: app) }
+            if !appeared { keepHierarchy(of: app, name: "Messages without its two columns") }
+            XCTAssertTrue(appeared, "On an iPad Messages must show two columns and a search field that takes a tap.")
+            return
+        }
+        #endif
         if !usesColumns(in: app) {
             throw XCTSkip("Requires the actual two-column Messages root; run on an iPad or Duo Open/Book.")
         }
