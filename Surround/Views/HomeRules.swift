@@ -43,7 +43,8 @@ enum HomeLayout {
 /// sections use the same column widths even when one has only a single game.
 enum MacHomeLayout {
     static let spacing: CGFloat = 8
-    static let minimumTileWidth: CGFloat = 176
+    static let tilePadding: CGFloat = 8
+    static var minimumTileWidth: CGFloat { HomeLayout.largeBoardSize + 2 * tilePadding }
 
     static func columns(for width: CGFloat) -> Int {
         let available = width - 2 * HomeLayout.bandMargin

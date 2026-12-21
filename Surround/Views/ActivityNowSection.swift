@@ -927,6 +927,75 @@ extension ActivityNowRowMetrics {
 // MARK: - The Mac
 
 #if targetEnvironment(macCatalyst)
+/// Keep the system sidebar, including its disclosure controls, unread
+/// badges and keyboard navigation. Only the destination rows change.
+@MainActor
+private final class MacSidebarAppearance: NSObject, UITabBarController.Sidebar.Delegate {
+    // SwiftUI owns the tab bar. Preserve its sidebar callbacks, including
+    // updates for selection, accessibility identifiers and badges.
+    private weak var original: UITabBarController.Sidebar.Delegate?
+
+    override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || original?.responds(to: selector) == true
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? {
+        original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
+    }
+
+    func install(on controller: UITabBarController) {
+        let sidebar = controller.sidebar
+        guard sidebar.delegate !== self else { return }
+        original = sidebar.delegate
+        sidebar.delegate = self
+        for tab in controller.tabs {
+            if let group = tab as? UITabGroup {
+                for child in group.children { sidebar.reconfigureItem(for: child) }
+            } else {
+                sidebar.reconfigureItem(for: tab)
+            }
+        }
+    }
+
+    func tabBarController(_ controller: UITabBarController, sidebar: UITabBarController.Sidebar,
+                          itemFor request: UITabSidebarItem.Request) -> UITabSidebarItem {
+        let item = original?.tabBarController?(controller, sidebar: sidebar, itemFor: request)
+            ?? UITabSidebarItem(request: request)
+        style(item, in: controller)
+        return item
+    }
+
+    func tabBarController(_ controller: UITabBarController, sidebar: UITabBarController.Sidebar,
+                          update item: UITabSidebarItem) {
+        original?.tabBarController?(controller, sidebar: sidebar, update: item)
+        style(item, in: controller)
+    }
+
+    private func style(_ item: UITabSidebarItem, in controller: UITabBarController) {
+        guard case .tab(let tab) = item.content, !(tab is UITabGroup) else { return }
+        var row = item.defaultContentConfiguration()
+        row.textProperties.font = .systemFont(ofSize: 13)
+        row.textProperties.color = .label
+        row.textProperties.colorTransformer = nil
+        row.imageProperties.preferredSymbolConfiguration = .init(pointSize: 14, weight: .regular)
+        row.imageProperties.reservedLayoutSize = CGSize(width: 18, height: 18)
+        row.imageProperties.tintColor = controller.view.tintColor
+        row.imageProperties.tintColorTransformer = nil
+        row.imageToTextPadding = 7
+        row.directionalLayoutMargins = .init(top: 5, leading: 9, bottom: 5, trailing: 9)
+        item.contentConfiguration = row
+
+        let state = item.configurationState
+        var background = item.defaultBackgroundConfiguration()
+        if state.isSelected {
+            background.backgroundColorTransformer = nil
+            background.backgroundColor = state.isHighlighted ? .secondarySystemFill : .tertiarySystemFill
+            background.cornerRadius = 6
+        }
+        item.backgroundConfiguration = background
+    }
+}
+
 /// The Mac's Now section, in UIKit's sidebar bottom bar on the TabView's own
 /// UITabBarController, as the iPad's container hosts its own: SwiftUI's
 /// bottom bar never changes its height after its first layout, so rows that
@@ -967,6 +1036,7 @@ struct ActivityMacNowSectionHost: UIViewControllerRepresentable {
     final class Coordinator {
         private let host = UIHostingController(rootView: AnyView(EmptyView()))
         private let openers = ActivityNowOpeners()
+        private let sidebarAppearance = MacSidebarAppearance()
         weak var anchor: AnchorController?
         private weak var gameWindow: CatalystGameWindow?
         private var isLoggedIn: Bool?
@@ -1017,6 +1087,7 @@ struct ActivityMacNowSectionHost: UIViewControllerRepresentable {
             }
             isInstalled = true
             gameWindow?.attach(to: tabs)
+            sidebarAppearance.install(on: tabs)
             guard tabs.sidebar.bottomBarView !== host.view else {
                 log("kept", reason: reason)
                 return

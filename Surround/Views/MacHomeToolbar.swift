@@ -42,8 +42,8 @@ struct MacHomeToolbar<PreferredSettings: View>: ToolbarContent {
     @ViewBuilder let preferredSettings: () -> PreferredSettings
 
     var body: some ToolbarContent {
-        // Reserve both slots even while the native window is resizing.
-        // With intrinsic sizing alone Catalyst can collapse both items to
+        // Reserve the slots even while the native window is resizing.
+        // With intrinsic sizing alone Catalyst can collapse the items to
         // zero on launch. The hosted content still sizes itself within each
         // slot, including when the news badge disappears.
         ToolbarItem(placement: .topBarLeading) {
@@ -64,13 +64,33 @@ struct MacHomeToolbar<PreferredSettings: View>: ToolbarContent {
             .frame(width: 172, height: 34, alignment: .leading)
         }
         .sharedBackgroundVisibility(.hidden)
+        // Catalyst can borrow a neighbouring button's title for every
+        // hover in one hosted item. Keep the picker in its own item.
         ToolbarItem(placement: .topBarTrailing) {
             MacToolbarControls {
-                MacHomeActions(displayMode: $displayMode, showThemes: showThemes, newGame: newGame,
+                Picker("Games on Home", selection: $displayMode) {
+                    Label("Boards", systemImage: "square.grid.2x2")
+                        .tag(GameCell.CellDisplayMode.full)
+                    Label("List", systemImage: "list.bullet")
+                        .tag(GameCell.CellDisplayMode.compact)
+                }
+                .labelStyle(.iconOnly)
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.homeDisplayMode)
+            }
+            .frame(width: 68, height: 34)
+            .help("Games on Home")
+        }
+        .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .topBarTrailing) {
+            MacToolbarControls {
+                MacHomeActions(showThemes: showThemes, newGame: newGame,
                                preferredSettings: preferredSettings)
                     .environment(\.surroundTheme, theme)
             }
-            .frame(width: 376, height: 34, alignment: .trailing)
+            .frame(width: 300, height: 34, alignment: .trailing)
         }
         .sharedBackgroundVisibility(.hidden)
     }
@@ -80,25 +100,12 @@ private struct MacHomeActions<PreferredSettings: View>: View {
     private typealias ID = SurroundUITestContract.AccessibilityID
     @AppStorage(SettingKey<String>.seenThemes.name, store: userDefaults)
     private var seenThemes = ""
-    @Binding var displayMode: GameCell.CellDisplayMode
     let showThemes: () -> Void
     let newGame: () -> Void
     @ViewBuilder let preferredSettings: () -> PreferredSettings
 
     var body: some View {
         HStack(spacing: 8) {
-            Picker("Games on Home", selection: $displayMode) {
-                Label("Boards", systemImage: "square.grid.2x2")
-                    .tag(GameCell.CellDisplayMode.full)
-                Label("List", systemImage: "list.bullet")
-                    .tag(GameCell.CellDisplayMode.compact)
-            }
-            .labelStyle(.iconOnly)
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .fixedSize()
-            .accessibilityIdentifier(ID.homeDisplayMode)
-
             themes
             splitButton
         }

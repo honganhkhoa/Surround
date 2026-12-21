@@ -760,7 +760,7 @@ struct MacHomeGameCard: View {
                     .lineLimit(2)
             }
         }
-        .padding(8)
+        .padding(MacHomeLayout.tilePadding)
     }
 
     private var row: some View {

@@ -1056,7 +1056,10 @@ struct HomeView: View {
                 // Install them again when the Home root becomes visible.
                 if isVisible && didActivateToolbar {
                     MacHomeToolbar(moveCount: gamesOnMyMove, theme: theme, displayMode: $displayMode,
-                                   showThemes: { showingThemes = true },
+                                   showThemes: {
+                                       // Open at full size, with the sidebar already dimmed.
+                                       withTransaction(\.disablesAnimations, true) { showingThemes = true }
+                                   },
                                    newGame: { nav.home.showingNewGameView = true }) {
                         preferredSettingsMenu
                     }

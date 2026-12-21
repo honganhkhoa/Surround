@@ -4,15 +4,26 @@ import XCTest
 final class HomeRulesTests: XCTestCase {
     func testMacHomeUsesThePaneBesideTheSidebar() {
         XCTAssertEqual(MacHomeLayout.columns(for: 0), 1)
-        XCTAssertEqual(MacHomeLayout.columns(for: 900 - 220), 3)
-        XCTAssertEqual(MacHomeLayout.columns(for: 1200 - 220), 5)
-        XCTAssertEqual(MacHomeLayout.columns(for: 1440 - 220), 6)
+        XCTAssertEqual(MacHomeLayout.columns(for: 900 - 220), 2)
+        XCTAssertEqual(MacHomeLayout.columns(for: 1200 - 220), 3)
+        XCTAssertEqual(MacHomeLayout.columns(for: 1440 - 220), 4)
         for width in stride(from: CGFloat(400), through: 2400, by: 1) {
             let columns = CGFloat(MacHomeLayout.columns(for: width))
             let content = width - 2 * HomeLayout.bandMargin
             let tile = (content - (columns - 1) * MacHomeLayout.spacing) / columns
-            XCTAssertGreaterThanOrEqual(tile, 176)
-            XCTAssertLessThan(content, (columns + 1) * 176 + columns * MacHomeLayout.spacing)
+            let side = tile - 2 * MacHomeLayout.tilePadding
+            XCTAssertGreaterThanOrEqual(side, HomeLayout.largeBoardSize)
+            XCTAssertLessThan(content, (columns + 1) * MacHomeLayout.minimumTileWidth + columns * MacHomeLayout.spacing)
+        }
+    }
+
+    func testMacLargeTilesKeepDetailedStonesAtTheColumnBoundary() {
+        let side = MacHomeLayout.minimumTileWidth - 2 * MacHomeLayout.tilePadding
+        for scale: CGFloat in [1, 2] {
+            let board = BoardDepthGeometry(containerSize: CGSize(width: side, height: side),
+                                           boardWidth: 19, boardHeight: 19, showsCoordinates: false,
+                                           displayScale: scale, depth: SurroundTheme.nebulaPearl.board.boardDepth)
+            XCTAssertTrue(usesDetailedStoneRendering(at: board.cellSize))
         }
     }
 

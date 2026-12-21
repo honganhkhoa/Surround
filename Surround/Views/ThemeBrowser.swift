@@ -505,13 +505,6 @@ struct AllThemesView: View {
     @ObservedObject var store: SurroundService
     @State private var page: SurroundTheme?
     @State private var showingSupporter = false
-    @State private var width: CGFloat = 0
-
-    /// Three across on a phone. Settings is a sheet on iPad, about 590 pt
-    /// wide, where four keep the tiles near the size they have on a phone;
-    /// six where there is still more room, as in a Mac window.
-    private var isWide: Bool { width >= 900 }
-    private var columns: Int { isWide ? 6 : width >= 520 ? 4 : 3 }
 
     private var mine: [SurroundTheme] {
         SurroundTheme.pickerThemes.filter { store.themeEntitlements.unlocks($0) }
@@ -543,7 +536,17 @@ struct AllThemesView: View {
     }
 
     var body: some View {
-        ScrollView {
+        // Choose the columns during the first layout. Updating a stored
+        // width after presentation makes the sheet rearrange its tiles.
+        GeometryReader { geometry in
+            browser(width: geometry.size.width)
+        }
+    }
+
+    private func browser(width: CGFloat) -> some View {
+        let isWide = width >= 900
+        let columns = isWide ? 6 : width >= 520 ? 4 : 3
+        return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if !locked.isEmpty {
                     heading(Text("Your themes", comment: "Heading of the themes the person can use, above the ones that are sold"))
@@ -589,7 +592,6 @@ struct AllThemesView: View {
             .frame(maxWidth: isWide ? 860 : 640)
             .frame(maxWidth: .infinity)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .navigationTitle(Text("All themes", comment: "Link from a theme picker to the full list of themes, and that screen's title"))
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityElement(children: .contain)
