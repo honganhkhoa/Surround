@@ -5,6 +5,7 @@
 //  Created by Anh Khoa Hong on 6/30/20.
 //
 
+import SwiftUI
 import XCTest
 
 final class ChatLogSnapshotTests: XCTestCase {
@@ -211,6 +212,26 @@ final class ChatLogWindowTests: XCTestCase {
         XCTAssertEqual(window.firstLineID, "line-\(300 - opening)")
     }
 
+    /// Chat reopened at the reader's line while a replay had brought back only
+    /// the latest lines. Out of order, the reader's line can come after them.
+    func testAHeldWindowReachesBackToTheReadersLineThatAReplayBringsLate() throws {
+        var window = ChatLogWindow()
+        let chat = try lines(0..<200)
+        window.hold(in: Array(chat.suffix(opening)), anchor: "line-120")
+        XCTAssertEqual(window.firstLineID, "line-150")
+        XCTAssertEqual(window.start(in: chat, anchor: "line-120"), 150, "Held without the reader's line.")
+
+        XCTAssertFalse(window.reachBack(to: "line-170", in: chat), "A line the window holds.")
+        XCTAssertFalse(window.reachBack(to: "gone", in: chat))
+        XCTAssertTrue(window.reachBack(to: "line-120", in: chat))
+        XCTAssertEqual(window.start(in: chat, anchor: "line-120"), 120 - opening)
+        XCTAssertFalse(window.reachBack(to: "line-120", in: chat))
+
+        var unheld = ChatLogWindow()
+        XCTAssertFalse(unheld.reachBack(to: "line-120", in: chat), "Without a first line, the window finds the reader's line itself.")
+        XCTAssertEqual(unheld.start(in: chat, anchor: "line-120"), 120 - opening)
+    }
+
     /// Without a first line of its own, a window would begin at another line
     /// with every change of the reader's, and the list would run on by itself.
     func testABlockThatHidesTheFirstLineMovesItToTheNextOne() throws {
@@ -241,6 +262,68 @@ final class ChatLogWindowTests: XCTestCase {
         XCTAssertEqual(line(for: "d", hidingPlayers: [2, 3]), "a")
         XCTAssertNil(line(for: "d", hidingPlayers: [1, 2, 3]))
         XCTAssertNil(line(for: "gone", hidingPlayers: [2]))
+    }
+}
+
+/// Who moved Chat's list to its end or away from it.
+final class GameChatEndTests: XCTestCase {
+    /// A list 400 points tall over 2,000 points of messages.
+    private func end(at offset: CGFloat, contentHeight: CGFloat = 2000) -> GameChatEnd {
+        GameChatEnd(ScrollGeometry(
+            contentOffset: CGPoint(x: 0, y: offset),
+            contentSize: CGSize(width: 300, height: contentHeight),
+            contentInsets: EdgeInsets(),
+            containerSize: CGSize(width: 300, height: 400)
+        ))
+    }
+
+    func testTheEndIsReachedWithTheSpaceBelowTheLatestMessage() {
+        XCTAssertTrue(end(at: 1600).isReached)
+        XCTAssertTrue(end(at: 1592).isReached, "8 points short of the end.")
+        XCTAssertFalse(end(at: 1500).isReached)
+        XCTAssertFalse(end(at: 0).isReached)
+    }
+
+    /// The status bar's scroll to the top reports no scroll phase on iOS 18
+    /// and 26. A list that follows the latest message settles for a second
+    /// after each new one, and Chat moves it then only to its end.
+    func testALeftEndOfAListThatFollowsNewLinesIsTheReadersMoveAlsoWhileItSettles() {
+        for settling in [false, true] {
+            XCTAssertTrue(
+                end(at: 0).isReadersMove(from: end(at: 1600), interacting: false, settling: settling, followsNewLines: true),
+                "Settling: \(settling)."
+            )
+        }
+    }
+
+    func testChatsOwnMovesAreNotTheReaders() {
+        // A new message lengthens the list below a reader at its end, and the
+        // list follows it down.
+        let longer = end(at: 1600, contentHeight: 2050)
+        XCTAssertFalse(longer.isReadersMove(from: end(at: 1600), interacting: false, settling: true, followsNewLines: true))
+        XCTAssertFalse(
+            end(at: 1650, contentHeight: 2050).isReadersMove(from: longer, interacting: false, settling: true, followsNewLines: true)
+        )
+        // A list that turns moves a moment after each new size, also away
+        // from its end, and Chat sends it back there.
+        XCTAssertFalse(end(at: 1500).isReadersMove(from: end(at: 1600), interacting: false, settling: true, followsNewLines: false))
+        // The reader's line goes back to the top while the list settles, near
+        // the end of the chat.
+        XCTAssertFalse(end(at: 1600).isReadersMove(from: end(at: 1500), interacting: false, settling: true, followsNewLines: false))
+    }
+
+    func testASettledListMovesOnlyForTheReader() {
+        XCTAssertTrue(end(at: 1600).isReadersMove(from: end(at: 1500), interacting: false, settling: false, followsNewLines: false))
+        XCTAssertTrue(end(at: 1500).isReadersMove(from: end(at: 1600), interacting: false, settling: false, followsNewLines: false))
+        XCTAssertTrue(
+            end(at: 1500).isReadersMove(from: end(at: 1600), interacting: true, settling: true, followsNewLines: false),
+            "A finger on the list."
+        )
+        XCTAssertFalse(end(at: 1500).isReadersMove(from: nil, interacting: false, settling: false, followsNewLines: false))
+        // The keyboard or a turn changes a size.
+        XCTAssertFalse(
+            end(at: 1500, contentHeight: 2100).isReadersMove(from: end(at: 1600), interacting: false, settling: true, followsNewLines: true)
+        )
     }
 }
 
@@ -293,6 +376,30 @@ final class ChatLogPlaceKeeperTests: XCTestCase {
         XCTAssertEqual(closed.contentOffset.y, 0)
         open.contentSize.height = 500
         XCTAssertEqual(open.contentOffset.y, 500)
+    }
+
+    /// After a new line, Chat moves a list that follows it only to its end.
+    /// A turn or the keyboard moves it too, and so does Chat when it settles
+    /// for another reason that the new line comes into.
+    func testItSettlesForNewLinesOnlyWhileNothingElseMovesTheList() {
+        let keeper = ChatLogPlaceKeeper()
+        keeper.listWillSettle(forNewLines: true) {}
+        XCTAssertTrue(keeper.settlesForNewLines)
+        keeper.listWillSettle(forNewLines: true) {}
+        XCTAssertTrue(keeper.settlesForNewLines, "Another new line.")
+        keeper.listWasResized()
+        XCTAssertFalse(keeper.settlesForNewLines, "A turn.")
+        keeper.listWillSettle(forNewLines: true) {}
+        XCTAssertFalse(keeper.settlesForNewLines, "A new line while the list settles after a turn.")
+        keeper.listHasSettled()
+        keeper.listWillSettle(forNewLines: true) {}
+        XCTAssertTrue(keeper.settlesForNewLines, "A new line once the list has settled.")
+        keeper.listWillSettle {}
+        XCTAssertFalse(keeper.settlesForNewLines, "Sent to a line.")
+        keeper.listHasSettled()
+        keeper.listWillSettle(forNewLines: true) {}
+        keeper.listHasSettled()
+        XCTAssertFalse(keeper.settlesForNewLines, "A touch.")
     }
 
     /// The time to settle is for the layouts after a turn. On a slow device

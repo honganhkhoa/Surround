@@ -67,28 +67,6 @@ private struct GameChatTranscriptLayout: Equatable {
     }
 }
 
-/// Whether the list is at its end, and the sizes that say where its end is.
-private struct GameChatEnd: Equatable {
-    let isReached: Bool
-    private let containerSize: CGSize
-    private let contentInsets: EdgeInsets
-    private let contentHeight: CGFloat
-
-    /// A list that follows rests with its latest message at the bottom, the
-    /// 8 points of space below it short of its end.
-    init(_ geometry: ScrollGeometry) {
-        containerSize = geometry.containerSize
-        contentInsets = geometry.contentInsets
-        contentHeight = geometry.contentSize.height
-        isReached = geometry.visibleRect.maxY - contentInsets.bottom >= contentHeight - 10
-    }
-
-    func hasSameSizes(as other: Self) -> Bool {
-        containerSize == other.containerSize && contentInsets == other.contentInsets
-            && contentHeight == other.contentHeight
-    }
-}
-
 /// Inside the transcript, hands the scroll view around it to `placeKeeper`.
 private struct ChatLogListFinder: UIViewRepresentable {
     let placeKeeper: ChatLogPlaceKeeper
@@ -283,16 +261,12 @@ struct ChatLog: View {
         if atEnd { game.markAllChatAsRead() }
     }
 
-    /// Whether the reader brought the list to its end or away from it. New
-    /// lines, the keyboard and a turn move the end too, also while a swipe
-    /// runs out, but then a size changes. With the same sizes, only the reader
-    /// can have moved a list that has settled, also without a touch: with
-    /// VoiceOver, the status bar or the keys of a keyboard. Some systems
-    /// report no scroll phase for those.
+    /// Whether the reader brought the list to its end or away from it.
     private func isReadersMove(from oldEnd: GameChatEnd?, to end: GameChatEnd) -> Bool {
-        if scrollPhase == .interacting { return true }
-        guard let oldEnd, oldEnd.hasSameSizes(as: end) else { return false }
-        return !placeKeeper.isSettling
+        end.isReadersMove(
+            from: oldEnd, interacting: scrollPhase == .interacting, settling: placeKeeper.isSettling,
+            followsNewLines: followsLatestMessages && placeKeeper.settlesForNewLines
+        )
     }
 
     /// Another line is the first on screen, away from the latest message. The
@@ -309,12 +283,12 @@ struct ChatLog: View {
         }
     }
 
-    private func scrollToLatestMessageIfFollowing() {
+    private func scrollToLatestMessageIfFollowing(forNewLines: Bool = false) {
         guard isVisible, followsLatestMessages, session.isAtEndOfChat,
               scrollPhase != .tracking, scrollPhase != .interacting else { return }
         // A swipe that runs out at the end is over.
         scrollPhase = .idle
-        placeKeeper.listWillSettle(then: addEarlierLinesIfNear)
+        placeKeeper.listWillSettle(forNewLines: forNewLines, then: addEarlierLinesIfNear)
         if transcriptOverflows, let latestMessageID = game.visibleChatLog.last?.id {
             // A repeated edge request can stay at the old end, so ask for
             // the last row itself.
@@ -371,7 +345,7 @@ struct ChatLog: View {
             if scrollPhase == .idle { window.follow(in: shown) }
             // The new row joins the layout after this model emission.
             DispatchQueue.main.async {
-                scrollToLatestMessageIfFollowing()
+                scrollToLatestMessageIfFollowing(forNewLines: true)
                 if isVisible && session.isAtEndOfChat {
                     game.markAllChatAsRead()
                 }
@@ -379,6 +353,8 @@ struct ChatLog: View {
         } else if let readingAnchor {
             // A reconnect takes all lines away and brings them back one by
             // one. The reader's is in its place once enough others follow it.
+            // Out of order, it can come back before the first line held.
+            window.reachBack(to: readingAnchor, in: shown)
             let isGone = !shown.contains { $0.id == readingAnchor }
             let isOnItsWay = pinsReadingAnchor && (placeKeeper.isSettling
                 ? firstVisibleLineID != readingAnchor
@@ -527,6 +503,7 @@ struct ChatLog: View {
                     // through the chat log itself.
                     guard oldLayout.containerSize != layout.containerSize
                             || oldLayout.contentInsets != layout.contentInsets else { return }
+                    placeKeeper.listWasResized()
                     let changesWidth = oldLayout.containerSize.width != layout.containerSize.width
                     // A swipe that runs out ends with a turn: from here on the
                     // lines move because of the turn.

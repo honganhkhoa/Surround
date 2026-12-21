@@ -191,6 +191,19 @@ struct ChatLogWindow: Equatable {
         if lines.indices.contains(start) { firstLineID = lines[start].id }
     }
 
+    /// A replay out of order can bring the reader's line back before the
+    /// first line held: the window then reaches back to it, with as many
+    /// lines before it as on opening. False if it holds the line already.
+    @discardableResult
+    mutating func reachBack(to anchor: OGSChatLine.ID?, in lines: [OGSChatLine]) -> Bool {
+        guard let firstLineID, let anchor,
+              let first = lines.firstIndex(where: { $0.id == firstLineID }),
+              let index = lines.firstIndex(where: { $0.id == anchor }),
+              index < first else { return false }
+        self.firstLineID = lines[max(0, index - Self.opening)].id
+        return true
+    }
+
     /// The first line is one that a block now hides: `line` is the next one.
     mutating func begin(at line: OGSChatLine.ID) {
         firstLineID = line

@@ -1,4 +1,5 @@
 import Combine
+import SwiftUI
 import UIKit
 
 /// One game owns this state; adaptive chat views only present it.
@@ -321,13 +322,19 @@ final class ChatLogPlaceKeeper {
     /// Whether the list may still be on its way to the line it was sent to.
     var isSettling: Bool { settling != nil }
 
+    /// Whether the list settles only for new lines that it follows. Chat then
+    /// moves it to its end and nowhere else.
+    private(set) var settlesForNewLines = false
+
     func earlierLinesWillJoin() {
         expectsEarlierLines = true
     }
 
     /// The list was sent to a line. It has a second to get there, counted in
-    /// steps: on a slow device one layout alone can take longer.
-    func listWillSettle(then action: @escaping () -> Void) {
+    /// steps: on a slow device one layout alone can take longer. New lines
+    /// that come while it settles for another reason leave that reason.
+    func listWillSettle(forNewLines: Bool = false, then action: @escaping () -> Void) {
+        settlesForNewLines = forNewLines && (settlesForNewLines || !isSettling)
         settling?.cancel()
         settling = Task {
             for _ in 1...10 { try? await Task.sleep(for: .milliseconds(100)) }
@@ -335,13 +342,21 @@ final class ChatLogPlaceKeeper {
             // and before the main thread gets to this.
             guard !Task.isCancelled else { return }
             settling = nil
+            settlesForNewLines = false
             action()
         }
+    }
+
+    /// A turn or the keyboard changed the list's size. Its offset can follow
+    /// a moment later, without the reader.
+    func listWasResized() {
+        settlesForNewLines = false
     }
 
     func listHasSettled() {
         settling?.cancel()
         settling = nil
+        settlesForNewLines = false
     }
 
     /// Whether less than `distance` of the content is above what the list
@@ -366,5 +381,44 @@ final class ChatLogPlaceKeeper {
                 if new > old { list.contentOffset.y += new - old }
             }
         }
+    }
+}
+
+/// Whether Chat's list is at its end, and the sizes that say where its end is.
+struct GameChatEnd: Equatable {
+    let isReached: Bool
+    private let containerSize: CGSize
+    private let contentInsets: EdgeInsets
+    private let contentHeight: CGFloat
+
+    /// A list that follows rests with its latest message at the bottom, the
+    /// 8 points of space below it short of its end.
+    init(_ geometry: ScrollGeometry) {
+        containerSize = geometry.containerSize
+        contentInsets = geometry.contentInsets
+        contentHeight = geometry.contentSize.height
+        isReached = geometry.visibleRect.maxY - contentInsets.bottom >= contentHeight - 10
+    }
+
+    func hasSameSizes(as other: Self) -> Bool {
+        containerSize == other.containerSize && contentInsets == other.contentInsets
+            && contentHeight == other.contentHeight
+    }
+
+    /// Whether the reader brought the list here from `old`, to its end or
+    /// away from it. New lines, the keyboard and a turn move the end too,
+    /// also while a swipe runs out, but then a size changes. With the same
+    /// sizes, only the reader can have moved a list that has settled, also
+    /// without a touch: with VoiceOver, the status bar or the keys of a
+    /// keyboard. Some systems report no scroll phase for those. While the
+    /// list settles, Chat moves it too, and after a turn so does the list
+    /// itself, a moment after its size. But a list that settles only for new
+    /// lines that it follows goes to its end alone: leaving it is the
+    /// reader's doing.
+    func isReadersMove(from old: Self?, interacting: Bool, settling: Bool, followsNewLines: Bool) -> Bool {
+        if interacting { return true }
+        guard let old, old.hasSameSizes(as: self) else { return false }
+        if followsNewLines && old.isReached && !isReached { return true }
+        return !settling
     }
 }
