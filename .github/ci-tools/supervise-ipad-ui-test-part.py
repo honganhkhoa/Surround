@@ -803,6 +803,9 @@ TEST_CASE_RESULT = re.compile(
 ACTIVITY = re.compile(r"^\s*t\s*=\s*[0-9.]+s\s+(.+?)\s*$")
 APP_IDLE_WAIT = "Wait for {} to idle".format(TESTED_BUNDLES[0])
 SYNTHESIZE_EVENT = "Synthesize event"
+KEYBOARD_TEST = "SurroundUITests/ActivityBarUITests/testTheBarHidesWithTheKeyboard"
+KEYBOARD_SNAPSHOT = "com.honganhkhoa.Surround.debug.keyboard.snapshot"
+KEYBOARD_NOTICE_SECONDS = 15
 # In the iPad journey a later poll or Find can stall after a fast first
 # check. Keep the current checkpoint for every query until the phase ends.
 OWN_GAME_TEST = "SurroundUITests/SurroundUITests/testOwnGameNavigationAndSwitchingRemainResponsive"
@@ -830,7 +833,8 @@ DROP_WATCH_STREAM_SECONDS = 60
 # Drops this close together are one burst, and ask for one capture.
 DROP_BURST_SECONDS = 10
 DROP_WATCH_FAILURE_LIMIT = 5
-STACK_CAPTURE_LIMITS = {"appIdleWait": 3, "touchConfirmation": 6, "droppedEvents": 3, "ownGameQuery": 3}
+STACK_CAPTURE_LIMITS = {"appIdleWait": 3, "touchConfirmation": 6, "droppedEvents": 3, "ownGameQuery": 3,
+                        "keyboardIdleWait": 1}
 # In run 429 three earlier queries could have used the whole budget before
 # Game Detail stalled. Leave room for either it or the second game's button.
 PRIORITY_QUERY_IDS = ('"game.detail.26268398"', '"game.activeGames.entry.26268399"')
@@ -903,7 +907,7 @@ SIMULATOR_JOBS = {"backboardd": "com.apple.backboardd", "SpringBoard": "com.appl
 # later read is fast: right away, so usually during the tests, otherwise
 # during the step's end reads, and it is stopped if it still runs
 # CAPTURE_FINISH_SECONDS after them. Until a probe of the job has written a
-# call graph, the job skips idle waits and own-game queries. On iOS 26.5 each
+# call graph, the job skips ordinary idle waits and own-game queries. On iOS 26.5 each
 # idle wait sampled held the only capture worker for 150 s and kept nothing. The
 # marker in RUNNER_TEMP holds the probe's record for the job's later steps. A
 # later step probes again when the probe before it found no backboardd, was
@@ -1035,9 +1039,12 @@ TOUCH_SILENCES_LISTED = 5
 # thread sat in its run loop in every sample. So the requests and replies of
 # each kind are counted over the wait, with the first request for animations
 # that got no reply. They are Default and Error lines. Only the
-# IDLE_WAIT_READS longest waits are read.
+# IDLE_WAIT_READS longest waits are read, reserving one for the first
+# prolonged keyboard wait when that watch is on.
 XCTEST_IDLE_PREDICATE = ('process == "Surround" AND subsystem == "com.apple.dt.xctest" AND '
                          '(eventMessage CONTAINS "idle" OR eventMessage CONTAINS "animationDidStop without")')
+KEYBOARD_PREDICATE = ('(' + XCTEST_IDLE_PREDICATE + ') OR '
+                      '(process == "Surround" AND category == "KeyboardInvestigation")')
 XCTEST_IDLE_LINES = (
     ("animationsIdleRequests", "Received request to notify when animations are idle"),
     ("animationsIdleReplies", "Sending animations idle reply"),
@@ -1469,13 +1476,15 @@ def is_priority_query(activity):
 
 
 class StackCaptures:
-    """Samples the processes a stalled activity waits on, one capture at a
-    time, on a thread of its own; the console is never held up by one."""
+    """Samples the processes a stalled activity waits on, off the console
+    thread. Only the first keyboard capture can overlap a regular capture."""
 
     def __init__(self, simulator, output, stop, period=SAMPLE_PERIOD_SECONDS):
         self.simulator, self.output, self.stop, self.period = simulator, output, stop, period
-        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-        self.future = None
+        # One ordinary capture, the first keyboard capture and its notice.
+        # The notice and process discovery must never wait for each other.
+        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=3)
+        self.future = self.keyboard_future = None
         self.records, self.skipped = [], {}
         self.counts = dict.fromkeys(STACK_CAPTURE_LIMITS, 0)
         self.other_queries = 0
@@ -1484,7 +1493,7 @@ class StackCaptures:
         self.probe_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         self.probe_future = None
         self.probe_record = None
-        # In CI an app stall is passed over, and counted in
+        # In CI an ordinary app stall is passed over, and counted in
         # before_probe, until this is set, once a probe of the job has written
         # a call graph (stack_probe); a wait passed over is not sampled later,
         # even if it outlasts the probe. Outside CI nothing probes and nothing
@@ -1498,7 +1507,7 @@ class StackCaptures:
         return self.future is not None and not self.future.done()
 
     def request(self, kind, test, activity, quiet, still, checkpoint=None):
-        """Sample for `kind` unless its limit is reached or another capture is running.
+        """Sample for `kind` within its limit and available worker slots.
 
         `still()` says whether the activity is still the console's latest.
         """
@@ -1512,13 +1521,16 @@ class StackCaptures:
             self.before_probe += 1
             return
         other_query = kind == "ownGameQuery" and not is_priority_query(activity)
-        if (self.counts[kind] >= STACK_CAPTURE_LIMITS[kind] or self.busy()
+        keyboard = kind == "keyboardIdleWait"
+        if (self.counts[kind] >= STACK_CAPTURE_LIMITS[kind] or (self.busy() and not keyboard)
                 or (other_query and self.other_queries >= OTHER_QUERY_LIMIT)):
             self.skipped[kind] = self.skipped.get(kind, 0) + 1
             return
         self.counts[kind] += 1
         if other_query:
             self.other_queries += 1
+        if keyboard:
+            kind = "appIdleWait"  # Keep the ordinary idle-stack record for the incident summary.
         name = "{:02d}-{}-{}".format(len(self.records) + 1, kind, (test or "between-tests").rsplit("/", 1)[-1])
         record = {"kind": kind, "test": test, "activity": activity,
                   "quietSeconds": None if quiet is None else round(quiet, 1),
@@ -1530,7 +1542,11 @@ class StackCaptures:
                 else "backboardd dropped touch events")
         print("[SurroundCI] {} in {}; sampling stacks into {}.".format(
             what, test or "no test", self.output / "stacks" / name), file=sys.stderr, flush=True)
-        self.future = self.pool.submit(self.capture, kind, self.output / "stacks" / name, record, still)
+        future = self.pool.submit(self.capture, kind, self.output / "stacks" / name, record, still, keyboard)
+        if keyboard:
+            self.keyboard_future = future
+        else:
+            self.future = future
 
     def jobs(self, directory, record, limit=LAUNCHCTL_LIMIT_SECONDS):
         """{role: pid} from the simulator's `launchctl list`, read as far as it
@@ -1559,9 +1575,14 @@ class StackCaptures:
             record["callGraph"] = False
         return record
 
-    def capture(self, kind, directory, record, still):
+    def capture(self, kind, directory, record, still, keyboard=False):
+        notice = None
         try:
             directory.mkdir(parents=True)
+            if keyboard:
+                command = ["xcrun", "simctl", "spawn", self.simulator, "notifyutil", "-p", KEYBOARD_SNAPSHOT]
+                notice = self.pool.submit(collect, command, directory / "notify.log", KEYBOARD_NOTICE_SECONDS,
+                                          self.stop.is_set, survivors=self.survivors)
             pids = record["pids"] = self.jobs(directory, record)
             roles = [role for role in CAPTURE_ROLES[kind] if role in pids]
             if not roles:
@@ -1569,7 +1590,11 @@ class StackCaptures:
                 return
             # The rounds count from the first, which starts once the job list is
             # read: a slow list delays them all and never bunches them.
-            rounds, record["rounds"], started = CAPTURE_ROUNDS[kind], [], time.monotonic()
+            # Run 460 timed out reading symbols for all six background samples.
+            # Take just one normal-priority sample on the first keyboard wait,
+            # independently of the background worker and its probe.
+            rounds = 1 if keyboard else CAPTURE_ROUNDS[kind]
+            record["rounds"], started = [], time.monotonic()
             with concurrent.futures.ThreadPoolExecutor(max_workers=len(roles) * rounds) as pool:
                 submitted = []
                 for number in range(1, rounds + 1):
@@ -1586,13 +1611,13 @@ class StackCaptures:
                                     self.other_queries -= 1
                         break
                     taken = {"atUTC": utc_stamp()}
-                    if kind == "appIdleWait":
+                    if kind == "appIdleWait" and not keyboard:
                         taken["ps"] = process_times(pids["app"])
                     elif kind == "touchConfirmation":
                         taken["activityStillLatest"] = still()
                     record["rounds"].append(taken)
                     submitted.append((taken, {role: pool.submit(self.sample, pids[role], directory / "{}-{}.txt".format(
-                        role, number)) for role in roles}))
+                        role, number), background=not keyboard) for role in roles}))
                 for taken, futures in submitted:
                     samples = {role: future.result() for role, future in futures.items()}
                     if kind in APP_STALLS:
@@ -1601,6 +1626,9 @@ class StackCaptures:
                         taken["samples"] = samples
         except Exception as error:  # A capture never ends the step.
             record["error"] = "{}: {}".format(type(error).__name__, error)
+        finally:
+            if notice is not None:
+                record["keyboardSnapshot"] = notice.result()
 
     def probe(self, marker, earlier=None):
         """Sample backboardd for a second at normal priority, to learn what a
@@ -1652,7 +1680,7 @@ class StackCaptures:
         """Give a capture still running up to `grace` seconds, or until
         `stopped()`, stop it, and return status.json's record of the captures."""
         until = time.monotonic() + grace
-        for future in (self.future, self.probe_future):
+        for future in (self.future, self.keyboard_future, self.probe_future):
             while future is not None and not future.done() and not stopped():
                 left = until - time.monotonic()
                 if left <= 0:
@@ -1691,9 +1719,10 @@ class StallWatch:
     too long. Each app idle wait that does joins `idle_waits`, as {"test",
     "start", "end" (epoch seconds), "endedWith" (the line that ended it)}."""
 
-    def __init__(self, request, scale=1, idle_waits=None, watch_own_game_queries=False):
+    def __init__(self, request, scale=1, idle_waits=None, watch_own_game_queries=False, watch_keyboard_idle=False):
         self.request = request
         self.watch_own_game_queries = watch_own_game_queries
+        self.watch_keyboard_idle = watch_keyboard_idle
         self.quiet = {kind: seconds * scale for kind, seconds in QUIET_SECONDS.items()}
         self.idle_waits = [] if idle_waits is None else idle_waits
         self.reset()
@@ -1714,6 +1743,7 @@ class StallWatch:
         if started or ENDED_TEST_CASE.search(text):
             self.close(now, text.strip()[:200])
             self.test = "/".join(started.group(1, 2, 3)) if started else None
+            self.test_started = now
             self.checkpoint = None
         elif activity:
             description = activity.group(1)
@@ -1741,6 +1771,10 @@ class StallWatch:
             if kind == "appIdleWait":
                 activity["wait"] = {"test": self.test, "start": wall_time(activity["since"]), "end": None,
                                     "endedWith": None}
+                if self.watch_keyboard_idle and self.test == KEYBOARD_TEST:
+                    self.watch_keyboard_idle = False  # Once per step, including a rerun.
+                    activity["wait"]["keyboardStart"] = wall_time(self.test_started)
+                    kind = "keyboardIdleWait"
                 self.idle_waits.append(activity["wait"])
             # Use identity so even an identical query in a rerun cannot revive a pending sample.
             self.request(kind, self.test, activity["description"], now - activity["since"],
@@ -2227,17 +2261,20 @@ def idle_replies(entries):
 
 def idle_wait_logs(simulator, waits, output, budget, stopped, keep):
     """status.json's record of XCTest's own idle requests and replies in the
-    app over each idle wait that stayed quiet: the IDLE_WAIT_READS longest,
-    each from one bounded read of its own window, in order; never raises.
-    The lines stay on disk only when `keep`."""
+    app over each idle wait that stayed quiet. Prioritize the first keyboard
+    wait, then the longest remaining waits, up to IDLE_WAIT_READS in all.
+    The lines stay on disk when `keep` or for the keyboard trace."""
     # Each wait ends by its attempt's end, or when the stall watch failed; one with no end is not guessed at.
     ended = [wait for wait in waits if wait["end"] is not None]
-    longest = sorted(sorted(ended, key=lambda wait: wait["start"] - wait["end"])[:IDLE_WAIT_READS],
-                     key=lambda wait: wait["start"])
+    longest = sorted(ended, key=lambda w: ("keyboardStart" not in w, w["start"] - w["end"]))[:IDLE_WAIT_READS]
+    longest.sort(key=lambda w: ("keyboardStart" not in w, w["start"]))
     records = []
     for number, wait in enumerate(longest, 1):
         record = {"test": wait["test"], "startUTC": utc_stamp(wait["start"]), "endUTC": utc_stamp(wait["end"]),
                   "seconds": round(wait["end"] - wait["start"], 1), "endedWith": wait["endedWith"]}
+        keyboard = "keyboardStart" in wait
+        if keyboard:
+            record["keyboardTraceStartUTC"] = utc_stamp(wait["keyboardStart"])
         records.append(record)
         left = budget()
         if stopped():
@@ -2247,13 +2284,22 @@ def idle_wait_logs(simulator, waits, output, budget, stopped, keep):
             record["notRead"] = "only {:.0f} s remained of the step's margin".format(max(0, left))
             continue
         path = output / "xctest-idle-log-{}.ndjson".format(number)
-        entries, record["query"], failure = read_window(simulator, wait["start"] - 1, wait["end"] + 1,
-                                                        XCTEST_IDLE_PREDICATE, path, left, stopped)
+        begin, until, predicate = wait["start"] - 1, wait["end"] + 1, XCTEST_IDLE_PREDICATE
+        if keyboard:
+            # A wait can end while simctl is still delivering the notice.
+            begin, until = wait["keyboardStart"] - 1, until + KEYBOARD_NOTICE_SECONDS
+            predicate = KEYBOARD_PREDICATE
+        entries, record["query"], failure = read_window(simulator, begin, until, predicate, path, left, stopped)
         if failure:
             record["notRead"] = failure
         else:
+            if keyboard:
+                # Keep focus and keyboard events from the whole test so far,
+                # but count requests only over the wait, allowing for the
+                # console line reaching the supervisor after the request.
+                entries = [(t, msg) for t, msg in entries if wait["start"] - 1 <= t <= wait["end"]]
             record.update(idle_replies(entries))
-        if keep and not failure:
+        if (keep or keyboard) and not failure:
             record["log"] = path.name
         else:
             discard(path)
@@ -2305,8 +2351,8 @@ def step_reports(supervisor, args, status, output, failed, idle_waits=()):
     step failed, SpringBoard's silences inside its failed tests' touches. It
     decides nothing and never raises. Each read may take report_limit(), and
     all end by REPORT_MARGIN_SECONDS past the deadline and stop at a signal;
-    the simulator is not booted for them. Their lines are kept only when the
-    step failed."""
+    the simulator is not booted for them. A failed step keeps its lines.
+    The first prolonged keyboard wait keeps its trace even on success."""
     attempts = status["attempts"]
     stopped = lambda: bool(supervisor.external_signals)
     budget = lambda: supervisor.remaining() + REPORT_MARGIN_SECONDS
@@ -2873,7 +2919,8 @@ def stack_probe(captures):
     no backboardd, was stopped with its step, failed, or left no outcome, up
     to PROBE_ATTEMPTS probes in the job; otherwise copied from the marker. A
     probe cut at its own limit is not repeated. Until a probe of the job has
-    written a call graph, `captures` skips idle waits and own-game queries. None outside
+    written a call graph, `captures` skips ordinary idle waits and own-game
+    queries. The dedicated keyboard sample runs independently. None outside
     CI, where nothing probes or is passed over."""
     if os.environ.get("GITHUB_ACTIONS") != "true" or not os.environ.get("RUNNER_TEMP"):
         return None
@@ -2919,7 +2966,8 @@ def run(args):
     idle_waits = []  # The stall watch's, kept should the watch fail.
     try:
         host.start()
-        supervisor.watch = StallWatch(captures.request, args.stall_scale, idle_waits, args.watch_own_game_queries)
+        supervisor.watch = StallWatch(captures.request, args.stall_scale, idle_waits, args.watch_own_game_queries,
+                                      args.watch_keyboard_idle)
         status["stackProbe"] = stack_probe(captures)
         if drops is not None:
             drops.start()
@@ -3080,6 +3128,8 @@ def main():
                              "between their rounds")
     parser.add_argument("--watch-own-game-queries", action="store_true",
                         help="Sample the app during slow existence checks and Find queries in the iPad own-game test")
+    parser.add_argument("--watch-keyboard-idle", action="store_true",
+                        help="Trace the first prolonged app idle wait in the iPhone Activity bar keyboard test")
     parser.add_argument("--watch-dropped-events", action="store_true",
                         help="Stream backboardd's category Common and sample SpringBoard and the app when it "
                              "drops touch events")

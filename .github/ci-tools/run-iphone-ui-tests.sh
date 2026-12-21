@@ -208,6 +208,10 @@ run_supervised_tests() {
   # SpringBoard and the app when they come (TESTING.md).
   if [[ "$result_name" == GameControl ]]; then
     supervisor_arguments+=(--watch-dropped-events)
+  elif [[ "$result_name" == ActivityBar ]]; then
+    # Only the keyboard journey forwards this to its offline app.
+    export TEST_RUNNER_SURROUND_UI_KEYBOARD_IDLE=1
+    supervisor_arguments+=(--watch-keyboard-idle)
   fi
   mkdir -p TestResults
   boot_simulator

@@ -87,6 +87,7 @@
 		5C4E00312026111400000031 /* GameControlChipFitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4E00302026111400000030 /* GameControlChipFitTests.swift */; };
 		5C4E00412026111400000041 /* GameControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4E00402026111400000040 /* GameControlView.swift */; };
 		5C4E00432026111400000043 /* GameControlUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4E00422026111400000042 /* GameControlUITests.swift */; };
+		5C4E00532026122100000053 /* KeyboardIdleProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4E00522026122100000052 /* KeyboardIdleProbe.swift */; };
 		5C4E00512026111400000051 /* MainThreadWatchdog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4E00502026111400000050 /* MainThreadWatchdog.swift */; };
 		5C4E00532026111400000053 /* GameControlDriverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4E00522026111400000052 /* GameControlDriverTests.swift */; };
 		5C5E00022026112000000002 /* ActivityBarModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C5E00012026112000000001 /* ActivityBarModel.swift */; };
@@ -729,6 +730,7 @@
 		5C4E00302026111400000030 /* GameControlChipFitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameControlChipFitTests.swift; sourceTree = "<group>"; };
 		5C4E00402026111400000040 /* GameControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameControlView.swift; sourceTree = "<group>"; };
 		5C4E00422026111400000042 /* GameControlUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameControlUITests.swift; sourceTree = "<group>"; };
+		5C4E00522026122100000052 /* KeyboardIdleProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardIdleProbe.swift; sourceTree = "<group>"; };
 		5C4E00502026111400000050 /* MainThreadWatchdog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainThreadWatchdog.swift; sourceTree = "<group>"; };
 		5C4E00522026111400000052 /* GameControlDriverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameControlDriverTests.swift; sourceTree = "<group>"; };
 		5C5E00012026112000000001 /* ActivityBarModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityBarModel.swift; sourceTree = "<group>"; };
@@ -1125,6 +1127,7 @@
 				C5A7000B202611090000000B /* ConnectionStatusProbe.swift */,
 				AE3100053A00000000000005 /* SurroundUITestOfflineServices.swift */,
 				5C2E000F202611110000000F /* SuperchatDebugCommands.swift */,
+				5C4E00522026122100000052 /* KeyboardIdleProbe.swift */,
 				5C4E00502026111400000050 /* MainThreadWatchdog.swift */,
 			);
 			path = UITesting;
@@ -2033,6 +2036,7 @@
 				5C0E00012026110900000001 /* SceneCover.swift in Sources */,
 				5C0E00032026110900000003 /* SceneCoverPolicy.swift in Sources */,
 				5C2E00102026111100000010 /* SuperchatDebugCommands.swift in Sources */,
+				5C4E00532026122100000053 /* KeyboardIdleProbe.swift in Sources */,
 				5C4E00512026111400000051 /* MainThreadWatchdog.swift in Sources */,
 				5C2E00122026111100000012 /* SuperchatCover.swift in Sources */,
 				C5A700022026110900000002 /* ConnectionStatusModel.swift in Sources */,

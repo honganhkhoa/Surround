@@ -1460,8 +1460,15 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
     /// `language`, at the device's text size or `textSize`.
     private func launch(_ state: State, sidebar: IPadSidebar = .hidden, offline: Bool = false,
                         actions: Actions? = nil, language: String? = nil, textSize: UIContentSizeCategory? = nil,
+                        caller: String = #function,
                         file: StaticString = #filePath, line: UInt = #line) -> XCUIApplication {
         var arguments = [SurroundUITestContract.activityStateLaunchArgument, state.rawValue]
+        #if DEBUG
+        if caller == "testTheBarHidesWithTheKeyboard()",
+           ProcessInfo.processInfo.environment["SURROUND_UI_KEYBOARD_IDLE"] == "1", isPhone, !isDuo {
+            arguments.append(SurroundUITestContract.keyboardIdleProbeLaunchArgument)
+        }
+        #endif
         if offline {
             arguments += [SurroundUITestContract.activityConnectionLaunchArgument,
                           SurroundUITestContract.ActivityFixtureConnection.offline.rawValue]

@@ -13,6 +13,7 @@ enum SurroundUITestContract {
     /// DEBUG: shows and logs each window's connection status from the real
     /// socket and network path (in-app notices). Production root only.
     static let connectionStatusProbeLaunchArgument = "--surround-connection-status-probe"
+    static let keyboardIdleProbeLaunchArgument = "--surround-keyboard-idle-probe"
     static let animationDiagnosticsLaunchArgument =
         "--surround-animation-diagnostics"
     static let screenshotLaunchArgument = "--surround-app-store-screenshots"
