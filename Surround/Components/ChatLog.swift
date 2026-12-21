@@ -241,15 +241,15 @@ struct ChatLog: View {
 
     private func setFollowsLatestMessages(_ follows: Bool) {
         if followsLatestMessages != follows { followsLatestMessages = follows }
-        if !follows && window.firstLineID == nil {
+        if !follows && (window.firstLineID == nil || window.holdsAroundTheReadersLine) {
             window.hold(in: game.visibleChatLog, anchor: readingAnchor)
         }
     }
 
-    private func rememberUserPosition(in geometry: ScrollGeometry) {
-        guard isVisible, geometry.containerSize.height > 0,
-              geometry.contentSize.height > 0 else { return }
-        rememberUserPosition(atEnd: GameChatEnd(geometry).isReached)
+    /// Asked of the list itself: SwiftUI's geometry can be a step behind it.
+    private func rememberUserPositionWhereTheListIs() {
+        guard isVisible, let end = placeKeeper.listEnd else { return }
+        rememberUserPosition(atEnd: end.isReached)
     }
 
     private func rememberUserPosition(atEnd: Bool) {
@@ -264,12 +264,33 @@ struct ChatLog: View {
         if atEnd { game.markAllChatAsRead() }
     }
 
-    /// Whether the reader brought the list to its end or away from it.
-    private func isReadersMove(from oldEnd: GameChatEnd?, to end: GameChatEnd) -> Bool {
-        end.isReadersMove(
-            from: oldEnd, interacting: scrollPhase == .interacting, settling: placeKeeper.isSettling,
+    /// Whether the reader moved the list.
+    private func isReadersMove(_ move: ChatLogPlaceKeeper.Move) -> Bool {
+        move.end.isReadersMove(
+            from: move.old, interacting: move.isInteracting, settling: placeKeeper.isSettling,
             followsNewLines: followsLatestMessages && placeKeeper.settlesForNewLines
         )
+    }
+
+    /// The list moved, or a size that says where its end is changed. Where
+    /// the reader leaves it, Chat follows the latest message or not, also
+    /// after a move it took for another's.
+    private func listMoved(_ move: ChatLogPlaceKeeper.Move) {
+        guard isVisible else { return }
+        let isReached = move.end.isReached, wasReached = move.old?.isReached
+        if isReadersMove(move) {
+            if isReached != wasReached || isReached != followsLatestMessages {
+                rememberUserPosition(atEnd: isReached)
+            }
+        } else if isReached && wasReached == false {
+            if followsLatestMessages {
+                game.markAllChatAsRead()
+            } else {
+                // The list grew, as the keyboard went away, and the reader's
+                // line came down with the end of the chat.
+                pinsReadingAnchor = true
+            }
+        }
     }
 
     /// Another line is the first on screen, away from the latest message. The
@@ -280,7 +301,7 @@ struct ChatLog: View {
         guard isVisible, !followsLatestMessages, scrollPhase != .tracking,
               let firstVisibleLineID, firstVisibleLineID != readingAnchor else { return }
         if let readingAnchor, pinsReadingAnchor, wasSettling || placeKeeper.isSettling {
-            scrollPosition.scrollTo(id: readingAnchor, anchor: .top)
+            scrollToReadingAnchor(readingAnchor)
         } else if !pinsReadingAnchor || !visibleLineIDs.contains(where: { $0 == readingAnchor }) {
             rememberUserPosition(atEnd: false)
         }
@@ -312,7 +333,20 @@ struct ChatLog: View {
         // A finger rests on the list: once it is lifted.
         guard scrollPhase != .tracking else { return }
         placeKeeper.listWillSettle(then: addEarlierLinesIfNear)
-        scrollPosition.scrollTo(id: readingAnchor, anchor: .top)
+        scrollToReadingAnchor(readingAnchor)
+    }
+
+    /// Sends the list to the reader's line, or while a reconnect has yet to
+    /// bring that line back, to the end of the chat. On iOS 18 a request for
+    /// the line the position holds already, as it does after the reader's own
+    /// scroll, changes nothing: a line asked for before it was back would
+    /// never be scrolled to.
+    private func scrollToReadingAnchor(_ readingAnchor: OGSChatLine.ID) {
+        if game.visibleChatLog.contains(where: { $0.id == readingAnchor }) {
+            scrollPosition.scrollTo(id: readingAnchor, anchor: .top)
+        } else {
+            scrollPosition.scrollTo(edge: .bottom)
+        }
     }
 
     private func addEarlierLinesIfNear() {
@@ -530,22 +564,7 @@ struct ChatLog: View {
                     // Not in this update, where the list has yet to move on.
                     DispatchQueue.main.async(execute: addEarlierLinesIfNear)
                 }
-                .onScrollGeometryChange(for: GameChatEnd?.self) { geometry in
-                    guard geometry.containerSize.height > 0,
-                          geometry.contentSize.height > 0 else { return nil }
-                    return GameChatEnd(geometry)
-                } action: { oldEnd, end in
-                    guard isVisible, let end, end.isReached != oldEnd?.isReached else { return }
-                    if isReadersMove(from: oldEnd, to: end) {
-                        rememberUserPosition(atEnd: end.isReached)
-                    } else if end.isReached && followsLatestMessages {
-                        game.markAllChatAsRead()
-                    } else if end.isReached {
-                        // The list grew, as the keyboard went away, and the
-                        // reader's line came down with the end of the chat.
-                        pinsReadingAnchor = true
-                    }
-                }
+                .onReceive(placeKeeper.moves, perform: listMoved)
                 .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.5) { ids in
                     guard isVisible else { return }
                     visibleLineIDs = Set(ids)
@@ -556,14 +575,14 @@ struct ChatLog: View {
                     let wasSettling = placeKeeper.isSettling
                     DispatchQueue.main.async { firstVisibleLineChanged(whileSettling: wasSettling) }
                 }
-                .onScrollPhaseChange { _, newPhase, context in
+                .onScrollPhaseChange { _, newPhase in
                     guard isVisible else { return }
                     let oldPhase = scrollPhase
                     scrollPhase = newPhase
                     if Self.isUserScrolling(newPhase)
                         || (newPhase == .idle && Self.isUserScrolling(oldPhase)) {
                         placeKeeper.listHasSettled()
-                        rememberUserPosition(in: context.geometry)
+                        rememberUserPositionWhereTheListIs()
                     } else if newPhase == .idle && oldPhase == .tracking {
                         scrollToLatestMessageIfFollowing()
                         if pinsReadingAnchor { placeReadingAnchor() }
@@ -576,6 +595,7 @@ struct ChatLog: View {
                 )
                 .onAppear {
                     isVisible = true
+                    placeKeeper.listAppears()
                     leaveHiddenLines(of: game.chatLog, hidingPlayers: game.chatHiddenPlayerIDs)
                     if let readingAnchor {
                         // A replay may have yet to bring the reader's line

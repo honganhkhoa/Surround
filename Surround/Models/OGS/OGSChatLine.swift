@@ -171,6 +171,13 @@ struct ChatLogWindow: Equatable {
     /// The first line laid out. Nil while the window moves with the latest
     /// message, one batch at a time.
     private(set) var firstLineID: OGSChatLine.ID?
+    /// The reader's line that the window holds as many lines before as on
+    /// opening, until the reader moves or earlier lines join.
+    private var heldAround: OGSChatLine.ID?
+
+    /// Whether lines that come back before the reader's line move the first
+    /// one on.
+    var holdsAroundTheReadersLine: Bool { heldAround != nil }
 
     /// The index of the first line laid out. Without a first line, or while
     /// it is hidden or not replayed yet, the window holds the latest lines,
@@ -184,38 +191,30 @@ struct ChatLogWindow: Equatable {
         return min(latest, max(0, index - Self.opening))
     }
 
-    /// The reader went back from the latest message: new lines no longer
-    /// move the window.
+    /// The reader moved away from the latest message, or within the window:
+    /// it stays as it is laid out, and new lines no longer move it.
     mutating func hold(in lines: [OGSChatLine], anchor: OGSChatLine.ID?) {
+        heldAround = nil
+        guard firstLineID == nil else { return }
         let start = start(in: lines, anchor: anchor)
         if lines.indices.contains(start) { firstLineID = lines[start].id }
     }
 
-    /// A replay out of order can bring the reader's line back before the
-    /// first line held: the window then reaches back to it, with as many
-    /// lines before it as on opening. False if it holds the line already.
-    @discardableResult
-    mutating func reachBack(to anchor: OGSChatLine.ID?, in lines: [OGSChatLine]) -> Bool {
-        guard let firstLineID, let anchor,
-              let first = lines.firstIndex(where: { $0.id == firstLineID }),
-              let index = lines.firstIndex(where: { $0.id == anchor }),
-              index < first else { return false }
-        self.firstLineID = lines[max(0, index - Self.opening)].id
-        return true
-    }
-
     /// Chat brings the reader back to `anchor`, the line they were at, and
     /// keeps it there as lines change. A reconnect takes all lines away and
-    /// brings them back one by one. Until the reader's line is back, the
-    /// window waits: held before, it would keep the first lines replayed
-    /// and all that follow them. Then it holds as many before it as on
-    /// opening.
+    /// brings them back, oldest first or in another order. Until the
+    /// reader's line is back, the window waits: held before, it would keep
+    /// the first lines replayed and all that follow them. Then it holds as
+    /// many before it as on opening, also as more come back before it. A
+    /// window held another way keeps its first line, unless the reader's
+    /// line came back before it.
     mutating func keep(_ anchor: OGSChatLine.ID, in lines: [OGSChatLine]) {
-        if firstLineID != nil {
-            reachBack(to: anchor, in: lines)
-        } else if lines.contains(where: { $0.id == anchor }) {
-            hold(in: lines, anchor: anchor)
+        guard let index = lines.firstIndex(where: { $0.id == anchor }) else { return }
+        if let firstLineID, heldAround != anchor {
+            guard let first = lines.firstIndex(where: { $0.id == firstLineID }), index < first else { return }
         }
+        firstLineID = lines[max(0, index - Self.opening)].id
+        heldAround = anchor
     }
 
     /// The first line is one that a block now hides: `line` is the next one.
@@ -228,7 +227,9 @@ struct ChatLogWindow: Equatable {
     /// to three times what it opens with, so that the few lines a tall list
     /// may take in on opening do not go and come again.
     mutating func follow(in lines: [OGSChatLine]) {
-        if lines.count - start(in: lines, anchor: nil) > 3 * Self.opening { firstLineID = nil }
+        guard lines.count - start(in: lines, anchor: nil) > 3 * Self.opening else { return }
+        firstLineID = nil
+        heldAround = nil
     }
 
     /// Takes in the batch before the first line. False if there is none.
@@ -236,6 +237,7 @@ struct ChatLogWindow: Equatable {
         let start = start(in: lines, anchor: anchor)
         guard start > 0 else { return false }
         firstLineID = lines[max(0, start - Self.batch)].id
+        heldAround = nil
         return true
     }
 }

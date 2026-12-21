@@ -227,30 +227,80 @@ final class ChatLogWindowTests: XCTestCase {
     }
 
     /// Chat reopened at the reader's line while a replay had brought back only
-    /// the latest lines. Out of order, the reader's line can come after them.
-    func testAHeldWindowReachesBackToTheReadersLineThatAReplayBringsLate() throws {
+    /// the latest lines. Out of order, the reader's line can come after them,
+    /// and the lines before it later still.
+    func testTheWindowHoldsAsManyLinesBeforeTheReadersLineAsComeBack() throws {
         var window = ChatLogWindow()
         let chat = try lines(0..<200), latest = Array(chat.suffix(opening))
         window.keep("line-120", in: latest)
         XCTAssertNil(window.firstLineID, "Not held without the reader's line.")
         window.keep("line-120", in: [chat[120]] + latest)
         XCTAssertEqual(window.firstLineID, "line-120", "No line before it is back yet.")
+        window.keep("line-120", in: Array(chat[100...]))
+        XCTAssertEqual(window.firstLineID, "line-100")
         window.keep("line-120", in: chat)
-        XCTAssertEqual(window.start(in: chat, anchor: "line-120"), 120, "Earlier lines join as the reader goes back.")
+        XCTAssertEqual(window.firstLineID, "line-\(120 - opening)")
+        window.keep("line-120", in: chat + (try lines(200..<300)))
+        XCTAssertEqual(window.firstLineID, "line-\(120 - opening)", "New lines do not move it.")
+    }
 
-        // A window held after the reader's line reaches back to it.
+    /// Lines 0 to 19 replayed, then the reader's line, 950 of 1,000, then all
+    /// the others: held at line 0, the window would lay out every line.
+    func testAReplayOutOfOrderLaysOutOnlyTheLinesAroundTheReadersLine() throws {
+        var window = ChatLogWindow()
+        let chat = try lines(0..<1000)
+        window.keep("line-950", in: Array(chat.prefix(20)) + [chat[950]])
+        XCTAssertEqual(window.firstLineID, "line-0")
+        window.keep("line-950", in: Array(chat.prefix(500)) + [chat[950]])
+        XCTAssertEqual(window.firstLineID, "line-\(500 - opening)")
+        window.keep("line-950", in: Array(chat.prefix(951)))
+        window.keep("line-950", in: chat)
+        XCTAssertEqual(window.firstLineID, "line-\(950 - opening)")
+        XCTAssertEqual(chat.count - window.start(in: chat, anchor: "line-950"), 1000 - 950 + opening)
+    }
+
+    /// Once the reader moves, or earlier lines join, the window stays as it
+    /// is laid out: lines that come back before the reader's line join it.
+    func testTheWindowStaysAsItIsOnceTheReaderMoves() throws {
+        let chat = try lines(0..<1000), early = Array(chat.prefix(100)) + [chat[950]]
+        var window = ChatLogWindow()
+        window.keep("line-950", in: early)
+        XCTAssertEqual(window.firstLineID, "line-\(100 - opening)")
+        XCTAssertTrue(window.holdsAroundTheReadersLine)
+        window.hold(in: early, anchor: "line-950")
+        XCTAssertFalse(window.holdsAroundTheReadersLine)
+        window.keep("line-950", in: chat)
+        XCTAssertEqual(window.firstLineID, "line-\(100 - opening)", "Held by the reader.")
+
+        window = ChatLogWindow()
+        window.keep("line-950", in: early)
+        XCTAssertTrue(window.addEarlierLines(in: early, anchor: "line-950"))
+        window.keep("line-950", in: chat)
+        XCTAssertEqual(window.firstLineID, "line-\(100 - opening - batch)", "Earlier lines joined.")
+    }
+
+    /// Held after the reader's line, by a block or by the reader before a
+    /// reconnect, a window reaches back to the reader's line.
+    func testAWindowHeldAfterTheReadersLineReachesBackToIt() throws {
+        let chat = try lines(0..<200)
+        var window = ChatLogWindow()
         window.begin(at: "line-150")
-        XCTAssertFalse(window.reachBack(to: "line-170", in: chat), "A line the window holds.")
-        XCTAssertFalse(window.reachBack(to: "gone", in: chat))
+        window.keep("line-170", in: chat)
+        XCTAssertEqual(window.firstLineID, "line-150", "A line the window holds.")
+        window.keep("line-150", in: chat)
+        XCTAssertEqual(window.firstLineID, "line-150", "The first line held.")
+        window.keep("gone", in: chat)
+        XCTAssertEqual(window.firstLineID, "line-150")
+        window.keep("line-120", in: Array(chat.prefix(140)))
+        XCTAssertEqual(window.firstLineID, "line-150", "The first line held is not back yet.")
         window.keep("line-120", in: chat)
-        XCTAssertEqual(window.start(in: chat, anchor: "line-120"), 120 - opening)
-        XCTAssertFalse(window.reachBack(to: "line-120", in: chat))
-        XCTAssertFalse(window.reachBack(to: "line-\(120 - opening)", in: chat), "The first line held.")
         XCTAssertEqual(window.firstLineID, "line-\(120 - opening)")
 
-        var unheld = ChatLogWindow()
-        XCTAssertFalse(unheld.reachBack(to: "line-120", in: chat), "Without a first line, the window finds the reader's line itself.")
-        XCTAssertEqual(unheld.start(in: chat, anchor: "line-120"), 120 - opening)
+        let unheld = ChatLogWindow()
+        XCTAssertEqual(
+            unheld.start(in: chat, anchor: "line-120"), 120 - opening,
+            "Without a first line, the window finds the reader's line itself."
+        )
     }
 
     /// Without a first line of its own, a window would begin at another line
@@ -292,12 +342,10 @@ final class GameChatEndTests: XCTestCase {
     private func end(
         at offset: CGFloat, contentHeight: CGFloat = 2000, height: CGFloat = 400, bottomInset: CGFloat = 0
     ) -> GameChatEnd {
-        GameChatEnd(ScrollGeometry(
-            contentOffset: CGPoint(x: 0, y: offset),
-            contentSize: CGSize(width: 300, height: contentHeight),
-            contentInsets: EdgeInsets(top: 0, leading: 0, bottom: bottomInset, trailing: 0),
-            containerSize: CGSize(width: 300, height: height)
-        ))
+        GameChatEnd(
+            offset: offset, contentHeight: contentHeight, containerSize: CGSize(width: 300, height: height),
+            contentInsets: UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
+        )
     }
 
     func testTheEndIsReachedWithTheSpaceBelowTheLatestMessage() {
@@ -352,6 +400,33 @@ final class GameChatEndTests: XCTestCase {
             XCTAssertFalse(moved.isReached)
             XCTAssertFalse(moved.isReadersMove(from: end(at: 1600), interacting: false, settling: true, followsNewLines: true))
         }
+    }
+
+    /// A new message lengthened the list, and in the same frame the status
+    /// bar began its scroll to the top: the list was short of its end before
+    /// the reader's next step took it further away.
+    func testAnyMoveAwayFromTheEndOfAListThatFollowsNewLinesIsTheReaders() {
+        let lengthened = end(at: 1600, contentHeight: 2074)
+        XCTAssertFalse(lengthened.isReached)
+        XCTAssertTrue(
+            end(at: 1400, contentHeight: 2074).isReadersMove(from: lengthened, interacting: false, settling: true, followsNewLines: true)
+        )
+        XCTAssertFalse(
+            end(at: 1674, contentHeight: 2074).isReadersMove(from: lengthened, interacting: false, settling: true, followsNewLines: true),
+            "Chat's scroll to the new message."
+        )
+        XCTAssertFalse(
+            end(at: 1592).isReadersMove(from: end(at: 1600), interacting: false, settling: true, followsNewLines: true),
+            "Chat leaves the space below the latest message."
+        )
+        XCTAssertFalse(
+            end(at: 1400, contentHeight: 2074).isReadersMove(from: lengthened, interacting: false, settling: true, followsNewLines: false),
+            "After a turn the list moves by itself."
+        )
+    }
+
+    func testEarlierLinesLeaveTheListAsFarFromItsEnd() {
+        XCTAssertEqual(end(at: 1500).withEarlierLines(300), end(at: 1800, contentHeight: 2300))
     }
 }
 
@@ -470,6 +545,124 @@ final class ChatLogPlaceKeeperTests: XCTestCase {
         wait(for: [expectation], timeout: 10)
         XCTAssertFalse(keeper.isSettling)
         XCTAssertEqual(settled, ["left alone"])
+    }
+
+    /// A list 400 points tall over `height` points of messages, told of once.
+    private func makeList(height: CGFloat = 2000, at offset: CGFloat, keptBy keeper: ChatLogPlaceKeeper) -> UIScrollView {
+        let list = UIScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+        list.contentSize = CGSize(width: 300, height: height)
+        keeper.keepPlace(in: list)
+        _ = moves(of: keeper) { list.contentOffset.y = offset }
+        return list
+    }
+
+    /// What the keeper tells of `changes`, all made in one turn of the main
+    /// thread.
+    private func moves(of keeper: ChatLogPlaceKeeper, during changes: () -> Void) -> [ChatLogPlaceKeeper.Move] {
+        var moves: [ChatLogPlaceKeeper.Move] = []
+        let subscription = keeper.moves.sink { moves.append($0) }
+        changes()
+        RunLoop.main.run(until: .now + 0.05)
+        subscription.cancel()
+        return moves
+    }
+
+    private func isReadersMove(_ move: ChatLogPlaceKeeper.Move?) -> Bool {
+        move.map { $0.end.isReadersMove(from: $0.old, interacting: false, settling: false, followsNewLines: false) } ?? false
+    }
+
+    /// SwiftUI ran at most two of its reports of the list's geometry in a
+    /// frame and dropped the rest: the reader's return to the end went
+    /// untold. The keeper tells each turn's last place, and every turn's.
+    func testItTellsWhereTheListIsAfterEachTurnOfTheMainThread() throws {
+        let keeper = ChatLogPlaceKeeper(), list = makeList(at: 100, keptBy: keeper)
+        let told = moves(of: keeper) {
+            list.contentOffset.y = 900
+            list.contentOffset.y = 1200
+            list.contentOffset.y = 1600
+        }
+        XCTAssertEqual(told.count, 1)
+        let move = try XCTUnwrap(told.first)
+        XCTAssertFalse(try XCTUnwrap(move.old).isReached)
+        XCTAssertTrue(move.end.isReached)
+        XCTAssertTrue(isReadersMove(move), "Without a touch, as VoiceOver or the keys of a keyboard move it.")
+
+        var steps: [ChatLogPlaceKeeper.Move] = []
+        for offset in [1500, 1400, 1300] as [CGFloat] {
+            steps += moves(of: keeper) { list.contentOffset.y = offset }
+        }
+        XCTAssertEqual(steps.map(\.end.distance), [100, 200, 300])
+        XCTAssertTrue(moves(of: keeper) { list.contentOffset.y = 1300 }.isEmpty, "Nothing moved.")
+    }
+
+    /// Earlier lines join as the reader goes back to the end, in the same
+    /// turn: the list goes down with them, which is no move of the reader's,
+    /// and the reader's move is told as it was.
+    func testEarlierLinesDoNotHideAMoveOfTheReadersInTheSameTurn() throws {
+        for linesJoinFirst in [false, true] {
+            let keeper = ChatLogPlaceKeeper(), list = makeList(at: 100, keptBy: keeper)
+            let told = moves(of: keeper) {
+                if !linesJoinFirst { list.contentOffset.y = 1600 }
+                keeper.earlierLinesWillJoin()
+                list.contentSize.height = 2500
+                if linesJoinFirst { list.contentOffset.y = 2100 }
+            }
+            XCTAssertEqual(list.contentOffset.y, 2100)
+            XCTAssertEqual(told.count, 1)
+            XCTAssertTrue(told.first?.end.isReached == true)
+            XCTAssertTrue(isReadersMove(told.first), "Earlier lines first: \(linesJoinFirst).")
+        }
+
+        let keeper = ChatLogPlaceKeeper(), list = makeList(at: 100, keptBy: keeper)
+        XCTAssertTrue(moves(of: keeper) {
+            keeper.earlierLinesWillJoin()
+            list.contentSize.height = 2500
+        }.isEmpty, "Earlier lines alone.")
+        XCTAssertEqual(list.contentOffset.y, 600)
+    }
+
+    /// A layout sets the list's sizes and its offset one after the other, in
+    /// either order: as SwiftUI keeps a list that follows at its end.
+    func testALayoutThatMovesTheListWithItsContentIsNotTheReaders() {
+        let keeper = ChatLogPlaceKeeper(), list = makeList(at: 1592, keptBy: keeper)
+        let sizeFirst = moves(of: keeper) {
+            list.contentSize.height = 2074
+            list.contentOffset.y = 1666
+        }
+        XCTAssertEqual(sizeFirst.count, 1)
+        XCTAssertFalse(isReadersMove(sizeFirst.first))
+        let offsetFirst = moves(of: keeper) {
+            list.contentOffset.y = 1740
+            list.contentSize.height = 2148
+        }
+        XCTAssertEqual(offsetFirst.count, 1)
+        XCTAssertFalse(isReadersMove(offsetFirst.first))
+    }
+
+    /// A turn or the keyboard that the list itself tells of: for a second it
+    /// can move without the reader, also while new lines come.
+    func testAChangeOfTheListsSizeKeepsItFromSettlingForNewLines() {
+        let keeper = ChatLogPlaceKeeper(), list = makeList(at: 1592, keptBy: keeper)
+        keeper.listWillSettle(forNewLines: true) {}
+        XCTAssertTrue(keeper.settlesForNewLines)
+        _ = moves(of: keeper) { list.contentOffset.y = 1590 }
+        XCTAssertTrue(keeper.settlesForNewLines, "A move of the list alone.")
+        _ = moves(of: keeper) {
+            list.frame.size = CGSize(width: 600, height: 300)
+            list.contentOffset.y = 1690
+        }
+        XCTAssertFalse(keeper.settlesForNewLines)
+        keeper.listHasSettled()
+    }
+
+    /// Where the list was before Chat went away tells nothing of the reader.
+    func testAListThatShowsAgainStartsOver() {
+        let keeper = ChatLogPlaceKeeper(), list = makeList(at: 100, keptBy: keeper)
+        keeper.listAppears()
+        let told = moves(of: keeper) { list.contentOffset.y = 1600 }
+        XCTAssertEqual(told.count, 1)
+        XCTAssertNil(told.first?.old)
+        XCTAssertFalse(isReadersMove(told.first))
     }
 }
 
