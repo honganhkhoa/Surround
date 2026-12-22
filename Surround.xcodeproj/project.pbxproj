@@ -87,6 +87,7 @@
 		5C4E00312026111400000031 /* GameControlChipFitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4E00302026111400000030 /* GameControlChipFitTests.swift */; };
 		5C4E00412026111400000041 /* GameControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4E00402026111400000040 /* GameControlView.swift */; };
 		5C4E00432026111400000043 /* GameControlUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4E00422026111400000042 /* GameControlUITests.swift */; };
+		5C4E00532026122100000053 /* KeyboardIdleProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4E00522026122100000052 /* KeyboardIdleProbe.swift */; };
 		5C4E00512026111400000051 /* MainThreadWatchdog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4E00502026111400000050 /* MainThreadWatchdog.swift */; };
 		5C4E00532026111400000053 /* GameControlDriverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4E00522026111400000052 /* GameControlDriverTests.swift */; };
 		5C5E00022026112000000002 /* ActivityBarModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C5E00012026112000000001 /* ActivityBarModel.swift */; };
@@ -182,6 +183,9 @@
 		AA9000044000000000000004 /* BoardMarkup.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA9000014000000000000001 /* BoardMarkup.swift */; };
 		AA9000054000000000000005 /* BoardMarkup.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA9000014000000000000001 /* BoardMarkup.swift */; };
 		AA9000064000000000000006 /* BoardMarkup.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA9000014000000000000001 /* BoardMarkup.swift */; };
+		AA9100022026122000000002 /* OpponentSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA9100012026122000000001 /* OpponentSearchTests.swift */; };
+		AA9100032026122000000003 /* UserSelectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC92008125CE5BE400C14433 /* UserSelectionView.swift */; };
+		AA9100042026122000000004 /* URLImage in Frameworks */ = {isa = PBXBuildFile; productRef = AA9100052026122000000005 /* URLImage */; };
 		AB0A00012026110900000001 /* AppAnnouncer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0A00022026110900000002 /* AppAnnouncer.swift */; };
 		AB0A00032026110900000003 /* AppAnnouncer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0A00022026110900000002 /* AppAnnouncer.swift */; };
 		AB0A00042026110900000004 /* AppAnnouncerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0A00052026110900000005 /* AppAnnouncerTests.swift */; };
@@ -726,6 +730,7 @@
 		5C4E00302026111400000030 /* GameControlChipFitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameControlChipFitTests.swift; sourceTree = "<group>"; };
 		5C4E00402026111400000040 /* GameControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameControlView.swift; sourceTree = "<group>"; };
 		5C4E00422026111400000042 /* GameControlUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameControlUITests.swift; sourceTree = "<group>"; };
+		5C4E00522026122100000052 /* KeyboardIdleProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardIdleProbe.swift; sourceTree = "<group>"; };
 		5C4E00502026111400000050 /* MainThreadWatchdog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainThreadWatchdog.swift; sourceTree = "<group>"; };
 		5C4E00522026111400000052 /* GameControlDriverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameControlDriverTests.swift; sourceTree = "<group>"; };
 		5C5E00012026112000000001 /* ActivityBarModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityBarModel.swift; sourceTree = "<group>"; };
@@ -793,6 +798,7 @@
 		AA1700032026091700000003 /* PlayerProfileGames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerProfileGames.swift; sourceTree = "<group>"; };
 		AA1700042026091700000004 /* ProfileRatingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileRatingTests.swift; sourceTree = "<group>"; };
 		AA9000014000000000000001 /* BoardMarkup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardMarkup.swift; sourceTree = "<group>"; };
+		AA9100012026122000000001 /* OpponentSearchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpponentSearchTests.swift; sourceTree = "<group>"; };
 		AB0A00022026110900000002 /* AppAnnouncer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAnnouncer.swift; sourceTree = "<group>"; };
 		AB0A00052026110900000005 /* AppAnnouncerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAnnouncerTests.swift; sourceTree = "<group>"; };
 		AB0A00072026110900000007 /* AppAnnouncer+System.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppAnnouncer+System.swift"; sourceTree = "<group>"; };
@@ -1043,6 +1049,7 @@
 				7EA665B2FCF9BA7CC3E79A68 /* JavaScriptCore.framework in Frameworks */,
 				BC463AF5265B70E300D40D3A /* Alamofire in Frameworks */,
 				BC463AF3265B70E300D40D3A /* DictionaryCoding in Frameworks */,
+				AA9100042026122000000004 /* URLImage in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1120,6 +1127,7 @@
 				C5A7000B202611090000000B /* ConnectionStatusProbe.swift */,
 				AE3100053A00000000000005 /* SurroundUITestOfflineServices.swift */,
 				5C2E000F202611110000000F /* SuperchatDebugCommands.swift */,
+				5C4E00522026122100000052 /* KeyboardIdleProbe.swift */,
 				5C4E00502026111400000050 /* MainThreadWatchdog.swift */,
 			);
 			path = UITesting;
@@ -1273,6 +1281,7 @@
 				AE10000B39A000000000000B /* TimeUtilitiesTests.swift */,
 				AE10000C39A000000000000C /* OGSUserTests.swift */,
 				AA1500032026091500000003 /* OGSPlayerProfileTests.swift */,
+				AA9100012026122000000001 /* OpponentSearchTests.swift */,
 				37BD0194F1BB4F278C6BABA3 /* OGSFriendshipTests.swift */,
 				D657E871C72D78334A69C14B /* OGSBlockedPlayersTests.swift */,
 				AA1700042026091700000004 /* ProfileRatingTests.swift */,
@@ -1673,6 +1682,7 @@
 			packageProductDependencies = (
 				BC463AF2265B70E300D40D3A /* DictionaryCoding */,
 				BC463AF4265B70E300D40D3A /* Alamofire */,
+				AA9100052026122000000005 /* URLImage */,
 			);
 			productName = SurroundTests;
 			productReference = BC042B0024AB2CFA0050B2D1 /* SurroundTests.xctest */;
@@ -2026,6 +2036,7 @@
 				5C0E00012026110900000001 /* SceneCover.swift in Sources */,
 				5C0E00032026110900000003 /* SceneCoverPolicy.swift in Sources */,
 				5C2E00102026111100000010 /* SuperchatDebugCommands.swift in Sources */,
+				5C4E00532026122100000053 /* KeyboardIdleProbe.swift in Sources */,
 				5C4E00512026111400000051 /* MainThreadWatchdog.swift in Sources */,
 				5C2E00122026111100000012 /* SuperchatCover.swift in Sources */,
 				C5A700022026110900000002 /* ConnectionStatusModel.swift in Sources */,
@@ -2282,6 +2293,8 @@
 				AE20000B39A000000000000B /* TimeUtilitiesTests.swift in Sources */,
 				AE20000C39A000000000000C /* OGSUserTests.swift in Sources */,
 				AA1500202026091500000002 /* OGSPlayerProfileTests.swift in Sources */,
+				AA9100022026122000000002 /* OpponentSearchTests.swift in Sources */,
+				AA9100032026122000000003 /* UserSelectionView.swift in Sources */,
 				DC54F11B65C8433CAF5354CD /* OGSFriendshipTests.swift in Sources */,
 				99095D019F65823B4B5BA2DE /* OGSBlockedPlayersTests.swift in Sources */,
 				AA1700142026091700000004 /* ProfileRatingTests.swift in Sources */,
@@ -3585,6 +3598,11 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		AA9100052026122000000005 /* URLImage */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = BC042B5A24AB2E360050B2D1 /* XCRemoteSwiftPackageReference "url-image" */;
+			productName = URLImage;
+		};
 		BC042B5B24AB2E360050B2D1 /* URLImage */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = BC042B5A24AB2E360050B2D1 /* XCRemoteSwiftPackageReference "url-image" */;

@@ -32,9 +32,9 @@ def failed_tests(attempt):
     return {"/".join(name.split("/")[-2:]) for name in names}
 
 
-def idle_stack(status, selectors):
+def has_stack(status, selectors, kind):
     for capture in (status.get("stacks") or {}).get("captures", []):
-        if capture.get("kind") == "appIdleWait" and capture.get("test") in selectors:
+        if capture.get("kind") == kind and capture.get("test") in selectors:
             if any((r.get("sample") or {}).get("callGraph") is True for r in capture.get("rounds", [])):
                 return True
     return False
@@ -57,8 +57,10 @@ def signals(status, first, tests):
     selectors = {"SurroundUITests/" + test for test in tests}
     if selectors.intersection(first.get("appNotIdle") or {}):
         labels.add("idle wait")
-    if idle_stack(status, selectors):
+    if has_stack(status, selectors, "appIdleWait"):
         labels.add("idle stack captured")
+    if has_stack(status, selectors, "ownGameQuery"):
+        labels.add("own-game query stack captured")
     return ", ".join(sorted(labels)) or "see diagnostics"
 
 

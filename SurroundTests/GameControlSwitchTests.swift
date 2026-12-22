@@ -43,7 +43,7 @@ final class GameControlSwitchTests: XCTestCase {
     }
 
     @MainActor
-    func testInPlaceClearsTheRequestAndAPendingOpenAndResetsNoStack() throws {
+    func testInPlaceClearsTheRequestAndHomesPendingOpenAndResetsNoStack() throws {
         let navigation = NavigationService()
         let current = game(41), next = game(42), watched = game(40)
         navigation.home.activeGame = current
@@ -64,6 +64,20 @@ final class GameControlSwitchTests: XCTestCase {
         XCTAssertNil(navigation.pendingGameOpen, "An older open can't replace the switch.")
         XCTAssertEqual(navigation.navigationResetID, reset, "No stack resets.")
         XCTAssertTrue(navigation.publicGames.activeGame === watched, "Other tabs keep their games.")
+        XCTAssertEqual(navigation.main.rootView, .home)
+
+        // An open on its way to Public games, which the user left for Home's
+        // game meanwhile, stays: its game shows there, and the window stays.
+        navigation.requestGameOpen(try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 98)))
+        let publicOpen = try XCTUnwrap(navigation.pendingGameOpen)
+        navigation.main.rootView = .home
+        GameControlSwitch(route: .homeGame, allowsActiveGamesCarousel: true).perform(current, navigation: navigation) {
+            navigation.home.activeGame = $0
+        }
+        XCTAssertEqual(navigation.pendingGameOpen, publicOpen, "An open on its way to another tab stays.")
+        navigation.finishGameOpen(publicOpen, with: game(98))
+        XCTAssertEqual(navigation.publicGames.activeGame?.ogsID, 98)
+        XCTAssertTrue(navigation.home.activeGame === current)
         XCTAssertEqual(navigation.main.rootView, .home)
     }
 

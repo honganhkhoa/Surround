@@ -61,12 +61,30 @@ QUERY_TIMEOUT_CONSOLE = ("Test Case '-[SurroundUITests.MessagesNavigationUITests
                          "testMessagesSearchLoadingFailureAndRetryKeepNavigationStable]' failed (129.486 seconds).")
 QUERY_TIMEOUT_STARTED = ("Test Case '-[SurroundUITests.MessagesNavigationUITests "
                          "testMessagesSearchLoadingFailureAndRetryKeepNavigationStable]' started.")
+OWN_GAME = "SurroundUITests/SurroundUITests/testOwnGameNavigationAndSwitchingRemainResponsive"
+OWN_GAME_STARTED = ("Test Case '-[SurroundUITests.SurroundUITests "
+                    "testOwnGameNavigationAndSwitchingRemainResponsive]' started.")
+OPEN_GAME = "[OwnGameFreezeRegression] cycle=2/4 phase=open-own-game orientation=1 state=outage uptime=4508.1"
+SWITCH_GAME = OPEN_GAME.replace("open-own-game", "switch-own-game")
+DETAIL_QUERY = '    t =   219.72s         Checking existence of `"game.detail.26268398" Any`'
+ENTRY_QUERY = '    t =   246.42s         Checking existence of `"game.activeGames.entry.26268399" Button`'
+ENTRY_FIND = '    t =   166.95s         Find the "game.activeGames.entry.26268399" Button'
+HOME_FIND = '    t =    32.75s         Find the "screen.home" ScrollView'
 # What XCTest printed before CI run 40534450628's continuity timeout, which matched a main-thread hang.
 NOT_IDLE = "    t =   124.85s App animations complete notification not received, will attempt to continue."
 APP_IDLE_WAIT = "    t =    64.82s     Wait for com.honganhkhoa.Surround to idle"
+KEYBOARD_SELECTOR = "SurroundUITests/ActivityBarUITests/testTheBarHidesWithTheKeyboard"
+KEYBOARD_STARTED = "Test Case '-[SurroundUITests.ActivityBarUITests testTheBarHidesWithTheKeyboard]' started."
+SEARCH_TAP = '    t =    19.29s Tap "messages.playerSearchField" TextField'
+SEARCH_FIND = '    t =     7.23s     Find the "messages.playerSearchField" TextField'
 SPRINGBOARD_IDLE_WAIT = "    t =     3.41s Wait for com.apple.springboard to idle"
 PASSED_SUMMARY = {"result": "Passed", "failedTests": 0, "passedTests": 1, "testFailures": []}
 EMPTY_SUMMARY = {"result": "Passed", "failedTests": 0, "passedTests": 0, "testFailures": []}
+# A run whose only test skipped itself, as xcresulttool gives it. CI run 50482688788's rerun was one:
+# a test of Messages at compact width, on an iPad. skip_lines() below are the lines it printed.
+COMPACT = "MessagesNavigationUITests/testCompactInlineFriendConversationBackRestoresMessages()"
+COMPACT_SELECTOR = "SurroundUITests/MessagesNavigationUITests/testCompactInlineFriendConversationBackRestoresMessages"
+SKIPPED_SUMMARY = {"result": "Skipped", "failedTests": 0, "passedTests": 0, "skippedTests": 1, "testFailures": []}
 SIM_RENDER_REPORT = {
     "name": "SimRenderServer-2026-10-25-033542.ips",
     "header": {"app_name": "SimRenderServer", "bug_type": "309",
@@ -158,6 +176,25 @@ CANCELLED_AT = datetime(2026, 11, 28, 10, 24, 24, 708878, tzinfo=timezone.utc).t
 TICKS_PER_SECOND = supervise.host_ticks_per_second() or supervise.FALLBACK_TICKS_PER_SECOND
 TICKS_AT_EPOCH = 1795000000  # When the clock read zero: before every line below.
 MINUTE_UNCHANGED = "time is unchanged, still enabled"
+
+
+def crashes_in(*tests):
+    """CRASH_SUMMARY for a simulator crash in each of `tests`."""
+    return dict(CRASH_SUMMARY, failedTests=len(tests), testFailures=[
+        dict(CRASH_SUMMARY["testFailures"][0], testIdentifierString=test) for test in tests])
+
+
+def result_lines(selector, result, *reason):
+    """What XCTest prints for one test, from its start to its `result`."""
+    name = "'-[{}.{} {}]'".format(*selector.split("/"))
+    return (["Test Case {} started.".format(name)] + [line.format(name.strip("'")) for line in reason]
+            + ["Test Case {} {} (40.541 seconds).".format(name, result)])
+
+
+def skip_lines(selector=COMPACT_SELECTOR):
+    return result_lines(selector, "skipped", "/Users/runner/work/Surround/Surround/SurroundUITests/"
+                      "MessagesNavigationUITests.swift:2068: {} : Test skipped - Requires the actual compact "
+                      "Messages root; run on an iPhone or Duo Closed.")
 
 
 def ndjson_time(epoch):
@@ -468,6 +505,8 @@ FAKE_XCRUN = textwrap.dedent("""\
         print(json.dumps({{"devices": {{"com.apple.CoreSimulator.SimRuntime.iOS-26-5": [device]}}}}))
     elif arguments[:3] == ["simctl", "io", arguments[2]] and arguments[3] == "screenshot":
         Path(arguments[4]).write_bytes(b"fake screenshot")
+    elif arguments[:2] == ["simctl", "spawn"] and arguments[3:5] == ["notifyutil", "-p"]:
+        sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
     elif arguments[:2] == ["simctl", "spawn"] and arguments[3:5] == ["launchctl", "list"]:
         import time
         time.sleep(float(os.environ.get("FAKE_LAUNCHCTL_SECONDS", "0")))
@@ -508,7 +547,7 @@ FAKE_XCRUN = textwrap.dedent("""\
             source = "STEP_LOG"
         elif arguments[-1] == 'process == "SpringBoard"':
             source = "SPRINGBOARD_LOG"
-        elif arguments[-1] == {idle!r}:
+        elif {idle!r} in arguments[-1]:
             source = "IDLE_LOG"
         else:
             source = "TOUCH_LOG"
@@ -1168,6 +1207,18 @@ class EvidenceTests(unittest.TestCase):
                          datetime(2026, 11, 28, 10, 24, 4, 686000).timestamp())
         self.assertIsNone(supervise.local_seconds("10:24:04"))
 
+    def test_the_reasons_of_skipped_tests_are_read_from_the_console(self):
+        with tempfile.TemporaryDirectory() as directory:
+            console = Path(directory) / "console.log"
+            for lines, reasons in (
+                    (skip_lines(), "Requires the actual compact Messages root; run on an iPhone or Duo Closed"),
+                    (skip_lines() * 2 + ["/a/B.swift:1: -[T.B testC] : Test skipped - iPad only."],
+                     "Requires the actual compact Messages root; run on an iPhone or Duo Closed; iPad only"),
+                    (["/a/B.swift:1: -[T.B testC] : Test skipped",
+                      "Test Case '-[T.B testC]' skipped (0.013 seconds)."], "")):
+                console.write_bytes("\n".join(["Test Suite 'Selected tests' started"] + lines + [""]).encode() + b"\xff")
+                self.assertEqual(supervise.skip_reasons(console), reasons)
+
     def test_log_scan_reads_a_rotated_log_from_its_start(self):
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory) / "CoreSimulator.log"
@@ -1583,6 +1634,187 @@ PID    COMMAND          %CPU      TIME     STATE    MEM
         # Only the app's idle waits are kept.
         self.assertEqual(len(watch.idle_waits), 1)
 
+    def test_keyboard_watch_reserves_its_capture_for_the_search_and_traces_every_long_wait(self):
+        for selector in (KEYBOARD_SELECTOR, None):
+            asked = []
+            watch = supervise.StallWatch(lambda *args: asked.append(args[0]), watch_keyboard_idle=selector)
+            watch.feed(KEYBOARD_STARTED.replace("ActivityBarUITests", "OtherUITests"), 0)
+            watch.feed(SEARCH_TAP, 0.5)
+            watch.feed(APP_IDLE_WAIT, 1)
+            watch.check(21)
+            watch.feed(KEYBOARD_STARTED, 30)
+            watch.feed(APP_IDLE_WAIT, 31)  # A slow launch gets an ordinary capture.
+            watch.check(51)
+            watch.feed(SEARCH_FIND, 51.5)
+            watch.feed(APP_IDLE_WAIT, 52)
+            watch.check(71.9)
+            watch.feed(APP_IDLE_WAIT, 72)
+            watch.check(92)
+            watch.check(93)
+            watch.feed(NOT_IDLE, 132)
+            watch.feed(APP_IDLE_WAIT, 133)
+            watch.check(153)
+            watch.close(193)
+            watch.reset()
+            self.assertIsNone(watch.test_started)
+            self.assertFalse(watch.keyboard_armed)
+            watch.feed(KEYBOARD_STARTED, 200)
+            watch.feed(SEARCH_TAP, 201)
+            watch.feed(APP_IDLE_WAIT, 202)
+            watch.check(222)
+            enabled = selector is not None
+            first = "keyboardIdleWait" if enabled else "appIdleWait"
+            self.assertEqual(asked, ["appIdleWait", "appIdleWait", first, "appIdleWait", "appIdleWait"])
+            self.assertEqual(["keyboardStart" in w for w in watch.idle_waits], [False] + [enabled] * 4)
+            if enabled:
+                _, launch, wait, later, rerun = watch.idle_waits
+                self.assertAlmostEqual(wait["start"] - wait["keyboardStart"], 42, delta=0.05)
+                self.assertEqual(launch["keyboardStart"], wait["keyboardStart"])
+                self.assertEqual(later["keyboardStart"], wait["keyboardStart"])
+                self.assertNotEqual(rerun["keyboardStart"], wait["keyboardStart"])
+
+    def test_keyboard_watch_rearms_after_an_attempt_without_a_long_search_wait(self):
+        asked = []
+        selector = KEYBOARD_SELECTOR.replace("testTheBarHidesWithTheKeyboard", "testRenamed")
+        started = KEYBOARD_STARTED.replace("testTheBarHidesWithTheKeyboard", "testRenamed")
+        watch = supervise.StallWatch(lambda *args: asked.append(args[0]), watch_keyboard_idle=selector)
+        watch.feed(started, 0)
+        watch.feed(SEARCH_FIND, 1)
+        watch.feed(SPRINGBOARD_IDLE_WAIT, 2)
+        watch.check(22)
+        watch.feed(started.replace("started.", "failed (23.000 seconds)."), 23)
+        self.assertIsNone(watch.test_started)
+        self.assertFalse(watch.keyboard_armed)
+        watch.feed(started, 30)
+        watch.feed(APP_IDLE_WAIT, 31)
+        watch.check(51)
+        watch.feed(SEARCH_TAP, 52)
+        watch.feed(APP_IDLE_WAIT, 53)
+        watch.check(73)
+        self.assertEqual(asked, ["appIdleWait", "keyboardIdleWait"])
+
+    def test_keyboard_trace_keeps_its_slot_and_counts_only_the_wait_even_with_longer_waits(self):
+        waits = [dict(test=CANCELLED_SELECTOR, start=n, end=n + 60, endedWith=None)
+                 for n in range(0, 600, 100)]
+        waits.extend(dict(test=KEYBOARD_SELECTOR, keyboardStart=attempt, start=start, end=end, endedWith=None)
+                     for attempt, start, end in [(600, 601, 622), (600, 645, 670), (600, 675, 710), (800, 810, 850)])
+        request, reply = [pair[1] for pair in supervise.XCTEST_IDLE_LINES[:2]]
+        lines = [(613, request), (614, reply), (644.8, request), (663, "snapshot"), (671, reply),
+                 (676, request), (700, reply), (811, request)]
+        with tempfile.TemporaryDirectory() as output, \
+                mock.patch.object(supervise, "read_window", return_value=(lines, {}, None)) as read:
+            records = supervise.idle_wait_logs(UDID, waits, Path(output), lambda: 600, lambda: False, keep=False)
+        self.assertEqual(read.call_count, supervise.IDLE_WAIT_READS)
+        self.assertEqual(read.call_args_list[0].args[:4], (UDID, 599, 726, supervise.KEYBOARD_PREDICATE))
+        self.assertEqual(read.call_args_list[1].args[:4], (UDID, 799, 866, supervise.KEYBOARD_PREDICATE))
+        launch, first, later, rerun, *others = records["longest"]
+        self.assertEqual(launch["log"], "xctest-idle-log-1.ndjson")
+        self.assertEqual((first["log"], later["log"]), (launch["log"], launch["log"]))
+        self.assertEqual(rerun["log"], "xctest-idle-log-2.ndjson")
+        self.assertEqual(sum("query" in r for r in records["longest"]), supervise.IDLE_WAIT_READS)
+        self.assertEqual(len(others), supervise.IDLE_WAIT_READS - 2)
+        self.assertEqual((first["counts"]["animationsIdleRequests"], first["counts"]["animationsIdleReplies"]),
+                         (1, 0))
+        self.assertEqual((later["counts"]["animationsIdleRequests"], later["counts"]["animationsIdleReplies"]),
+                         (1, 1))
+        self.assertEqual(rerun["animationsUnansweredSinceUTC"], supervise.utc_stamp(811))
+        self.assertEqual(first["animationsUnansweredSinceUTC"], supervise.utc_stamp(644.8))
+        self.assertEqual(first["keyboardTraceStartUTC"], supervise.utc_stamp(600))
+        self.assertTrue(all("log" not in w for w in others))
+        late = supervise.idle_wait_logs(UDID, waits, None, lambda: 0, lambda: False, keep=False)["longest"][0]
+        self.assertEqual(late["keyboardTraceStartUTC"], first["keyboardTraceStartUTC"])
+        self.assertIn("notRead", late)
+
+    def test_own_game_queries_require_the_ipad_opt_in_and_exact_test_and_exclude_xctest_retries(self):
+        for enabled, lines in [
+                (False, [OWN_GAME_STARTED, OPEN_GAME, DETAIL_QUERY]),
+                (False, [OWN_GAME_STARTED, ENTRY_FIND]),
+                (True, [CANCELLED_TOUCH_STARTED, OPEN_GAME, DETAIL_QUERY]),
+                (True, [OWN_GAME_STARTED, SWITCH_GAME, CANCELLED_TOUCH_STARTED, ENTRY_FIND]),
+                (True, [OWN_GAME_STARTED, OPEN_GAME, '    t = 12.34s Tap "Home" Button']),
+                (True, [OWN_GAME_STARTED, SWITCH_GAME, ENTRY_QUERY + " (retry 1)"]),
+                (True, [OWN_GAME_STARTED, ENTRY_FIND + " (retry 2)"])]:
+            with self.subTest(enabled=enabled, lines=lines):
+                asked = []
+                watch = supervise.StallWatch(lambda *args: asked.append(args), watch_own_game_queries=enabled)
+                for now, line in enumerate(lines):
+                    watch.feed(line, now)
+                    watch.check(now)
+                watch.check(60)
+                self.assertEqual(asked, [])
+
+    def test_own_game_queries_include_later_polls_and_finds_in_the_same_phase(self):
+        # In run 445 the first check took 9.27 s, then a second took 20.40 s and Find took 31.76 s.
+        asked = []
+        watch = supervise.StallWatch(lambda *args: asked.append(args), watch_own_game_queries=True)
+        watch.feed(OWN_GAME_STARTED, 0)
+        watch.feed(SWITCH_GAME, 130)
+        watch.feed(ENTRY_QUERY.replace("246.42", "137.28"), 137.28)
+        watch.check(146.55)
+        self.assertEqual(asked, [])
+        watch.feed(ENTRY_QUERY.replace("246.42", "146.55"), 146.55)
+        watch.check(166.95)
+        watch.feed(ENTRY_FIND, 166.95)
+        watch.check(198.71)
+        self.assertEqual([a[2] for a in asked], ['Checking existence of `"game.activeGames.entry.26268399" Button`',
+                                                'Find the "game.activeGames.entry.26268399" Button'])
+        self.assertEqual([a[5]["phase"] for a in asked], ["switch-own-game"] * 2)
+        self.assertFalse(asked[0][4]())
+        self.assertTrue(asked[1][4]())
+
+    def test_own_game_queries_span_the_whole_journey_and_keep_the_latest_checkpoint(self):
+        asked = []
+        watch = supervise.StallWatch(lambda *args: asked.append(args), watch_own_game_queries=True)
+        watch.feed(OWN_GAME_STARTED, 0)
+        watch.feed(HOME_FIND, 1)
+        watch.check(11)
+        watch.feed(OPEN_GAME.replace("open-own-game", "open-live-game"), 12)
+        watch.feed(DETAIL_QUERY.replace("26268398", "26268404"), 13)
+        watch.check(23)
+        watch.feed(OWN_GAME_STARTED, 24)
+        watch.feed(ENTRY_FIND, 25)
+        watch.check(35)
+        self.assertEqual([a[0] for a in asked], ["ownGameQuery"] * 3)
+        self.assertIsNone(asked[0][5])
+        self.assertEqual(asked[1][5]["phase"], "open-live-game")
+        self.assertIsNone(asked[2][5])
+        self.assertEqual([a[4]() for a in asked], [False, False, True])
+
+    def test_own_game_queries_sample_once_at_ten_seconds_and_expire_with_the_activity(self):
+        asked = []
+        watch = supervise.StallWatch(lambda *args: asked.append(args), watch_own_game_queries=True)
+        watch.feed(OWN_GAME_STARTED, 0)
+        watch.feed(OPEN_GAME, 1)
+        watch.feed('    t = 12.34s Tap "Home" Button', 2)
+        watch.feed(DETAIL_QUERY, 3)
+        watch.check(12.99)
+        self.assertEqual(asked, [])
+        watch.check(13)
+        watch.check(15)
+        detail, = asked
+        self.assertEqual(detail[:4], ("ownGameQuery", OWN_GAME, 'Checking existence of `"game.detail.26268398" Any`', 10))
+        self.assertTrue(detail[4]())
+        watch.feed(SWITCH_GAME, 16)
+        self.assertFalse(detail[4]())
+        watch.feed(ENTRY_QUERY, 17)
+        watch.check(27)
+        self.assertTrue(asked[1][4]())
+        watch.feed(ENTRY_QUERY + " (retry 1)", 48)
+        watch.check(60)
+        self.assertFalse(asked[1][4]())
+        self.assertEqual(len(asked), 2)
+        self.assertEqual(watch.idle_waits, [])
+
+        # A new attempt can print exactly the same sequence without ending the previous test.
+        for _ in range(2):
+            watch.reset()
+            for line in (OWN_GAME_STARTED, OPEN_GAME, DETAIL_QUERY):
+                watch.feed(line, 0)
+            watch.check(10)
+            self.assertTrue(asked[-1][4]())
+            self.assertFalse(asked[-2][4]())
+            watch.close(11)
+            self.assertFalse(asked[-1][4]())
 
     def test_pace_lines_give_each_stall_its_length_from_its_begin_time(self):
         end = datetime(2026, 11, 28, 10, 24, 10, tzinfo=timezone.utc).timestamp()
@@ -1739,9 +1971,11 @@ class SupervisorProcessTests(unittest.TestCase):
         return [(line.split()[0], int(line.split()[1])) for line in path.read_text().splitlines()] if path.exists() else []
 
     def command(self, deadline=600, min_rerun=0, interrupt_grace=5, touch_log_limit=20, stall_scale=1,
-                watch_drops=False):
+                watch_drops=False, watch_queries=False, watch_keyboard=False):
         return [sys.executable, str(SCRIPT), "--simulator", UDID, "--deadline-seconds", str(deadline)] + (
-                ["--watch-dropped-events"] if watch_drops else []) + [
+                ["--watch-dropped-events"] if watch_drops else []) + (
+                ["--watch-keyboard-idle", KEYBOARD_SELECTOR] if watch_keyboard else []) + (
+                ["--watch-own-game-queries"] if watch_queries else []) + [
                 "--diagnostics", str(self.diagnostics), "--min-rerun-seconds", str(min_rerun),
                 "--touch-log-seconds", str(touch_log_limit), "--stall-scale", str(stall_scale),
                 "--interrupt-grace-seconds", str(interrupt_grace), "--terminate-grace-seconds", "0.5",
@@ -1857,13 +2091,82 @@ class SupervisorProcessTests(unittest.TestCase):
     def test_failed_or_empty_reruns_do_not_recover(self):
         for name, rerun, code in (("failed", {"exit": 65, "summary": CRASH_SUMMARY}, 65),
                                   ("ran no test", {"exit": 0, "summary": EMPTY_SUMMARY}, 65),
-                                  ("no bundle", {"exit": 0}, 65)):
+                                  ("skipped, but xcodebuild failed", {"exit": 65, "summary": SKIPPED_SUMMARY,
+                                                                      "console": skip_lines(SELECTOR)}, 65),
+                                  ("skipped another test", {"exit": 0, "summary": SKIPPED_SUMMARY,
+                                                            "console": skip_lines(COMPACT_SELECTOR)}, 65),
+                                  ("no bundle", {"exit": 0, "console": skip_lines(SELECTOR)}, 65)):
             with self.subTest(name):
                 self.tearDown()
                 self.setUp()
                 result = self.run_supervisor({"first": self.crash(), "rerun": rerun})
                 self.assertEqual(result.returncode, code, result.stdout)
                 self.assertIn(b"::error title=Simulator crash::The rerun of", result.stdout)
+                self.assertNotIn(b"recovered", result.stdout)
+                self.assertEqual(len(self.calls()), 2)
+
+    def test_a_crashed_test_that_skips_itself_recovers_and_the_warning_gives_its_reason(self):
+        # Three steps were red for this in CI (November 30, December 2 and December 19, 2026): the
+        # simulator crashed while a test for compact Messages launched the app on an iPad.
+        result = self.run_supervisor({"first": self.crash(summary=crashes_in(COMPACT)), "rerun": {
+            "exit": 0, "summary": SKIPPED_SUMMARY, "console": skip_lines()}})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn(b"; it skipped on a rerun (Requires the actual compact Messages root; run on an iPhone or "
+                      b"Duo Closed). The first result bundle keeps the failure; ", result.stdout)
+        self.assertIn(b"::warning title=Simulator crash recovered::", result.stdout)
+        self.assertNotIn(b"::error", result.stdout)
+        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual(self.status()["exitCode"], 0)
+
+    def test_each_rerun_test_must_pass_or_skip_after_its_own_crash(self):
+        # Two tests are rerun. The first run's own skips do not count for them.
+        crashes = crashes_in(COMPACT, CRASHED)
+        crash_and_timeout = dict(crashes, testFailures=crashes["testFailures"][:1] + QUERY_TIMEOUT_SUMMARY["testFailures"])
+        other = "SurroundUITests/MessagesNavigationUITests/testEmptyHistoryReplayStaysAboveComposerWithoutInput"
+        recovered = (b"; 1 passed and 1 skipped on a rerun (Requires the actual compact Messages root; run on an "
+                     b"iPhone or Duo Closed). ")
+        refused = b" did not pass; see "
+        for name, first, passed, skipped, status, failures, code, text in (
+                ("one passed, one skipped", crashes, [SELECTOR], COMPACT_SELECTOR, 0, 0, 0, recovered),
+                ("one skipped, one never ran", crashes, [], COMPACT_SELECTOR, 0, 0, 65, refused),
+                ("one passed, one skipped, and a failure", crashes, [SELECTOR], COMPACT_SELECTOR, 0, 1, 65, refused),
+                ("one passed, another test skipped", crashes, [SELECTOR], other, 0, 0, 65, refused),
+                ("the timed-out test passed, the crashed one skipped", crash_and_timeout, [QUERY_SELECTOR],
+                 COMPACT_SELECTOR, 0, 0, 0, recovered),
+                ("the crashed test passed, the timed-out one skipped", crash_and_timeout, [COMPACT_SELECTOR],
+                 QUERY_SELECTOR, 0, 0, 65, b" did not pass (" + QUERY_SELECTOR.encode() + b" skipped itself, "),
+                # The failure is the reason then, and xcodebuild names it.
+                ("the crashed test failed, the timed-out one skipped", crash_and_timeout, [], QUERY_SELECTOR, 65, 1,
+                 65, refused)):
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                result = self.run_supervisor({"first": self.crash(summary=first), "rerun": {
+                    "exit": status, "summary": dict(PASSED_SUMMARY, passedTests=len(passed), skippedTests=1,
+                                                    failedTests=failures),
+                    "console": sum((result_lines(test, "passed") for test in passed), []) + skip_lines(skipped)}})
+                self.assertEqual(result.returncode, code, result.stdout)
+                self.assertIn(text, result.stdout)
+                self.assertEqual(len(self.calls()), 2)
+
+    def test_after_the_other_causes_only_a_pass_counts(self):
+        # After these causes the app may be at fault, for example when a layout that the test is for
+        # never appears, and a test that skipped has not checked it.
+        timed_out = QUERY_TIMEOUT_SUMMARY["testFailures"]
+        crashed_too = dict(crashes_in(QUERY_TIMED_OUT), testFailures=timed_out + crashes_in(QUERY_TIMED_OUT)["testFailures"])
+        for first, test, title in ((self.query_timeout, QUERY_SELECTOR, b"UI query timeout"),
+                                   (self.lost_connection, LOST_SELECTOR, b"App ended by XCTest"),
+                                   (self.cancelled_touch, CANCELLED_SELECTOR, b"Cancelled touch"),
+                                   (lambda: self.crash(summary=crashed_too), QUERY_SELECTOR, b"Simulator crash")):
+            with self.subTest(title):
+                self.tearDown()
+                self.setUp()
+                result = self.run_supervisor({"first": first(), "rerun": {
+                    "exit": 0, "summary": SKIPPED_SUMMARY, "console": skip_lines(test)}})
+                self.assertEqual(result.returncode, 65, result.stdout)
+                self.assertIn(b"::error title=" + title + b"::The rerun of " + test.encode(), result.stdout)
+                self.assertIn(b" did not pass (it skipped itself, which counts only for a test that a simulator "
+                              b"crash alone failed); see ", result.stdout)
                 self.assertNotIn(b"recovered", result.stdout)
                 self.assertEqual(len(self.calls()), 2)
 
@@ -2661,6 +2964,181 @@ class SupervisorProcessTests(unittest.TestCase):
 
     def samples(self):
         return self.calls("sample.jsonl")
+
+    def test_an_own_game_query_samples_only_the_app_once_and_still_reruns_on_timeout(self):
+        failure = dict(QUERY_TIMEOUT_SUMMARY["testFailures"][0], testIdentifierString=OWN_GAME.split("/", 1)[1] + "()",
+                       testName=OWN_GAME.rsplit("/", 1)[1] + "()")
+        first = self.query_timeout(summary=dict(QUERY_TIMEOUT_SUMMARY, testFailures=[failure]),
+                                   console=[OWN_GAME_STARTED, SWITCH_GAME, ENTRY_QUERY,
+                                            [3, OWN_GAME_STARTED.replace("started.", "failed (361.288 seconds).")]])
+        result = self.run_supervisor({"first": first, "rerun": {"exit": 0, "summary": PASSED_SUMMARY}},
+                                     stall_scale=0.05, watch_queries=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        status = self.status()
+        self.assertEqual(status["rerun"]["causes"], ["queryTimeout"])
+        self.assertIn("-only-testing:" + OWN_GAME, self.calls()[1])
+        capture, = status["stacks"]["captures"]
+        self.assertEqual((capture["kind"], capture["test"]), ("ownGameQuery", OWN_GAME))
+        self.assertEqual(capture["checkpoint"], {"cycle": "2/4", "phase": "switch-own-game",
+                                                 "orientation": "1", "state": "outage"})
+        taken, = capture["rounds"]
+        self.assertTrue(taken["sample"]["callGraph"])
+        self.assertEqual(self.samples(), [[str(APP_PID), "2", "10", "-file",
+                                           str(self.diagnostics / capture["directory"] / "app-1.txt")]])
+
+    def test_an_own_game_query_waits_for_the_probe_and_rechecks_after_process_discovery(self):
+        captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+        self.addCleanup(captures.finish, 0)
+        captures.probe_read = threading.Event()
+        watch = supervise.StallWatch(captures.request, watch_own_game_queries=True)
+        watch.feed(OWN_GAME_STARTED, 0)
+        watch.feed(OPEN_GAME, 1)
+        watch.feed(DETAIL_QUERY, 2)
+        watch.check(12)
+        self.assertEqual((captures.before_probe, captures.records), (1, []))
+        captures.probe_read.set()
+        watch.check(13)
+        self.assertEqual(captures.records, [])
+
+        def jobs(*args):
+            watch.feed(ENTRY_QUERY + " (retry 1)", 46)
+            return {"app": APP_PID}
+
+        with mock.patch.object(captures, "jobs", jobs), mock.patch.object(captures, "sample") as sample:
+            watch.feed(SWITCH_GAME, 14)
+            watch.feed(ENTRY_QUERY, 15)
+            watch.check(25)
+            captures.future.result(timeout=5)
+            sample.assert_not_called()
+        capture, = captures.records
+        self.assertEqual((capture["rounds"], capture["activityEndedBeforeRound"]), ([], 1))
+
+    def test_own_game_queries_return_only_the_slots_reserved_before_the_first_round(self):
+        # The popover check on December 18 ended after 15.34 s. At 5.7 s
+        # for process discovery it spent the last slot before the timeout.
+        popover = DETAIL_QUERY.replace("game.detail.26268398", "game.activeGames.popover")
+        for name, expired in (("popover", popover), ("entry", ENTRY_QUERY)):
+            with self.subTest(name=name):
+                captures = supervise.StackCaptures(UDID, self.diagnostics / name, threading.Event())
+                self.addCleanup(captures.finish, 0)
+                watch = supervise.StallWatch(captures.request, watch_own_game_queries=True)
+
+                def jobs(directory, record):
+                    if len(captures.records) == 2:
+                        watch.feed(expired + " (retry 1)", 36)
+                    return {"app": APP_PID}
+
+                with mock.patch.object(captures, "jobs", jobs), mock.patch.object(
+                        captures, "sample", return_value={"callGraph": False}) as sample:
+                    watch.feed(OWN_GAME_STARTED, 0)
+                    for index, line in enumerate((HOME_FIND, expired, popover, HOME_FIND, ENTRY_FIND, DETAIL_QUERY)):
+                        if index == 2:
+                            watch.reset()
+                            watch.feed(OWN_GAME_STARTED, 39)
+                        watch.feed(line, index * 20 + 1)
+                        watch.check(index * 20 + 11)
+                        captures.future.result(timeout=5)
+                self.assertEqual([r["activity"] for r in captures.records],
+                                 [supervise.ACTIVITY.match(line)[1] for line in (HOME_FIND, expired, popover, ENTRY_FIND)])
+                ended = captures.records[1]
+                self.assertEqual((ended["rounds"], ended["activityEndedBeforeRound"]), ([], 1))
+                # A launched sample still counts even if it produced no call graph.
+                self.assertEqual(sample.call_count, 3)
+                self.assertEqual(captures.skipped, {"ownGameQuery": 2})
+
+    def test_own_game_queries_have_a_separate_capture_limit(self):
+        captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+        self.addCleanup(captures.finish, 0)
+        with mock.patch.object(captures, "capture"):
+            for _ in range(4):
+                captures.request("ownGameQuery", OWN_GAME, DETAIL_QUERY, 10, lambda: True)
+                captures.future.result(timeout=5)
+            captures.request("appIdleWait", OWN_GAME, APP_IDLE_WAIT, 20, lambda: True)
+            captures.future.result(timeout=5)
+        self.assertEqual([record["kind"] for record in captures.records], ["ownGameQuery"] * 3 + ["appIdleWait"])
+        self.assertEqual(captures.skipped, {"ownGameQuery": 1})
+
+    def test_own_game_queries_leave_room_for_either_priority_identifier_across_attempts(self):
+        other = DETAIL_QUERY.replace("26268398", "262683980")
+        for priority in (DETAIL_QUERY, ENTRY_FIND):
+            with self.subTest(priority=priority):
+                captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+                self.addCleanup(captures.finish, 0)
+                watch = supervise.StallWatch(captures.request, watch_own_game_queries=True)
+                with mock.patch.object(captures, "capture"):
+                    for attempt in ((HOME_FIND, other), (HOME_FIND, priority, ENTRY_QUERY)):
+                        watch.reset()
+                        watch.feed(OWN_GAME_STARTED, 0)
+                        for index, line in enumerate(attempt):
+                            watch.feed(line, index * 12 + 1)
+                            watch.check(index * 12 + 11)
+                            if captures.future is not None:
+                                captures.future.result(timeout=5)
+                self.assertEqual([r["activity"] for r in captures.records],
+                                 [supervise.ACTIVITY.match(line)[1] for line in (HOME_FIND, other, priority)])
+                self.assertEqual(captures.skipped, {"ownGameQuery": 2})
+
+    def test_own_game_queries_skipped_while_busy_do_not_use_the_two_other_slots(self):
+        captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+        self.addCleanup(captures.finish, 0)
+        with mock.patch.object(captures, "busy", return_value=True):
+            captures.request("ownGameQuery", OWN_GAME, HOME_FIND, 10, lambda: True)
+        with mock.patch.object(captures, "capture"):
+            for line in (ENTRY_QUERY, HOME_FIND, HOME_FIND):
+                captures.request("ownGameQuery", OWN_GAME, line, 10, lambda: True)
+                captures.future.result(timeout=5)
+        self.assertEqual([r["activity"] for r in captures.records], [ENTRY_QUERY, HOME_FIND, HOME_FIND])
+        self.assertEqual(captures.skipped, {"ownGameQuery": 1})
+
+    def test_keyboard_sample_does_not_wait_for_a_notice_probe_or_ordinary_worker(self):
+        captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+        self.addCleanup(captures.finish, 0)
+        captures.probe_read = threading.Event()
+        captures.counts["appIdleWait"] = supervise.STACK_CAPTURE_LIMITS["appIdleWait"]
+        ready, sampled, notified = threading.Event(), threading.Event(), threading.Event()
+        captures.future = captures.pool.submit(ready.wait, 5)
+
+        def notice(*args, **kwargs):
+            notified.set()
+            return {"sampledBeforeReturn": sampled.wait(3)}
+
+        def sample(*args, **kwargs):
+            seen = notified.wait(3)
+            sampled.set()
+            return {"notificationStarted": seen}
+
+        try:
+            with mock.patch.object(captures, "jobs", return_value={"app": APP_PID}), \
+                    mock.patch.object(supervise, "collect", notice), mock.patch.object(captures, "sample", sample):
+                captures.request("keyboardIdleWait", KEYBOARD_SELECTOR, APP_IDLE_WAIT, 20, lambda: True)
+                captures.keyboard_future.result(timeout=5)
+        finally:
+            ready.set()
+        self.assertEqual(captures.before_probe, 0)
+        capture, = captures.records
+        self.assertTrue(capture["keyboardSnapshot"]["sampledBeforeReturn"])
+        self.assertTrue(capture["rounds"][0]["sample"]["notificationStarted"])
+
+    def test_keyboard_wait_posts_once_and_keeps_one_normal_priority_sample_and_log_even_on_success(self):
+        self.env.update(FAKE_SAMPLE_SYMBOL_SECONDS="0.5", FAKE_NOTIFY_EXIT="1")
+        probe = dict(xctest_line(time.time(), "focus=true"), category="KeyboardInvestigation")
+        (self.root / "idle-log.ndjson").write_text(touch_log(probe))
+        scenario = {"exit": 0, "summary": PASSED_SUMMARY, "console": [KEYBOARD_STARTED, SEARCH_TAP, APP_IDLE_WAIT,
+                    [3, KEYBOARD_STARTED.replace("started.", "passed (3.000 seconds).")]]}
+        result = self.run_supervisor({"first": scenario}, watch_keyboard=True, stall_scale=0.05)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        capture, = self.status()["stacks"]["captures"]
+        self.assertEqual(capture["kind"], "appIdleWait")
+        self.assertEqual(capture["keyboardSnapshot"]["exitCode"], 1)
+        notice, = [c for c in self.calls("xcrun.jsonl") if "notifyutil" in c]
+        self.assertEqual(notice, ["simctl", "spawn", UDID, "notifyutil", "-p",
+                                  "com.honganhkhoa.Surround.debug.keyboard.snapshot"])
+        taken, = capture["rounds"]
+        self.assertTrue(taken["sample"]["callGraph"])
+        self.assertEqual(self.calls("taskpolicy.jsonl"), [])
+        wait, = self.status()["idleWaits"]["longest"]
+        self.assertIn('category == "KeyboardInvestigation"', wait["query"]["command"][-1])
+        self.assertIn("focus=true", (self.diagnostics / wait["log"]).read_text())
 
     def test_a_quiet_idle_wait_samples_the_app_three_times_and_decides_nothing(self):
         # Scaled by 0.05, the app is sampled after 1 s of quiet, its rounds starting 0.25 s apart.

@@ -651,11 +651,10 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
     }
 
     func testCompactMessagesTitleCollapsesOnInboxScrollAndExpandsAtTop() throws {
-        let app = launchMessages(additionalLaunchArguments: [
+        let app = try launchCompactMessages(additionalLaunchArguments: [
             SurroundUITestContract.friendshipLaunchArgument,
             SurroundUITestContract.messagesOverflowLaunchArgument,
         ])
-        try requireCompact(in: app)
         let scroll = element("messages.inboxScroll", in: app, matching: .scrollView)
         let navigationBar = app.navigationBars["Messages"].firstMatch
         XCTAssertTrue(navigationBar.exists(within: 10))
@@ -717,12 +716,11 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("This journey requires compact Messages with the iOS software keyboard.")
         #else
-        let app = launchMessages(additionalLaunchArguments: [
+        let app = try launchCompactMessages(additionalLaunchArguments: [
             SurroundUITestContract.messagesLoadingLaunchArgument,
             SurroundUITestContract.friendshipLaunchArgument,
             SurroundUITestContract.messagesOverflowLaunchArgument,
         ])
-        try requireCompact(in: app)
         let scroll = element("messages.inboxScroll", in: app, matching: .scrollView)
         let navigationBar = app.navigationBars["Messages"].firstMatch
         XCTAssertTrue(navigationBar.exists(within: 10))
@@ -829,9 +827,8 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
     }
 
     func testVideoShapedShortHistoryWaitStaysAboveComposerWithoutInput() throws {
-        let app = launchMessages(additionalLaunchArguments: [SurroundUITestContract.messagesShortHistoryLaunchArgument],
+        let app = try launchCompactMessages(additionalLaunchArguments: [SurroundUITestContract.messagesShortHistoryLaunchArgument],
             launchEnvironment: ["SURROUND_UI_MESSAGES_VIDEO_TEXT_SHAPE": "1"])
-        guard !usesColumns(in: app) else { throw XCTSkip("This journey covers the compact supplied-video presentation.") }
         openInboxConversation(firstPeerID, in: app)
         let composer = assertConversation("hakhoa", peerID: firstPeerID, in: app)
         let latest = app.staticTexts.matching(NSPredicate(format: "label == %@",
@@ -845,12 +842,11 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
     }
 
     private func assertDelayedHistoryWithoutInput(mode: String, videoTextShape: Bool = false) throws {
-        let app = launchMessages(additionalLaunchArguments: [
+        let app = try launchCompactMessages(additionalLaunchArguments: [
             SurroundUITestContract.messagesShortHistoryLaunchArgument,
             SurroundUITestContract.messagesDelayedHistoryLaunchArgument,
         ], launchEnvironment: ["SURROUND_UI_MESSAGES_REPLAY_MODE": mode,
             "SURROUND_UI_MESSAGES_VIDEO_TEXT_SHAPE": videoTextShape ? "1" : "0"])
-        guard !usesColumns(in: app) else { throw XCTSkip("This journey covers the compact supplied-video presentation.") }
         if mode == "empty" { tapFriend(firstPeerID, in: app) }
         else { openInboxConversation(firstPeerID, in: app) }
         let composer = assertConversation("hakhoa", peerID: firstPeerID, in: app)
@@ -872,10 +868,7 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
     }
 
     func testShortConversationOpeningKeepsMessageAboveComposer() throws {
-        let app = launchMessages(additionalLaunchArguments: [SurroundUITestContract.messagesShortHistoryLaunchArgument])
-        guard !usesColumns(in: app) else {
-            throw XCTSkip("This journey covers the compact push seen in the supplied video.")
-        }
+        let app = try launchCompactMessages(additionalLaunchArguments: [SurroundUITestContract.messagesShortHistoryLaunchArgument])
         for opening in 1...3 {
             openInboxConversation(firstPeerID, in: app)
             let composer = assertConversation("hakhoa", peerID: firstPeerID, in: app)
@@ -894,8 +887,7 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
     }
 
     func testShortConversationScrollGestureKeepsMessageAboveComposer() throws {
-        let app = launchMessages(additionalLaunchArguments: [SurroundUITestContract.messagesShortHistoryLaunchArgument])
-        guard !usesColumns(in: app) else { throw XCTSkip("This journey covers compact transcript scrolling.") }
+        let app = try launchCompactMessages(additionalLaunchArguments: [SurroundUITestContract.messagesShortHistoryLaunchArgument])
         openInboxConversation(firstPeerID, in: app)
         let composer = assertConversation("hakhoa", peerID: firstPeerID, in: app)
         let message = app.staticTexts.matching(NSPredicate(format: "label == %@",
@@ -1077,10 +1069,7 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("This journey requires the iOS software keyboard.")
         #else
-        let app = launchMessages()
-        guard !usesColumns(in: app) else {
-            throw XCTSkip("The pixel check covers compact search on the active phone display.")
-        }
+        let app = try launchCompactMessages()
         let search = element("messages.playerSearchField", in: app, matching: .textField)
         tap(search, description: "Focus empty player search", in: app)
         let keyboard = app.keyboards.firstMatch
@@ -1473,8 +1462,7 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
     #endif
 
     func testCompactPlayerSearchBackPreservesQueryAndDraft() throws {
-        let app = launchMessages()
-        try requireCompact(in: app)
+        let app = try launchCompactMessages()
         setSearch("Copper", in: app)
         tap("messages.search.message.\(searchPlayerID)", in: app, matching: .button)
         let draft = "Unsent search conversation"
@@ -1493,8 +1481,7 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
     }
 
     func testCompactInlineFriendConversationBackRestoresMessages() throws {
-        let app = launchMessages()
-        try requireCompact(in: app)
+        let app = try launchCompactMessages()
         assertDefaultFriendsStrip(in: app)
         expandFriends(in: app)
         tapFriend(friendID, in: app)
@@ -1912,6 +1899,20 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         }
     }
 
+    private func launchCompactMessages(additionalLaunchArguments: [String] = [],
+                                       launchEnvironment: [String: String] = [:]) throws -> XCUIApplication {
+        #if !targetEnvironment(macCatalyst)
+        if UIDevice.current.userInterfaceIdiom == .pad,
+           ProcessInfo.processInfo.environment["SURROUND_UI_FULL_SIZE_IPAD"] == "1" {
+            throw XCTSkip("Compact Messages requires a single column. This iPad job launches in two columns.")
+        }
+        #endif
+        let app = launchMessages(additionalLaunchArguments: additionalLaunchArguments,
+                                 launchEnvironment: launchEnvironment)
+        try requireCompact(in: app)
+        return app
+    }
+
     private func launchMessages(additionalLaunchArguments: [String] = [],
                                 launchEnvironment: [String: String] = [:],
                                 orientation: UIDeviceOrientation? = nil) -> XCUIApplication {
@@ -2075,7 +2076,18 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         }
     }
 
+    /// These journeys run in a full iPad window, which has room for both
+    /// columns. A missing one, or a search field that takes no tap, is a fault
+    /// there, which a skip would hide.
     private func requireColumns(in app: XCUIApplication) throws {
+        #if !targetEnvironment(macCatalyst)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            let appeared = pollUntil(timeout: stateSettleTimeout) { usesColumns(in: app) }
+            if !appeared { keepHierarchy(of: app, name: "Messages without its two columns") }
+            XCTAssertTrue(appeared, "On an iPad Messages must show two columns and a search field that takes a tap.")
+            return
+        }
+        #endif
         if !usesColumns(in: app) {
             throw XCTSkip("Requires the actual two-column Messages root; run on an iPad or Duo Open/Book.")
         }

@@ -99,8 +99,8 @@ final class GameControlUITests: SurroundJourneyUITestCase {
     /// control asked for the popover too: UIKit threw as it started one
     /// that hangs from a button with no view, which stopped the app, or the
     /// two popovers closed each other and left the window unable to present
-    /// anything. An open now runs once what it closes has gone
-    /// (`NavigationService.Presentation`).
+    /// anything. An open now first takes away whatever covers the window, and
+    /// runs once nothing is left (`NavigationService.windowPresentations`).
     func testTheControlOpensAfterActivitysRowLeftAWatchedGame() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip(Self.iOSOnly)
@@ -262,6 +262,41 @@ final class GameControlUITests: SurroundJourneyUITestCase {
 
         XCTAssertTrue(pollUntil(timeout: 10) { !demo.exists }, "\(context): the link closes the demo")
         assertTheControlOpens(in: [linked], opened: "by a link", context: context, in: app)
+        #endif
+    }
+
+    /// An open comes to the front, whatever covers the window. A link to the
+    /// game you are in shows nothing new, yet closes that game's Settings. A
+    /// menu reports nothing to the app, and used to stay over the link's
+    /// game, where its Resign spoke of the new game. The share sheet closes
+    /// too, but it is the system's, and a hosted simulator may draw it
+    /// differently: check that one by hand.
+    func testALinkClosesWhateverCoversTheWindow() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip(Self.iOSOnly)
+        #else
+        let first = SurroundUITestContract.liveBannerCorrespondenceGameIDs[0]
+        let second = SurroundUITestContract.liveBannerCorrespondenceGameIDs[1]
+        let app = launchLiveBanner()
+        // The link reaches the running app, as a notification's does.
+        func openLink(to gameID: Int) {
+            XCUIDevice.shared.system.open(URL(string: "surround://home/\(gameID)")!)
+        }
+
+        openFromHome(first, in: app)
+        element(ID.gameDetail(first), in: app)
+        tap(ID.gameOptions, in: app, matching: .button)
+        let settings = element(ID.screenGameOptions, in: app)
+        openLink(to: first)
+        XCTAssertTrue(pollUntil(timeout: 10) { !settings.exists }, "A link to the game you are in closes its Settings")
+        element(ID.gameDetail(first), in: app)
+
+        tap(ID.gameActionsMenu, in: app, matching: .button)
+        let resign = requiredMenuButton(ID.gameResign, title: "Resign", in: app)
+        openLink(to: second)
+        element(ID.gameDetail(second), in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !resign.exists }, "One game's menu does not stay over the next")
+        assertTheControlOpens(in: [second], opened: "by a link", context: "A link over a game's menu", in: app)
         #endif
     }
 

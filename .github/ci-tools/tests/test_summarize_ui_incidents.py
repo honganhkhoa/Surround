@@ -15,6 +15,7 @@ spec.loader.exec_module(summary)
 
 TEST = "SurroundUITests/GameContinuityUITests/testLeavingAnalyze"
 OTHER = "SurroundUITests/GameContinuityUITests/testAnother"
+OWN_GAME = "SurroundUITests/SurroundUITests/testOwnGameNavigationAndSwitchingRemainResponsive"
 
 
 class IncidentTests(unittest.TestCase):
@@ -38,6 +39,8 @@ class IncidentTests(unittest.TestCase):
     def test_absent_records_and_clean_passes_have_no_incident_table(self):
         self.assertEqual(summary.render(self.root, "iPadOS 26"), "")
         self.status.update(exitCode=0, attempts=[{"exitCode": 0, "appNotIdle": {TEST: "warning"}}])
+        self.status["stacks"] = {"captures": [{"kind": "ownGameQuery", "test": OWN_GAME,
+                                             "rounds": [{"sample": {"callGraph": True}}]}]}
         self.assertEqual(self.report(), "")
 
     def test_recovery_shows_both_durations_and_uses_the_supervisor_verdict(self):
@@ -80,6 +83,22 @@ class IncidentTests(unittest.TestCase):
             {"kind": "appIdleWait", "test": TEST, "rounds": [{"sample": {"callGraph": False}}]},
         ]}
         self.assertNotIn("idle", self.report())
+
+    def test_recovered_own_game_query_reports_its_stack_separately_from_idle_waits(self):
+        self.attempt["failures"][0]["test"] = "SurroundUITests/testOwnGameNavigationAndSwitchingRemainResponsive()"
+        self.status["exitCode"] = 0
+        self.status["attempts"].append({"exitCode": 0, "elapsedSeconds": 31.1})
+        self.status["stacks"] = {"captures": [{"kind": "ownGameQuery", "test": OWN_GAME,
+                                             "rounds": [{"sample": {"callGraph": True}}]}]}
+        self.assertIn("| own-game query stack captured, query timeout | 182 + 31 | recovered |", self.report())
+
+    def test_own_game_query_requires_a_call_graph_for_the_failed_test(self):
+        self.status["stacks"] = {"captures": [
+            {"kind": "ownGameQuery", "test": OWN_GAME, "rounds": [{"sample": {"callGraph": True}}]},
+            {"kind": "ownGameQuery", "test": TEST, "rounds": [], "activityEndedBeforeRound": 1},
+            {"kind": "ownGameQuery", "test": TEST, "rounds": [{"sample": {"callGraph": False}}]},
+        ]}
+        self.assertIn("| query timeout |", self.report())
 
     def test_console_fallback_after_result_read_timeout(self):
         self.attempt.pop("failures")

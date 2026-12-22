@@ -11,6 +11,7 @@ struct PublicGamesList: View {
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject var nav: NavigationService
+    @EnvironmentObject private var stackRouter: StackRouter
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
     private var gameThemeID = SurroundTheme.standard.rawValue
     @AppStorage(SettingKey<Bool>.themeAppliesToWholeApp.name, store: userDefaults)
@@ -56,14 +57,14 @@ struct PublicGamesList: View {
                 }
             )
             let resolution = try await resolver.resolve(
-                gameID: request.ogsGameID
+                gameID: request.ogsGameID,
+                onRESTRequired: { stackRouter.clearTab(for: request, using: nav) }
             )
             guard !Task.isCancelled,
                   nav.pendingGameOpen?.id == request.id else {
                 return
             }
-            nav.publicGames.activeGame = resolution.game
-            nav.clearPendingGameOpen(id: request.id)
+            nav.finishGameOpen(request, with: resolution.game)
         } catch {
             guard !Task.isCancelled,
                   nav.pendingGameOpen?.id == request.id else {

@@ -667,7 +667,7 @@ struct GameControlPresentation: ViewModifier {
     var pendingPosition: Binding<BoardPosition?>
     @EnvironmentObject private var ogs: OGSService
     /// For the rematch sheet: a presented stack takes the window's navigation
-    /// from its presenter (`reportsScreenPresentation(handingOver:close:)`).
+    /// from its presenter (`takesNavigation(of:)`).
     @EnvironmentObject private var nav: NavigationService
     @Environment(\.appReviewCoordinator) private var appReviewCoordinator
 
@@ -683,10 +683,9 @@ struct GameControlPresentation: ViewModifier {
         content
             .sheet(item: $state.rematchPresentation) { presentation in
                 RematchChallengeSheet(challenge: presentation.challenge)
-                    .reportsScreenPresentation(handingOver: nav) { state.rematchPresentation = nil }
+                    .takesNavigation(of: nav)
             }
             .alert(item: $state.confirmation, content: confirmationAlert)
-            .reportsScreenDialog(isPresented: state.confirmation != nil) { state.confirmation = nil }
             .onChange(of: confirmationStillApplies) { _, applies in
                 if !applies { state.confirmation = nil }
             }
@@ -833,7 +832,6 @@ private struct GameScoringRecoveryStatus: View {
         .popover(isPresented: $showsExplanation) {
             Text(explanation).padding().frame(idealWidth: 300)
                 .presentationCompactAdaptation(.popover)
-                .reportsScreenPresentation { showsExplanation = false }
         }
     }
 

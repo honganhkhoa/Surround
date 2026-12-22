@@ -755,9 +755,6 @@ struct NewChatInput: View {
     @FocusState private var isInputFocused: Bool
     @State private var composerID = UUID()
     @State private var isRestoringFocus = false
-    /// An open from elsewhere put the failure's alert away. The failure
-    /// stays, and the alert comes back the next time this input shows.
-    @State private var failureAlertIsPutAway = false
     #if SURROUND_ANIMATION_DIAGNOSTICS
     @State private var animationObservationID = UUID()
     #endif
@@ -1159,10 +1156,10 @@ struct NewChatInput: View {
         .alert(
             Text(session.failure?.title ?? LocalizedStringResource("Couldn’t send message")),
             isPresented: Binding(
-                get: { session.failure != nil && !failureAlertIsPutAway },
-                // Adaptive replacement can dismiss the old alert presenter.
-                // Only acknowledging the error discards the retained failure.
-                set: { _ in }
+                get: { session.showsFailureAlert(composerID: composerID) },
+                set: { isPresented in
+                    if !isPresented { session.failureAlertClosed(composerID: composerID) }
+                }
             ),
             presenting: session.failure
         ) { failure in
@@ -1174,13 +1171,6 @@ struct NewChatInput: View {
         } message: {
             Text($0.message)
         }
-        // An open that leaves this game closes the alert without
-        // acknowledging the error, which the session keeps.
-        .reportsScreenDialog(isPresented: session.failure != nil && !failureAlertIsPutAway) {
-            failureAlertIsPutAway = true
-        }
-        .onAppear { failureAlertIsPutAway = false }
-        .onChange(of: session.failure) { _, _ in failureAlertIsPutAway = false }
     }
 }
 

@@ -49,15 +49,17 @@ fi
 derived_data_path="${derived_data_root%/}/Surround-iPhoneUITests-${simulator_id}"
 
 readonly test_target="SurroundUITests"
-# The navigation step: the compact account journey, Messages' two, and the
-# turns with a long chat open, which used to hang an iPhone.
+# The navigation step: the compact account journey, Messages' two, a link over
+# Game history, and the turns with a long chat open, which used to hang an
+# iPhone.
 readonly navigation_test_cases=(
   ProfileUITests/testCompactAccountMenuPushesOwnProfileAndOpensSettings
   SurroundUITests/testMessagesNavigationIsHiddenWhenSignedOut
   SurroundUITests/testMessagesNavigationRemainsAvailableWithoutThreads
+  SurroundUITests/testALinksGameTakesThePlaceOfGameHistory
   GameContinuityUITests/testALongChatKeepsItsPlaceAcrossNativeRotation
 )
-# The game control step: the own-game freeze regression and seven journeys of
+# The game control step: the own-game freeze regression and eight journeys of
 # the in-game control in a phone's bars.
 readonly game_control_test_cases=(
   SurroundUITests/testCompactBottomBarKeepsActiveGamesBeforeTheModes
@@ -65,12 +67,15 @@ readonly game_control_test_cases=(
   GameControlUITests/testTheControlNeverHidesAnalyzeOrChat
   GameControlUITests/testAtTheLargestTextSizeAHoldOpensThePopover
   GameControlUITests/testTheControlOpensAfterActivitysRowLeftAWatchedGame
+  GameControlUITests/testALinkClosesWhateverCoversTheWindow
   DemoGameUITests/testGameTakesTouchesAfterLinkOverLockedThemeDemo
   DemoGameUITests/testGameTakesTouchesAfterLinkOverHomeAppearanceDemo
   DemoGameUITests/testGameTakesTouchesAfterLinkOverHomeAllThemesDemo
 )
 # The Activity bar step runs this whole class.
 readonly activity_bar_test_class="ActivityBarUITests"
+# Validate the watched method even though the step selects the whole class.
+readonly keyboard_test="${activity_bar_test_class}/testTheBarHidesWithTheKeyboard"
 
 # xcodebuild accepts an unknown -only-testing selector and exits successfully
 # after running zero tests. Every phase, the build first, keeps each selection
@@ -90,7 +95,7 @@ require_test_class() {
   fi
 }
 
-for test_case in "${navigation_test_cases[@]}" "${game_control_test_cases[@]}"; do
+for test_case in "${navigation_test_cases[@]}" "${game_control_test_cases[@]}" "$keyboard_test"; do
   test_class_name="${test_case%%/*}"
   test_name="${test_case#*/}"
   require_test_class "$test_class_name"
@@ -105,17 +110,6 @@ for test_case in "${navigation_test_cases[@]}" "${game_control_test_cases[@]}"; 
     exit 1
   fi
 done
-require_test_class "$activity_bar_test_class"
-test_declaration_count="$(
-  grep -Ec \
-    "^[[:space:]]*func[[:space:]]+test[[:alnum:]_]*[[:space:]]*\\(" \
-    "SurroundUITests/${activity_bar_test_class}.swift" \
-    || true
-)"
-if [[ "$test_declaration_count" == "0" ]]; then
-  echo "Expected test declarations in SurroundUITests/${activity_bar_test_class}.swift; the iPhone Activity bar step cannot run empty." >&2
-  exit 1
-fi
 
 # The products are built and run without code coverage, as the iPad lanes'
 # are: the build phase and every test phase share these arguments, and a
@@ -212,6 +206,10 @@ run_supervised_tests() {
   # SpringBoard and the app when they come (TESTING.md).
   if [[ "$result_name" == GameControl ]]; then
     supervisor_arguments+=(--watch-dropped-events)
+  elif [[ "$result_name" == ActivityBar ]]; then
+    # The app launch and the supervisor follow the same checked selector.
+    export TEST_RUNNER_SURROUND_UI_KEYBOARD_IDLE="${keyboard_test#*/}"
+    supervisor_arguments+=(--watch-keyboard-idle "$test_target/$keyboard_test")
   fi
   mkdir -p TestResults
   boot_simulator
@@ -243,7 +241,7 @@ case "$phase" in
       selection_arguments+=("-only-testing:${test_target}/${test_case}")
     done
 
-    echo "Running the iPhone compact account, Messages navigation and long chat UI tests."
+    echo "Running the iPhone compact account, Messages, link navigation and long chat UI tests."
     run_supervised_tests "$navigation_deadline_seconds" "$short_test_allowance_seconds" Navigation \
       "${selection_arguments[@]}"
     ;;
