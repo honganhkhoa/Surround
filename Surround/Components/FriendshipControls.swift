@@ -132,7 +132,6 @@ struct FriendshipControls: View {
         } message: {
             Text("OGS can let them know you rejected it.")
         }
-        .reportsScreenDialog(isPresented: confirmingRejection) { confirmingRejection = false }
         .confirmationDialog(
             Text("Remove \(user.username) from your friends?"),
             isPresented: $confirmingRemoval,
@@ -144,7 +143,6 @@ struct FriendshipControls: View {
         } message: {
             Text("To be friends again, you’d have to send a new request.")
         }
-        .reportsScreenDialog(isPresented: confirmingRemoval) { confirmingRemoval = false }
         .alert(errorTitle, isPresented: $showingError) {
             Button("Retry") {
                 if let failedAction { perform(failedAction) }
@@ -159,7 +157,6 @@ struct FriendshipControls: View {
                     ? SurroundUITestContract.AccessibilityID.friendRequestError(user.id)
                     : SurroundUITestContract.AccessibilityID.profileFriendshipError)
         }
-        .reportsScreenDialog(isPresented: showingError) { showingError = false }
         .onChange(of: ogs.user?.id) { _, _ in
             showingError = false
             confirmingRejection = false

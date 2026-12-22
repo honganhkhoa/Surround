@@ -58,7 +58,9 @@ final class ChatSessionState: ObservableObject {
         setMessage(message, in: channel)
     }
     @Published private(set) var isSending = false
-    @Published var failure: Failure?
+    @Published var failure: Failure? {
+        didSet { isFailureTold = showsFailure }
+    }
     @Published private(set) var wantsInputFocus = false
     @Published private(set) var focusRestorationRevision = 0
     @Published private(set) var composerPresentationID = UUID()
@@ -87,6 +89,10 @@ final class ChatSessionState: ObservableObject {
     private var sendID: UUID?
     private var activeComposerID: UUID?
     private var isGamePresentationActive = true
+    /// Whether the failure's alert has shown, as the failure came or since.
+    /// Only a told failure goes with its page: one that came while the page
+    /// was away, or while its chat was closed, waits until the chat shows.
+    private var isFailureTold = false
     private var hasFocusIntent = false
     private var consumedShareFocusRequestID: UUID?
     private(set) var focusRevision = 0
@@ -158,6 +164,7 @@ final class ChatSessionState: ObservableObject {
     func composerAppeared(id: UUID, shareFocusRequestID: UUID?) {
         activeComposerID = id
         guard isGamePresentationActive else { return }
+        askForFailureAlert()
         requestShareFocus(shareFocusRequestID)
     }
 
@@ -173,6 +180,8 @@ final class ChatSessionState: ObservableObject {
         sizeTransitionFocus = nil
         isGamePresentationActive = false
         activeComposerID = nil
+        // An alert that showed goes with the page, and its failure with it.
+        if isFailureTold { failure = nil }
         if hasFocusIntent {
             dismissInput()
         }
@@ -184,6 +193,7 @@ final class ChatSessionState: ObservableObject {
     func setGamePresentationActive(_ active: Bool) {
         if active {
             isGamePresentationActive = true
+            askForFailureAlert()
         } else {
             gamePresentationDisappeared()
         }
@@ -191,6 +201,32 @@ final class ChatSessionState: ObservableObject {
 
     func isActiveComposer(_ id: UUID) -> Bool {
         isGamePresentationActive && activeComposerID == id
+    }
+
+    /// A failure's alert shows over the page with the chat only, never over
+    /// the game that took its place.
+    func showsFailureAlert(composerID: UUID) -> Bool {
+        failure != nil && isActiveComposer(composerID)
+    }
+
+    /// The alert has gone, by its button or with everything else as an open
+    /// clears the window. Either way the failure has been told. A composer
+    /// that another layout has replaced ends nothing: the next one tells it.
+    func failureAlertClosed(composerID: UUID) {
+        if isActiveComposer(composerID) { failure = nil }
+    }
+
+    /// The failure's alert shows now: over its page, with its chat.
+    private var showsFailure: Bool {
+        failure != nil && activeComposerID.map(isActiveComposer) == true
+    }
+
+    /// The composer has become the active one, which nothing publishes. Its
+    /// alert then shows, and the failure has been told.
+    private func askForFailureAlert() {
+        guard failure != nil else { return }
+        if showsFailure { isFailureTold = true }
+        objectWillChange.send()
     }
 
     func shouldRestoreInputFocus(composerID: UUID, revision: Int) -> Bool {

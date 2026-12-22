@@ -246,6 +246,7 @@ private func appReviewContext(
         && !nav.home.showingGameHistory
     let blocked = presentationBlocked
         || nav.pendingGameOpen != nil
+        || nav.isClearingTheWindow
         || nav.home.showingNewGameView
         || nav.home.showingPreferredSettings
         || nav.home.showingSettings

@@ -164,7 +164,7 @@ struct GameHistoryView: View {
                         if player != nil {
                             navigation.openGame(game, using: nav)
                         } else {
-                            nav.gameHistory.activeGame = game
+                            nav.showHistoryGame(game)
                         }
                     }
                     .accessibilityIdentifier(

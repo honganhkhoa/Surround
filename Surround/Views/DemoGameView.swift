@@ -238,9 +238,7 @@ private struct DemoGameHost: ViewModifier {
                 set: { if $0 == nil, presents { coordinator.close(opening) } }
             )) { presentation in
                 DemoGameView(presentation: presentation) { coordinator.close(presentation) }
-                    .reportsPresentation(.demoGame, to: nav, whenParentCloses: { [coordinator, id] in
-                        coordinator.endWithHost(id, presentation: presentation)
-                    }, close: { [coordinator] in coordinator.close(presentation) })
+                    .takesNavigation(of: nav)
             }
             .onAppear { [coordinator] in
                 coordinator.add(.init(id: id, place: place, depth: depth ?? 0))

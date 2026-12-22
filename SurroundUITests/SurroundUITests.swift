@@ -6064,4 +6064,56 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             in: app
         )
     }
+
+    /// A link's game takes the place of the screens pushed on Home. They used
+    /// to leave first, and the game was pushed a moment later: over a game
+    /// opened from Game history, iOS 18 could then let go of the link's game
+    /// and keep its page, with nothing in it. A game that has to be fetched
+    /// shows Home's list meanwhile, where a failure is told.
+    func testALinksGameTakesThePlaceOfGameHistory() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("iOS only: it hands a link over through the iOS system; on the Mac, links are checked by hand.")
+        #else
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.liveGameBannerNavigationLaunchArgument,
+            SurroundUITestContract.widgetDeepLinkRoutingLaunchArgument,
+        ], orientation: UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .landscapeLeft)
+        let id = SurroundUITestContract.AccessibilityID.self
+        let finishedGameID = SurroundUITestContract.liveBannerHistoryGameID
+        let linkedGameID = SurroundUITestContract.liveBannerCorrespondenceGameIDs[0]
+        let history = app.descendants(matching: .any).matching(identifier: id.screenGameHistory).firstMatch
+        let finishedGame = app.descendants(matching: .any).matching(identifier: id.gameDetail(finishedGameID)).firstMatch
+        func openGameHistory() {
+            let viewAll = elementAfterScrolling(id.homeHistoryViewAll, in: app,
+                                                within: element(id.screenHome, in: app, matching: .scrollView),
+                                                matching: .button)
+            scrollIntoTappableArea(viewAll, in: app)
+            tap(viewAll, description: "Open Game history", in: app)
+            element(id.screenGameHistory, in: app)
+        }
+        func openLink(to gameID: Int) {
+            XCUIDevice.shared.system.open(URL(string: "surround://home/\(gameID)")!)
+        }
+
+        openGameHistory()
+        openLink(to: SurroundUITestContract.widgetRoutingMissingGameID)
+        let failure = openGameFailureAlert(in: app)
+        XCTAssertFalse(history.exists, "Home's list shows while the link's game is fetched.")
+        tap(failure.buttons["Cancel"].firstMatch, description: "Cancel", in: app)
+        element(id.screenHome, in: app)
+
+        openGameHistory()
+        let row = history.descendants(matching: .any).matching(identifier: id.homeHistoryGame(finishedGameID)).firstMatch
+        XCTAssertTrue(row.exists(within: 10), "Game history lists the finished game.")
+        scrollIntoTappableArea(row, in: app)
+        tap(row, description: "Open the finished game from Game history", in: app)
+        element(id.gameDetail(finishedGameID), in: app)
+        openLink(to: linkedGameID)
+        element(id.gameDetail(linkedGameID), in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !finishedGame.exists && !history.exists }, "The link's game takes their place.")
+        tapBackFromGame(to: "Active games", in: app)
+        element(id.screenHome, in: app)
+        XCTAssertFalse(history.exists, "Back leads to Home.")
+        #endif
+    }
 }
