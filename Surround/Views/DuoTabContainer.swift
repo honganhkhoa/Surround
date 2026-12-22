@@ -498,10 +498,12 @@ struct DuoTabContainer: UIViewControllerRepresentable {
 
         /// The drawer closes before UIKit acts on a choice made in it. When
         /// the choice is the selected tab, UIKit pops that tab's stack by
-        /// itself between this call and `didSelectTab`. A drawer closed
-        /// there laid the container out inside that pop: the stack's root
-        /// came back while a game's route was still set and put the route
-        /// back, so the game could not be opened again (iOS 27.1).
+        /// itself between this call and `didSelectTab`, and a drawer closed
+        /// there would lay the container out inside that pop. The list then
+        /// came back while the window still held its game, and put the
+        /// game's route back, so the game could not be opened again (iOS
+        /// 27.1). The stack is now the only record of its games, and no list
+        /// puts a route back; the drawer still closes first.
         func tabBarController(_ tabBarController: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
             if !changingTabs, RootView(rawValue: tab.identifier) != nil {
                 tabBarController.sidebar.isHidden = true

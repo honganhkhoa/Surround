@@ -42,28 +42,45 @@ final class GameControlSwitchTests: XCTestCase {
         }
     }
 
+    /// In place on Home's route, the control shows the game with
+    /// `NavigationService.switchHomesGame(to:in:)`, which changes only the
+    /// page of Home's route and is a pick on Home: the window's Activity
+    /// request closes, an older open on its way to Home ends, and no stack's
+    /// path changes. That an open that waits ends too is
+    /// `AppRouteTests.testASwitchByHomesGameControlEndsTheOpenThatWaits`.
     @MainActor
-    func testInPlaceClearsTheRequestAndHomesPendingOpenAndResetsNoStack() throws {
+    func testInPlaceReplacesHomesPageEndsTheOpenOnItsWayAndResetsNoStack() throws {
         let navigation = NavigationService()
         let current = game(41), next = game(42), watched = game(40)
-        navigation.home.activeGame = current
-        navigation.publicGames.activeGame = watched
+        let home = navigation.stack(for: .home), publicGames = navigation.stack(for: .publicGames)
+        home.put(.shown(current), showsCarousel: true, at: .homeGame, .alone)
+        publicGames.put(.shown(watched), showsCarousel: true, at: .publicGame, .alone)
         navigation.requestGameOpen(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 99)))
         navigation.main.activity = request()
-        let reset = navigation.navigationResetID
-        var shown = [Int?]()
+        var pathWrites = 0, homesPages = 0
+        let observations = [home, publicGames].map { $0.$path.dropFirst().sink { _ in pathWrites += 1 } }
+            + [home.$pages.dropFirst().sink { _ in homesPages += 1 }]
+        defer { observations.forEach { $0.cancel() } }
+        let homesRoute = GameControlSwitch(route: .homeGame, allowsActiveGamesCarousel: true)
+        var animations = 0
 
-        GameControlSwitch(route: .homeGame, allowsActiveGamesCarousel: true).perform(next, navigation: navigation) {
-            shown.append($0.ogsID)
-            navigation.home.activeGame = $0
+        homesRoute.perform(next, on: .homeGame, in: home, navigation: navigation, animation: { change in
+            animations += 1
+            XCTAssertNil(navigation.main.activity, "Activity's request closes before the animation")
+            XCTAssertEqual(homesPages, 0)
+            change()
+            XCTAssertEqual(homesPages, 1, "The page changes inside the animation")
+        }) { _ in
+            XCTFail("Home's route changes its game through the window")
         }
 
-        XCTAssertEqual(shown, [42], "The route's own game changes, once.")
-        XCTAssertTrue(navigation.home.activeGame === next)
+        XCTAssertEqual(animations, 1)
+        XCTAssertEqual(homesPages, 1, "The route's own game changes, once.")
+        XCTAssertTrue(navigation.homesGame === next)
         XCTAssertNil(navigation.main.activity, "A switch closes the window's Activity request.")
         XCTAssertNil(navigation.pendingGameOpen, "An older open can't replace the switch.")
-        XCTAssertEqual(navigation.navigationResetID, reset, "No stack resets.")
-        XCTAssertTrue(navigation.publicGames.activeGame === watched, "Other tabs keep their games.")
+        XCTAssertEqual(pathWrites, 0, "No stack's path changes.")
+        XCTAssertTrue(navigation.publicGamesGame === watched, "Other tabs keep their games.")
         XCTAssertEqual(navigation.main.rootView, .home)
 
         // An open on its way to Public games, which the user left for Home's
@@ -71,43 +88,73 @@ final class GameControlSwitchTests: XCTestCase {
         navigation.requestGameOpen(try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 98)))
         let publicOpen = try XCTUnwrap(navigation.pendingGameOpen)
         navigation.main.rootView = .home
-        GameControlSwitch(route: .homeGame, allowsActiveGamesCarousel: true).perform(current, navigation: navigation) {
-            navigation.home.activeGame = $0
+        homesRoute.perform(current, on: .homeGame, in: home, navigation: navigation) { _ in
+            XCTFail("Home's route changes its game through the window")
         }
         XCTAssertEqual(navigation.pendingGameOpen, publicOpen, "An open on its way to another tab stays.")
         navigation.finishGameOpen(publicOpen, with: game(98))
-        XCTAssertEqual(navigation.publicGames.activeGame?.ogsID, 98)
-        XCTAssertTrue(navigation.home.activeGame === current)
+        XCTAssertEqual(navigation.publicGamesGame?.ogsID, 98)
+        XCTAssertTrue(navigation.homesGame === current)
         XCTAssertEqual(navigation.main.rootView, .home)
+    }
+
+    /// At a stack's root, which only compatibility scenes and previews use,
+    /// the control shows the game itself, in place: no stack changes, and
+    /// an open on its way to Home stays, as no tab picked anything.
+    @MainActor
+    func testAtAStacksRootTheSwitchShowsTheGameItself() throws {
+        let navigation = NavigationService()
+        navigation.requestGameOpen(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 99)))
+        let open = try XCTUnwrap(navigation.pendingGameOpen)
+        navigation.main.activity = request()
+        var shown = [Int?](), animating = false
+
+        GameControlSwitch(route: nil, allowsActiveGamesCarousel: true).perform(game(42), on: nil, in: nil,
+                                                                           navigation: navigation, animation: {
+            animating = true
+            $0()
+            animating = false
+        }) {
+            XCTAssertTrue(animating, "The root shows the game inside the animation")
+            shown.append($0.ogsID)
+        }
+
+        XCTAssertEqual(shown, [42])
+        XCTAssertNil(navigation.main.activity, "A switch closes the window's Activity request.")
+        XCTAssertEqual(navigation.pendingGameOpen, open)
+        XCTAssertTrue(navigation.stack(for: .home).path.isEmpty)
+        XCTAssertNil(navigation.homesGame)
     }
 
     /// Next (N) follows the rule too: on Public games or a history game it
     /// would otherwise file the user's own game under that route, and on a
-    /// profile's game do nothing.
+    /// profile's game do nothing. Through Home, every other tab goes back to
+    /// its root, as it did before step 1.4 (`NavigationTwinTests`).
     @MainActor
     func testEveryOtherRouteOpensTheGameOnHomesRoute() throws {
         for route: StackRoute in [.publicGame, .historyGame, .game(41)] {
             let navigation = NavigationService()
             let next = game(42)
             navigation.main.rootView = .publicGames
-            navigation.publicGames.activeGame = game(41)
+            navigation.stack(for: .publicGames).put(.shown(game(41)), showsCarousel: true, at: .publicGame, .alone)
             navigation.main.accountSheet = .profile
             navigation.main.activity = request()
-            let reset = navigation.navigationResetID
             var shown = 0
 
-            GameControlSwitch(route: route, allowsActiveGamesCarousel: true).perform(next, navigation: navigation) { _ in
+            GameControlSwitch(route: route, allowsActiveGamesCarousel: true).perform(next, on: route, in: nil,
+                                                                                    navigation: navigation) { _ in
                 shown += 1
             }
 
             XCTAssertEqual(shown, 0, "The route's own game stays: \(route)")
             XCTAssertEqual(navigation.main.rootView, .home, "\(route)")
-            XCTAssertTrue(navigation.home.activeGame === next, "\(route)")
-            XCTAssertTrue(navigation.home.activeGameShowsCarousel, "Home's route has the picker: \(route)")
-            XCTAssertNil(navigation.publicGames.activeGame, "Nothing is filed under Public games: \(route)")
+            XCTAssertTrue(navigation.homesGame === next, "\(route)")
+            XCTAssertEqual(navigation.stack(for: .home).path, [.homeGame], "\(route)")
+            XCTAssertEqual(navigation.homesGameShowsCarousel, true, "Home's route has the picker: \(route)")
+            XCTAssertNil(navigation.publicGamesGame, "Nothing is filed under Public games: \(route)")
+            XCTAssertEqual(navigation.stack(for: .publicGames).path, [], "Every other stack resets: \(route)")
             XCTAssertNil(navigation.main.accountSheet, "The account sheet closes: \(route)")
             XCTAssertNil(navigation.main.activity, "\(route)")
-            XCTAssertNotEqual(navigation.navigationResetID, reset, "Every stack resets: \(route)")
         }
     }
 }

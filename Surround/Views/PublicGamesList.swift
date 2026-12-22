@@ -58,7 +58,7 @@ struct PublicGamesList: View {
             )
             let resolution = try await resolver.resolve(
                 gameID: request.ogsGameID,
-                onRESTRequired: { stackRouter.clearTab(for: request, using: nav) }
+                onRESTRequired: { stackRouter.clearTab(for: request) }
             )
             guard !Task.isCancelled,
                   nav.pendingGameOpen?.id == request.id else {
@@ -79,7 +79,7 @@ struct PublicGamesList: View {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 300))]) {
                     ForEach(ogs.sortedPublicGames) { game in
-                        Button(action: { nav.showPublicGame(game) }) {
+                        Button(action: { nav.showPublicGame(game, in: stackRouter) }) {
                             GameCell(game: game)
                                 .modifier(HomeCardOnScene(padding: 12))
                         }
@@ -99,10 +99,6 @@ struct PublicGamesList: View {
             .background { if theme.hasScene { ThemeSceneBackdrop() } }
             .surroundTheme(theme)
         }
-        .stackDestination(isPresented: Binding(
-            get: { nav.publicGames.activeGame != nil },
-            set: { if !$0 { nav.publicGames.activeGame = nil } }
-        ), route: .publicGame)
         .onAppear {
 //            print("Appeared \(self)")
             ogs.fetchPublicGames()

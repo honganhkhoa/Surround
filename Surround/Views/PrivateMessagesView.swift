@@ -678,7 +678,7 @@ struct MessagesConversationView: View {
         // the stacks pop, and the draft stays in the window's store.
         let show: (Int) -> Void = { [ogs, nav] id in
             guard let game = ogs.liveGames.first(where: { $0.ogsID == id }) else { return }
-            GameControlSwitch.throughHome.perform(game, navigation: nav) { _ in }
+            GameControlSwitch.throughHome.perform(game, on: nil, in: nil, navigation: nav) { _ in }
         }
         if form.isNative, let native = GameControlNativeItem(slot, allowsPicker: false) {
             // Spoken as Zen's: no time in the label, and a tap shows the game.

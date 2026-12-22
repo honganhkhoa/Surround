@@ -129,11 +129,13 @@ struct GameDetailView: View {
     }
 
     /// Shows `game` as this route switches games: in place on Home's route,
-    /// through Home elsewhere. The chip, the picker, the popover's live rows
-    /// and Next all come here.
+    /// where the window changes the page of Home's route, and at a stack's
+    /// root, which shows its own game; through Home elsewhere. The chip, the
+    /// picker, the popover's live rows and Next all come here.
     private func showGame(_ game: Game) {
-        gameControlSwitch.perform(game, navigation: nav) { next in
-            withAnimation { currentGame = next }
+        gameControlSwitch.perform(game, on: owningStackRoute, in: stackRouter, navigation: nav,
+                                  animation: { change in withAnimation { change() } }) { next in
+            currentGame = next
         }
     }
 

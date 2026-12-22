@@ -105,6 +105,9 @@ struct AppReviewScene<Content: View>: View {
     @State private var presentationRelay = AppReviewPresentationRelay()
     @State private var presentationBlocked = false
     @State private var homeVisible = false
+    /// Whether Home's game or Game history covers Home's list, which the
+    /// window's stack says, not the window itself.
+    @State private var homesListIsCovered = false
     @ViewBuilder var content: () -> Content
 
     init(coordinator: AppReviewCoordinator? = nil, @ViewBuilder content: @escaping () -> Content) {
@@ -121,6 +124,7 @@ struct AppReviewScene<Content: View>: View {
             ogs: ogs,
             nav: nav,
             homeVisible: homeVisible || hosted.homeVisible,
+            homesListIsCovered: homesListIsCovered,
             presentationBlocked: presentationBlocked || hosted.blocked
         )
     }
@@ -135,6 +139,7 @@ struct AppReviewScene<Content: View>: View {
             .onPreferenceChange(AppReviewHomeVisibleKey.self) {
                 homeVisible = $0
             }
+            .onReceive(nav.homesListCoverage) { homesListIsCovered = $0 }
             .onChange(of: context, initial: true) { _, newContext in
                 #if DEBUG && MAIN_APP
                 if SurroundUITestContract.testsAppReviewPresentation {
@@ -239,11 +244,11 @@ private func appReviewContext(
     ogs: OGSService,
     nav: NavigationService,
     homeVisible: Bool,
+    homesListIsCovered: Bool,
     presentationBlocked: Bool
 ) -> AppReviewContext {
     let home = homeVisible && nav.main.rootView == .home
-        && nav.home.activeGame == nil
-        && !nav.home.showingGameHistory
+        && !homesListIsCovered
     let blocked = presentationBlocked
         || nav.pendingGameOpen != nil
         || nav.isClearingTheWindow
@@ -307,6 +312,7 @@ struct AppReviewHomePresentation: ViewModifier {
                             ogs: ogs,
                             nav: nav,
                             homeVisible: isVisible,
+                            homesListIsCovered: nav.homesListIsCovered,
                             presentationBlocked: isBlocked
                                 || (presentationRelay?.presentation(for: .home).blocked ?? false)
                         )

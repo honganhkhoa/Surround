@@ -40,20 +40,21 @@ final class StackRouterTests: XCTestCase {
     /// disappeared, as when the system disconnects a background scene. The
     /// view's mark on its stack goes with its state, and a tab's stack whose
     /// last view went starts over: it is then what a new stack is, as when
-    /// each view owned its stack. A presented stack goes with its view.
+    /// each view owned its stack, but for its lists' games
+    /// (`testATabsStackThatStartsOverKeepsItsListsGames`). A presented stack
+    /// goes with its view.
     func testATabsStackStartsOverWhenItsLastViewGoes() {
-        let nav = NavigationService()
         let router = Router(tab: .home)
         let old = UUID(), new = UUID()
         router.addHost(old)
         router.setActive(true, host: old)
         var reports: [Bool] = []
         router.reportTopRouteShowsGame { reports.append($0) }
-        router.present(.game(41))
+        router.push(.game(41))
         let link = PendingGameOpen(rootView: .home, ogsGameID: 42, clearsItsTab: true)
-        router.clearTab(for: link, using: nav)
+        router.clearTab(for: link)
         router.openProfile(firstPlayer)
-        router.clearTab(for: link, using: nav)
+        router.clearTab(for: link)
         XCTAssertEqual(router.path.count, 1, "An open clears its tab once")
         // The tab hid the tab bar while selected, then was left, and its
         // screens asked for something else: it follows the selected tab.
@@ -71,10 +72,10 @@ final class StackRouterTests: XCTestCase {
 
         router.removeHost(new)
         XCTAssertEqual(router.path, [], "The stack starts over")
-        router.present(.game(43))
+        router.push(.game(43))
         XCTAssertEqual(reports, [false, true, false], "The old views' container hears nothing more")
         router.openProfile(firstPlayer)
-        router.clearTab(for: link, using: nav)
+        router.clearTab(for: link)
         XCTAssertEqual(router.path, [], "A new stack clears its tab for the same open")
         XCTAssertFalse(router.hidesTabBar(tabIsSelected: false, selectedTabHidesTabBar: true),
                        "A new stack has asked nothing of the tab bar")
@@ -84,6 +85,38 @@ final class StackRouterTests: XCTestCase {
         sheet.openProfile(firstPlayer)
         sheet.removeHost(old)
         XCTAssertEqual(sheet.path.count, 1, "A presented stack is no tab's, and goes with its view")
+    }
+
+    /// A tab's stack that starts over keeps its lists' own routes, with the
+    /// pages they show: Home's game, or Game history and its game, and
+    /// Public games' game. The window kept those games when each view owned
+    /// its stack, and the views built again pushed them again.
+    func testATabsStackThatStartsOverKeepsItsListsGames() {
+        let withGame = Router(tab: .home), withHistory = Router(tab: .home), publicGames = Router(tab: .publicGames)
+        let view = UUID()
+        withGame.addHost(view)
+        withGame.push(.homeGame)
+        withGame.openProfile(firstPlayer)
+        withHistory.addHost(view)
+        withHistory.present(.gameHistory)
+        withHistory.push(.historyGame)
+        withHistory.openProfile(firstPlayer)
+        publicGames.addHost(view)
+        publicGames.push(.publicGame)
+        publicGames.openProfile(firstPlayer)
+        let homesGame = withGame.pages[.homeGame]?.game
+
+        [withGame, withHistory, publicGames].forEach { $0.removeHost(view) }
+
+        XCTAssertEqual(withGame.path, [.homeGame])
+        XCTAssertNotNil(homesGame)
+        XCTAssertTrue(withGame.pages[.homeGame]?.game === homesGame, "Home's game keeps its page")
+        XCTAssertTrue(withGame.users.isEmpty, "The profile went")
+        XCTAssertEqual(withHistory.path, [.gameHistory, .historyGame])
+        XCTAssertNotNil(withHistory.pages[.historyGame]?.game)
+        XCTAssertTrue(withHistory.users.isEmpty, "The profile went")
+        XCTAssertEqual(publicGames.path, [.publicGame])
+        XCTAssertNotNil(publicGames.pages[.publicGame]?.game)
     }
 
     /// The stack hears of a view's state going on the main queue's next
@@ -244,16 +277,15 @@ final class StackRouterTests: XCTestCase {
         let nav = NavigationService()
         let service = OGSService.previewInstance(user: firstPlayer)
         let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(123))
-        nav.home.activeGame = game
-        router.present(.homeGame)
+        router.push(.homeGame, showing: game)
         router.openProfile(firstPlayer)
         router.openAbout(OGSPlayerProfile(user: firstPlayer, about: "Original game"))
 
         router.openGame(gameID: 123, using: nav, service: service)
 
         XCTAssertEqual(router.path, [.homeGame])
-        XCTAssertTrue(nav.home.activeGame === game)
-        XCTAssertTrue(router.pages.isEmpty)
+        XCTAssertTrue(router.pages[.homeGame]?.game === game)
+        XCTAssertEqual(Array(router.pages.keys), [.homeGame], "The link puts no page of its own")
         XCTAssertTrue(router.aboutProfilesByPlayer.isEmpty)
     }
 
@@ -386,14 +418,13 @@ final class StackRouterTests: XCTestCase {
         let router = Router()
         let nav = NavigationService()
         let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(123))
-        nav.home.activeGame = game
-        router.present(.homeGame)
+        router.push(.homeGame, showing: game)
         router.openProfile(firstPlayer)
         router.openHistory(for: firstPlayer)
         router.openGame(game, using: nav)
         XCTAssertEqual(router.path, [.homeGame])
-        XCTAssertTrue(nav.home.activeGame === game)
-        XCTAssertTrue(router.pages.isEmpty)
+        XCTAssertTrue(router.pages[.homeGame]?.game === game)
+        XCTAssertEqual(Array(router.pages.keys), [.homeGame], "The pick puts no page of its own")
         XCTAssertTrue(router.users.isEmpty)
     }
 
@@ -718,7 +749,7 @@ final class StackRouterTests: XCTestCase {
 
     func testNestedChallengeReusesExistingDraftAndKeepsGameAncestor() throws {
         let router = Router()
-        router.present(.homeGame)
+        router.push(.homeGame)
         router.openProfile(firstPlayer)
         router.openChallenge(for: firstPlayer)
         let draft = try XCTUnwrap(router.drafts.values.first)
@@ -860,7 +891,7 @@ final class StackRouterTests: XCTestCase {
 
     func testResetPreservesGameAncestorAndDiscardsProfileFlowState() throws {
         let router = Router()
-        router.present(.homeGame)
+        router.push(.homeGame)
         router.openProfile(firstPlayer)
         router.openChallenge(for: firstPlayer)
         let draft = try XCTUnwrap(router.drafts.values.first)
@@ -880,77 +911,80 @@ final class StackRouterTests: XCTestCase {
 
     /// A game that opens in a tab takes the place of the tab's screens in one
     /// change of the path. Two changes close together, to the root and then
-    /// to the game, can leave a game's page with no game in it.
+    /// to the game, can leave a game's page with no game in it. The window
+    /// takes no screen away for a link until its game comes. For a game that
+    /// has to be fetched the tab's list does, first
+    /// (`testALinksFetchClearsItsTabOnce`); no list is here to do it.
     @MainActor
     func testAGameTakesThePlaceOfItsTabsScreensInOneChange() throws {
         let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(42))
+        let other = Game(width: 19, height: 19, blackName: "", whiteName: "", gameId: .OGS(41))
         let screens: [(name: String, push: (NavigationService, Router) -> Void)] = [
             ("a profile", { $1.openProfile(self.firstPlayer) }),
+            ("a profile's game", { nav, router in
+                router.openProfile(self.firstPlayer)
+                router.openGame(other, using: nav)
+            }),
             ("Game history and its game", { nav, router in
-                nav.home.showingGameHistory = true
-                nav.gameHistory.activeGame = Game(width: 19, height: 19, blackName: "", whiteName: "", gameId: .OGS(41))
                 router.present(.gameHistory)
-                router.present(.historyGame)
+                nav.showHistoryGame(other, in: router)
             }),
         ]
-        let opens: [(name: String, rootView: RootView, route: StackRoute, ask: (NavigationService) throws -> Void,
-                     show: (NavigationService) throws -> Void)] = [
-            ("A link to a game on Home", .home, .homeGame,
+        let opens: [(name: String, rootView: RootView, route: StackRoute, waits: Bool,
+                     ask: (NavigationService) throws -> Void, show: (NavigationService) throws -> Void)] = [
+            ("A link to a game on Home", .home, .homeGame, true,
              { $0.handle(route: try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 42))) },
              { $0.finishGameOpen(try XCTUnwrap($0.pendingGameOpen), with: game) }),
-            ("A link to a public game", .publicGames, .publicGame,
+            ("A link to a public game", .publicGames, .publicGame, true,
              { $0.handle(route: try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 42))) },
              { $0.finishGameOpen(try XCTUnwrap($0.pendingGameOpen), with: game) }),
-            ("A live game's chip or banner", .home, .homeGame,
+            ("A live game's chip or banner", .home, .homeGame, false,
              { $0.goToActiveGame(game: game) }, { _ in }),
         ]
         for open in opens {
-            for screen in screens {
-                // SwiftUI may tell the tab's stack and its lists in any order.
-                for stackComesFirst in [true, false] {
-                    let context = "\(open.name) over \(screen.name), \(stackComesFirst ? "stack" : "lists") first"
-                    let nav = NavigationService(), router = Router()
-                    screen.push(nav, router)
-                    let before = router.path
-                    var paths: [[StackRoute]] = []
-                    let changes = router.$path.dropFirst().sink { paths.append($0) }
-                    defer { changes.cancel() }
+            // Game history is Home's.
+            for screen in screens where open.rootView == .home || screen.name != "Game history and its game" {
+                let context = "\(open.name) over \(screen.name)"
+                let nav = NavigationService(), router = nav.stack(for: open.rootView)
+                screen.push(nav, router)
+                let before = router.path
+                var paths: [[StackRoute]] = []
+                let changes = router.$path.dropFirst().sink { paths.append($0) }
+                defer { changes.cancel() }
 
-                    try open.ask(nav)
-                    if stackComesFirst { router.reset(in: open.rootView, using: nav) }
-                    router.follow(nav.home.showingGameHistory, of: .gameHistory, in: open.rootView, using: nav)
-                    router.follow(nav.gameHistory.activeGame != nil, of: .historyGame, in: open.rootView, using: nav)
-                    if !stackComesFirst { router.reset(in: open.rootView, using: nav) }
-                    XCTAssertEqual(router.path, before, "\(context): the screens stay for the game.")
-                    try open.show(nav)
-                    router.follow(true, of: open.route, in: open.rootView, using: nav)
+                try open.ask(nav)
+                if open.waits { XCTAssertEqual(router.path, before, "\(context): the screens stay for the game.") }
+                try open.show(nav)
 
-                    XCTAssertEqual(paths, [[open.route]], context)
-                }
+                XCTAssertEqual(paths, [[open.route]], context)
+                XCTAssertTrue(router.pages[open.route]?.game === game, context)
             }
         }
     }
 
-    /// Every stack that no game opens in goes back to its root at once, or to
-    /// the game that stays open in it.
+    /// Every tab's stack that no game opens in goes back to its root at once,
+    /// or to the game that stays open in it: the window writes each one. An
+    /// open writes no presented stack, a sheet's or a popover's. Off the
+    /// Mac an open takes it away with its presentation, unless the open runs
+    /// as the presentation leaves (an open that only changes Home's game) or
+    /// over a presentation that outlasted the longest clearing. On the Mac
+    /// it stays as it was. Only journeys can show these.
     @MainActor
     func testAResetClearsEveryStackThatNoGameOpensIn() throws {
         let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(41))
         let link = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 42))
-        func path(in rootView: RootView?, pushed: [StackRoute], after open: (NavigationService) -> Void) -> [StackRoute] {
-            let nav = NavigationService(), router = Router()
-            if pushed.first == .homeGame { nav.home.activeGame = game }
-            pushed.forEach(router.present)
+        func path(in rootView: RootView, pushed: [StackRoute], after open: (NavigationService) -> Void) -> [StackRoute] {
+            let nav = NavigationService(), router = nav.stack(for: rootView)
+            pushed.forEach { router.push($0, showing: game) }
             router.openProfile(firstPlayer)
             open(nav)
-            router.reset(in: rootView, using: nav)
             return router.path
         }
         let history: [StackRoute] = [.gameHistory]
 
-        for rootView in [RootView.publicGames, .privateMessages, .settings, nil] {
+        for rootView in [RootView.publicGames, .privateMessages, .settings] {
             XCTAssertEqual(path(in: rootView, pushed: [], after: { $0.handle(route: link) }), [],
-                           "A link to a game on Home, in \(rootView?.rawValue ?? "a presented stack")")
+                           "A link to a game on Home, in \(rootView.rawValue)")
         }
         XCTAssertEqual(path(in: .home, pushed: [.homeGame], after: { $0.handle(route: link) }), [.homeGame],
                        "The link's game replaces the one that shows, so only the profile over it goes.")
@@ -962,28 +996,25 @@ final class StackRouterTests: XCTestCase {
     }
 
     /// A link's game that has to be fetched clears its tab first, once, and
-    /// leaves the tab's own game up only while there is one.
-    @MainActor
+    /// leaves the tab's own game up while there is one.
     func testALinksFetchClearsItsTabOnce() {
-        let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(41))
         for (rootView, route) in [(RootView.home, StackRoute.homeGame), (.publicGames, .publicGame)] {
             for hasGame in [true, false] {
-                let context = "\(rootView.rawValue), \(hasGame ? "its game open" : "its game gone")"
-                let nav = NavigationService(), router = Router()
-                if hasGame, rootView == .home { nav.home.activeGame = game }
-                if hasGame, rootView == .publicGames { nav.publicGames.activeGame = game }
-                router.present(route)
+                let context = "\(rootView.rawValue), \(hasGame ? "with its game" : "with no game")"
+                let router = Router(tab: rootView)
+                if hasGame { router.push(route) }
                 router.openProfile(firstPlayer)
+                let pushed = router.path
 
-                router.clearTab(for: PendingGameOpen(rootView: rootView, ogsGameID: 42), using: nav)
-                XCTAssertEqual(router.path.count, 2, "\(context): only a link's open clears its tab.")
+                router.clearTab(for: PendingGameOpen(rootView: rootView, ogsGameID: 42))
+                XCTAssertEqual(router.path, pushed, "\(context): only a link's open clears its tab.")
                 let link = PendingGameOpen(rootView: rootView, ogsGameID: 42, clearsItsTab: true)
-                router.clearTab(for: link, using: nav)
+                router.clearTab(for: link)
                 XCTAssertEqual(router.path, hasGame ? [route] : [], context)
 
                 router.openProfile(firstPlayer)
                 let path = router.path
-                router.clearTab(for: link, using: nav)
+                router.clearTab(for: link)
                 XCTAssertEqual(router.path, path, "\(context): an open that starts over takes no screens away again.")
             }
         }
@@ -1089,75 +1120,11 @@ final class StackRouterTests: XCTestCase {
         XCTAssertTrue(router.users.isEmpty)
     }
 
-    func testLiveGameReplacesHistoryBeforeItsBindingFinishesClosing() {
-        for includesHistoryGame in [false, true] {
-            let router = Router()
-            router.present(.gameHistory)
-            if includesHistoryGame {
-                router.present(.historyGame)
-                router.openProfile(firstPlayer)
-            }
-
-            router.present(.homeGame)
-            router.remove(.gameHistory)
-            router.remove(.historyGame)
-
-            XCTAssertEqual(router.path, [.homeGame])
-            XCTAssertTrue(router.users.isEmpty)
-        }
-    }
-
-    func testLiveGameOpensAfterHistoryBindingFinishesClosing() {
-        let router = Router()
-        router.present(.gameHistory)
-        router.present(.historyGame)
-
-        router.remove(.gameHistory)
-        router.present(.homeGame)
-
-        XCTAssertEqual(router.path, [.homeGame])
-    }
-
-    func testHistoryReplacesHomeGameBeforeItsBindingFinishesClosing() {
-        let router = Router()
-        router.present(.homeGame)
-        router.openProfile(firstPlayer)
-
-        router.present(.gameHistory)
-        router.remove(.homeGame)
-
-        XCTAssertEqual(router.path, [.gameHistory])
-        XCTAssertTrue(router.users.isEmpty)
-    }
-
-    @MainActor
-    func testClosingHistoryBranchClearsItsGameWithoutDiscardingNewHomeGame() {
-        let nav = NavigationService()
-        let homeGame = Game(
-            width: 13, height: 13, blackName: "Home Black", whiteName: "Home White",
-            gameId: .OGS(43)
-        )
-        nav.home.activeGame = homeGame
-        nav.home.activeGameShowsCarousel = false
-        nav.home.showingGameHistory = true
-        nav.gameHistory.activeGame = Game(
-            width: 19, height: 19, blackName: "History Black", whiteName: "History White",
-            gameId: .OGS(42)
-        )
-
-        nav.closeGameHistory()
-
-        XCTAssertFalse(nav.home.showingGameHistory)
-        XCTAssertNil(nav.gameHistory.activeGame)
-        XCTAssertTrue(nav.home.activeGame === homeGame)
-        XCTAssertFalse(nav.home.activeGameShowsCarousel)
-    }
-
     func testIsOnTopFollowsPushesPopsAndMessagesColumns() {
         let router = Router()
         XCTAssertTrue(router.isOnTop(nil), "The root, and Messages' side pane with it.")
 
-        router.present(.homeGame)
+        router.push(.homeGame)
         XCTAssertTrue(router.isOnTop(.homeGame))
         XCTAssertFalse(router.isOnTop(nil))
 
@@ -1197,7 +1164,7 @@ extension StackRouterTests {
         router.reportTopRouteShowsGame { reports.append($0) }
         XCTAssertEqual(reports, [false], "Installing tells the current value at once.")
 
-        router.present(.homeGame)
+        router.push(.homeGame)
         XCTAssertEqual(reports, [false, true], "Before the game's first layout: the path's own change.")
         router.openProfile(firstPlayer)
         XCTAssertEqual(reports, [false, true, false], "A profile pushed over the game shows none.")
@@ -1210,7 +1177,7 @@ extension StackRouterTests {
         router.path = []
         XCTAssertEqual(reports.count, 5)
 
-        router.present(.publicGame)
+        router.push(.publicGame)
         router.reportTopRouteShowsGame(to: nil)
         router.path = []
         XCTAssertEqual(reports, [false, true, false, true, false, true], "Nil stops the reports.")
@@ -1231,7 +1198,7 @@ extension StackRouterTests {
         XCTAssertFalse(router.hidesTabBar(tabIsSelected: true, selectedTabHidesTabBar: false),
                        "A list asks for the tab bar.")
 
-        router.present(.publicGame)
+        router.push(.publicGame)
         XCTAssertFalse(router.hidesTabBar(tabIsSelected: true, selectedTabHidesTabBar: false),
                        "The game asks as it appears, after the push.")
         router.setTabBarHidden(true, at: .publicGame, owner: game)
@@ -1262,7 +1229,7 @@ extension StackRouterTests {
     /// tab bar at once when it is selected again.
     func testATabLeftWithItsGameKeepsItsRequest() {
         let router = Router()
-        router.present(.publicGame)
+        router.push(.publicGame)
         router.setTabBarHidden(true, at: .publicGame, owner: UUID())
         XCTAssertTrue(router.hidesTabBar(tabIsSelected: true, selectedTabHidesTabBar: true))
 
@@ -1278,7 +1245,7 @@ extension StackRouterTests {
     /// selected.
     func testATabThatIsLeftNeverHidesTheTabBarWhenAGameComesOnTop() {
         let router = Router()
-        router.present(.homeGame)
+        router.push(.homeGame)
         router.setTabBarHidden(true, at: .homeGame, owner: UUID())
         router.openProfile(firstPlayer)
         XCTAssertFalse(router.hidesTabBar(tabIsSelected: true, selectedTabHidesTabBar: false),
@@ -1309,7 +1276,7 @@ extension StackRouterTests {
         router.setTabBarHidden(false, at: nil, owner: list)
         router.present(.gameHistory)
         router.setTabBarHidden(false, at: .gameHistory, owner: history)
-        router.present(.historyGame)
+        router.push(.historyGame)
         XCTAssertEqual(changes, [], "Nothing asks to hide the tab bar before the game appears.")
         router.setTabBarHidden(true, at: .historyGame, owner: game)
         XCTAssertEqual(changes, [true])
@@ -1323,7 +1290,7 @@ extension StackRouterTests {
         XCTAssertEqual(changes, [true, false, true])
 
         // Home's own game takes the history game's place, as a banner's does.
-        router.present(.homeGame)
+        router.push(.homeGame)
         XCTAssertEqual(router.path, [.homeGame])
         XCTAssertTrue(router.screensHideTabBar, "The popped game still asks while it goes.")
         router.setTabBarHidden(true, at: .homeGame, owner: next)
@@ -1361,7 +1328,7 @@ extension StackRouterTests {
         XCTAssertEqual(publications, 0, "A stack that joins changes nothing by itself.")
 
         let game = UUID()
-        home?.present(.homeGame)
+        home?.push(.homeGame)
         home?.setTabBarHidden(true, at: .homeGame, owner: game)
         XCTAssertEqual(publications, 1)
         XCTAssertTrue(stacks.screensHideTabBar(in: .home))
@@ -1451,7 +1418,7 @@ extension StackRouterTests {
         let window = TabBarWindow(selected: .home)
         let home = window[.home], publicGames = window[.publicGames]
         let homeGame = UUID(), publicGame = UUID()
-        home.present(.homeGame)
+        home.push(.homeGame)
         home.setTabBarHidden(true, at: .homeGame, owner: homeGame)
         window.draw()
         home.openProfile(firstPlayer)
@@ -1467,7 +1434,7 @@ extension StackRouterTests {
 
         // A public game, and then a link to another in its place.
         window.select(.publicGames)
-        publicGames.present(.publicGame)
+        publicGames.push(.publicGame)
         publicGames.setTabBarHidden(true, at: .publicGame, owner: publicGame)
         window.draw()
         XCTAssertTrue(window.barHidden)
@@ -1499,7 +1466,7 @@ extension StackRouterTests {
         let observation = router.$screensHideTabBar.dropFirst().sink { changes.append($0) }
         defer { observation.cancel() }
 
-        router.present(.homeGame)
+        router.push(.homeGame)
         router.setTabBarHidden(true, at: .homeGame, owner: game)
         router.openProfile(firstPlayer)
         XCTAssertEqual(changes, [true, false])
@@ -1511,11 +1478,11 @@ extension StackRouterTests {
         // Home's own game takes the place of a profile over a game from
         // the history, as a banner's does: nothing asks until it appears.
         router.present(.gameHistory)
-        router.present(.historyGame)
+        router.push(.historyGame)
         router.setTabBarHidden(true, at: .historyGame, owner: game)
         router.openProfile(firstPlayer)
         XCTAssertEqual(changes, [true, false, true, false])
-        router.present(.homeGame)
+        router.push(.homeGame)
         XCTAssertEqual(router.path, [.homeGame])
         XCTAssertFalse(router.screensHideTabBar, "The game from the history was covered when it left.")
         router.setTabBarHidden(true, at: .homeGame, owner: next)
@@ -1527,7 +1494,7 @@ extension StackRouterTests {
         // nothing.
         router.path = []
         XCTAssertTrue(router.screensHideTabBar, "Popped from the top, it still asks while it goes.")
-        router.present(.homeGame)
+        router.push(.homeGame)
         router.openProfile(firstPlayer)
         XCTAssertFalse(router.screensHideTabBar)
         router.path = []
@@ -1544,13 +1511,13 @@ extension StackRouterTests {
         let window = TabBarWindow(selected: .publicGames)
         let home = window[.home], publicGames = window[.publicGames]
         let homeGame = UUID(), publicGame = UUID()
-        publicGames.present(.publicGame)
+        publicGames.push(.publicGame)
         publicGames.setTabBarHidden(true, at: .publicGame, owner: publicGame)
         window.draw()
         publicGames.openProfile(firstPlayer)
         window.draw()
         window.select(.home)
-        home.present(.homeGame)
+        home.push(.homeGame)
         home.setTabBarHidden(true, at: .homeGame, owner: homeGame)
         window.draw()
         XCTAssertEqual(window.barChanges, [true, false, true])
@@ -1582,7 +1549,7 @@ extension StackRouterTests {
             let window = TabBarWindow(selected: .home)
             let home = window[.home], publicGames = window[.publicGames]
             let homeGame = UUID(), publicGame = UUID()
-            home.present(.homeGame)
+            home.push(.homeGame)
             home.setTabBarHidden(true, at: .homeGame, owner: homeGame)
             window.draw()
             home.openProfile(firstPlayer)
@@ -1595,7 +1562,7 @@ extension StackRouterTests {
                 home.removeTabBarRequest(owner: homeGame)
                 window.draw()
             }
-            publicGames.present(.publicGame)
+            publicGames.push(.publicGame)
             publicGames.setTabBarHidden(true, at: .publicGame, owner: publicGame)
             window.draw()
             if !homesScreensGoFirst {

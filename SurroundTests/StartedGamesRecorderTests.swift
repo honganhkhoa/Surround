@@ -197,11 +197,11 @@ final class StartedGamesRecorderTests: XCTestCase {
         nav.requestGameOpen(AppRoute(rootView: .home, ogsGameID: 12)!)
         XCTAssertEqual(opened, [11, 12], "A pending open.")
         nav.clearPendingGameOpen()
-        nav.home.activeGame = Game(width: 19, height: 19, blackName: "", whiteName: "", gameId: .OGS(13))
+        nav.showHomeGame(Game(width: 19, height: 19, blackName: "", whiteName: "", gameId: .OGS(13)))
         XCTAssertEqual(opened, [11, 13], "Home's game, about to show.")
         nav.gameDetailNotificationContexts.removeAll()
-        nav.home.activeGame = nil
-        XCTAssertEqual(opened, [])
+        nav.stack(for: .home).path.removeLast()
+        XCTAssertEqual(opened, [], "Back takes Home's game away with its page.")
         XCTAssertEqual(nav.ownLiveGameIDsOnScreen, [])
     }
 

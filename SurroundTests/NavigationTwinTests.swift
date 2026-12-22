@@ -32,8 +32,8 @@ final class NavigationTwinTests: XCTestCase {
     @MainActor
     func testALinksGameThatMustBeFetchedShowsItsOwnPageAtOnce() {
         failsUntil("2.1", because: """
-            the open only asks for the game (NavigationService.requestGameOpen), and Home empties its stack \
-            and shows its list, with an overlay, while it fetches (StackRouter.clearTab(for:using:))
+            the open only asks for the game (NavigationService.handle(route:), in startGameOpen), and Home \
+            empties its stack and shows its list, with an overlay, while it fetches (StackRouter.clearTab(for:))
             """)
         let probe = NavigationProbe()
         probe.openProfile(7, in: .home)
@@ -64,8 +64,8 @@ final class NavigationTwinTests: XCTestCase {
     @MainActor
     func testALateGameFillsOnlyItsOwnPage() {
         failsUntil("2.1", because: """
-            the late game is written to Home's slot (NavigationService.finishGameOpen), and Home's binding \
-            puts it in place of Game history (StackDestinationBinding)
+            the late game still comes to Home's list, which puts it in place of every screen of Home's \
+            stack, Game history's too (NavigationService.finishGameOpen)
             """)
         let probe = NavigationProbe()
         probe.link(to: 90_003)
@@ -84,8 +84,8 @@ final class NavigationTwinTests: XCTestCase {
     func testALateAcceptedGameFillsOnlyItsOwnPage() {
         failsUntil("2.1", because: """
             the accepted game has no page while it is fetched (NavigationService.requestGameOpen only asks \
-            for it, and Home keeps its list), and when it comes it is written to Home's slot \
-            (NavigationService.finishGameOpen), whose binding puts it in place of Game history
+            for it, and Home keeps its list), and when it comes it takes the place of every screen of \
+            Home's stack, Game history's too (NavigationService.finishGameOpen)
             """)
         let probe = NavigationProbe()
         probe.accept(90_004)
@@ -99,11 +99,10 @@ final class NavigationTwinTests: XCTestCase {
     // MARK: Back and UIKit's pops (78c14b84, 6ff030bb)
 
     /// Back from Home's game leaves no record of it, so Home's list,
-    /// appearing again, cannot bring the game back (78c14b84). Until step
-    /// 1.4 the record is Home's slot, which the probe's own binding clears,
-    /// so this checks the probe's order on Back and how the stack follows
-    /// the slot. From 1.4 the record is the stack's pages, and this checks
-    /// that Back takes the game's page away.
+    /// appearing again, cannot bring the game back (78c14b84). Since step
+    /// 1.4 the only record is the stack's pages, and this checks that Back
+    /// takes the game's page away; before, it was Home's slot, which the
+    /// probe's own binding cleared.
     @MainActor
     func testBackLeavesNoOtherRecordOfTheGame() {
         let probe = NavigationProbe()
@@ -119,10 +118,10 @@ final class NavigationTwinTests: XCTestCase {
 
     /// UIKit's pop to the root, as the person chooses the tab already
     /// selected, is final: the game it took away can be opened again
-    /// (6ff030bb, the Duo's sidebar).
+    /// (6ff030bb, the Duo's sidebar). Held since step 1.4: no slot and no
+    /// binding puts the game's route back after the pop.
     @MainActor
     func testUIKitsPopOnReselectingATabIsFinal() {
-        failsUntil("1.4", because: "Home's slot and binding put the game's route back after the pop")
         let probe = NavigationProbe()
         probe.pick(90_006)
         probe.popToRoot(in: .home)
@@ -139,7 +138,7 @@ final class NavigationTwinTests: XCTestCase {
     func testAnOpenForHomeShowsWithNoHomeViews() {
         failsUntil("2.1", because: """
             only Home's list takes up a game opened in Home (HomeView), and a link's game has no page while \
-            it is fetched (NavigationService.requestGameOpen)
+            it is fetched (NavigationService.handle(route:), in startGameOpen)
             """)
         let probe = NavigationProbe(viewsOf: Set(RootView.allCases).subtracting([.home]))
         probe.link(to: 90_007)
@@ -155,7 +154,7 @@ final class NavigationTwinTests: XCTestCase {
     func testAnOpenForPublicGamesShowsWithNoPublicGamesViews() {
         failsUntil("2.1", because: """
             only Public games' list takes up a game opened there (PublicGamesList), and a link's game has no \
-            page while it is fetched (NavigationService.requestGameOpen)
+            page while it is fetched (NavigationService.handle(route:), in startGameOpen)
             """)
         let probe = NavigationProbe(viewsOf: Set(RootView.allCases).subtracting([.publicGames]))
         probe.link(to: 90_008, in: .publicGames)

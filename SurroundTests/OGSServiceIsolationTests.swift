@@ -496,7 +496,7 @@ final class OGSServiceIsolationTests: XCTestCase {
         navigation.attach(service)
         let router = StackRouter()
         router.present(.playerAbout(101))
-        router.present(.game(gameID))
+        router.put(.failed(gameID: gameID), at: .game(gameID), .onTop)
         navigation.retryPage(at: .game(gameID), in: router)
         XCTAssertEqual(router.pages[.game(gameID)]?.isLoading, true)
 

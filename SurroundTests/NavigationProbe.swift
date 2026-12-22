@@ -7,17 +7,13 @@ import XCTest
 /// written once against the probe, and as the navigation's rewrite takes the
 /// views' part away, only the probe changes.
 ///
-/// Until step 1.4 the list views keep the window's game slots and its stacks
-/// in step (`StackDestinationBinding`), each tab's stack resets as the window
-/// says (`navigationResetID`), and each goes back to Home's or Public games'
-/// game as an open for that tab comes (`StackHost`). Until step 2.1 Home and
-/// Public games fetch the game an open asks for (`HomeView`,
-/// `PublicGamesList`). The probe does all of that by hand. On Back a list's
-/// binding hears that its route has gone before the list, appearing again,
-/// acts on what its slot holds (78c14b84). In UIKit's own pop, a layout can
-/// bring the list back first, the order that let 6ff030bb through, and the
-/// probe plays that order for it. Since step 1.3 the window loads a
-/// profile's game page itself, through the probe's loader (`loads`).
+/// Since step 1.4 the window writes every stack an open or a pick changes,
+/// and a list's game is a page of its stack, like a profile's: no view keeps
+/// a record of its own in step with the stacks, so Back and UIKit's own pop
+/// are final. Until step 2.1 Home and Public games fetch the game an open
+/// asks for (`HomeView`, `PublicGamesList`), and the probe plays that. Since
+/// step 1.3 the window loads a profile's game page itself, through the
+/// probe's loader (`loads`).
 ///
 /// Every action the probe takes ends as the views have acted on it
 /// (`settleViews()`). The games it opens are never at hand unless a test
@@ -34,6 +30,9 @@ final class NavigationProbe {
         case loading(Int)
         /// A game's page whose game could not be loaded.
         case failed(Int)
+        /// A list's game route whose page has gone: it says it failed, with
+        /// no Try again.
+        case lostItsPage(StackRoute)
         /// Any other screen of the tab's stack.
         case screen(StackRoute)
 
@@ -43,6 +42,7 @@ final class NavigationProbe {
             case .game(let id): "game \(id)"
             case .loading(let id): "game \(id) loading"
             case .failed(let id): "game \(id) failed"
+            case .lostItsPage(let route): "\(route) without its page"
             case .screen(let route): "\(route)"
             }
         }
@@ -58,25 +58,16 @@ final class NavigationProbe {
     /// The window's covering, when the test made one.
     private let covering: ProbeCovering?
 
-    /// The last reset the stacks heard of.
-    private var resetHeard: UUID
-    /// The last open the stacks heard of.
-    private var openHeard: UUID?
     /// Each tab's path as its views last heard of it.
     private var pathHeard: [RootView: [StackRoute]] = [:]
     /// The tab that was selected as the views last acted.
     private var selectedHeard: RootView?
-    /// The value each list's binding last acted on.
-    private var actedOn: [StackRoute: Bool] = [:]
     /// The open each list took up last: Home's and Public games'.
     private var openTakenUp: [RootView: UUID] = [:]
     /// The opens whose games are being fetched, by the open.
     private var openFetches: [UUID: PendingGameOpen] = [:]
     /// The open whose fetch failed, as Home's alert over its list says.
     private var homesFailedOpen: PendingGameOpen?
-    /// The tabs whose bindings hear of a route going before their lists act
-    /// again: those the system's Back just went back in.
-    private var departuresFirst: Set<RootView> = []
     /// The fetches Home and Public games started, by game.
     private var fetchesStarted: [Int: Int] = [:]
     /// The games the window's service already has.
@@ -90,7 +81,6 @@ final class NavigationProbe {
         window = NavigationService()
         window.gameLoader = loads.loader
         tabsWithViews = tabs
-        resetHeard = window.navigationResetID
         if covered {
             let covering = ProbeCovering()
             window.windowPresentations = covering
@@ -108,22 +98,16 @@ final class NavigationProbe {
     func shows(_ tab: RootView) -> Shows {
         let stack = window.stack(for: tab)
         guard let route = stack.path.last else { return .root }
-        switch route {
-        case .homeGame:
-            return window.home.activeGame?.ogsID.map(Shows.game) ?? .screen(route)
-        case .publicGame:
-            return window.publicGames.activeGame?.ogsID.map(Shows.game) ?? .screen(route)
-        case .historyGame:
-            return window.gameHistory.activeGame?.ogsID.map(Shows.game) ?? .screen(route)
-        case .game(let id):
-            switch stack.pages[route]?.content {
-            case .shown?: return .game(id)
-            case .loading?: return .loading(id)
-            // A route on the stack with no page offers Try again (`GameRouteScreen`).
-            case .failed?, nil: return .failed(id)
-            }
-        default:
-            return .screen(route)
+        guard route.showsGameDetail else { return .screen(route) }
+        switch stack.pages[route]?.content {
+        case .shown(let game)?: return game.ogsID.map(Shows.game) ?? .screen(route)
+        case .loading(let id)?: return .loading(id)
+        case .failed(let id)?: return .failed(id)
+        // A route on the stack with no page says it failed (`GameRouteScreen`):
+        // a profile's game with Try again, a list's game without it.
+        case nil:
+            if case .game(let id) = route { return .failed(id) }
+            return .lostItsPage(route)
         }
     }
 
@@ -170,20 +154,10 @@ final class NavigationProbe {
     }
 
     /// Whether the window still keeps a record of `gameID`'s game in `tab`,
-    /// on screen or not: one of the slots of Home's or Public games', or a
-    /// page of the tab's stack.
+    /// on screen or not: a page of the tab's stack, the only record there is
+    /// since step 1.4.
     func remembers(_ gameID: Int, in tab: RootView) -> Bool {
-        switch tab {
-        case .home:
-            if window.home.activeGame?.ogsID == gameID || window.gameHistory.activeGame?.ogsID == gameID {
-                return true
-            }
-        case .publicGames:
-            if window.publicGames.activeGame?.ogsID == gameID { return true }
-        default:
-            break
-        }
-        return window.stack(for: tab).pages.values.contains { $0.gameID == gameID }
+        window.stack(for: tab).pages.values.contains { $0.gameID == gameID }
     }
 
     /// The game being loaded for `gameID` comes.
@@ -225,7 +199,7 @@ final class NavigationProbe {
 
     /// The person chooses `tab`.
     func select(_ tab: RootView) {
-        window.main.rootView = tab
+        window.select(tab)
         settleViews()
     }
 
@@ -243,7 +217,7 @@ final class NavigationProbe {
 
     /// The person opens Game history from Home's list.
     func openGameHistory() {
-        window.home.showingGameHistory = true
+        window.stack(for: .home).present(.gameHistory)
         settleViews()
     }
 
@@ -259,24 +233,21 @@ final class NavigationProbe {
         settleViews()
     }
 
-    /// The Back button: SwiftUI takes the top screen off `tab`'s stack, and
-    /// a binding hears that its route went before its list, appearing
-    /// again, acts (`StackDestinationBinding`). A swipe shows the list
-    /// first, with the route still on the stack, which ends the same way
-    /// for the bindings.
+    /// The Back button, or a swipe: SwiftUI takes the top screen off `tab`'s
+    /// stack. Until step 1.4 a list's binding then cleared its slot, before
+    /// or after the list appeared again (78c14b84).
     func back(in tab: RootView) {
         let stack = window.stack(for: tab)
         guard !stack.path.isEmpty else { return }
         stack.path.removeLast()
-        departuresFirst.insert(tab)
         settleViews()
     }
 
     /// UIKit's pop to the root as the person chooses the tab already
-    /// selected: SwiftUI empties `tab`'s stack. A layout inside the pop can
-    /// bring the list back before its binding hears that its route went, as
-    /// the Duo's sidebar did (6ff030bb). The Duo's container no longer lays
-    /// out there, but nothing else rules it out, and the probe plays it.
+    /// selected: SwiftUI empties `tab`'s stack. Until step 1.4 a layout
+    /// inside the pop could bring the list back before its binding heard
+    /// that its route went, and the binding put the route back, as on the
+    /// Duo's sidebar (6ff030bb).
     func popToRoot(in tab: RootView) {
         window.stack(for: tab).path = []
         settleViews()
@@ -319,132 +290,42 @@ final class NavigationProbe {
     }
 
     /// One update of the views, which says whether they changed anything:
-    /// - Each stack resets as the window says, and goes back to Home's or
-    ///   Public games' game as an open for that tab comes.
-    /// - Home and Public games take up a game opened in them.
-    /// - The view that appears on top of the selected tab, if it was not on
-    ///   screen before, acts on its bindings with what their slots hold now
-    ///   (`onChange(initial: true)`).
-    /// - Each binding acts on a change of its slot.
-    /// - Only then does each binding hear of its route going from the stack,
-    ///   unless Back just went back in the tab, when it hears first.
+    /// Home and Public games take up a game opened in them, and the list on
+    /// top of the selected tab, if it was not on screen before, appears
+    /// again.
     private func settleOnce() -> Bool {
         let before = snapshot()
         let selected = window.main.rootView
-        let tabs = RootView.allCases.filter(tabsWithViews.contains)
-        if window.navigationResetID != resetHeard {
-            resetHeard = window.navigationResetID
-            for tab in tabs { window.stack(for: tab).reset(in: tab, using: window) }
-        }
-        if window.pendingGameOpen?.id != openHeard {
-            openHeard = window.pendingGameOpen?.id
-            for tab in tabs {
-                switch window.pendingGameOpen?.rootView {
-                case .home: window.stack(for: tab).returnTo(.homeGame)
-                case .publicGames: window.stack(for: tab).returnTo(.publicGame)
-                default: break
-                }
-            }
-        }
-        for tab in tabs {
+        for tab in RootView.allCases where tabsWithViews.contains(tab) {
             let stack = window.stack(for: tab)
             let heard = pathHeard[tab]
             let appears = tab == selected
                 && (heard == nil || selectedHeard != tab || heard?.last != stack.path.last)
-            // After Back the bindings hear first, before the list does anything.
-            var earlier = heard ?? []
-            if departuresFirst.remove(tab) != nil {
-                hearDepartures(in: tab, since: earlier)
-                earlier = stack.path
-            }
             if tab == .home || tab == .publicGames {
                 takeUpOpen(in: tab, listAppears: appears && stack.path.isEmpty)
             }
-            // Game history's view goes with its route, and a new one acts afresh.
-            if tab == .home, !stack.path.contains(.gameHistory) { actedOn[.historyGame] = nil }
-            let bindings = bindings(in: tab, path: stack.path)
-            if appears {
-                for binding in bindings where binding.view == stack.path.last {
-                    stack.follow(binding.isPresented, of: binding.route, in: tab, using: window)
-                    actedOn[binding.route] = binding.isPresented
-                }
-            }
-            for binding in bindings where actedOn[binding.route] != binding.isPresented {
-                stack.follow(binding.isPresented, of: binding.route, in: tab, using: window)
-                actedOn[binding.route] = binding.isPresented
-            }
-            hearDepartures(in: tab, since: earlier)
             pathHeard[tab] = stack.path
         }
         selectedHeard = selected
         return snapshot() != before
     }
 
-    /// Each binding of `tab`'s views whose route was on the stack `earlier`,
-    /// and is no longer, hears that it went and clears its slot.
-    private func hearDepartures(in tab: RootView, since earlier: [StackRoute]) {
-        let path = window.stack(for: tab).path
-        for binding in bindings(in: tab, path: earlier)
-        where earlier.contains(binding.route) && !path.contains(binding.route) {
-            binding.close()
-        }
-    }
-
     /// What the views act on, to tell when they are done.
     private struct Snapshot: Equatable {
         let paths: [[StackRoute]]
-        let slots: [Bool]
+        let games: [[Int?]]
         let open: UUID?
     }
 
     private func snapshot() -> Snapshot {
         Snapshot(
             paths: RootView.allCases.map { window.stack(for: $0).path },
-            slots: [window.home.activeGame != nil, window.home.showingGameHistory,
-                    window.gameHistory.activeGame != nil, window.publicGames.activeGame != nil],
+            games: RootView.allCases.map { tab in
+                let stack = window.stack(for: tab)
+                return stack.path.map { stack.pages[$0]?.gameID }
+            },
             open: window.pendingGameOpen?.id
         )
-    }
-
-    private struct Binding {
-        /// The route on top of which its view draws: nil for a list.
-        let view: StackRoute?
-        let route: StackRoute
-        let isPresented: Bool
-        let close: () -> Void
-    }
-
-    /// The bindings of `tab`'s list views, as they are with `path`: Home's
-    /// game and Game history in Home's list, Game history's own game while
-    /// Game history is on Home's stack, and Public games' game in its list.
-    private func bindings(in tab: RootView, path: [StackRoute]) -> [Binding] {
-        let window = window
-        switch tab {
-        case .home:
-            var bindings = [
-                Binding(view: nil, route: .homeGame, isPresented: window.home.activeGame != nil) {
-                    window.home.activeGame = nil
-                    window.home.activeGameShowsCarousel = true
-                },
-                Binding(view: nil, route: .gameHistory, isPresented: window.home.showingGameHistory) {
-                    window.closeGameHistory()
-                },
-            ]
-            if path.contains(.gameHistory) {
-                bindings.append(Binding(
-                    view: .gameHistory, route: .historyGame, isPresented: window.gameHistory.activeGame != nil
-                ) {
-                    window.gameHistory.activeGame = nil
-                })
-            }
-            return bindings
-        case .publicGames:
-            return [Binding(view: nil, route: .publicGame, isPresented: window.publicGames.activeGame != nil) {
-                window.publicGames.activeGame = nil
-            }]
-        default:
-            return []
-        }
     }
 
     /// Home and Public games take up a game opened in their tab once. One
@@ -467,7 +348,7 @@ final class NavigationProbe {
             window.finishGameOpen(open, with: game)
             return
         }
-        window.stack(for: tab).clearTab(for: open, using: window)
+        window.stack(for: tab).clearTab(for: open)
         openFetches[open.id] = open
         fetchesStarted[open.ogsGameID, default: 0] += 1
     }
@@ -553,5 +434,44 @@ final class ControlledGameLoads {
         let taken = waiting.filter { $0.gameID == gameID }.map(\.subject)
         waiting.removeAll { $0.gameID == gameID }
         return taken
+    }
+}
+
+// MARK: What the tests read and write of a window's stacks
+
+/// What the unit tests read of a window's lists' games. Since step 1.4 each
+/// is the page of its route on a tab's stack, which keeps it only while the
+/// route is on the stack: no window keeps a game of its own.
+extension NavigationService {
+    /// The game Home's route shows, on top of Home's stack or under others.
+    var homesGame: Game? { stack(for: .home).pages[.homeGame]?.game }
+    /// Whether Home's game offers the picker of the user's games; nil while
+    /// Home's route is not on Home's stack.
+    var homesGameShowsCarousel: Bool? { stack(for: .home).pages[.homeGame]?.showsCarousel }
+    /// The game Public games' route shows.
+    var publicGamesGame: Game? { stack(for: .publicGames).pages[.publicGame]?.game }
+    /// The game that Game history's route shows, on Home's stack.
+    var historysGame: Game? { stack(for: .home).pages[.historyGame]?.game }
+    /// Whether Game history is on Home's stack.
+    var showsGameHistory: Bool { stack(for: .home).path.contains(.gameHistory) }
+}
+
+extension StackRouter {
+    /// Pushes `route` as the views and the window used to before step 1.4,
+    /// for tests whose stacks only need the route there: Home's and Public
+    /// games' game, and Game history, take the place of every screen, and any
+    /// other route goes over them. A game's route comes with a page that
+    /// shows `game`, or a game of the route's own id, as it does in the app
+    /// (`put(_:showsCarousel:at:_:)`). A route the path holds stays where it
+    /// is.
+    func push(_ route: StackRoute, showing game: Game? = nil) {
+        guard route.showsGameDetail else { return present(route) }
+        guard !path.contains(route) else { return }
+        let id: Int = if case .game(let id) = route { id } else { 1 }
+        let shown = game ?? Game(width: 9, height: 9, blackName: "Black", whiteName: "White", gameId: .OGS(id))
+        switch route {
+        case .homeGame, .publicGame: put(.shown(shown), at: route, .alone)
+        default: put(.shown(shown), at: route, .onTop)
+        }
     }
 }

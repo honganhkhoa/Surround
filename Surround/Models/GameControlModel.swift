@@ -1384,7 +1384,7 @@ enum GameControlZenCorner: Equatable {
 /// rows and Next (N) all follow it. Only Home's route with the picker
 /// allowed switches in place; every other route opens the game on Home's.
 enum GameControlSwitch: Equatable {
-    /// Sets the route's own game, as the picker does.
+    /// Changes the route's own game, as the picker does.
     case inPlace
     /// Opens the game on Home's route through
     /// `NavigationService.goToActiveGame(game:)`.
@@ -1411,20 +1411,37 @@ enum GameControlSwitch: Equatable {
     /// game shows the base form, only where a switch happens in place.
     var allowsPicker: Bool { self == .inPlace }
 
-    /// Shows `game`. In place, the switch is a pick on Home: the window's
-    /// Activity request closes, and an older open, on its way to Home or
-    /// waiting for the window to be cleared, ends so that it can't replace
-    /// this one (`NavigationService.gameIsPicked(on:)`); then `show` sets the
-    /// route's game, and no stack resets. Through Home,
-    /// `goToActiveGame(game:)` closes tracked sheets and the account sheet,
-    /// resets every stack and shows the game on Home's route with the
-    /// picker allowed, once the window is no longer covered.
-    func perform(_ game: Game, navigation: NavigationService, show: (Game) -> Void) {
+    /// Shows `game`. In place, the window's Activity request closes, the
+    /// route's game changes inside `animation`, and no stack resets. On
+    /// Home's route the window changes it
+    /// (`NavigationService.switchHomesGame(to:in:)`), a pick on Home: an
+    /// older open, on its way to Home or waiting for the window to be
+    /// cleared, ends so that it can't replace this one. At a stack's root,
+    /// `show` changes it. Through Home, `goToActiveGame(game:)` closes
+    /// tracked sheets and the account sheet, sends every other tab back to
+    /// its root and shows the game on Home's route with the picker allowed,
+    /// once the window is no longer covered.
+    ///
+    /// - Parameters:
+    ///   - route: The Game Detail's route, as this rule was made for it.
+    ///   - stack: The stack that shows the route.
+    ///   - animation: Makes the change in place, as Game Detail animates it.
+    ///     It escapes only so that the change it makes may call `show`:
+    ///     Swift lets no non-escaping parameter take a closure that captures
+    ///     another.
+    ///   - show: Shows the game at a stack's root.
+    func perform(_ game: Game, on route: StackRoute?, in stack: StackRouter?, navigation: NavigationService,
+                 animation: @escaping (() -> Void) -> Void = { $0() }, show: (Game) -> Void) {
         switch self {
         case .inPlace:
-            navigation.gameIsPicked(on: .home)
             navigation.main.activity = nil
-            show(game)
+            animation {
+                if route == .homeGame {
+                    navigation.switchHomesGame(to: game, in: stack)
+                } else {
+                    show(game)
+                }
+            }
         case .throughHome:
             navigation.goToActiveGame(game: game)
         }

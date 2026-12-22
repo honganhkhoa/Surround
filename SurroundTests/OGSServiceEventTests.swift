@@ -2554,7 +2554,7 @@ final class OGSServiceEventTests: XCTestCase {
         let service = makeService(socket: socket)
         let game = Game(ogsGame: try makeEmptyGameData(id: 61))
         let router = StackRouter()
-        router.present(.homeGame)
+        router.push(.homeGame)
         router.setActive(true)
         let coordinator = GameDetailConnectionCoordinator()
         var acquiredGames: [Game] = []
@@ -2582,7 +2582,7 @@ final class OGSServiceEventTests: XCTestCase {
         router.remove(.homeGame)
         socket.emissions.removeAll()
         router.setActive(true)
-        router.present(.homeGame)
+        router.push(.homeGame)
         socket.dropSocket()
         socket.openSocket(authenticate: true)
 
@@ -2634,7 +2634,7 @@ final class OGSServiceEventTests: XCTestCase {
         socket.emissions.removeAll()
 
         coordinator.connect(to: game, using: service)
-        router.present(.historyGame)
+        router.push(.historyGame)
         router.setActive(false)
         router.setActive(true)
 
