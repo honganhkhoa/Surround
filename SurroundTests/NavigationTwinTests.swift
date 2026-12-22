@@ -217,7 +217,8 @@ final class NavigationTwinTests: XCTestCase {
         XCTAssertTrue(probe.anOpenWaits, "Not in place: the open waits for the window to be cleared")
         XCTAssertEqual(probe.shows(.home), .screen(.profile(playerID: 7, selectionID: nil)))
         probe.coverGoes()
-        XCTAssertFalse(probe.anOpenWaits, "The open ran")
+        XCTAssertFalse(probe.anOpenWaits, "Nothing waits any more")
+        XCTAssertEqual(probe.shows(.home), .game(90_012), "The open ran")
         #endif
     }
 

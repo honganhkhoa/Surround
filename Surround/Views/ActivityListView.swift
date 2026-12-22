@@ -150,8 +150,8 @@ struct ActivityListSource {
     var place: ActivityModel.Place {
         if let placeOverride { return placeOverride }
         return placement == .route
-            ? .root(isMessagesTab: nav.main.rootView == .privateMessages)
-            : nav.activityPlaces.place(in: nav.main.rootView)
+            ? .root(isMessagesTab: nav.rootView == .privateMessages)
+            : nav.activityPlaces.place(in: nav.rootView)
     }
 
     var openChallenges: ActivityLastKnown.OpenChallenges {
@@ -1247,7 +1247,7 @@ struct ActivityDebugOpener: ViewModifier {
                 switch open {
                 case .sheet:
                     nav.main.activity = ActivityRequest(
-                        source: .debug, style: .sheet, place: nav.activityPlaces.place(in: nav.main.rootView))
+                        source: .debug, style: .sheet, place: nav.activityPlaces.place(in: nav.rootView))
                 case .gamePopover:
                     guard let route = AppRoute(rootView: .home, ogsGameID: SurroundUITestContract.fixtureGameID)
                     else { return }

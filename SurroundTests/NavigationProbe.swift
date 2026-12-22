@@ -16,8 +16,8 @@ import XCTest
 /// probe's loader (`loads`).
 ///
 /// Every action the probe takes ends as the views have acted on it
-/// (`settleViews()`). The games it opens are never at hand unless a test
-/// says so (`hasAtHand(_:)`); `answer(_:)` and `fail(_:)` end their loads.
+/// (`settleViews()`). A game it opens by its number is never at hand:
+/// `answer(_:)` and `fail(_:)` end its load.
 @MainActor
 final class NavigationProbe {
     /// What a tab shows.
@@ -66,12 +66,8 @@ final class NavigationProbe {
     private var openTakenUp: [RootView: UUID] = [:]
     /// The opens whose games are being fetched, by the open.
     private var openFetches: [UUID: PendingGameOpen] = [:]
-    /// The open whose fetch failed, as Home's alert over its list says.
-    private var homesFailedOpen: PendingGameOpen?
     /// The fetches Home and Public games started, by game.
     private var fetchesStarted: [Int: Int] = [:]
-    /// The games the window's service already has.
-    private var gamesAtHand: [Int: Game] = [:]
 
     /// A window with Home selected, whose `tabs` SwiftUI has built, every
     /// one unless the test says otherwise. A covered window has something
@@ -144,13 +140,8 @@ final class NavigationProbe {
     /// The control's chip, or a row of Activity, opens `gameID`'s game,
     /// which the window has (`goToActiveGame`).
     func chip(to gameID: Int) {
-        window.goToActiveGame(game: gamesAtHand[gameID] ?? Self.game(gameID))
+        window.goToActiveGame(game: Self.game(gameID))
         settleViews()
-    }
-
-    /// The window's service has `gameID`'s game, so an open shows it at once.
-    func hasAtHand(_ gameID: Int) {
-        gamesAtHand[gameID] = Self.game(gameID)
     }
 
     /// Whether the window still keeps a record of `gameID`'s game in `tab`,
@@ -162,7 +153,7 @@ final class NavigationProbe {
 
     /// The game being loaded for `gameID` comes.
     func answer(_ gameID: Int) {
-        let game = gamesAtHand[gameID] ?? Self.game(gameID)
+        let game = Self.game(gameID)
         for (id, open) in openFetches where open.ogsGameID == gameID {
             openFetches[id] = nil
             if window.pendingGameOpen?.id == id { window.finishGameOpen(open, with: game) }
@@ -175,11 +166,8 @@ final class NavigationProbe {
     func fail(_ gameID: Int) {
         for (id, open) in openFetches where open.ogsGameID == gameID {
             openFetches[id] = nil
-            guard window.pendingGameOpen?.id == id else { continue }
-            switch open.rootView {
-            case .home: homesFailedOpen = open
-            default: window.clearPendingGameOpen(id: id)
-            }
+            // Home says so in an alert over its list and keeps the open.
+            if open.rootView != .home { window.clearPendingGameOpen(id: id) }
         }
         loads.fail(gameID)
         settleViews()
@@ -206,7 +194,7 @@ final class NavigationProbe {
     /// The person picks `gameID`'s game in `tab`'s list: Home's or Public
     /// games'.
     func pick(_ gameID: Int, in tab: RootView = .home) {
-        let game = gamesAtHand[gameID] ?? Self.game(gameID)
+        let game = Self.game(gameID)
         switch tab {
         case .home: window.showHomeGame(game)
         case .publicGames: window.showPublicGame(game)
@@ -239,7 +227,7 @@ final class NavigationProbe {
     func back(in tab: RootView) {
         let stack = window.stack(for: tab)
         guard !stack.path.isEmpty else { return }
-        stack.path.removeLast()
+        stack.back()
         settleViews()
     }
 
@@ -249,7 +237,7 @@ final class NavigationProbe {
     /// that its route went, and the binding put the route back, as on the
     /// Duo's sidebar (6ff030bb).
     func popToRoot(in tab: RootView) {
-        window.stack(for: tab).path = []
+        window.stack(for: tab).backToRoot()
         settleViews()
     }
 
@@ -267,7 +255,6 @@ final class NavigationProbe {
     func buildViewsAgain(of tab: RootView) {
         tabsWithViews.insert(tab)
         openTakenUp[tab] = nil
-        if tab == .home { homesFailedOpen = nil }
         pathHeard[tab] = nil
         settleViews()
     }
@@ -295,7 +282,7 @@ final class NavigationProbe {
     /// again.
     private func settleOnce() -> Bool {
         let before = snapshot()
-        let selected = window.main.rootView
+        let selected = window.rootView
         for tab in RootView.allCases where tabsWithViews.contains(tab) {
             let stack = window.stack(for: tab)
             let heard = pathHeard[tab]
@@ -328,26 +315,20 @@ final class NavigationProbe {
         )
     }
 
-    /// Home and Public games take up a game opened in their tab once. One
-    /// at hand shows at once; one that must be fetched clears the screens
-    /// over the list, if the open says so, while it loads. A newer open, or
-    /// none, ends the one before. As the list appears again, an open under
-    /// way carries on, and one whose fetch failed starts over (c3e84ff4).
+    /// Home and Public games take up a game opened in their tab once. It
+    /// must be fetched, and clears the screens over the list, if the open
+    /// says so, while it loads. A newer open, or none, ends the one before.
+    /// As the list appears again, an open under way carries on, and one
+    /// whose fetch failed starts over (c3e84ff4).
     private func takeUpOpen(in tab: RootView, listAppears: Bool) {
         let open = window.pendingGameOpen?.rootView == tab ? window.pendingGameOpen : nil
         guard let open else {
             openTakenUp[tab] = nil
-            if tab == .home { homesFailedOpen = nil }
             return
         }
         if openTakenUp[tab] == open.id, !listAppears || openFetches[open.id] != nil { return }
         if let previous = openTakenUp[tab], previous != open.id { openFetches[previous] = nil }
         openTakenUp[tab] = open.id
-        if tab == .home { homesFailedOpen = nil }
-        if let game = gamesAtHand[open.ogsGameID] {
-            window.finishGameOpen(open, with: game)
-            return
-        }
         window.stack(for: tab).clearTab(for: open)
         openFetches[open.id] = open
         fetchesStarted[open.ogsGameID, default: 0] += 1
@@ -414,9 +395,6 @@ final class ControlledGameLoads {
     /// How many loads of `gameID`'s game were started.
     func loads(of gameID: Int) -> Int { started.filter { $0 == gameID }.count }
 
-    /// How many loads of `gameID`'s game wait for an answer.
-    func waiting(for gameID: Int) -> Int { waiting.filter { $0.gameID == gameID }.count }
-
     /// Every load of `gameID`'s game that waits gets `game`.
     func answer(_ gameID: Int, with game: Game) {
         for subject in take(gameID) {
@@ -452,26 +430,35 @@ extension NavigationService {
     var publicGamesGame: Game? { stack(for: .publicGames).pages[.publicGame]?.game }
     /// The game that Game history's route shows, on Home's stack.
     var historysGame: Game? { stack(for: .home).pages[.historyGame]?.game }
-    /// Whether Game history is on Home's stack.
-    var showsGameHistory: Bool { stack(for: .home).path.contains(.gameHistory) }
 }
 
 extension StackRouter {
+    /// Back, or a swipe back, as SwiftUI writes it: the screen on top went.
+    func back(file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(path.isEmpty, "There is a screen to go back from", file: file, line: line)
+        swiftUIWrites(Array(path.dropLast()))
+    }
+
+    /// UIKit's own pop to the root, as SwiftUI writes it: every screen went.
+    func backToRoot() {
+        swiftUIWrites([])
+    }
+
     /// Pushes `route` as the views and the window used to before step 1.4,
     /// for tests whose stacks only need the route there: Home's and Public
     /// games' game, and Game history, take the place of every screen, and any
     /// other route goes over them. A game's route comes with a page that
     /// shows `game`, or a game of the route's own id, as it does in the app
-    /// (`put(_:showsCarousel:at:_:)`). A route the path holds stays where it
-    /// is.
+    /// (`put(_:showsCarousel:at:_:by:)`). A route the path holds stays where
+    /// it is.
     func push(_ route: StackRoute, showing game: Game? = nil) {
         guard route.showsGameDetail else { return present(route) }
         guard !path.contains(route) else { return }
         let id: Int = if case .game(let id) = route { id } else { 1 }
         let shown = game ?? Game(width: 9, height: 9, blackName: "Black", whiteName: "White", gameId: .OGS(id))
         switch route {
-        case .homeGame, .publicGame: put(.shown(shown), at: route, .alone)
-        default: put(.shown(shown), at: route, .onTop)
+        case .homeGame, .publicGame: put(.shown(shown), at: route, .alone, by: .test)
+        default: put(.shown(shown), at: route, .onTop, by: .test)
         }
     }
 }

@@ -227,7 +227,7 @@ private struct DemoGameHost: ViewModifier {
     }
 
     private var presents: Bool {
-        coordinator.presentingHost(selectedTab: nav.main.rootView) == id
+        coordinator.presentingHost(selectedTab: nav.rootView) == id
     }
 
     func body(content: Content) -> some View {

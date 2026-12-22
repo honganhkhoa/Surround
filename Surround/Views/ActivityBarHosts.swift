@@ -245,7 +245,7 @@ private struct ActivityCustomBarInset: ViewModifier {
 struct ActivityBottomAccessoryHost: ViewModifier {
     @ObservedObject var bar: ActivityBarState
     @ObservedObject var places: ActivityPlaceRegistry
-    /// The selected tab, read directly (`nav.main.rootView`). The registry is
+    /// The selected tab, read directly (`nav.rootView`). The registry is
     /// settled per tab, so a newly selected tab whose top screen is a game
     /// clears the bar in the same pass; a copy settled a turn later would
     /// leave it up for a frame.

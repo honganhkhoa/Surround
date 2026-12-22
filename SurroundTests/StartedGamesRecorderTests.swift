@@ -200,7 +200,7 @@ final class StartedGamesRecorderTests: XCTestCase {
         nav.showHomeGame(Game(width: 19, height: 19, blackName: "", whiteName: "", gameId: .OGS(13)))
         XCTAssertEqual(opened, [11, 13], "Home's game, about to show.")
         nav.gameDetailNotificationContexts.removeAll()
-        nav.stack(for: .home).path.removeLast()
+        nav.stack(for: .home).back()
         XCTAssertEqual(opened, [], "Back takes Home's game away with its page.")
         XCTAssertEqual(nav.ownLiveGameIDsOnScreen, [])
     }

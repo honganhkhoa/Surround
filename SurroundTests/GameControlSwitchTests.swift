@@ -53,8 +53,8 @@ final class GameControlSwitchTests: XCTestCase {
         let navigation = NavigationService()
         let current = game(41), next = game(42), watched = game(40)
         let home = navigation.stack(for: .home), publicGames = navigation.stack(for: .publicGames)
-        home.put(.shown(current), showsCarousel: true, at: .homeGame, .alone)
-        publicGames.put(.shown(watched), showsCarousel: true, at: .publicGame, .alone)
+        home.put(.shown(current), showsCarousel: true, at: .homeGame, .alone, by: .test)
+        publicGames.put(.shown(watched), showsCarousel: true, at: .publicGame, .alone, by: .test)
         navigation.requestGameOpen(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 99)))
         navigation.main.activity = request()
         var pathWrites = 0, homesPages = 0
@@ -81,13 +81,13 @@ final class GameControlSwitchTests: XCTestCase {
         XCTAssertNil(navigation.pendingGameOpen, "An older open can't replace the switch.")
         XCTAssertEqual(pathWrites, 0, "No stack's path changes.")
         XCTAssertTrue(navigation.publicGamesGame === watched, "Other tabs keep their games.")
-        XCTAssertEqual(navigation.main.rootView, .home)
+        XCTAssertEqual(navigation.rootView, .home)
 
         // An open on its way to Public games, which the user left for Home's
         // game meanwhile, stays: its game shows there, and the window stays.
         navigation.requestGameOpen(try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 98)))
         let publicOpen = try XCTUnwrap(navigation.pendingGameOpen)
-        navigation.main.rootView = .home
+        navigation.select(.home)
         homesRoute.perform(current, on: .homeGame, in: home, navigation: navigation) { _ in
             XCTFail("Home's route changes its game through the window")
         }
@@ -95,7 +95,7 @@ final class GameControlSwitchTests: XCTestCase {
         navigation.finishGameOpen(publicOpen, with: game(98))
         XCTAssertEqual(navigation.publicGamesGame?.ogsID, 98)
         XCTAssertTrue(navigation.homesGame === current)
-        XCTAssertEqual(navigation.main.rootView, .home)
+        XCTAssertEqual(navigation.rootView, .home)
     }
 
     /// At a stack's root, which only compatibility scenes and previews use,
@@ -135,8 +135,8 @@ final class GameControlSwitchTests: XCTestCase {
         for route: StackRoute in [.publicGame, .historyGame, .game(41)] {
             let navigation = NavigationService()
             let next = game(42)
-            navigation.main.rootView = .publicGames
-            navigation.stack(for: .publicGames).put(.shown(game(41)), showsCarousel: true, at: .publicGame, .alone)
+            navigation.select(.publicGames)
+            navigation.stack(for: .publicGames).put(.shown(game(41)), showsCarousel: true, at: .publicGame, .alone, by: .test)
             navigation.main.accountSheet = .profile
             navigation.main.activity = request()
             var shown = 0
@@ -147,7 +147,7 @@ final class GameControlSwitchTests: XCTestCase {
             }
 
             XCTAssertEqual(shown, 0, "The route's own game stays: \(route)")
-            XCTAssertEqual(navigation.main.rootView, .home, "\(route)")
+            XCTAssertEqual(navigation.rootView, .home, "\(route)")
             XCTAssertTrue(navigation.homesGame === next, "\(route)")
             XCTAssertEqual(navigation.stack(for: .home).path, [.homeGame], "\(route)")
             XCTAssertEqual(navigation.homesGameShowsCarousel, true, "Home's route has the picker: \(route)")

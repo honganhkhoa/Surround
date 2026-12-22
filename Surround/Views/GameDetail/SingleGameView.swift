@@ -127,7 +127,7 @@ struct SingleGameView: View {
     }
 
     private var isChatRouteActive: Bool {
-        (owningRootView == nil || navigation.main.rootView == owningRootView)
+        (owningRootView == nil || navigation.rootView == owningRootView)
             && stackRouter.path.last == owningStackRoute
     }
 
@@ -1253,7 +1253,7 @@ struct SingleGameView: View {
                                   enabled: soundOnStonePlacement && isVisibleForAppReview)
         }
         .onAppear {
-            if owningRootView == nil { owningRootView = navigation.main.rootView }
+            if owningRootView == nil { owningRootView = navigation.rootView }
             chatSession.setGamePresentationActive(isChatRouteActive && !zenMode)
             isVisibleForAppReview = true
             stoneSoundPlayer.prepare(theme: theme, enabled: soundOnStonePlacement)

@@ -365,20 +365,20 @@ private extension NavigationService {
     ) {
         switch scene {
         case .publicGames:
-            main.rootView = .publicGames
+            select(.publicGames)
         case .messagesInbox:
-            main.rootView = .privateMessages
+            select(.privateMessages)
         case .settings:
-            main.rootView = .settings
+            select(.settings)
         case .about:
-            main.rootView = .about
+            select(.about)
         case .browser:
-            main.rootView = .browser
+            select(.browser)
         case .quickMatch, .openChallenges, .rengoOpenChallenges, .customGame:
-            main.rootView = .home
+            select(.home)
             home.showingNewGameView = true
         default:
-            main.rootView = .home
+            select(.home)
         }
     }
 }

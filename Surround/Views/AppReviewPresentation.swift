@@ -118,7 +118,7 @@ struct AppReviewScene<Content: View>: View {
     }
 
     private var context: AppReviewContext {
-        let hosted = presentationRelay.presentation(for: nav.main.rootView)
+        let hosted = presentationRelay.presentation(for: nav.rootView)
         return appReviewContext(
             scenePhase: scenePhase,
             ogs: ogs,
@@ -143,8 +143,8 @@ struct AppReviewScene<Content: View>: View {
             .onChange(of: context, initial: true) { _, newContext in
                 #if DEBUG && MAIN_APP
                 if SurroundUITestContract.testsAppReviewPresentation {
-                    let hosted = presentationRelay.presentation(for: nav.main.rootView)
-                    print("APP-REVIEW-CONTEXT root=\(nav.main.rootView.rawValue) home=\(newContext.isHome) blocked=\(newContext.isBlocked) hostedHome=\(hosted.homeVisible) hostedBlocked=\(hosted.blocked) sceneBlocked=\(presentationBlocked) overviewLoading=\(ogs.isLoadingOverview) socket=\(ogs.socketStatus)")
+                    let hosted = presentationRelay.presentation(for: nav.rootView)
+                    print("APP-REVIEW-CONTEXT root=\(nav.rootView.rawValue) home=\(newContext.isHome) blocked=\(newContext.isBlocked) hostedHome=\(hosted.homeVisible) hostedBlocked=\(hosted.blocked) sceneBlocked=\(presentationBlocked) overviewLoading=\(ogs.isLoadingOverview) socket=\(ogs.socketStatus)")
                 }
                 #endif
                 coordinator.updateContext(newContext)
@@ -247,7 +247,7 @@ private func appReviewContext(
     homesListIsCovered: Bool,
     presentationBlocked: Bool
 ) -> AppReviewContext {
-    let home = homeVisible && nav.main.rootView == .home
+    let home = homeVisible && nav.rootView == .home
         && !homesListIsCovered
     let blocked = presentationBlocked
         || nav.pendingGameOpen != nil

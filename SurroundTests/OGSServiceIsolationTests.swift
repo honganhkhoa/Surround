@@ -496,7 +496,7 @@ final class OGSServiceIsolationTests: XCTestCase {
         navigation.attach(service)
         let router = StackRouter()
         router.present(.playerAbout(101))
-        router.put(.failed(gameID: gameID), at: .game(gameID), .onTop)
+        router.put(.failed(gameID: gameID), at: .game(gameID), .onTop, by: .test)
         navigation.retryPage(at: .game(gameID), in: router)
         XCTAssertEqual(router.pages[.game(gameID)]?.isLoading, true)
 
@@ -2779,6 +2779,16 @@ final class OGSServiceIsolationTests: XCTestCase {
         XCTAssertEqual(game.ogsID, gameID)
         XCTAssertTrue(game.ogs === service)
         XCTAssertNil(service.cachedOverviewGame(gameID: gameID + 1))
+
+        // A biography's link to it shows it at once, and loads nothing.
+        let navigation = NavigationService()
+        let loads = ControlledGameLoads()
+        navigation.gameLoader = loads.loader
+        let stack = StackRouter()
+        stack.openGame(gameID: gameID, using: navigation, service: service)
+        XCTAssertEqual(stack.path, [.game(gameID)])
+        XCTAssertEqual(stack.pages[.game(gameID)]?.game?.ogsID, gameID)
+        XCTAssertEqual(loads.started, [])
     }
 
     func testCachedOverviewGameRejectsMalformedOrNonpositiveRequests() {

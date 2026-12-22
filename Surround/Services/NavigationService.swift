@@ -227,10 +227,24 @@ struct GameLoader {
     /// until `NavigationService.attach(_:)` gives it one.
     static let none = GameLoader { _ in Empty(completeImmediately: false).eraseToAnyPublisher() }
 }
+
+/// Who puts a game on a stack, and answers its page's load: only the window.
+/// `window`, the app's one value, can be named in this file alone, so a view
+/// that tried would not compile (`StackRouter.put(_:showsCarousel:at:_:by:)`).
+struct PageWriter {
+    fileprivate static let window = PageWriter()
+    #if TESTING
+    /// A unit test, which sets a stack up by hand or plays the window's part.
+    static let test = PageWriter()
+    #endif
+
+    private init() {}
+}
 #endif
 
+/// What the window shows over its tabs. The selected tab itself is the
+/// window's to choose (`NavigationService.rootView`).
 struct MainViewParameters {
-    var rootView: RootView = .home
     #if MAIN_APP || TESTING
     /// The window's Activity list, while it is shown.
     var activity: ActivityRequest?
@@ -321,10 +335,12 @@ class NavigationService: ObservableObject {
     let swiftUITabStacks = SwiftUITabStacks()
 
     /// Each tab's own stack, made with the window and kept for its life. A
-    /// tab keeps its screens however often SwiftUI builds its views again,
-    /// and the window reads any tab's stack whether or not its views exist
-    /// yet. A constant, so a path's change never publishes through this
-    /// service. Sheets, covers and popovers keep stacks of their own.
+    /// tab keeps its screens while SwiftUI builds its views again; once all
+    /// of them have gone, the stack starts over
+    /// (`StackRouter.removeHost(_:)`). The window reads any tab's stack
+    /// whether or not its views exist yet. A constant, so a path's change
+    /// never publishes through this service. Sheets, covers and popovers keep
+    /// stacks of their own.
     private let tabStacks = Dictionary(uniqueKeysWithValues: RootView.allCases.map {
         ($0, StackRouter(tab: $0))
     })
@@ -377,7 +393,7 @@ class NavigationService: ObservableObject {
 
     /// Loads the game of the page at `route` of `stack`, which shows loading.
     /// The load is the page's: it ends as the page is replaced or goes
-    /// (`StackRouter.keep(_:for:)`), whatever the page's views do, and its
+    /// (`StackRouter.keep(_:for:by:)`), whatever the page's views do, and its
     /// answer changes that page alone (`answer(_:for:in:)`). A page has one
     /// load: asked again, this starts none.
     func loadPage(at route: StackRoute, in stack: StackRouter) {
@@ -399,13 +415,13 @@ class NavigationService: ObservableObject {
                 guard let self, let stack else { return }
                 self.onTheMainQueue { self.answer(game, for: ticket, in: stack) }
             }
-        stack.keep(load, for: ticket)
+        stack.keep(load, for: ticket, by: .window)
     }
 
     /// The person's Try again on the page at `route` of `stack`, whose game
     /// could not be loaded: it shows loading again and loads once more.
     func retryPage(at route: StackRoute, in stack: StackRouter) {
-        guard stack.startPageAgain(at: route) else { return }
+        guard stack.startPageAgain(at: route, by: .window) else { return }
         loadPage(at: route, in: stack)
     }
 
@@ -415,7 +431,7 @@ class NavigationService: ObservableObject {
     /// when each page's load was its view's.
     private func loadPagesAgain() {
         for stack in pageStacks.allObjects {
-            for route in stack.pages.keys where stack.startPageAgain(at: route) {
+            for route in stack.pages.keys where stack.startPageAgain(at: route, by: .window) {
                 loadPage(at: route, in: stack)
             }
         }
@@ -423,10 +439,11 @@ class NavigationService: ObservableObject {
 
     /// The one way a load's answer reaches its page: with its game it fills
     /// the page that `ticket` names, without it it fails the page, and it
-    /// does nothing else (`StackRouter.fill(_:with:)`, `StackRouter.fail(_:)`).
-    /// Off the Mac it first waits while a presentation is on its way in or
-    /// out, as an open waits for the window: SwiftUI can make the bar items
-    /// of a game put in place then more than once (`waitsForTheWindow`).
+    /// does nothing else (`StackRouter.fill(_:with:by:)`,
+    /// `StackRouter.fail(_:by:)`). Off the Mac it first waits while a
+    /// presentation is on its way in or out, as an open waits for the window:
+    /// SwiftUI can make the bar items of a game put in place then more than
+    /// once (`waitsForTheWindow`).
     private func answer(_ game: Game?, for ticket: LoadTicket, in stack: StackRouter, look: Int = 1) {
         #if !targetEnvironment(macCatalyst)
         let isMoving = MainActor.assumeIsolated { windowPresentations?.isMoving == true }
@@ -440,8 +457,8 @@ class NavigationService: ObservableObject {
         #endif
         // A game that is not the page's, which the service never gives,
         // fails the page as no game does.
-        if let game, stack.fill(ticket, with: game) { return }
-        stack.fail(ticket)
+        if let game, stack.fill(ticket, with: game, by: .window) { return }
+        stack.fail(ticket, by: .window)
     }
 
     /// Runs `body` now on the main queue, or on it soon from elsewhere.
@@ -453,9 +470,9 @@ class NavigationService: ObservableObject {
     /// is covered by a moderator superchat.
     var navigationHold: NavigationHold?
 
-    /// What the app itself asked for while covered, or while the window was
-    /// being cleared for it.
-    enum HeldNavigation {
+    /// An open, whatever asks for it. It runs at once, or is held while the
+    /// window is covered or being cleared for it.
+    enum Open {
         case route(AppRoute)
         case gameOpen(AppRoute, closesNewGame: Bool)
         case activeGame(Game)
@@ -465,7 +482,7 @@ class NavigationService: ObservableObject {
     /// with its app-wide ticket.
     private(set) var heldTap: (ticket: Int, route: AppRoute)?
     /// This window's latest internal open.
-    private(set) var heldInternalNavigation: HeldNavigation?
+    private(set) var heldInternalNavigation: Open?
 
     /// What covers this window's screens. Set by the window's root
     /// (`letsOpensClearItsWindow(of:)`); with none, as in most tests, every
@@ -493,7 +510,7 @@ class NavigationService: ObservableObject {
     static let emptyLooksInARow = 3
     private static let log = Logger(subsystem: "com.honganhkhoa.Surround", category: "Navigation")
 
-    private func holdsInternal(_ navigation: HeldNavigation) -> Bool {
+    private func holdsInternal(_ navigation: Open) -> Bool {
         if navigationHold?.isCovered == true {
             heldInternalNavigation = navigation
             return true
@@ -518,7 +535,7 @@ class NavigationService: ObservableObject {
     /// where the control is a bottom bar item; the Mac, where it never is,
     /// runs every open at once.
     @MainActor
-    private func waitsForTheWindow(_ navigation: HeldNavigation) -> Bool {
+    private func waitsForTheWindow(_ navigation: Open) -> Bool {
         // It pushes and pops no screen, so it runs at once, while the window
         // is being cleared: a row of a game's control's popover changes the
         // game as the popover closes.
@@ -582,8 +599,8 @@ class NavigationService: ObservableObject {
     /// route already shows, on top of Home's stack. With a profile pushed
     /// over Home's game the same open pops that screen, so it waits like any
     /// other, as it does before Home's stack shows the game at all.
-    private func changesHomesGameInPlace(_ navigation: HeldNavigation) -> Bool {
-        guard main.rootView == .home, stack(for: .home).isOnTop(.homeGame) else { return false }
+    private func changesHomesGameInPlace(_ navigation: Open) -> Bool {
+        guard rootView == .home, stack(for: .home).isOnTop(.homeGame) else { return false }
         switch navigation {
         case .gameOpen(let route, _), .route(let route):
             return route.rootView == .home && route.ogsGameID != nil
@@ -608,14 +625,7 @@ class NavigationService: ObservableObject {
             handle(route: tap.route)
             return
         }
-        switch internalNavigation {
-        case .route(let route): handle(route: route)
-        case .gameOpen(let route, let closesNewGame):
-            requestGameOpen(route, closesNewGame: closesNewGame)
-        case .activeGame(let game): goToActiveGame(game: game)
-        case .messagesInbox: openMessagesInbox()
-        case nil: break
-        }
+        if let internalNavigation { begin(internalNavigation) }
     }
 
     /// The window's views went away: it closed, or the system disconnected
@@ -663,6 +673,9 @@ class NavigationService: ObservableObject {
         gameDetailNotificationContexts.removeValue(forKey: context)
     }
 
+    /// The selected tab. Views read it, and choose another through the
+    /// window (`select(_:)`, `tabSelection`).
+    @Published private(set) var rootView: RootView = .home
     @Published var home = HomeViewParameters()
     @Published var main = MainViewParameters()
     @Published private(set) var pendingGameOpen: PendingGameOpen?
@@ -752,7 +765,7 @@ class NavigationService: ObservableObject {
 
     /// Every open goes through here: it waits while the window is covered or
     /// being cleared for it (`holdsInternal(_:)`), and otherwise runs now.
-    private func begin(_ open: HeldNavigation) {
+    private func begin(_ open: Open) {
         if holdsInternal(open) { return }
         run(open)
     }
@@ -763,7 +776,7 @@ class NavigationService: ObservableObject {
     /// path changes once at most in this turn. A game opened by its number
     /// comes in a later one: its tab's list finds or fetches it, and
     /// `finishGameOpen(_:with:)` puts it in place of the tab's screens.
-    private func run(_ open: HeldNavigation) {
+    private func run(_ open: Open) {
         switch open {
         case .route(let route):
             closeTrackedPresentations()
@@ -785,7 +798,7 @@ class NavigationService: ObservableObject {
             closeTrackedPresentations()
             pendingGameOpen = nil
             select(.home)
-            stack(for: .home).put(.shown(game), showsCarousel: true, at: .homeGame, .alone)
+            stack(for: .home).put(.shown(game), showsCarousel: true, at: .homeGame, .alone, by: .window)
         case .messagesInbox:
             closeTrackedPresentations()
             pendingGameOpen = nil
@@ -814,7 +827,7 @@ class NavigationService: ObservableObject {
     /// in-game control's and Activity's live games, and All messages, for
     /// which Home keeps its game, as when a game opens there. Activity's
     /// rows and Accept send none.
-    private func tabsAnOpenResets(_ open: HeldNavigation) -> [(tab: RootView, keepsGame: Bool)] {
+    private func tabsAnOpenResets(_ open: Open) -> [(tab: RootView, keepsGame: Bool)] {
         switch open {
         case .gameOpen:
             return []
@@ -851,9 +864,16 @@ class NavigationService: ObservableObject {
         home.showingSettings = false
     }
 
-    /// Selects `tab`.
+    /// Selects `tab`: the one way to choose the window's tab, for the person
+    /// and for every open. Nothing is published when it is selected already.
     func select(_ tab: RootView) {
-        if main.rootView != tab { main.rootView = tab }
+        if rootView != tab { rootView = tab }
+    }
+
+    /// The selected tab, for the tab bar, the sidebar and the menu, which
+    /// show it and choose it (`select(_:)`).
+    var tabSelection: Binding<RootView> {
+        Binding { self.rootView } set: { self.select($0) }
     }
 
     /// The game an open was on its way to show has come: it shows in the
@@ -868,7 +888,7 @@ class NavigationService: ObservableObject {
         // Home offers the picker of the user's games for a game still on;
         // Public games, as Game Detail does by default.
         let showsCarousel = request.rootView != .home || game.gamePhase != .finished
-        stack(for: request.rootView).put(.shown(game), showsCarousel: showsCarousel, at: route, .alone)
+        stack(for: request.rootView).put(.shown(game), showsCarousel: showsCarousel, at: route, .alone, by: .window)
     }
 
     // MARK: The person's own picks
@@ -889,31 +909,42 @@ class NavigationService: ObservableObject {
         if pendingGameOpen?.rootView == rootView { pendingGameOpen = nil }
     }
 
-    /// The person picked `game` on `stack`, which shows it at `route` as
-    /// `placement` says, at once, whatever covers the window. On a tab's own
+    /// The person picked a game on `stack`: puts a page that shows `content`
+    /// at `route`, as `placement` says, at once, whatever covers the window.
+    /// A page that shows loading loads (`loadPage(at:in:)`). On a tab's own
     /// stack it is a pick on that tab (`gameIsPicked(on:)`); a stack of its
-    /// own, as a preview's, shows it all the same.
-    func pick(_ game: Game, at route: StackRoute, in stack: StackRouter, showsCarousel: Bool,
-              _ placement: StackRouter.Placement) {
+    /// own, as a sheet's or a preview's, shows it all the same.
+    private func pick(_ content: GamePage.Content, at route: StackRoute, in stack: StackRouter,
+                      showsCarousel: Bool, _ placement: StackRouter.Placement) {
         if let tab = stack.tabRoot { gameIsPicked(on: tab) }
-        stack.put(.shown(game), showsCarousel: showsCarousel, at: route, placement)
+        stack.put(content, showsCarousel: showsCarousel, at: route, placement, by: .window)
+        loadPage(at: route, in: stack)
     }
 
     /// Shows a game the user picks on Home, in place of every screen of
     /// Home's stack, or of `stack`, Home's own where Home is drawn.
     func showHomeGame(_ game: Game, showsCarousel: Bool = true, in stack: StackRouter? = nil) {
-        pick(game, at: .homeGame, in: stack ?? self.stack(for: .home), showsCarousel: showsCarousel, .alone)
+        pick(.shown(game), at: .homeGame, in: stack ?? self.stack(for: .home), showsCarousel: showsCarousel, .alone)
     }
 
     /// Shows a game the user picks in Public games.
     func showPublicGame(_ game: Game, in stack: StackRouter? = nil) {
-        pick(game, at: .publicGame, in: stack ?? self.stack(for: .publicGames), showsCarousel: true, .alone)
+        pick(.shown(game), at: .publicGame, in: stack ?? self.stack(for: .publicGames), showsCarousel: true, .alone)
     }
 
     /// Shows a game the user picks in their own Game history, which is
     /// Home's: over Game history, so Back returns to it.
     func showHistoryGame(_ game: Game, in stack: StackRouter? = nil) {
-        pick(game, at: .historyGame, in: stack ?? self.stack(for: .home), showsCarousel: false, .onTop)
+        pick(.shown(game), at: .historyGame, in: stack ?? self.stack(for: .home), showsCarousel: false, .onTop)
+    }
+
+    /// Shows a game the user picks on a profile, in a player's games or in a
+    /// biography: over the screens of `stack`, so Back returns to them.
+    /// `game` is the app's own copy. Without one its page shows loading, and
+    /// the window loads the game.
+    func showProfileGame(_ gameID: Int, atHand game: Game?, in stack: StackRouter) {
+        pick(game.map { .shown($0) } ?? .loading(gameID: gameID), at: .game(gameID), in: stack,
+             showsCarousel: false, .onTop)
     }
 
     /// The in-game control of Home's game switches it in place, a pick on
@@ -923,7 +954,8 @@ class NavigationService: ObservableObject {
     func switchHomesGame(to game: Game, in stack: StackRouter? = nil) {
         let stack = stack ?? self.stack(for: .home)
         guard stack.isOnTop(.homeGame) else { return }
-        pick(game, at: .homeGame, in: stack, showsCarousel: stack.pages[.homeGame]?.showsCarousel ?? true, .inPlace)
+        pick(.shown(game), at: .homeGame, in: stack, showsCarousel: stack.pages[.homeGame]?.showsCarousel ?? true,
+             .inPlace)
     }
 
     // MARK: What views read
@@ -1140,10 +1172,10 @@ struct RootViewSwitchingMenu: ViewModifier {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
                         Section {
-                            RootView.home.menuButton(currentView: $nav.main.rootView)
-                            RootView.publicGames.menuButton(currentView: $nav.main.rootView)
+                            RootView.home.menuButton(currentView: nav.tabSelection)
+                            RootView.publicGames.menuButton(currentView: nav.tabSelection)
                             if ogs.isLoggedIn {
-                                RootView.privateMessages.menuButton(currentView: $nav.main.rootView)
+                                RootView.privateMessages.menuButton(currentView: nav.tabSelection)
                                 Button {
                                     if let user = ogs.user { openPlayerProfile?(user) }
                                 } label: {
@@ -1152,16 +1184,16 @@ struct RootViewSwitchingMenu: ViewModifier {
                             }
                         }
                         Section {
-                            RootView.settings.menuButton(currentView: $nav.main.rootView)
-                            RootView.about.menuButton(currentView: $nav.main.rootView)
+                            RootView.settings.menuButton(currentView: nav.tabSelection)
+                            RootView.about.menuButton(currentView: nav.tabSelection)
                         }
                         Section {
-                            RootView.browser.menuButton(currentView:$nav.main.rootView)
-                            RootView.forums.menuButton(currentView: $nav.main.rootView)
+                            RootView.browser.menuButton(currentView: nav.tabSelection)
+                            RootView.forums.menuButton(currentView: nav.tabSelection)
                         }
                     }
                     label: {
-                        Label("Navigation", systemImage: nav.main.rootView.systemImage)
+                        Label("Navigation", systemImage: nav.rootView.systemImage)
                             .font(.title2)
                             .padding(10)
                             .offset(x: -8)
@@ -1187,7 +1219,7 @@ extension NavigationService {
         anchor: CGRect = .zero,
         horizontalSizeClass: UserInterfaceSizeClass?
     ) {
-        let place = activityPlaces.place(in: main.rootView)
+        let place = activityPlaces.place(in: rootView)
         let style = ActivityPresentationStyle.style(
             horizontalSizeClass: horizontalSizeClass == .regular ? .regular : .compact,
             place: place

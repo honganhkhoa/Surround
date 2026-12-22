@@ -126,7 +126,7 @@ struct PublicGamesList: View {
 #if DEBUG
 private func publicGamesPreview(games: [Game]) -> some View {
     let nav = NavigationService()
-    nav.main.rootView = .publicGames
+    nav.select(.publicGames)
     return AppNavigationStack {
         PublicGamesList()
             .modifier(RootViewSwitchingMenu())
