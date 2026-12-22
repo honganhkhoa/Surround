@@ -1322,8 +1322,15 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
         turn(app, keeping: "the latest message") { $0.last == SurroundUITestContract.longChatLineCount }
 
         for _ in 1...2 {
-            element(ID.gameChatLog, in: app, matching: .scrollView).swipeDown()
-            let chat = settledLongChat(in: app)
+            // A busy host can lose a swipe: UIKit keeps a touch from the app
+            // until SpringBoard has ruled it is none of its gestures, and
+            // SpringBoard may get to it only once the finger has lifted.
+            var swiped: LongChat?
+            for _ in 1...3 where swiped?.linesOnScreen.contains(SurroundUITestContract.longChatLineCount) ?? true {
+                element(ID.gameChatLog, in: app, matching: .scrollView).swipeDown()
+                swiped = settledLongChat(in: app)
+            }
+            let chat = try XCTUnwrap(swiped)
             XCTAssertFalse(chat.linesOnScreen.contains(SurroundUITestContract.longChatLineCount))
             let place = try XCTUnwrap(chat.readersLine)
             turn(app, keeping: "message \(place)") { $0.contains(place) }
@@ -1355,7 +1362,11 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
             let place = try XCTUnwrap(chat.linesOnScreen.first), before = try XCTUnwrap(chat.rows[place])
             let distance = chat.list.height / 2
             let start = chatLog.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)),
+            // The finger rests before it moves. On a busy host the app or
+            // SpringBoard can get to a touch late, and the list then follows
+            // the finger only from where it has got to by then. Half a second
+            // would select text.
+            start.press(forDuration: 0.4, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)),
                         withVelocity: .slow, thenHoldForDuration: 0.3)
             chat = settledLongChat(in: app)
             // The drag starts to move the list some 10 points on.
