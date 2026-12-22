@@ -140,7 +140,16 @@ final class StackRouter: ObservableObject {
     }
 
     private(set) var users: [Int: OGSUser] = [:]
-    @Published private(set) var games: [Int: Game] = [:]
+    /// What each game opened from a profile or a biography shows, by its
+    /// route (`GamePage`). A page comes with its route and goes with it
+    /// (`discardInactiveState()`). Home's, Game history's and Public games'
+    /// games are the window's own, and have no page here.
+    @Published private(set) var pages: [StackRoute: GamePage] = [:]
+    /// The loads of the pages that show loading, by their tickets. A load
+    /// ends as its page is replaced or goes, whatever the page's views do.
+    private var pageLoads: [LoadTicket: AnyCancellable] = [:]
+    /// The number of the stack's latest ticket.
+    private var lastTicket: UInt64 = 0
     private(set) var activeGamesByPlayer: [Int: ProfileActiveGames] = [:]
     private(set) var aboutProfilesByPlayer: [Int: OGSPlayerProfile] = [:]
     private(set) var drafts: [UUID: ChallengeDraft] = [:]
@@ -456,13 +465,15 @@ final class StackRouter: ObservableObject {
         }
         if let tabRoot { navigation.gameIsPicked(on: tabRoot) }
         if returnToExistingGame(gameID: gameID, using: navigation) { return }
-        games[gameID] = game
-        present(.game(gameID))
+        let route = StackRoute.game(gameID)
+        setPage(.shown(game), at: route)
+        present(route)
     }
 
     /// A biography's game link stays in its originating stack, where it is a
-    /// pick like any other. Cached models retain their connection owner; an
-    /// uncached destination loads REST detail.
+    /// pick like any other. Cached models retain their connection owner; for
+    /// any other game the window loads its REST detail into the route's page
+    /// (`NavigationService.loadPage(at:in:)`).
     func openGame(gameID: Int, using navigation: NavigationService, service: OGSService) {
         guard gameID > 0 else { return }
         if let gameOpenOverride {
@@ -471,11 +482,16 @@ final class StackRouter: ObservableObject {
         }
         if let tabRoot { navigation.gameIsPicked(on: tabRoot) }
         if returnToExistingGame(gameID: gameID, using: navigation) { return }
+        let route = StackRoute.game(gameID)
         if let game = service.knownProfileGame(gameID: gameID)
             ?? service.cachedOverviewGame(gameID: gameID) {
-            games[gameID] = game
+            setPage(.shown(game), at: route)
+            present(route)
+        } else {
+            setPage(.loading(gameID: gameID), at: route)
+            present(route)
+            navigation.loadPage(at: route, in: self)
         }
-        present(.game(gameID))
     }
 
     private func returnToExistingGame(gameID: Int, using navigation: NavigationService) -> Bool {
@@ -496,10 +512,70 @@ final class StackRouter: ObservableObject {
         return false
     }
 
-    func updateGame(_ game: Game?, for gameID: Int) {
-        guard path.contains(.game(gameID)), let game, game.ogsID == gameID else { return }
-        guard games[gameID] !== game else { return }
-        games[gameID] = game
+    /// Game Detail's own copy of the game that the page at `route` shows,
+    /// as the game's connection gives it one. A page still loading, or
+    /// another game, changes nothing.
+    func updateShownGame(_ game: Game?, at route: StackRoute) {
+        guard let game, let shown = pages[route]?.game,
+              shown.ogsID == game.ogsID, shown !== game else { return }
+        pages[route]?.content = .shown(game)
+    }
+
+    /// Puts a page that shows `content` at `route`, with a new ticket, and
+    /// ends the load of the page it replaces. Pushes nothing: the route
+    /// comes on the stack in the same turn.
+    @discardableResult
+    private func setPage(_ content: GamePage.Content, at route: StackRoute) -> LoadTicket {
+        lastTicket += 1
+        let ticket = LoadTicket(route: route, number: lastTicket)
+        if let replaced = pages[route] { pageLoads[replaced.ticket] = nil }
+        pages[route] = GamePage(content: content, ticket: ticket)
+        return ticket
+    }
+
+    /// Holds `load` for the page `ticket` names, while that page stays and
+    /// still shows loading. Otherwise the load ends here.
+    func keep(_ load: AnyCancellable, for ticket: LoadTicket) {
+        guard let page = pages[ticket.route], page.ticket == ticket, page.isLoading else { return }
+        pageLoads[ticket] = load
+    }
+
+    /// Whether the page `ticket` names has its load already: one under way,
+    /// or one whose answer waits to reach the page.
+    func hasLoad(for ticket: LoadTicket) -> Bool { pageLoads[ticket] != nil }
+
+    /// The game that the page `ticket` names was loading comes. A page that
+    /// has gone, holds another ticket or no longer loads changes nothing,
+    /// and neither does another game. Says whether the page shows it.
+    @discardableResult
+    func fill(_ ticket: LoadTicket, with game: Game) -> Bool {
+        guard let page = pages[ticket.route], page.ticket == ticket,
+              case .loading(let gameID) = page.content, game.ogsID == gameID else { return false }
+        pageLoads[ticket] = nil
+        pages[ticket.route]?.content = .shown(game)
+        return true
+    }
+
+    /// The game that the page `ticket` names was loading could not be
+    /// loaded, and the page says so. Like `fill(_:with:)`, it changes only
+    /// that page while it loads. Says whether it did.
+    @discardableResult
+    func fail(_ ticket: LoadTicket) -> Bool {
+        guard let page = pages[ticket.route], page.ticket == ticket,
+              case .loading(let gameID) = page.content else { return false }
+        pageLoads[ticket] = nil
+        pages[ticket.route]?.content = .failed(gameID: gameID)
+        return true
+    }
+
+    /// The page at `route`, a game's route on the stack whose game has not
+    /// come, shows loading again with a new ticket, for the window to load
+    /// (`NavigationService.retryPage(at:in:)`). A page that shows its game
+    /// stays. Says whether it starts again.
+    func startPageAgain(at route: StackRoute) -> Bool {
+        guard case .game(let gameID) = route, path.contains(route), pages[route]?.game == nil else { return false }
+        setPage(.loading(gameID: gameID), at: route)
+        return true
     }
 
     func openHistory(for user: OGSUser, opponentID: Int? = nil) {
@@ -626,10 +702,11 @@ final class StackRouter: ObservableObject {
             }
         })
         users = users.filter { playerIDs.contains($0.key) }
-        let gameIDs = Set(path.compactMap { route -> Int? in
-            if case .game(let id) = route { return id }; return nil
-        })
-        games = games.filter { gameIDs.contains($0.key) }
+        // A page goes with its route, and its load with it.
+        if pages.keys.contains(where: { !path.contains($0) }) {
+            for (route, page) in pages where !path.contains(route) { pageLoads[page.ticket] = nil }
+            pages = pages.filter { path.contains($0.key) }
+        }
         let activeListIDs = Set(path.compactMap { route -> Int? in
             if case .playerActiveGames(let id) = route { return id }; return nil
         })
@@ -653,6 +730,48 @@ final class StackRouter: ObservableObject {
             activityListRoute = nil
         }
     }
+}
+
+/// What the route of a profile's or a biography's game shows: its game, or a
+/// screen of its own while the window loads the game, or after the load
+/// failed. The page is the stack's (`StackRouter.pages`), and so is its load,
+/// never a view's.
+struct GamePage {
+    enum Content {
+        case loading(gameID: Int)
+        case failed(gameID: Int)
+        case shown(Game)
+    }
+
+    fileprivate(set) var content: Content
+    /// This page among all its stack has had: a load answers only the page
+    /// it was started for.
+    let ticket: LoadTicket
+
+    /// The game the page shows, once it has come.
+    var game: Game? {
+        if case .shown(let game) = content { game } else { nil }
+    }
+
+    var isLoading: Bool {
+        if case .loading = content { true } else { false }
+    }
+
+    /// The game the page is for, shown or not.
+    var gameID: Int? {
+        switch content {
+        case .loading(let gameID), .failed(let gameID): gameID
+        case .shown(let game): game.ogsID
+        }
+    }
+}
+
+/// One page of one stack, and with it the load started for that page: the
+/// load's answer fills or fails that page alone, never a later one at the
+/// same route (`StackRouter.fill(_:with:)`).
+struct LoadTicket: Hashable {
+    let route: StackRoute
+    fileprivate let number: UInt64
 }
 
 /// The stacks of one window's tabs in SwiftUI's `TabView`, so that a tab
@@ -1392,7 +1511,7 @@ private struct StackHost<Content: View>: View {
         case .homeGame: nav.home.activeGame != nil
         case .historyGame: nav.gameHistory.activeGame != nil
         case .publicGame: nav.publicGames.activeGame != nil
-        case .game(let gameID): navigation.games[gameID] != nil
+        case .game: navigation.pages[route]?.game != nil
         default: false
         }
         return hasLoadedGame ? theme.foreground : nil
@@ -1494,7 +1613,7 @@ private struct StackHost<Content: View>: View {
         case .waitingGames:
             ActivityRouteList()
         case .game(let gameID):
-            StackGameDestination(gameID: gameID)
+            GameRouteScreen(route: route, gameID: gameID)
         case .playerHistory(let playerID, let opponentID):
             if let player = navigation.users[playerID] {
                 GameHistoryView(player: player, opponentID: opponentID,
@@ -1537,45 +1656,63 @@ private struct StackHost<Content: View>: View {
     }
 }
 
-/// Keeps a linked game's fetch and retry local to the game destination. The
-/// router owns the loaded model so covering it with Profile retains its state.
-private struct StackGameDestination: View {
-    @EnvironmentObject private var ogs: OGSService
+/// What the route of a profile's or a biography's game shows, from its page
+/// (`StackRouter.pages`): Game Detail once the game has come, and until then
+/// a screen that says it loads, or that it could not, with Try again. The
+/// load is the window's (`NavigationService.loadPage(at:in:)`), so it carries
+/// on while another screen or tab hides this one; appearing again starts
+/// nothing, and only Try again loads once more. As the route leaves, its page
+/// goes at once, and the screen keeps what the page showed until it has gone.
+private struct GameRouteScreen: View {
+    @EnvironmentObject private var nav: NavigationService
     @EnvironmentObject private var navigation: StackRouter
+    let route: StackRoute
     let gameID: Int
-    @State private var attempt = 0
-    @State private var failed = false
+    /// What the route's page showed last.
+    @State private var shownLast: Form?
 
-    private struct LoadIdentity: Equatable {
-        let gameID: Int
-        let accountID: Int?
-        let attempt: Int
+    private enum Form { case game, loading, failed }
+
+    /// What the route's page shows, while it has one.
+    private var pageForm: Form? {
+        switch navigation.pages[route]?.content {
+        case .shown?: .game
+        case .loading?: .loading
+        case .failed?: .failed
+        case nil: nil
+        }
     }
 
-    private var loadIdentity: LoadIdentity {
-        LoadIdentity(gameID: gameID, accountID: ogs.user?.id, attempt: attempt)
+    private var form: Form {
+        if let pageForm { return pageForm }
+        // A route still on the stack has lost its page, and offers Try again.
+        // One that is leaving keeps what its page showed, and Game Detail then
+        // draws the game it showed (`GameDetailView`'s departing game).
+        if navigation.path.contains(route) { return .failed }
+        return shownLast ?? .loading
     }
 
     var body: some View {
         Group {
-            if navigation.games[gameID] != nil {
+            switch form {
+            case .game:
                 GameDetailView(currentGame: Binding(
-                    get: { navigation.games[gameID] },
-                    set: { navigation.updateGame($0, for: gameID) }
+                    get: { navigation.pages[route]?.game },
+                    set: { navigation.updateShownGame($0, at: route) }
                 ), allowsActiveGamesCarousel: false)
-            } else if failed {
+            case .failed:
                 ContentUnavailableView {
                     Label("Unable to load game", systemImage: "squareshape.split.3x3")
                         .accessibilityIdentifier("profile.linkedGame.error")
                 } description: {
                     Text("Check your connection and try again. The game may no longer be available.")
                 } actions: {
-                    Button("Try again") { attempt += 1 }
+                    Button("Try again") { nav.retryPage(at: route, in: navigation) }
                         .buttonStyle(.bordered)
                         .accessibilityIdentifier("profile.linkedGame.retry")
                 }
                 .navigationTitle("Game")
-            } else {
+            case .loading:
                 ProgressView("Loading game…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .navigationTitle("Game")
@@ -1586,24 +1723,10 @@ private struct StackGameDestination: View {
         // Activity's bar never shows on a game's route: the loading and error
         // screens hide it until the game loads, and then the loaded Game
         // Detail registers its own place.
-        .activityPlace(navigation.games[gameID] == nil
-            ? .game(id: gameID, isOwnGame: false, isLive: false, isOver: false) : nil)
-        .task(id: loadIdentity) { await loadGame(for: loadIdentity) }
-    }
-
-    private func loadGame(for identity: LoadIdentity) async {
-        guard navigation.games[gameID] == nil else { return }
-        failed = false
-        do {
-            for try await game in ogs.getGameDetail(gameID: gameID).values {
-                try Task.checkCancellation()
-                guard identity == loadIdentity else { return }
-                navigation.updateGame(game, for: gameID)
-                return
-            }
-            if !Task.isCancelled { failed = true }
-        } catch {
-            if !Task.isCancelled { failed = true }
+        .activityPlace(form == .game
+            ? nil : .game(id: gameID, isOwnGame: false, isLive: false, isOver: false))
+        .onChange(of: pageForm, initial: true) { _, pageForm in
+            if let pageForm { shownLast = pageForm }
         }
     }
 }

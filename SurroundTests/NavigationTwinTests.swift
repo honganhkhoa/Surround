@@ -168,10 +168,10 @@ final class NavigationTwinTests: XCTestCase {
     // MARK: Loads that outlive their views (c3e84ff4)
 
     /// A profile's game page loads its game once, though the page goes from
-    /// the screen and appears again while it loads.
+    /// the screen and appears again while it loads. Held since step 1.3:
+    /// the load is the window's, and ends only with its page.
     @MainActor
     func testALoadSurvivesItsPageAppearingAgain() {
-        failsUntil("1.3", because: "the page's load is its view's task (StackGameDestination), which starts again")
         let probe = NavigationProbe()
         probe.select(.profile)
         probe.openProfile(7, in: .profile)

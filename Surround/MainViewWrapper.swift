@@ -60,7 +60,8 @@ struct MainViewWrapper: View {
         // covered; set before the first body returns, so a cold launch from a
         // link is held too.
         nav.holdNavigationWhileCovered(by: ogs, store: .shared)
-        // Messages' and Profile's stacks follow the account. Once per window.
+        // Ties the window to its account, once: Messages' and Profile's stacks
+        // follow it, and the window's game pages load through it.
         nav.attach(ogs)
         return Group {
             #if OGS_BETA
@@ -97,7 +98,10 @@ struct MainViewWrapper: View {
     private func previewRootView(
         using dependencies: PreviewDependencies
     ) -> some View {
-        MainView(allowsRemoteActivity: false)
+        // As every root does, so a preview's game pages load (and, offline,
+        // fail) through its service.
+        dependencies.nav.attach(dependencies.ogs)
+        return MainView(allowsRemoteActivity: false)
             .environmentObject(dependencies.ogs)
             .environmentObject(dependencies.sgs)
             .environmentObject(dependencies.nav)

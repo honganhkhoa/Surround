@@ -253,13 +253,20 @@ final class StackRouterTests: XCTestCase {
 
         XCTAssertEqual(router.path, [.homeGame])
         XCTAssertTrue(nav.home.activeGame === game)
-        XCTAssertTrue(router.games.isEmpty)
+        XCTAssertTrue(router.pages.isEmpty)
         XCTAssertTrue(router.aboutProfilesByPlayer.isEmpty)
     }
 
-    func testUncachedBiographyGameRetainsAboutAndAcceptsOnlyItsOwnLoadedModel() {
+    /// A biography's link to a game the service has no copy of opens the
+    /// game's page at once, and the window loads the game into it. Another
+    /// game fails the page, which stays failed as a second link returns to
+    /// it; Retry loads once more, a second link returns to the page, and
+    /// Back ends its load, whose answer then changes nothing.
+    func testUncachedBiographyGameRetainsAboutAndAcceptsOnlyItsOwnLoadedModel() throws {
         let router = Router()
         let nav = NavigationService()
+        let loads = ControlledGameLoads()
+        nav.gameLoader = loads.loader
         let service = OGSService.previewInstance(user: firstPlayer)
         let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(123))
         let wrongGame = Game(width: 9, height: 9, blackName: "Other Black", whiteName: "Other White", gameId: .OGS(124))
@@ -267,20 +274,98 @@ final class StackRouterTests: XCTestCase {
         router.openGame(gameID: 123, using: nav, service: service)
 
         XCTAssertEqual(router.path, [.playerAbout(firstPlayer.id), .game(123)])
-        XCTAssertNil(router.games[123])
-        router.updateGame(wrongGame, for: 123)
-        XCTAssertNil(router.games[123])
-        router.updateGame(game, for: 123)
-        XCTAssertTrue(router.games[123] === game)
+        XCTAssertEqual(form(of: router.pages[.game(123)]), "loading 123")
+        XCTAssertEqual(loads.started, [123], "The window loads the game for its page")
+        loads.answer(123, with: wrongGame)
+        XCTAssertEqual(form(of: router.pages[.game(123)]), "failed 123", "Another game fills no page")
+        router.openProfile(secondPlayer)
+        router.openGame(gameID: 123, using: nav, service: service)
+        XCTAssertEqual(router.path, [.playerAbout(firstPlayer.id), .game(123)], "A second link returns to the page")
+        XCTAssertEqual(form(of: router.pages[.game(123)]), "failed 123", "which stays failed until Retry")
+        XCTAssertEqual(loads.started, [123])
+        nav.retryPage(at: .game(123), in: router)
+        XCTAssertEqual(form(of: router.pages[.game(123)]), "loading 123")
+        loads.answer(123, with: game)
+        XCTAssertTrue(router.pages[.game(123)]?.game === game)
+        XCTAssertEqual(loads.started, [123, 123], "Retry loads once more")
         router.openProfile(secondPlayer)
         router.openGame(gameID: 123, using: nav, service: service)
         XCTAssertEqual(router.path, [.playerAbout(firstPlayer.id), .game(123)])
+        XCTAssertEqual(loads.started.count, 2, "The page already open is returned to, not loaded again")
         router.path.removeLast()
-        router.updateGame(game, for: 123)
-        XCTAssertTrue(router.games.isEmpty, "A late response must not revive a popped game.")
+        XCTAssertTrue(router.pages.isEmpty)
+        router.openGame(gameID: 123, using: nav, service: service)
+        let popped = try XCTUnwrap(router.pages[.game(123)]?.ticket)
+        router.path.removeLast()
+        XCTAssertEqual(loads.cancelled, [123], "Back ends the page's load")
+        XCTAssertFalse(router.fill(popped, with: game), "A late answer fills no page")
+        XCTAssertFalse(router.fail(popped))
+        router.updateShownGame(game, at: .game(123))
+        XCTAssertTrue(router.pages.isEmpty, "A late response must not revive a popped game.")
+        XCTAssertEqual(router.path, [.playerAbout(firstPlayer.id)])
         XCTAssertNotNil(router.aboutProfilesByPlayer[firstPlayer.id])
         router.path.removeLast()
         XCTAssertTrue(router.aboutProfilesByPlayer.isEmpty)
+    }
+
+    /// A page that loads has one load: asked to load again, the window starts
+    /// none, and the page keeps the load it has.
+    func testAPageThatLoadsStartsNoSecondLoad() {
+        let router = Router()
+        let nav = NavigationService()
+        let loads = ControlledGameLoads()
+        nav.gameLoader = loads.loader
+        let service = OGSService.previewInstance(user: firstPlayer)
+        router.openAbout(OGSPlayerProfile(user: firstPlayer, about: "Game link"))
+        router.openGame(gameID: 123, using: nav, service: service)
+        nav.loadPage(at: .game(123), in: router)
+        XCTAssertEqual(loads.started, [123])
+        XCTAssertEqual(loads.cancelled, [], "The load under way goes on")
+        loads.answer(123, with: Game(width: 19, height: 19, blackName: "Black", whiteName: "White",
+                                     gameId: .OGS(123)))
+        XCTAssertEqual(form(of: router.pages[.game(123)]), "game 123")
+    }
+
+    /// A load's answer fills only the page it was started for: not a later
+    /// page at the same route, and nothing once the page shows its game.
+    /// Game Detail's own copy of the same game replaces the one shown; a
+    /// copy of another game changes nothing.
+    func testAnAnswerFillsOnlyThePageItsLoadWasFor() throws {
+        let router = Router()
+        let nav = NavigationService()
+        let service = OGSService.previewInstance(user: firstPlayer)
+        let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(123))
+        router.openProfile(firstPlayer)
+        router.openGame(gameID: 123, using: nav, service: service)
+        let first = try XCTUnwrap(router.pages[.game(123)]?.ticket)
+        router.path.removeLast()
+        router.openGame(gameID: 123, using: nav, service: service)
+        let second = try XCTUnwrap(router.pages[.game(123)]?.ticket)
+        XCTAssertNotEqual(first, second)
+        XCTAssertFalse(router.fill(first, with: game), "A page that went is not filled at its route again")
+        XCTAssertFalse(router.fail(first))
+        XCTAssertEqual(form(of: router.pages[.game(123)]), "loading 123")
+        XCTAssertTrue(router.fill(second, with: game))
+        XCTAssertFalse(router.fail(second), "A page that shows its game keeps it")
+        XCTAssertFalse(router.startPageAgain(at: .game(123)), "and is not loaded again")
+        XCTAssertTrue(router.pages[.game(123)]?.game === game)
+
+        let other = Game(width: 9, height: 9, blackName: "Other Black", whiteName: "Other White", gameId: .OGS(124))
+        router.updateShownGame(other, at: .game(123))
+        XCTAssertTrue(router.pages[.game(123)]?.game === game, "Another game's copy changes nothing")
+        let copy = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(123))
+        router.updateShownGame(copy, at: .game(123))
+        XCTAssertTrue(router.pages[.game(123)]?.game === copy)
+    }
+
+    /// What a page shows, to compare in a test.
+    private func form(of page: GamePage?) -> String {
+        switch page?.content {
+        case .loading(let id)?: "loading \(id)"
+        case .failed(let id)?: "failed \(id)"
+        case .shown(let game)?: "game \(game.ogsID ?? 0)"
+        case nil: "no page"
+        }
     }
 
     func testInvalidBiographyIDsLeaveNavigationUntouched() {
@@ -293,7 +378,7 @@ final class StackRouterTests: XCTestCase {
             router.openGame(gameID: invalidID, using: nav, service: service)
         }
         XCTAssertEqual(router.path, [.playerAbout(firstPlayer.id)])
-        XCTAssertTrue(router.games.isEmpty)
+        XCTAssertTrue(router.pages.isEmpty)
         XCTAssertEqual(router.aboutProfilesByPlayer[firstPlayer.id]?.about, "Biography")
     }
 
@@ -308,7 +393,7 @@ final class StackRouterTests: XCTestCase {
         router.openGame(game, using: nav)
         XCTAssertEqual(router.path, [.homeGame])
         XCTAssertTrue(nav.home.activeGame === game)
-        XCTAssertTrue(router.games.isEmpty)
+        XCTAssertTrue(router.pages.isEmpty)
         XCTAssertTrue(router.users.isEmpty)
     }
 
@@ -322,10 +407,10 @@ final class StackRouterTests: XCTestCase {
         router.openHistory(for: secondPlayer, opponentID: firstPlayer.id)
         router.openGame(game, using: nav)
         XCTAssertEqual(router.path, [.profile(playerID: firstPlayer.id, selectionID: nil), .game(123)])
-        XCTAssertTrue(router.games[123] === game)
+        XCTAssertTrue(router.pages[.game(123)]?.game === game)
         XCTAssertNil(router.users[secondPlayer.id])
         router.path.removeLast()
-        XCTAssertTrue(router.games.isEmpty)
+        XCTAssertTrue(router.pages.isEmpty)
     }
 
     func testAStackWhoseGamesOpenElsewherePushesNoGame() {
@@ -343,7 +428,7 @@ final class StackRouterTests: XCTestCase {
 
         XCTAssertEqual(opened, [123, 124], "Each game opens outside the stack; an invalid id opens nothing.")
         XCTAssertEqual(router.path, [.profile(playerID: firstPlayer.id, selectionID: nil), .playerAbout(firstPlayer.id)])
-        XCTAssertTrue(router.games.isEmpty)
+        XCTAssertTrue(router.pages.isEmpty)
     }
 
     func testAnActivityItemIsItsOwnRoute() {
@@ -413,7 +498,7 @@ final class StackRouterTests: XCTestCase {
         XCTAssertTrue(router.activeGamesByPlayer[firstPlayer.id] === games)
         router.path.removeAll()
         XCTAssertTrue(router.users.isEmpty)
-        XCTAssertTrue(router.games.isEmpty)
+        XCTAssertTrue(router.pages.isEmpty)
         XCTAssertTrue(router.activeGamesByPlayer.isEmpty)
     }
 

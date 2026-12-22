@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 
 /// Plays a window's views for the unit tests, which run in xctest, with no
@@ -11,12 +12,12 @@ import XCTest
 /// says (`navigationResetID`), and each goes back to Home's or Public games'
 /// game as an open for that tab comes (`StackHost`). Until step 2.1 Home and
 /// Public games fetch the game an open asks for (`HomeView`,
-/// `PublicGamesList`), and until step 1.3 a profile's game page loads its own
-/// game (`StackGameDestination`). The probe does all of that by hand. On Back
-/// a list's binding hears that its route has gone before the list, appearing
-/// again, acts on what its slot holds (78c14b84). In UIKit's own pop, a
-/// layout can bring the list back first, the order that let 6ff030bb
-/// through, and the probe plays that order for it.
+/// `PublicGamesList`). The probe does all of that by hand. On Back a list's
+/// binding hears that its route has gone before the list, appearing again,
+/// acts on what its slot holds (78c14b84). In UIKit's own pop, a layout can
+/// bring the list back first, the order that let 6ff030bb through, and the
+/// probe plays that order for it. Since step 1.3 the window loads a
+/// profile's game page itself, through the probe's loader (`loads`).
 ///
 /// Every action the probe takes ends as the views have acted on it
 /// (`settleViews()`). The games it opens are never at hand unless a test
@@ -50,6 +51,8 @@ final class NavigationProbe {
     let window: NavigationService
     /// The window's service, from which a profile's game pages take games.
     let service = OGSService.previewInstance()
+    /// The window's loader of a profile's game pages.
+    let loads = ControlledGameLoads()
     /// The tabs whose views SwiftUI has built.
     private var tabsWithViews: Set<RootView>
     /// The window's covering, when the test made one.
@@ -74,19 +77,10 @@ final class NavigationProbe {
     /// The tabs whose bindings hear of a route going before their lists act
     /// again: those the system's Back just went back in.
     private var departuresFirst: Set<RootView> = []
-    /// The game pages on screen whose loads are under way.
-    private var pageLoads: Set<PageLoad> = []
-    /// The game pages whose loads failed.
-    private var failedPages: Set<PageLoad> = []
-    /// The loads started, by game.
-    private var loadsStarted: [Int: Int] = [:]
+    /// The fetches Home and Public games started, by game.
+    private var fetchesStarted: [Int: Int] = [:]
     /// The games the window's service already has.
     private var gamesAtHand: [Int: Game] = [:]
-
-    private struct PageLoad: Hashable {
-        let tab: RootView
-        let gameID: Int
-    }
 
     /// A window with Home selected, whose `tabs` SwiftUI has built, every
     /// one unless the test says otherwise. A covered window has something
@@ -94,6 +88,7 @@ final class NavigationProbe {
     /// (`coverGoes()`).
     init(viewsOf tabs: Set<RootView> = Set(RootView.allCases), covered: Bool = false) {
         window = NavigationService()
+        window.gameLoader = loads.loader
         tabsWithViews = tabs
         resetHeard = window.navigationResetID
         if covered {
@@ -121,15 +116,20 @@ final class NavigationProbe {
         case .historyGame:
             return window.gameHistory.activeGame?.ogsID.map(Shows.game) ?? .screen(route)
         case .game(let id):
-            if stack.games[id] != nil { return .game(id) }
-            return failedPages.contains(PageLoad(tab: tab, gameID: id)) ? .failed(id) : .loading(id)
+            switch stack.pages[route]?.content {
+            case .shown?: return .game(id)
+            case .loading?: return .loading(id)
+            // A route on the stack with no page offers Try again (`GameRouteScreen`).
+            case .failed?, nil: return .failed(id)
+            }
         default:
             return .screen(route)
         }
     }
 
-    /// How many loads of `gameID`'s game were started.
-    func loads(of gameID: Int) -> Int { loadsStarted[gameID, default: 0] }
+    /// How many loads of `gameID`'s game were started, by a list or by the
+    /// window.
+    func loads(of gameID: Int) -> Int { fetchesStarted[gameID, default: 0] + loads.loads(of: gameID) }
 
     /// Whether an open of the window's own waits for the window to be
     /// cleared.
@@ -171,7 +171,7 @@ final class NavigationProbe {
 
     /// Whether the window still keeps a record of `gameID`'s game in `tab`,
     /// on screen or not: one of the slots of Home's or Public games', or a
-    /// game of the tab's stack.
+    /// page of the tab's stack.
     func remembers(_ gameID: Int, in tab: RootView) -> Bool {
         switch tab {
         case .home:
@@ -183,7 +183,7 @@ final class NavigationProbe {
         default:
             break
         }
-        return window.stack(for: tab).games[gameID] != nil
+        return window.stack(for: tab).pages.values.contains { $0.gameID == gameID }
     }
 
     /// The game being loaded for `gameID` comes.
@@ -193,10 +193,7 @@ final class NavigationProbe {
             openFetches[id] = nil
             if window.pendingGameOpen?.id == id { window.finishGameOpen(open, with: game) }
         }
-        for load in pageLoads where load.gameID == gameID {
-            pageLoads.remove(load)
-            window.stack(for: load.tab).updateGame(game, for: gameID)
-        }
+        loads.answer(gameID, with: game)
         settleViews()
     }
 
@@ -210,10 +207,7 @@ final class NavigationProbe {
             default: window.clearPendingGameOpen(id: id)
             }
         }
-        for load in pageLoads where load.gameID == gameID {
-            pageLoads.remove(load)
-            failedPages.insert(load)
-        }
+        loads.fail(gameID)
         settleViews()
     }
 
@@ -296,16 +290,14 @@ final class NavigationProbe {
     /// window empties those stacks first, and a window that comes back has
     /// lost all its views, so its stacks started over
     /// (`StackRouter.removeHost(_:)`). It checks who owns what the views
-    /// did: the new views' state is new and they appear, a list's own
-    /// Task, such as Home's fetch, runs on, and a page's load, a task of its
-    /// view, ends.
+    /// did: the new views' state is new and they appear, and a list's own
+    /// Task, such as Home's fetch, runs on, as does a page's load, the
+    /// window's.
     func buildViewsAgain(of tab: RootView) {
         tabsWithViews.insert(tab)
         openTakenUp[tab] = nil
         if tab == .home { homesFailedOpen = nil }
         pathHeard[tab] = nil
-        pageLoads = pageLoads.filter { $0.tab != tab }
-        failedPages = failedPages.filter { $0.tab != tab }
         settleViews()
     }
 
@@ -315,18 +307,15 @@ final class NavigationProbe {
         tabsWithViews.remove(tab)
         openTakenUp[tab] = nil
         pathHeard[tab] = nil
-        pageLoads = pageLoads.filter { $0.tab != tab }
         settleViews()
     }
 
     /// The views of the tabs that SwiftUI has built act on what changed,
-    /// update after update until they change nothing more, and the game
-    /// page on screen loads its game.
+    /// update after update until they change nothing more.
     func settleViews() {
         var updates = 0
         while settleOnce(), updates < 8 { updates += 1 }
         XCTAssertLessThan(updates, 8, "The probe's views never settled")
-        updatePageLoads()
     }
 
     /// One update of the views, which says whether they changed anything:
@@ -480,26 +469,7 @@ final class NavigationProbe {
         }
         window.stack(for: tab).clearTab(for: open, using: window)
         openFetches[open.id] = open
-        loadsStarted[open.ogsGameID, default: 0] += 1
-    }
-
-    /// The game page on top of the selected tab's stack is on screen: it
-    /// loads its game while it has none, unless its load failed. A page
-    /// that goes from the screen ends its load (`.task(id:)`).
-    private func updatePageLoads() {
-        let selected = window.main.rootView
-        var onScreen: PageLoad?
-        if tabsWithViews.contains(selected),
-           case .game(let id) = window.stack(for: selected).path.last,
-           window.stack(for: selected).games[id] == nil {
-            onScreen = PageLoad(tab: selected, gameID: id)
-        }
-        pageLoads = pageLoads.filter { $0 == onScreen }
-        failedPages = failedPages.filter { window.stack(for: $0.tab).path.contains(.game($0.gameID)) }
-        if let onScreen, !pageLoads.contains(onScreen), !failedPages.contains(onScreen) {
-            pageLoads.insert(onScreen)
-            loadsStarted[onScreen.gameID, default: 0] += 1
-        }
+        fetchesStarted[open.ogsGameID, default: 0] += 1
     }
 
     static func game(_ id: Int) -> Game {
@@ -508,25 +478,80 @@ final class NavigationProbe {
 }
 
 /// What covers a probe's window, such as a sheet. It stays until the test
-/// says that it has gone, and the window looks at it when it asks to.
+/// says that it has gone, and the window looks at it when it asks to: for
+/// the open that waits, and for a page's answer that waits while it moves.
 @MainActor
 private final class ProbeCovering: WindowPresentations {
     private(set) var names = ["A sheet"]
     private(set) var isMoving = false
-    private var nextLook: (() -> Void)?
+    private var nextLooks: [() -> Void] = []
 
     func dismiss(animated: Bool) { isMoving = true }
 
-    func looksAgain(_ look: @escaping () -> Void) { nextLook = look }
+    func looksAgain(_ look: @escaping () -> Void) { nextLooks.append(look) }
 
     /// UIKit took everything away, and the window looks until it knows.
     func goes() {
         names = []
         isMoving = false
         for _ in 0..<NavigationService.emptyLooksInARow {
-            guard let look = nextLook else { return }
-            nextLook = nil
-            look()
+            let looks = nextLooks
+            nextLooks = []
+            guard !looks.isEmpty else { return }
+            looks.forEach { $0() }
         }
+    }
+}
+
+/// A window's game loader for tests (`NavigationService.gameLoader`): each
+/// load waits until the test answers it, and says when it ends unanswered.
+final class ControlledGameLoads {
+    /// The game of each load started, in order.
+    private(set) var started: [Int] = []
+    /// The game of each load that ended before it was answered, in order.
+    private(set) var cancelled: [Int] = []
+    /// The loads that wait for an answer.
+    private var waiting: [(gameID: Int, subject: PassthroughSubject<Game, Error>)] = []
+
+    var loader: GameLoader {
+        GameLoader { [weak self] gameID in
+            guard let self else { return Empty().eraseToAnyPublisher() }
+            let subject = PassthroughSubject<Game, Error>()
+            self.started.append(gameID)
+            self.waiting.append((gameID, subject))
+            return subject
+                .handleEvents(receiveCancel: { [weak self, weak subject] in
+                    guard let self, let subject,
+                          let index = self.waiting.firstIndex(where: { $0.subject === subject }) else { return }
+                    self.waiting.remove(at: index)
+                    self.cancelled.append(gameID)
+                })
+                .eraseToAnyPublisher()
+        }
+    }
+
+    /// How many loads of `gameID`'s game were started.
+    func loads(of gameID: Int) -> Int { started.filter { $0 == gameID }.count }
+
+    /// How many loads of `gameID`'s game wait for an answer.
+    func waiting(for gameID: Int) -> Int { waiting.filter { $0.gameID == gameID }.count }
+
+    /// Every load of `gameID`'s game that waits gets `game`.
+    func answer(_ gameID: Int, with game: Game) {
+        for subject in take(gameID) {
+            subject.send(game)
+            subject.send(completion: .finished)
+        }
+    }
+
+    /// Every load of `gameID`'s game that waits fails.
+    func fail(_ gameID: Int) {
+        for subject in take(gameID) { subject.send(completion: .failure(URLError(.notConnectedToInternet))) }
+    }
+
+    private func take(_ gameID: Int) -> [PassthroughSubject<Game, Error>] {
+        let taken = waiting.filter { $0.gameID == gameID }.map(\.subject)
+        waiting.removeAll { $0.gameID == gameID }
+        return taken
     }
 }

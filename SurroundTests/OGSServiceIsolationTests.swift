@@ -449,8 +449,11 @@ final class OGSServiceIsolationTests: XCTestCase {
         XCTAssertTrue(socket.emittedCommands.isEmpty)
     }
 
+    /// Back from a game page that loads ends its load, which the window
+    /// started for the page: the request stops, and its late response
+    /// changes neither the page nor the game the service already had.
     @MainActor
-    func testCancelledGameDetailTaskStopsTransportWithoutLateModelMutation() async throws {
+    func testBackFromALoadingGamePageStopsTransportWithoutLateModelMutation() async throws {
         let gameID = 845_011
         let ogsGame = try installGameDetailResponse(gameID: gameID)
         FinishedGameCache.shared.clear()
@@ -486,34 +489,26 @@ final class OGSServiceIsolationTests: XCTestCase {
         canonicalGame.$ogsRawData.dropFirst().sink { _ in lateModelMutation.fulfill() }
             .store(in: &cancellables)
 
+        // The service already has the game, so a link would open it at once.
+        // Here the page has no game, and loads it as after Retry, through the
+        // service that the window is attached to.
+        let navigation = NavigationService()
+        navigation.attach(service)
         let router = StackRouter()
         router.present(.playerAbout(101))
         router.present(.game(gameID))
-        let taskFinished = expectation(description: "linked-game task cancelled")
-        let task = Task { @MainActor in
-            defer { taskFinished.fulfill() }
-            do {
-                for try await game in service.getGameDetail(gameID: gameID).values {
-                    try Task.checkCancellation()
-                    router.updateGame(game, for: gameID)
-                    return
-                }
-            } catch {
-                if !Task.isCancelled { XCTFail("Unexpected game-detail error: \(error)") }
-            }
-        }
-        defer { task.cancel() }
+        navigation.retryPage(at: .game(gameID), in: router)
+        XCTAssertEqual(router.pages[.game(gameID)]?.isLoading, true)
 
         await fulfillment(of: [requestStarted], timeout: 5)
         router.remove(.game(gameID))
-        task.cancel()
-        await fulfillment(of: [requestStopped, taskFinished], timeout: 5)
+        await fulfillment(of: [requestStopped], timeout: 5)
         responseGate.signal()
         await fulfillment(of: [responseReleased], timeout: 5)
         await fulfillment(of: [lateModelMutation], timeout: 0.25)
 
         XCTAssertEqual(router.path, [.playerAbout(101)])
-        XCTAssertTrue(router.games.isEmpty)
+        XCTAssertTrue(router.pages.isEmpty)
         XCTAssertTrue(service.knownProfileGame(gameID: gameID) === canonicalGame)
         XCTAssertNil(canonicalGame.ogsRawData)
         XCTAssertNil(FinishedGameCache.shared.data(forGameID: gameID))

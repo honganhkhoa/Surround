@@ -962,7 +962,9 @@ final class AppRouteTests: XCTestCase {
         var isMoving = false
         /// The dismissals asked for: whether each was animated.
         private(set) var dismissals: [Bool] = []
-        private var nextLook: (() -> Void)?
+        /// The looks the service asked for, oldest first. Each is its own, as
+        /// in the app: a clear's and a game page's answer's wait side by side.
+        private var nextLooks: [() -> Void] = []
 
         /// UIKit starts to close it, and ignores another dismissal meanwhile.
         func dismiss(animated: Bool) {
@@ -971,22 +973,27 @@ final class AppRouteTests: XCTestCase {
         }
 
         func comesUp() { names = ["A sheet"] }
-        func looksAgain(_ look: @escaping () -> Void) { nextLook = look }
+        func looksAgain(_ look: @escaping () -> Void) { nextLooks.append(look) }
 
-        /// The service takes its next look. Says whether it was to take one.
+        /// The service takes the oldest look it asked for. Says whether it was
+        /// to take one.
         @discardableResult
         func isLookedAt() -> Bool {
-            guard let look = nextLook else { return false }
-            nextLook = nil
-            look()
+            guard !nextLooks.isEmpty else { return false }
+            nextLooks.removeFirst()()
             return true
         }
 
-        /// UIKit took everything away, and the service looks until it knows.
+        /// UIKit took everything away, and the service looks until it knows:
+        /// each round, every look it had asked for.
         func goes(looks: Int = NavigationService.emptyLooksInARow) {
             names = []
             isMoving = false
-            for _ in 0..<looks { isLookedAt() }
+            for _ in 0..<looks {
+                let round = nextLooks
+                nextLooks = []
+                for look in round { look() }
+            }
         }
     }
 
@@ -1556,8 +1563,115 @@ final class AppRouteTests: XCTestCase {
     /// The game on top of a stack.
     @MainActor
     private func topGame(of stack: StackRouter) -> Game? {
-        guard case .game(let id)? = stack.path.last else { return nil }
-        return stack.games[id]
+        guard let route = stack.path.last, case .game = route else { return nil }
+        return stack.pages[route]?.game
+    }
+
+    /// A game page's answer waits while something is on its way in or out
+    /// of the window, as an open does, and then fills the page.
+    @MainActor
+    func testAGamePagesAnswerWaitsWhileAPresentationMoves() throws {
+        try skipOnTheMac()
+        let (navigation, covering) = coveredWindow()
+        let loads = ControlledGameLoads()
+        navigation.gameLoader = loads.loader
+        let stack = navigation.stack(for: .profile)
+        stack.openProfile(playerID: 7)
+        stack.openGame(gameID: 90_101, using: navigation, service: .previewInstance())
+        covering.isMoving = true
+        loads.answer(90_101, with: NavigationProbe.game(90_101))
+        XCTAssertEqual(stack.pages[.game(90_101)]?.isLoading, true, "It waits while the sheet moves")
+        XCTAssertTrue(covering.isLookedAt())
+        XCTAssertEqual(stack.pages[.game(90_101)]?.isLoading, true, "and looks again")
+        covering.isMoving = false
+        XCTAssertTrue(covering.isLookedAt())
+        XCTAssertEqual(stack.pages[.game(90_101)]?.game?.ogsID, 90_101)
+        XCTAssertFalse(covering.isLookedAt(), "Then it looks no more")
+    }
+
+    /// An answer that waits while a presentation moves fills only the page
+    /// its load was for: not the page that took its place, as you went Back
+    /// and followed the same link again, or as a new account loaded the page
+    /// again. It changes no stack either; the new load fills the page where
+    /// it stands, under whatever was pushed over it.
+    @MainActor
+    func testAWaitingAnswerFillsNoPageThatTookItsPlace() throws {
+        try skipOnTheMac()
+        let gameID = 90_301
+        for change in ["Back, then the same link", "A new account"] {
+            let (navigation, covering) = coveredWindow()
+            let ogs = OGSService.previewInstance()
+            ogs.user = OGSUser(username: "First", id: 101)
+            navigation.attach(ogs)
+            let loads = ControlledGameLoads()
+            navigation.gameLoader = loads.loader
+            let stack = navigation.stack(for: .home)
+            stack.openProfile(playerID: 7)
+            stack.openGame(gameID: gameID, using: navigation, service: ogs)
+            covering.isMoving = true
+            loads.answer(gameID, with: NavigationProbe.game(gameID))
+            XCTAssertEqual(stack.pages[.game(gameID)]?.isLoading, true, "\(change): the answer waits")
+
+            if change == "A new account" {
+                ogs.user = OGSUser(username: "Second", id: 102)
+            } else {
+                stack.remove(.game(gameID))
+                stack.openGame(gameID: gameID, using: navigation, service: ogs)
+            }
+            XCTAssertEqual(loads.started, [gameID, gameID], "\(change): the page loads again")
+            let path = stack.path
+            covering.isMoving = false
+            XCTAssertTrue(covering.isLookedAt(), "\(change): the waiting answer looks again")
+            XCTAssertEqual(stack.pages[.game(gameID)]?.isLoading, true, "\(change): and fills nothing")
+            XCTAssertEqual(stack.path, path, "\(change): nor moves anything")
+            XCTAssertFalse(covering.isLookedAt(), "\(change): then it looks no more")
+
+            stack.openProfile(playerID: 8)
+            let covered = stack.path
+            loads.answer(gameID, with: NavigationProbe.game(gameID))
+            XCTAssertEqual(stack.pages[.game(gameID)]?.game?.ogsID, gameID, "\(change): the new load fills it")
+            XCTAssertEqual(stack.path, covered, "\(change): under the profile pushed over it")
+        }
+    }
+
+    /// A new account loads again each game page whose game has not come,
+    /// in every stack whose pages the window loaded, a sheet's too; a page
+    /// that shows its game keeps it. Messages' and Profile's stacks are
+    /// emptied as before, and their pages' loads end.
+    @MainActor
+    func testANewAccountLoadsAgainEachPageWhoseGameHasNotCome() {
+        let navigation = NavigationService(), ogs = OGSService.previewInstance()
+        ogs.user = OGSUser(username: "First", id: 101)
+        navigation.attach(ogs)
+        let loads = ControlledGameLoads()
+        navigation.gameLoader = loads.loader
+        let home = navigation.stack(for: .home), sheet = StackRouter()
+        let profile = navigation.stack(for: .profile)
+        let (loading, failed, shown, inASheet, onProfile) = (90_201, 90_202, 90_203, 90_204, 90_205)
+        for (stack, gameID) in [(home, loading), (home, failed), (home, shown), (sheet, inASheet), (profile, onProfile)] {
+            stack.openProfile(playerID: gameID)
+            stack.openGame(gameID: gameID, using: navigation, service: ogs)
+        }
+        loads.fail(failed)
+        loads.answer(shown, with: NavigationProbe.game(shown))
+        XCTAssertEqual(loads.started, [loading, failed, shown, inASheet, onProfile])
+
+        ogs.user = OGSUser(username: "First", id: 101)
+        XCTAssertEqual(loads.started.count, 5, "The same account loads nothing again")
+        ogs.user = OGSUser(username: "Second", id: 102)
+        XCTAssertEqual(loads.started.sorted(), [loading, loading, failed, failed, shown, inASheet, inASheet, onProfile],
+                       "Each page whose game has not come loads again")
+        XCTAssertEqual(loads.cancelled.sorted(), [loading, inASheet, onProfile], "Their earlier loads end")
+        XCTAssertEqual(home.pages[.game(failed)]?.isLoading, true, "A page that failed loads again")
+        XCTAssertEqual(home.pages[.game(shown)]?.game?.ogsID, shown, "A page that shows its game keeps it")
+        XCTAssertTrue(profile.pages.isEmpty, "Profile's stack is emptied")
+        let (homePath, sheetPath) = (home.path, sheet.path)
+        loads.answer(loading, with: NavigationProbe.game(loading))
+        loads.answer(inASheet, with: NavigationProbe.game(inASheet))
+        XCTAssertEqual(home.pages[.game(loading)]?.game?.ogsID, loading)
+        XCTAssertEqual(sheet.pages[.game(inASheet)]?.game?.ogsID, inASheet)
+        XCTAssertEqual(home.path, homePath, "A page is filled where it stands, under other screens")
+        XCTAssertEqual(sheet.path, sheetPath)
     }
 
     /// Every open takes away what covers the window, through UIKit, and

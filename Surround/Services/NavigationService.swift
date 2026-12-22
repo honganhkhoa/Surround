@@ -207,6 +207,28 @@ struct GameOpenResolver<GameValue> {
     }
 }
 
+#if MAIN_APP || TESTING
+/// Where a window's game pages get the games it has no copy of
+/// (`NavigationService.loadPage(at:in:)`).
+struct GameLoader {
+    /// The game's REST detail: one game, or an error. The publisher answers
+    /// on the main queue, as the service's requests do, and ending its
+    /// subscription ends the request.
+    var fetch: (_ gameID: Int) -> AnyPublisher<Game, Error>
+
+    /// The window's own service, which the window does not keep alive.
+    static func service(_ ogs: OGSService) -> GameLoader {
+        GameLoader { [weak ogs] gameID in
+            ogs?.getGameDetail(gameID: gameID) ?? Empty().eraseToAnyPublisher()
+        }
+    }
+
+    /// Never answers: a page opened before the window has its service loads
+    /// until `NavigationService.attach(_:)` gives it one.
+    static let none = GameLoader { _ in Empty(completeImmediately: false).eraseToAnyPublisher() }
+}
+#endif
+
 struct MainViewParameters {
     var rootView: RootView = .home
     #if MAIN_APP || TESTING
@@ -323,7 +345,8 @@ class NavigationService: ObservableObject {
     }
 
     /// Empties Messages' and Profile's stacks as the window's account
-    /// changes (`attach(_:)`).
+    /// changes, and loads again each page whose game has not come
+    /// (`attach(_:)`).
     private var accountChanges: AnyCancellable?
 
     /// Ties the window to its account, once. Messages and Profile show the
@@ -334,16 +357,105 @@ class NavigationService: ObservableObject {
     /// Profile's in SwiftUI's `TabView` was emptied by `AccountProfileView`,
     /// which still empties the iPad account sheet's own stack. The same
     /// account set again changes nothing.
+    ///
+    /// The window's game pages load their games from `ogs`: a page opened
+    /// before then loads now, and a new account loads again each page whose
+    /// game has not come (`loadPagesAgain()`).
     func attach(_ ogs: OGSService) {
         guard accountChanges == nil else { return }
+        gameLoader = .service(ogs)
+        loadPagesAgain()
         accountChanges = ogs.$user
             .map { $0?.id }
             .removeDuplicates()
             .dropFirst()
             .sink { [weak self] _ in
-                self?.stack(for: .privateMessages).reset(preserving: nil)
-                self?.stack(for: .profile).reset(preserving: nil)
+                guard let self else { return }
+                self.stack(for: .privateMessages).reset(preserving: nil)
+                self.stack(for: .profile).reset(preserving: nil)
+                self.loadPagesAgain()
             }
+    }
+
+    /// Where this window's game pages get their games; `attach(_:)` gives it
+    /// the window's service, and tests their own.
+    var gameLoader = GameLoader.none
+    /// The stacks whose pages this window has loaded, a sheet's too, while
+    /// they live: a new account loads their pages again.
+    private let pageStacks = NSHashTable<StackRouter>.weakObjects()
+
+    /// Loads the game of the page at `route` of `stack`, which shows loading.
+    /// The load is the page's: it ends as the page is replaced or goes
+    /// (`StackRouter.keep(_:for:)`), whatever the page's views do, and its
+    /// answer changes that page alone (`answer(_:for:in:)`). A page has one
+    /// load: asked again, this starts none.
+    func loadPage(at route: StackRoute, in stack: StackRouter) {
+        guard let page = stack.pages[route], case .loading(let gameID) = page.content,
+              !stack.hasLoad(for: page.ticket) else { return }
+        pageStacks.add(stack)
+        let ticket = page.ticket
+        var answered = false
+        let load = gameLoader.fetch(gameID)
+            .first()
+            .sink { [weak self, weak stack] _ in
+                // A game came first, or the load failed.
+                guard !answered else { return }
+                answered = true
+                guard let self, let stack else { return }
+                self.onTheMainQueue { self.answer(nil, for: ticket, in: stack) }
+            } receiveValue: { [weak self, weak stack] game in
+                answered = true
+                guard let self, let stack else { return }
+                self.onTheMainQueue { self.answer(game, for: ticket, in: stack) }
+            }
+        stack.keep(load, for: ticket)
+    }
+
+    /// The person's Try again on the page at `route` of `stack`, whose game
+    /// could not be loaded: it shows loading again and loads once more.
+    func retryPage(at route: StackRoute, in stack: StackRouter) {
+        guard stack.startPageAgain(at: route) else { return }
+        loadPage(at: route, in: stack)
+    }
+
+    /// A new account loads again each page whose game has not come: the
+    /// old account's request cannot finish, and a game it could not load
+    /// may be the new one's to see. A page that shows its game keeps it, as
+    /// when each page's load was its view's.
+    private func loadPagesAgain() {
+        for stack in pageStacks.allObjects {
+            for route in stack.pages.keys where stack.startPageAgain(at: route) {
+                loadPage(at: route, in: stack)
+            }
+        }
+    }
+
+    /// The one way a load's answer reaches its page: with its game it fills
+    /// the page that `ticket` names, without it it fails the page, and it
+    /// does nothing else (`StackRouter.fill(_:with:)`, `StackRouter.fail(_:)`).
+    /// Off the Mac it first waits while a presentation is on its way in or
+    /// out, as an open waits for the window: SwiftUI can make the bar items
+    /// of a game put in place then more than once (`waitsForTheWindow`).
+    private func answer(_ game: Game?, for ticket: LoadTicket, in stack: StackRouter, look: Int = 1) {
+        #if !targetEnvironment(macCatalyst)
+        let isMoving = MainActor.assumeIsolated { windowPresentations?.isMoving == true }
+        if isMoving, look < Self.longestClearing {
+            looksAgain { [weak self, weak stack] in
+                guard let self, let stack else { return }
+                self.answer(game, for: ticket, in: stack, look: look + 1)
+            }
+            return
+        }
+        #endif
+        // A game that is not the page's, which the service never gives,
+        // fails the page as no game does.
+        if let game, stack.fill(ticket, with: game) { return }
+        stack.fail(ticket)
+    }
+
+    /// Runs `body` now on the main queue, or on it soon from elsewhere.
+    private func onTheMainQueue(_ body: @escaping () -> Void) {
+        if Thread.isMainThread { body() } else { DispatchQueue.main.async(execute: body) }
     }
 
     /// Set by the window's root: navigation waits while this window's account
