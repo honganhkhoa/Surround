@@ -1586,6 +1586,82 @@ final class AppRouteTests: XCTestCase {
         }
     }
 
+    /// No view writes the window's record of where it is, which only the
+    /// window (NavigationService.swift) and its stacks (StackRouter.swift)
+    /// keep: no other file of the app's takes a tab's stack from the window,
+    /// writes a stack's path, names the window's reset, replaces its main
+    /// parameters, chooses the tab, or names the window's game slots or Game
+    /// history's flag. The slots and the flag go in step 1.4, and the tab is
+    /// chosen through the window from step 1.5 (`NavigationTwinTests` says
+    /// what the steps are). Until then only those may fail; the rest holds
+    /// already. Detours the compiler allows and no pattern finds, such as a
+    /// key path to the window's main parameters or a bare reference to
+    /// `stack(for:)`, are left to review: none exists, and each would be
+    /// deliberate.
+    @MainActor
+    func testNoViewWritesTheNavigationRecord() throws {
+        typealias Name = (pattern: String, what: String, finds: [String], passes: [String])
+        let held: [Name] = [
+            (#"\bstack\s*\(\s*for\s*:"#, "takes a tab's stack from the window",
+             ["nav.stack(for: .home)", "window.stack(\n    for: .home)"], ["nav.stacks(forAll: true)"]),
+            (#"\b(navigation|router|stack|stackRouter|tabStack)\.path\s*(=[^=]|\.(append|insert|remove\w*)\()"#,
+             "writes a stack's path",
+             ["navigation.path = []", "router.path.append(.waitingGames)", "stack.path.removeLast()"],
+             ["navigation.path == []", "router.path.last"]),
+            (#"\bnavigationResetID\b"#, "names the window's reset", ["nav.navigationResetID"], []),
+            (#"(?<!let )(?<!var )\bmain\s*=[^=]"#, "replaces the window's main parameters",
+             ["nav.main = MainViewParameters()"], ["guard let main = boards.first", "nav.main == saved"]),
+        ]
+        let untilStep15: [Name] = [
+            (#"\bmain\.rootView\s*=[^=]"#, "chooses the tab",
+             ["nav.main.rootView = .home"], ["nav.main.rootView == .home"]),
+            (#"\b(home|publicGames|gameHistory)\.activeGame|\$(home|publicGames|gameHistory)\b[^\n]*\bactiveGame"#,
+             "names one of the window's game slots",
+             ["nav.home.activeGame = nil", "nav.home.activeGameShowsCarousel = true",
+              "navigation.$home.map { $0.activeGame?.ogsID }"],
+             ["ogs.$publicGames.sink { _ in }"]),
+            (#"\bshowingGameHistory\b"#, "names Game history's flag", ["nav.home.showingGameHistory = true"], []),
+        ]
+        // Each pattern compiles and tells what it forbids from what it doesn't,
+        // so a pattern that can never match cannot pass for one that holds.
+        for name in held + untilStep15 {
+            XCTAssertNoThrow(try NSRegularExpression(pattern: name.pattern), "The pattern that \(name.what) compiles")
+            for line in name.finds {
+                XCTAssertNotNil(line.range(of: name.pattern, options: .regularExpression), "\(name.what): \(line)")
+            }
+            for line in name.passes {
+                XCTAssertNil(line.range(of: name.pattern, options: .regularExpression), "\(name.what), wrongly: \(line)")
+            }
+        }
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Surround")
+        guard FileManager.default.isReadableFile(atPath: #filePath) else {
+            throw XCTSkip("The source tree is not readable from this test run.")
+        }
+        let keepers: Set<String> = ["NavigationService.swift", "StackRouter.swift"]
+        let sources = try (FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)?
+            .compactMap { $0 as? URL } ?? [])
+            .filter { $0.pathExtension == "swift" && !keepers.contains($0.lastPathComponent) }
+            .map { (name: $0.lastPathComponent, text: try String(contentsOf: $0, encoding: .utf8)) }
+        XCTAssertGreaterThan(sources.count, 100, "The scan found the app's sources")
+        func scan(_ names: [Name]) {
+            for source in sources {
+                for name in names where source.text.range(of: name.pattern, options: .regularExpression) != nil {
+                    XCTFail("\(source.name) \(name.what). Only the window and its stacks may.")
+                }
+            }
+        }
+        scan(held)
+        // As a step takes the last of one of these away, it moves up.
+        let options = XCTExpectedFailure.Options()
+        options.isStrict = true
+        XCTExpectFailure("""
+            Until step 1.5 of the navigation rewrite: views choose the tab, and name the window's game slots and \
+            Game history's flag, which steps 1.4 and 1.5 take away.
+            """, options: options)
+        scan(untilStep15)
+    }
+
     /// The Mac runs every open at once (`NavigationService.holdsInternal`).
     private func skipOnTheMac() throws {
         #if targetEnvironment(macCatalyst)
