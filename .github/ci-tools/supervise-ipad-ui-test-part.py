@@ -897,6 +897,7 @@ CALL_GRAPH = re.compile(r"^Call graph:\n +\d+ Thread_", re.MULTILINE)
 # December 6, 2026). One that was cut at its limit had printed every job, so
 # what a list printed is read whether or not it was cut.
 LAUNCHCTL_LIMIT_SECONDS = 15
+UUID_PATTERN = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 # A capture still running when the step ends may take this long to finish.
 CAPTURE_FINISH_SECONDS = 15
 APP_JOB = re.compile(r"UIKitApplication:" + re.escape(TESTED_BUNDLES[0]) + r"(?:\[[^\]\s]+\])+")
@@ -1487,6 +1488,33 @@ def is_priority_query(activity):
     return any(key in activity for key in PRIORITY_QUERY_IDS)
 
 
+def simulator_app_process(simulator, pid=None):
+    """Identify one installation of Surround on this simulator by PID, start time and path.
+
+    Simulator apps are host processes. Read executable names, never arguments,
+    and keep the listing out of the diagnostics. With LC_ALL=C, lstart is
+    five fields (Tue Dec 22 10:57:41 2026). A path can contain spaces.
+    """
+    selection = ["-axww"] if pid is None else ["-ww", "-p", str(pid)]
+    try:
+        listing = subprocess.run(["ps", *selection, "-o", "pid=,lstart=,comm="], env=dict(os.environ, LC_ALL="C"),
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 text=True, errors="replace", check=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    app = re.compile(r"/.*/CoreSimulator/Devices/" + re.escape(simulator.upper())
+                     + r"/data/Containers/Bundle/Application/" + UUID_PATTERN + r"/Surround\.app/Surround")
+    found = None
+    for line in listing.stdout.splitlines():
+        fields = line.split(None, 6)
+        if len(fields) != 7 or not fields[0].isdigit() or not app.fullmatch(fields[-1]):
+            continue
+        if found is not None or int(fields[0]) <= 0:
+            return None
+        found = (int(fields[0]), " ".join(fields[1:6]), fields[-1])
+    return found
+
+
 class StackCaptures:
     """Samples the processes a stalled activity waits on, off the console
     thread. Only the first keyboard capture can overlap a regular capture."""
@@ -1518,15 +1546,19 @@ class StackCaptures:
     def busy(self):
         return self.future is not None and not self.future.done()
 
-    def request(self, kind, test, activity, quiet, still, checkpoint=None):
+    def prepare_query_app(self):
+        # Never hold up the console or occupy an ordinary capture slot.
+        return self.pool.submit(simulator_app_process, self.simulator)
+
+    def request(self, kind, test, activity, quiet, still, checkpoint=None, query_app=None):
         """Sample for `kind` within its limit and available worker slots.
 
         `still()` says whether the activity is still the console's latest.
         """
         with self.lock:
-            self.request_locked(kind, test, activity, quiet, still, checkpoint)
+            self.request_locked(kind, test, activity, quiet, still, checkpoint, query_app)
 
-    def request_locked(self, kind, test, activity, quiet, still, checkpoint):
+    def request_locked(self, kind, test, activity, quiet, still, checkpoint, query_app):
         if self.stop.is_set():
             return
         if kind in APP_STALLS and self.probe_read is not None and not self.probe_read.is_set():
@@ -1554,7 +1586,7 @@ class StackCaptures:
                 else "backboardd dropped touch events")
         print("[SurroundCI] {} in {}; sampling stacks into {}.".format(
             what, test or "no test", self.output / "stacks" / name), file=sys.stderr, flush=True)
-        future = self.pool.submit(self.capture, kind, self.output / "stacks" / name, record, still, keyboard)
+        future = self.pool.submit(self.capture, kind, self.output / "stacks" / name, record, still, keyboard, query_app)
         if keyboard:
             self.keyboard_future = future
         else:
@@ -1587,7 +1619,30 @@ class StackCaptures:
             record["callGraph"] = False
         return record
 
-    def capture(self, kind, directory, record, still, keyboard=False):
+    def query_jobs(self, directory, record, query_app, still):
+        # Nine of ten lookups in runs 461–472 timed out in launchctl.
+        # Never wait on the early read or trust a cached PID on its own.
+        start = time.monotonic()
+        candidate = None
+        if query_app.done() and not query_app.cancelled() and not query_app.exception():
+            candidate = query_app.result()
+        if candidate and simulator_app_process(self.simulator, candidate[0]) == candidate:
+            record["queryProcess"] = {"source": "ps", "verificationSeconds": round(time.monotonic() - start, 3)}
+            return {"app": candidate[0]}
+        if not still():
+            record["queryProcess"] = {"source": None, "reason": "query ended before fallback"}
+            return {}
+        record["queryProcess"] = {"source": "launchctl", "reason": "unverified" if candidate else "no candidate"}
+        return self.jobs(directory, record)
+
+    def release_query_slot(self, record):
+        # Keep the discovery record, but no sample used these slots.
+        with self.lock:
+            self.counts["ownGameQuery"] -= 1
+            if not is_priority_query(record["activity"]):
+                self.other_queries -= 1
+
+    def capture(self, kind, directory, record, still, keyboard=False, query_app=None):
         notice = None
         try:
             directory.mkdir(parents=True)
@@ -1595,10 +1650,18 @@ class StackCaptures:
                 command = ["xcrun", "simctl", "spawn", self.simulator, "notifyutil", "-p", KEYBOARD_SNAPSHOT]
                 notice = self.pool.submit(collect, command, directory / "notify.log", KEYBOARD_NOTICE_SECONDS,
                                           self.stop.is_set, survivors=self.survivors)
-            pids = record["pids"] = self.jobs(directory, record)
+            if kind == "ownGameQuery" and query_app is not None:
+                pids = self.query_jobs(directory, record, query_app, still)
+            else:
+                pids = self.jobs(directory, record)
+            record["pids"] = pids
             roles = [role for role in CAPTURE_ROLES[kind] if role in pids]
             if not roles:
-                record["error"] = missing_jobs(record["launchctl"], CAPTURE_ROLES[kind])
+                if "launchctl" in record:
+                    record["error"] = missing_jobs(record["launchctl"], CAPTURE_ROLES[kind])
+                if kind == "ownGameQuery" and not still():
+                    record.update(rounds=[], activityEndedBeforeRound=1)
+                    self.release_query_slot(record)
                 return
             # The rounds count from the first, which starts once the job list is
             # read: a slow list delays them all and never bunches them.
@@ -1616,11 +1679,7 @@ class StackCaptures:
                     if kind in APP_STALLS and not still():
                         record["activityEndedBeforeRound"] = number
                         if kind == "ownGameQuery" and number == 1:
-                            # Keep the discovery record, but no sample used these slots.
-                            with self.lock:
-                                self.counts[kind] -= 1
-                                if not is_priority_query(record["activity"]):
-                                    self.other_queries -= 1
+                            self.release_query_slot(record)
                         break
                     taken = {"atUTC": utc_stamp()}
                     if kind == "appIdleWait" and not keyboard:
@@ -1731,9 +1790,11 @@ class StallWatch:
     too long. Each app idle wait that does joins `idle_waits`, as {"test",
     "start", "end" (epoch seconds), "endedWith" (the line that ended it)}."""
 
-    def __init__(self, request, scale=1, idle_waits=None, watch_own_game_queries=False, watch_keyboard_idle=None):
+    def __init__(self, request, scale=1, idle_waits=None, watch_own_game_queries=False, watch_keyboard_idle=None,
+                 prepare_query_app=None):
         self.request = request
         self.watch_own_game_queries = watch_own_game_queries
+        self.prepare_query_app = prepare_query_app
         self.watch_keyboard_idle = watch_keyboard_idle
         self.keyboard_requested = False  # One dedicated capture per step, including a rerun.
         self.quiet = {kind: seconds * scale for kind, seconds in QUIET_SECONDS.items()}
@@ -1742,6 +1803,7 @@ class StallWatch:
 
     def reset(self):
         self.test = self.test_started = self.activity = self.checkpoint = None
+        self.query_app = None
         self.keyboard_armed = False
 
     def close(self, now, line=None):
@@ -1768,10 +1830,15 @@ class StallWatch:
             # A slow launch can use up the snapshot before Messages opens.
             if self.test and self.test == self.watch_keyboard_idle and PLAYER_SEARCH_FIELD in description:
                 self.keyboard_armed = True
-            if (self.watch_own_game_queries and self.test == OWN_GAME_TEST
-                    and description.startswith(("Checking existence of ", "Find the "))
-                    and not QUERY_RETRY.search(description)):
-                self.activity.update(kind="ownGameQuery", checkpoint=self.checkpoint)
+            if self.watch_own_game_queries and self.test == OWN_GAME_TEST:
+                if description.startswith(("Launch " + TESTED_BUNDLES[0], "Terminate " + TESTED_BUNDLES[0])):
+                    self.query_app = None
+                elif (description.startswith(("Checking existence of ", "Find the "))
+                      and not QUERY_RETRY.search(description)):
+                    # At test start the previous test's app may still be alive.
+                    if self.prepare_query_app and self.query_app is None:
+                        self.query_app = self.prepare_query_app()
+                    self.activity.update(kind="ownGameQuery", checkpoint=self.checkpoint)
         elif self.watch_own_game_queries and self.test == OWN_GAME_TEST:
             checkpoint = OWN_GAME_CHECKPOINT.match(text)
             if checkpoint:
@@ -1797,7 +1864,8 @@ class StallWatch:
                 self.idle_waits.append(activity["wait"])
             # Use identity so even an identical query in a rerun cannot revive a pending sample.
             self.request(kind, self.test, activity["description"], now - activity["since"],
-                         lambda: self.activity is activity, activity.get("checkpoint"))
+                         lambda: self.activity is activity, activity.get("checkpoint"),
+                         self.query_app if kind == "ownGameQuery" else None)
 
 
 class DropWatch:
@@ -2995,7 +3063,7 @@ def run(args):
     try:
         host.start()
         supervisor.watch = StallWatch(captures.request, args.stall_scale, idle_waits, args.watch_own_game_queries,
-                                      args.watch_keyboard_idle)
+                                      args.watch_keyboard_idle, captures.prepare_query_app)
         status["stackProbe"] = stack_probe(captures)
         if drops is not None:
             drops.start()
@@ -3187,7 +3255,7 @@ def main():
     args = parser.parse_args()
     if args.watch_keyboard_idle is not None and not re.fullmatch(r"\w+/\w+/\w+", args.watch_keyboard_idle):
         parser.error("--watch-keyboard-idle requires TARGET/CLASS/METHOD")
-    if not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", args.simulator):
+    if not re.fullmatch(UUID_PATTERN, args.simulator):
         parser.error("--simulator must be an exact UUID, never 'booted'")
     if args.command and args.command[0] == "--":
         args.command.pop(0)
