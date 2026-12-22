@@ -184,49 +184,60 @@ final class StackRouter: ObservableObject {
         isActive = active
     }
 
-    /// The views that draw this stack, for as long as SwiftUI keeps their
-    /// state (`addHost(_:)`). A tab's stack outlives its views: while
-    /// SwiftUI builds a tab again, as for a new account, the new view comes
-    /// before the old one goes.
-    private var hosts = Set<UUID>()
-    /// Those of them on screen in the selected tab.
-    private var activeHosts = Set<UUID>()
-
-    /// The view `host` draws this stack from now on. Told as SwiftUI makes
-    /// the view's state, never from its appearance.
-    func addHost(_ host: UUID) {
-        hosts.insert(host)
+    /// The views on screen that draw this stack, each with whether its tab
+    /// is the selected one; the stack is active while any such view's is. A
+    /// tab's stack outlives its views: while SwiftUI builds a tab again, as
+    /// for a new account, the new view appears before the old one goes.
+    private var hosts: [UUID: Bool] = [:] {
+        didSet { setActive(hosts.values.contains(true)) }
     }
 
-    /// SwiftUI dropped the state of the view `host`, whether or not that
-    /// view said it had disappeared, as when the system disconnects a
-    /// background scene whose window comes back later. A tab's stack whose
-    /// last view went starts over, as it did when each view owned its
-    /// stack: a window that comes back shows each tab's root, or the game or
-    /// Game history its list showed (`startOver()`).
-    func removeHost(_ host: UUID) {
-        hosts.remove(host)
-        setActive(false, host: host)
-        guard hosts.isEmpty, tabRoot != nil else { return }
+    /// The view `host`, which draws this stack, came on screen. A view says
+    /// it through its window (`NavigationService.hostAppeared`).
+    func hostAppeared(_ host: UUID, inSelectedTab isSelected: Bool) {
+        hosts[host] = isSelected
+    }
+
+    /// The view `host` left the screen.
+    func hostDisappeared(_ host: UUID) {
+        hosts[host] = nil
+    }
+
+    /// The window selected another tab. A view that is not on screen has no
+    /// say, nor has one that has outlived its window.
+    func tabChanged(for host: UUID, isSelected: Bool) {
+        guard hosts[host] != nil else { return }
+        hosts[host] = isSelected
+    }
+
+    /// This stack's window has closed, or the system took it away until the
+    /// person comes back to it (`NavigationService.windowClosed()`). The
+    /// stack forgets the window's views, which may never say that they left
+    /// the screen, and starts over, as when each view owned its stack: a
+    /// window that comes back shows each tab's root, or the game or Game
+    /// history its list showed. A sheet that it shows again has a new stack.
+    func windowClosed() {
+        hosts = [:]
         startOver()
-    }
-
-    /// The view `host` that draws this stack is on screen in the selected
-    /// tab, or no longer is. The stack is active while any such view is.
-    func setActive(_ active: Bool, host: UUID) {
-        if active { activeHosts.insert(host) } else { activeHosts.remove(host) }
-        setActive(!activeHosts.isEmpty)
     }
 
     /// What a new stack has: no screen over its root, and nothing asked of
     /// the tab bar or reported to the tab's container. A tab's lists keep
     /// their games, and Home its Game history, with the pages they show:
     /// those were the window's to keep when each view owned its stack, and
-    /// came back with the tab's views.
+    /// came back with the tab's views. SwiftUI then builds a list under its
+    /// game too, and it takes up a link that came meanwhile (seen on iOS
+    /// 18.6, 26.5 and 27.2). The game's new screen asks for the tab bar to
+    /// hide as it appears; the old one's request would last as long as its
+    /// state, which can outlive the window, and hide the tab bar at the
+    /// tab's root.
     private func startOver() {
         topRouteShowsGameReport = nil
+        tabBarRequests = [:]
+        poppedTabBarOwners = []
         let kept = path.filter(\.isAListsOwn)
         if path != kept { path = kept }
+        updateScreensHideTabBar()
         hidTabBarWhileSelected = false
         followsSelectedTab = false
         openThatClearedTab = nil
@@ -871,30 +882,6 @@ struct AppSidebarInsets: Equatable {
     }
 }
 
-/// A view that draws a stack, for as long as SwiftUI keeps its state
-/// (`StackHost`): the stack hears of it as the state is made, and again as
-/// the state goes, whether or not the view said it had disappeared
-/// (`StackRouter.addHost(_:)`, `removeHost(_:)`). Outside the app's own
-/// views, so the unit tests can make and release one.
-final class StackHostLifetime: ObservableObject {
-    let id = UUID()
-    private weak var router: StackRouter?
-
-    init(router: StackRouter) {
-        self.router = router
-        router.addHost(id)
-    }
-
-    deinit {
-        // Never publish while SwiftUI is tearing views down: the stack hears
-        // on the main queue's next turn, after a view SwiftUI builds again
-        // in the same update has made its own state. A presented stack may
-        // go with its view first, and then there is nothing to tell.
-        let id = id
-        DispatchQueue.main.async { [weak router] in router?.removeHost(id) }
-    }
-}
-
 #if MAIN_APP
 /// Central switch for reclaiming Duo's empty navigation inset in compact layouts.
 enum AppNavigationLayout {
@@ -1244,7 +1231,7 @@ extension View {
 /// hosts and a cancelled back swipe all send disappear and appear while the
 /// screen stays on top of its own stack. Appearing and disappearing only
 /// refresh from the path. The registration ends when SwiftUI drops the
-/// screen's state, including in a scene the system disconnects.
+/// screen's state, which can be some time after its window has closed.
 private struct ActivityPlaceRegistration: ViewModifier {
     @EnvironmentObject private var nav: NavigationService
     @EnvironmentObject private var stackRouter: StackRouter
@@ -1457,13 +1444,12 @@ extension EnvironmentValues {
 
 /// A tab's own stack. Its router is the window's
 /// (`NavigationService.stack(for:)`), made with the window and kept for its
-/// life. When SwiftUI builds this view again, as it does Messages' and
-/// Profile's for a new account, the new view is made before the old one
-/// goes, so the stack does not start over (for a new account the window
-/// has emptied those two stacks itself, `NavigationService.attach(_:)`).
-/// Once every view of the tab has gone, as when the system disconnects the
-/// window, the stack starts over: back to its root, or to the game or Game
-/// history its list showed, with their pages (`StackRouter.removeHost(_:)`).
+/// life: SwiftUI may build this view again, as it does Messages' for a new
+/// account, and Profile's in the UIKit containers; the window has emptied
+/// those two stacks itself by then (`NavigationService.attach(_:)`). As the
+/// window closes, the stack starts over: back to its root, or to the game or
+/// Game history its list showed, with their pages
+/// (`StackRouter.windowClosed()`).
 struct TabStack<Content: View>: View {
     private let navigation: StackRouter
     private let content: () -> Content
@@ -1524,17 +1510,12 @@ private struct StackHost<Content: View>: View {
     private var rootView: RootView? { navigation.tabRoot }
     @ObservedObject private var navigation: StackRouter
     private let content: () -> Content
-    @State private var isVisible = false
-    /// This view among those that draw its stack, for as long as SwiftUI
-    /// keeps its state.
-    @StateObject private var lifetime: StackHostLifetime
+    /// This view among those that draw its stack.
+    @State private var host = UUID()
 
     init(navigation: StackRouter, content: @escaping () -> Content) {
         self.navigation = navigation
         self.content = content
-        // Made once per view state, so the stack hears of it as SwiftUI
-        // makes the view, not as the view appears.
-        _lifetime = StateObject(wrappedValue: StackHostLifetime(router: navigation))
     }
 
     /// The native Back button belongs to this host, outside the destination's
@@ -1591,20 +1572,16 @@ private struct StackHost<Content: View>: View {
         .environment(\.openPlayerProfile) { navigation.openProfile($0) }
         .environment(\.openPlayerConversation) { navigation.openConversation($0) }
         .onAppear {
-            isVisible = true
-            updateActivity()
+            nav.hostAppeared(host, of: navigation, inSelectedTab: isInSelectedTab)
             reportGameRoutes()
         }
-        .onDisappear {
-            isVisible = false
-            updateActivity()
+        .onDisappear { navigation.hostDisappeared(host) }
+        .onChange(of: nav.rootView) { _, _ in
+            navigation.tabChanged(for: host, isSelected: isInSelectedTab)
         }
-        .onChange(of: nav.rootView) { _, _ in updateActivity() }
     }
 
-    private func updateActivity() {
-        navigation.setActive(isVisible && (rootView == nil || rootView == nav.rootView), host: lifetime.id)
-    }
+    private var isInSelectedTab: Bool { rootView == nil || rootView == nav.rootView }
 
     /// A tab's own stack in the iPad container tells its tab's context
     /// whether its top route shows a game, from the path itself, which every

@@ -143,6 +143,15 @@ struct IPadTabContainer: UIViewControllerRepresentable {
         )
     }
 
+    /// iPadOS 18 keeps the tabs of a tab bar controller that has gone, each
+    /// with its screens' controller, and SwiftUI then makes the selected
+    /// tab's views anew there (seen on 18.6, not on 26.5 or 27.2). A window
+    /// that has closed would so go on drawing that tab's stack, beside the
+    /// views of the window as it comes back.
+    static func dismantleUIViewController(_ controller: UITabBarController, coordinator: Coordinator) {
+        coordinator.releaseTabContent()
+    }
+
     @MainActor
     final class Coordinator: NSObject, UITabBarControllerDelegate, UITabBarController.Sidebar.Delegate {
         private var parent: IPadTabContainer
@@ -314,6 +323,12 @@ struct IPadTabContainer: UIViewControllerRepresentable {
             nowSection.rootView = nowSectionRoot()
             // The bar state, sign-in or a tab's content changed.
             recomputeAccessory(reason: "update")
+        }
+
+        /// The container goes, and every tab's views with it, whoever still
+        /// holds their controllers.
+        func releaseTabContent() {
+            for host in hosts.values { host.rootView = AnyView(EmptyView()) }
         }
 
         /// MainView's inputs; the registry is subscribed to once.

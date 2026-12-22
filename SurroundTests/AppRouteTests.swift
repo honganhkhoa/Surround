@@ -1341,14 +1341,13 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(navigation.homesGame?.ogsID, 45)
     }
 
-    /// A window whose views went away drops the open that waited, and looks
-    /// no more.
+    /// A window that closes drops the open that waited, and looks no more.
     @MainActor
-    func testAWindowWhoseViewsWentRunsNothing() throws {
+    func testAWindowThatClosesRunsNothing() throws {
         try skipOnTheMac()
         let (navigation, covering) = coveredWindow()
         navigation.goToActiveGame(game: makeGame(45))
-        navigation.dropHeldNavigation()
+        navigation.windowClosed()
         XCTAssertTrue(covering.isLookedAt())
         XCTAssertFalse(covering.isLookedAt())
         covering.goes()
@@ -1356,6 +1355,49 @@ final class AppRouteTests: XCTestCase {
 
         navigation.goToActiveGame(game: makeGame(46))
         XCTAssertEqual(navigation.homesGame?.ogsID, 46, "Its next open runs")
+    }
+
+    /// A window that closes starts each of its tabs over, and none of its
+    /// stacks is active, whether or not its views have gone. The tab stays
+    /// selected and Home keeps its game, as the window always kept them for
+    /// when it comes back.
+    @MainActor
+    func testAWindowThatClosesStartsItsTabsOver() {
+        let navigation = NavigationService()
+        navigation.goToActiveGame(game: makeGame(45))
+        let home = navigation.stack(for: .home), about = navigation.stack(for: .about)
+        home.openProfile(playerID: 7)
+        about.openProfile(playerID: 8)
+        navigation.hostAppeared(UUID(), of: home, inSelectedTab: true)
+
+        navigation.windowClosed()
+
+        XCTAssertEqual(navigation.rootView, .home)
+        XCTAssertEqual(home.path, [.homeGame])
+        XCTAssertEqual(navigation.homesGame?.ogsID, 45)
+        XCTAssertFalse(home.isActive)
+        XCTAssertEqual(about.path, [])
+    }
+
+    /// The stack of a sheet starts over with its window too: the sheet's
+    /// views stay when the window closes under it, and its game would keep
+    /// its connection. Another window's sheet stays as it is.
+    @MainActor
+    func testAWindowThatClosesStartsItsSheetsOver() {
+        let window = NavigationService(), other = NavigationService()
+        let sheets = [window, other].map { navigation in
+            let sheet = StackRouter()
+            sheet.openProfile(playerID: 7)
+            navigation.hostAppeared(UUID(), of: sheet, inSelectedTab: true)
+            return sheet
+        }
+
+        window.windowClosed()
+
+        XCTAssertEqual(sheets[0].path, [])
+        XCTAssertFalse(sheets[0].isActive, "Its game lets go of its connection")
+        XCTAssertEqual(sheets[1].path.count, 1)
+        XCTAssertTrue(sheets[1].isActive)
     }
 
     /// A game the user picks while the window is being cleared for an open,
@@ -1675,10 +1717,10 @@ final class AppRouteTests: XCTestCase {
         }
     }
 
-    /// A new account loads again each game page whose game has not come,
-    /// in every stack whose pages the window loaded, a sheet's too; a page
-    /// that shows its game keeps it. Messages' and Profile's stacks are
-    /// emptied as before, and their pages' loads end.
+    /// A new account loads again each game page whose game has not come, in
+    /// every stack of the window, a sheet's too; a page that shows its game
+    /// keeps it. Messages' and Profile's stacks are emptied as before, and
+    /// their pages' loads end.
     @MainActor
     func testANewAccountLoadsAgainEachPageWhoseGameHasNotCome() {
         let navigation = NavigationService(), ogs = OGSService.previewInstance()
@@ -1687,6 +1729,7 @@ final class AppRouteTests: XCTestCase {
         let loads = ControlledGameLoads()
         navigation.gameLoader = loads.loader
         let home = navigation.stack(for: .home), sheet = StackRouter()
+        navigation.hostAppeared(UUID(), of: sheet, inSelectedTab: true)
         let profile = navigation.stack(for: .profile)
         let (loading, failed, shown, inASheet, onProfile) = (90_201, 90_202, 90_203, 90_204, 90_205)
         for (stack, gameID) in [(home, loading), (home, failed), (home, shown), (sheet, inASheet), (profile, onProfile)] {
@@ -2044,10 +2087,9 @@ final class AppRouteTests: XCTestCase {
         XCTAssertTrue(windowB.handle(appURL: try link(.publicGames, game: 102)))
         windowB.handle(route: try route(.home, game: 103))
 
-        // B's views go while it is covered: the window closed, or the system
-        // disconnected its scene.
+        // B closes while it is covered, or the system takes its scene away.
         let publishes = Count(windowB.objectWillChange)
-        windowB.dropHeldNavigation()
+        windowB.windowClosed()
         XCTAssertNil(windowB.heldTap)
         XCTAssertNil(windowB.heldInternalNavigation)
         XCTAssertEqual(publishes.value, 0)

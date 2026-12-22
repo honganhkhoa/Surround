@@ -246,9 +246,9 @@ final class NavigationProbe {
     /// SwiftUI builds `tab`'s views anew while the tab's stack stays. No
     /// rebuild the app makes today does this for Home or Public games: a
     /// new account builds only Messages' and Profile's views again, and the
-    /// window empties those stacks first, and a window that comes back has
-    /// lost all its views, so its stacks started over
-    /// (`StackRouter.removeHost(_:)`). It checks who owns what the views
+    /// window empties those stacks first, and a window that comes back
+    /// started its stacks over as it closed
+    /// (`NavigationService.windowClosed()`). It checks who owns what the views
     /// did: the new views' state is new and they appear, and a list's own
     /// Task, such as Home's fetch, runs on, as does a page's load, the
     /// window's.

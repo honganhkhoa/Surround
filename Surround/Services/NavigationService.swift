@@ -335,12 +335,11 @@ class NavigationService: ObservableObject {
     let swiftUITabStacks = SwiftUITabStacks()
 
     /// Each tab's own stack, made with the window and kept for its life. A
-    /// tab keeps its screens while SwiftUI builds its views again; once all
-    /// of them have gone, the stack starts over
-    /// (`StackRouter.removeHost(_:)`). The window reads any tab's stack
-    /// whether or not its views exist yet. A constant, so a path's change
-    /// never publishes through this service. Sheets, covers and popovers keep
-    /// stacks of their own.
+    /// tab keeps its screens while SwiftUI builds its views again, and starts
+    /// over as the window closes (`windowClosed()`). The window reads any
+    /// tab's stack whether or not its views exist yet. A constant, so a
+    /// path's change never publishes through this service. Sheets, covers and
+    /// popovers keep stacks of their own (`presentedStacks`).
     private let tabStacks = Dictionary(uniqueKeysWithValues: RootView.allCases.map {
         ($0, StackRouter(tab: $0))
     })
@@ -350,6 +349,21 @@ class NavigationService: ObservableObject {
         guard let stack = tabStacks[tab] else { preconditionFailure("Every tab has a stack") }
         return stack
     }
+
+    /// The stacks that this window's sheets, covers and popovers brought on
+    /// screen, while they live. Their views own them.
+    private let presentedStacks = NSHashTable<StackRouter>.weakObjects()
+
+    /// The view `host`, which draws `stack`, came on screen in this window.
+    /// Only so does a stack become active, so none that is can be missing
+    /// among the window's (`stacks`).
+    func hostAppeared(_ host: UUID, of stack: StackRouter, inSelectedTab isSelected: Bool) {
+        if stack.tabRoot == nil { presentedStacks.add(stack) }
+        stack.hostAppeared(host, inSelectedTab: isSelected)
+    }
+
+    /// Every stack of this window: its tabs', and those of what it presents.
+    private var stacks: [StackRouter] { tabStacks.values + presentedStacks.allObjects }
 
     /// Empties Messages' and Profile's stacks as the window's account
     /// changes, and loads again each page whose game has not come
@@ -387,9 +401,6 @@ class NavigationService: ObservableObject {
     /// Where this window's game pages get their games; `attach(_:)` gives it
     /// the window's service, and tests their own.
     var gameLoader = GameLoader.none
-    /// The stacks whose pages this window has loaded, a sheet's too, while
-    /// they live: a new account loads their pages again.
-    private let pageStacks = NSHashTable<StackRouter>.weakObjects()
 
     /// Loads the game of the page at `route` of `stack`, which shows loading.
     /// The load is the page's: it ends as the page is replaced or goes
@@ -399,7 +410,6 @@ class NavigationService: ObservableObject {
     func loadPage(at route: StackRoute, in stack: StackRouter) {
         guard let page = stack.pages[route], case .loading(let gameID) = page.content,
               !stack.hasLoad(for: page.ticket) else { return }
-        pageStacks.add(stack)
         let ticket = page.ticket
         var answered = false
         let load = gameLoader.fetch(gameID)
@@ -425,12 +435,12 @@ class NavigationService: ObservableObject {
         loadPage(at: route, in: stack)
     }
 
-    /// A new account loads again each page whose game has not come: the
-    /// old account's request cannot finish, and a game it could not load
-    /// may be the new one's to see. A page that shows its game keeps it, as
+    /// A new account loads again each page whose game has not come, a sheet's
+    /// too: the old account's request cannot finish, and a game it could not
+    /// load may be the new one's to see. A page that shows its game keeps it, as
     /// when each page's load was its view's.
     private func loadPagesAgain() {
-        for stack in pageStacks.allObjects {
+        for stack in stacks {
             for route in stack.pages.keys where stack.startPageAgain(at: route, by: .window) {
                 loadPage(at: route, in: stack)
             }
@@ -628,13 +638,19 @@ class NavigationService: ObservableObject {
         if let internalNavigation { begin(internalNavigation) }
     }
 
-    /// The window's views went away: it closed, or the system disconnected
-    /// its scene. What it held is lost, so no later lowering replays it, nor
-    /// the end of a clearing that was under way.
-    func dropHeldNavigation() {
+    /// The window closed, or the system took its scene away until the person
+    /// comes back to it, and this service is used again. What it held is
+    /// lost, so no later lowering replays it, nor the end of a clearing that
+    /// was under way, and each of its stacks starts over, a sheet's too
+    /// (`StackRouter.windowClosed()`). UIKit says so
+    /// (`UIKitWindowPresentations`), never the window's views: they can
+    /// outlive it, and a sheet's did each time (seen on iPadOS 18.6, 26.5
+    /// and 27.2).
+    func windowClosed() {
         heldTap = nil
         heldInternalNavigation = nil
         clearing = nil
+        for stack in stacks { stack.windowClosed() }
     }
 
     /// The user picked a game on a tab. The pick is the latest thing they
@@ -1390,12 +1406,21 @@ extension View {
 
 /// UIKit's own list of what a window presents, from the window's root up. The
 /// app keeps none: SwiftUI clears the flag of whatever UIKit takes away, as it
-/// does when a person swipes a sheet down.
+/// does when a person swipes a sheet down. It says when the window has closed
+/// too.
 @MainActor
 final class UIKitWindowPresentations: WindowPresentations {
     private(set) weak var window: UIWindow?
+    private var closing: AnyCancellable?
 
-    init(window: UIWindow) { self.window = window }
+    /// `closed` runs once, as UIKit disconnects the window's scene.
+    init(window: UIWindow, closed: @escaping () -> Void) {
+        self.window = window
+        guard let session = window.windowScene?.session.persistentIdentifier else { return }
+        closing = NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)
+            .first { ($0.object as? UIScene)?.session.persistentIdentifier == session }
+            .sink { _ in closed() }
+    }
 
     private var presented: [UIViewController] {
         guard let root = window?.rootViewController else { return [] }
@@ -1410,7 +1435,9 @@ final class UIKitWindowPresentations: WindowPresentations {
     }
 }
 
-/// A view of no size that hands the navigation its window.
+/// A view of no size that hands the navigation its window as it comes into
+/// it, and never later: it can outlive the window, and another may have come
+/// in its place.
 private struct WindowReader: UIViewRepresentable {
     let navigation: NavigationService
 
@@ -1421,23 +1448,18 @@ private struct WindowReader: UIViewRepresentable {
         return probe
     }
 
-    func updateUIView(_ probe: Probe, context: Context) {
-        probe.navigation = navigation
-        probe.tellNavigation()
-    }
+    func updateUIView(_ probe: Probe, context: Context) {}
 
     final class Probe: UIView {
         weak var navigation: NavigationService?
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            tellNavigation()
-        }
-
-        func tellNavigation() {
             guard let window, let navigation,
                   (navigation.windowPresentations as? UIKitWindowPresentations)?.window !== window else { return }
-            navigation.windowPresentations = UIKitWindowPresentations(window: window)
+            navigation.windowPresentations = UIKitWindowPresentations(window: window) { [weak navigation] in
+                navigation?.windowClosed()
+            }
         }
     }
 }
