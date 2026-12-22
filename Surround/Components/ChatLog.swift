@@ -273,7 +273,8 @@ struct ChatLog: View {
         pinsReadingAnchor = false
         setFollowsLatestMessages(atEnd)
         session.recordScrollPosition(
-            atEnd: atEnd, anchor: firstVisibleLine.map(ChatLogAnchor.init), userInitiated: true
+            // Among the hidden lines too, as a block can end.
+            atEnd: atEnd, anchor: firstVisibleLine.map { ChatLogAnchor($0, in: game.chatLog) }, userInitiated: true
         )
         if atEnd { game.markAllChatAsRead() }
     }

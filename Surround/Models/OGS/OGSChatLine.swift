@@ -158,15 +158,19 @@ struct ChatLogRow {
 
 /// A line that Chat keeps a place by, and when it was sent. A moderator can
 /// remove the line, a block can hide it, and OGS sends a chat line by line.
-/// The first line sent since then stands in for it, until the line itself is
-/// there.
+/// The next line after it stands in for it, until the line itself is there.
 struct ChatLogAnchor: Equatable {
     let lineID: OGSChatLine.ID
     let timestamp: Date
+    /// The lines right before it that were sent in the same second. OGS counts
+    /// no finer, and none of these comes after it.
+    var linesOfItsSecondBefore: Set<OGSChatLine.ID> = []
 
     /// Nil while neither the line nor a later one is there.
     func index(in lines: [OGSChatLine]) -> Int? {
-        lines.firstIndex { $0.id == lineID } ?? lines.firstIndex { $0.timestamp >= timestamp }
+        lines.firstIndex { $0.id == lineID } ?? lines.firstIndex {
+            $0.timestamp >= timestamp && !linesOfItsSecondBefore.contains($0.id)
+        }
     }
 
     /// Whether the line is at another place in `new`, because others came or
@@ -179,8 +183,9 @@ struct ChatLogAnchor: Equatable {
 }
 
 extension ChatLogAnchor {
-    init(_ line: OGSChatLine) {
-        self.init(lineID: line.id, timestamp: line.timestamp)
+    init(_ line: OGSChatLine, in lines: [OGSChatLine]) {
+        let before = lines.prefix { $0.id != line.id }.reversed().prefix { $0.timestamp == line.timestamp }
+        self.init(lineID: line.id, timestamp: line.timestamp, linesOfItsSecondBefore: Set(before.map(\.id)))
     }
 }
 
@@ -232,7 +237,7 @@ struct ChatLogWindow: Equatable {
     mutating func hold(in lines: [OGSChatLine], readingAnchor: ChatLogAnchor?) {
         guard !isHeld(in: lines), let latest = lines.last else { return }
         let start = start(in: lines, readingAnchor: readingAnchor)
-        held = Hold(anchor: ChatLogAnchor(latest), linesBefore: lines.count - 1 - start)
+        held = Hold(anchor: ChatLogAnchor(latest, in: lines), linesBefore: lines.count - 1 - start)
     }
 
     /// The reader's line holds the window from here on. Asked before the lines

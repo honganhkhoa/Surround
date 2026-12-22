@@ -308,6 +308,27 @@ final class ChatLogWindowTests: XCTestCase {
         XCTAssertEqual(anchor(999).index(in: replayed(1000, leavingOut: 999..<1000) + (try lines(1000..<1001))), 999)
     }
 
+    /// OGS counts in seconds, and lines can share one. Those before the
+    /// reader's line never stand in for it.
+    func testOnlyALineAfterTheReadersStandsInForItAmongThoseOfItsSecond() throws {
+        let chat = try [1, 2, 2, 2, 2, 3].enumerated().map { try makeChatLine(id: "line-\($0)", moveNumber: nil, playerID: $0, date: $1) }
+        let anchor = ChatLogAnchor(chat[3], in: chat)
+        func line(without gone: Set<Int>) -> String? {
+            let lines = chat.filter { !gone.contains($0.user.id) }
+            return anchor.index(in: lines).map { lines[$0].id }
+        }
+        XCTAssertEqual(line(without: []), "line-3")
+        XCTAssertEqual(line(without: [3]), "line-4")
+        XCTAssertEqual(line(without: [2, 3, 4]), "line-5")
+        XCTAssertNil(line(without: [3, 4, 5]), "The chat ends before it.")
+
+        // So does the latest line, which holds a window that the reader leaves.
+        var window = ChatLogWindow()
+        window.hold(in: Array(chat[...3]), readingAnchor: nil)
+        XCTAssertTrue(window.isWaiting(in: Array(chat[...2])))
+        XCTAssertFalse(window.isWaiting(in: Array(chat[...2]) + [chat[4]]))
+    }
+
     /// Chat takes the reader's line back to the top where it moved. A new
     /// message leaves it, and the list, where they are.
     func testOnlyLinesBeforeTheReadersMoveIt() throws {

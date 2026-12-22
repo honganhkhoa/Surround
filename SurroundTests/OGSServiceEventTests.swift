@@ -2749,9 +2749,10 @@ final class OGSServiceEventTests: XCTestCase {
             let owner = OGSService.GameConnectionOwner.explicit(UUID())
             service.connect(to: game, withChat: true, owner: owner)
             socket.deliver(name: "game/51/reset-chats")
-            socket.deliver(name: "game/51/chat", data: makePersonalChatLine(1))
+            for number in 1...2 { socket.deliver(name: "game/51/chat", data: makePersonalChatLine(number)) }
             service.disconnect(from: game, owner: owner)
-            XCTAssertEqual(game.visibleChatLog.count, 1)
+            XCTAssertEqual(game.visibleChatLog.count, 2)
+            game.markAllChatAsRead()
 
             service.ogsUIConfig = next
             socket.authenticatedUserID = 2
@@ -2761,9 +2762,11 @@ final class OGSServiceEventTests: XCTestCase {
             XCTAssertTrue(game.visibleChatLog.isEmpty)
             XCTAssertEqual(game.chatUnreadCount, 0)
 
-            socket.deliver(name: "game/51/chat", data: makePersonalChatLine(2))
+            // This account gets the first line too, which was read here.
+            for number in [1, 3] { socket.deliver(name: "game/51/chat", data: makePersonalChatLine(number)) }
+            XCTAssertEqual(game.chatUnreadCount, 1)
             socket.deliver(name: "game/51/reset-chats")
-            XCTAssertEqual(game.visibleChatLog.map(\.id), ["note 2"], "It is for this account.")
+            XCTAssertEqual(game.visibleChatLog.map(\.id), ["note 1", "note 3"], "They are for this account.")
         }
     }
 
@@ -2782,33 +2785,52 @@ final class OGSServiceEventTests: XCTestCase {
     }
 
     /// Without the game's connection no line can come, so a replay that was
-    /// cut off is not over. The next one starts again.
+    /// cut off is not over. The next one starts again, however soon.
     func testALostConnectionDoesNotEndAChatReplay() throws {
-        for leavesTheGame in [false, true] {
+        enum Loss { case ofTheSocket, asTheGameIsLeft, asOnlyTheBoardStays, toGetTheGameAgain }
+        let losses: [(Loss, steps: Int)] = [
+            (.ofTheSocket, 12), (.ofTheSocket, 0), (.asTheGameIsLeft, 12), (.asTheGameIsLeft, 0),
+            (.asOnlyTheBoardStays, 12), (.asOnlyTheBoardStays, 0), (.toGetTheGameAgain, 0),
+        ]
+        for (loss, steps) in losses {
             let socket = FakeWebsocket()
             let service = makeService(socket: socket, installsObservers: false)
             service.ogsUIConfig = try makeUIConfig(jwt: "test-jwt", userID: 1)
             socket.openSocket(authenticate: true)
             let game = Game(ogsGame: try makeEmptyGameData(id: 49, phase: "finished"))
             game.ogs = service
-            game.chatReplayPatience = 0.5
+            game.chatReplayPatience = 0.2
             let owner = OGSService.GameConnectionOwner.explicit(UUID())
             service.connect(to: game, withChat: true, owner: owner)
             for number in 1...3 { socket.deliver(name: "game/49/chat", data: makePersonalChatLine(number)) }
             socket.deliver(name: "game/49/reset-chats")
             socket.deliver(name: "game/49/chat", data: makePersonalChatLine(1))
+            socket.emissions.removeAll()
 
-            if leavesTheGame { service.disconnect(from: game, owner: owner) } else { socket.dropSocket() }
-            waitAsForAReplay(steps: 3, of: .milliseconds(50))
-            if leavesTheGame {
-                service.connect(to: game, withChat: true, owner: owner)
-            } else {
-                socket.openSocket(authenticate: true)
+            switch loss {
+            case .ofTheSocket: socket.dropSocket()
+            case .asTheGameIsLeft: service.disconnect(from: game, owner: owner)
+            case .asOnlyTheBoardStays:
+                service.connect(to: game, owner: .explicit(UUID()))
+                service.disconnect(from: game, owner: owner)
+                // An answer to the connection with the chat, on its way.
+                socket.deliver(name: "game/49/reset-chats")
+            case .toGetTheGameAgain: service.refreshScoringState(game: game)
             }
-            // Connected again, and OGS has yet to answer.
-            XCTAssertTrue(service.receivesChat(of: game))
-            waitAsForAReplay(steps: 10, of: .milliseconds(50))
-            XCTAssertEqual(game.visibleChatLog.map(\.id), ["note 1", "note 2", "note 3"])
+            if steps > 0 { waitAsForAReplay(steps: steps, of: .milliseconds(20)) }
+            switch loss {
+            case .ofTheSocket: socket.openSocket(authenticate: true)
+            case .asTheGameIsLeft, .asOnlyTheBoardStays: service.connect(to: game, withChat: true, owner: owner)
+            case .toGetTheGameAgain: break
+            }
+            let connection = try XCTUnwrap(socket.emissions.last { $0.command == "game/connect" }?.data as? [String: Any])
+            XCTAssertEqual(connection["chat"] as? Bool, true, "Connected again after the loss \(loss).")
+            // A line that was on its way, and OGS has yet to begin again.
+            socket.deliver(name: "game/49/chat", data: makePersonalChatLine(2))
+            waitAsForAReplay(steps: 12, of: .milliseconds(20))
+            XCTAssertEqual(
+                game.visibleChatLog.map(\.id), ["note 1", "note 2", "note 3"], "After the loss \(loss), \(steps) steps long."
+            )
 
             game.chatReplayPatience = 0.05
             socket.deliver(name: "game/49/reset-chats")

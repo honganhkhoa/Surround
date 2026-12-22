@@ -1568,6 +1568,9 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     
     private var lastSeenChatId: String? = nil
     private var lastSeenChatIndex: Int? = nil
+    /// The read lines that a replay left out. One that comes after all, as
+    /// after a stall, is still read.
+    private var readChatLinesLeftOut = Set<OGSChatLine.ID>()
     /// The lines among the unread ones that are hidden, and so not counted.
     private var hiddenUnreadChatLineCount = 0
     /// The visible lines that arrived after the last one read.
@@ -1643,7 +1646,7 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
                 hiddenUnreadChatLineCount += 1
             }
         }
-        if line.id == lastSeenChatId, index > lastSeenChatIndex ?? -1 {
+        if line.id == lastSeenChatId || readChatLinesLeftOut.contains(line.id), index > lastSeenChatIndex ?? -1 {
             lastSeenChatIndex = index
             hiddenUnreadChatLineCount = hiddenChatLineCount(after: index)
         }
@@ -1680,11 +1683,16 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
             for _ in 1...10 {
                 try await Task.sleep(for: .seconds(step))
                 try Task.checkCancellation()
-                // Without a connection none can come. The next one starts over.
-                guard let self, self.ogs?.receivesChat(of: self) ?? true else { return }
             }
             self?.removeChatLinesToReplay()
         }
+    }
+
+    /// Without the game's connection no line can come back. The next one
+    /// sends the chat from its start, and the wait begins again with that.
+    func chatConnectionEnded() {
+        chatReplayCheck?.cancel()
+        chatLinesToReplay = []
     }
 
     private func removeChatLinesToReplay() {
@@ -1693,8 +1701,9 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         chatLinesToReplay = []
         guard !gone.isEmpty else { return }
         if let index = lastSeenChatIndex {
-            let readLines = chatLog.prefix(index + 1).filter { !gone.contains($0.id) }
-            lastSeenChatIndex = readLines.isEmpty ? nil : readLines.count - 1
+            let read = Set(chatLog.prefix(index + 1).map(\.id)), left = read.subtracting(gone)
+            readChatLinesLeftOut.formUnion(read.intersection(gone))
+            lastSeenChatIndex = left.isEmpty ? nil : left.count - 1
         }
         chatLog.removeAll { gone.contains($0.id) }
         countUnreadChatLines()

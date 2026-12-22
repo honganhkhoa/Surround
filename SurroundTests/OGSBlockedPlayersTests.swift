@@ -1385,6 +1385,38 @@ final class OGSBlockedPlayersTests: XCTestCase {
         XCTAssertEqual(game.chatUnreadCount, 1)
     }
 
+    /// A replay can stall for longer than the chat waits for it. A line that
+    /// comes after that is as read as it was, whatever others were sent in the
+    /// same second.
+    func testLinesThatComeAfterTheWaitForAReplayAreAsReadAsBefore() throws {
+        let service = makeFixtureService(blocked: [OGSBlockedPlayer(playerID: ignoredID, blockChat: true)])
+        let game = makeGame(id: 55, service: service)
+        game.chatReplayPatience = 0.05
+        let oldest = try chatLine(id: "oldest", from: strangerID, at: 1)
+        let read = [
+            try chatLine(id: "middle", from: strangerID, at: 2), try chatLine(id: "hidden", from: ignoredID, at: 2),
+            try chatLine(id: "last-but-one", from: strangerID, at: 3),
+        ]
+        let removed = try chatLine(id: "removed", from: strangerID, at: 3), new = try chatLine(id: "new", from: strangerID, at: 3)
+        ([oldest] + read + [removed]).forEach(game.addChatLine)
+        game.markAllChatAsRead()
+        game.addChatLine(new)
+        XCTAssertEqual(game.chatUnreadCount, 1)
+
+        for replay in 1...2 {
+            game.resetChats()
+            game.addChatLine(oldest)
+            waitUntil("the end of the wait") { game.chatLog.count == 1 }
+            XCTAssertEqual(game.chatUnreadCount, 0)
+            for line in read {
+                game.addChatLine(line)
+                XCTAssertEqual(game.chatUnreadCount, 0, "Replay \(replay), \(line.id).")
+            }
+            game.addChatLine(new)
+            XCTAssertEqual(game.chatUnreadCount, 1, "Replay \(replay).")
+        }
+    }
+
     func testASecondResetKeepsTheOriginalCutoffUntilTheReadLineReturns() throws {
         let service = makeFixtureService(blocked: [OGSBlockedPlayer(playerID: ignoredID, blockChat: true)])
         let game = makeGame(id: 53, service: service)
