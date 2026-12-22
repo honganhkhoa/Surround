@@ -4311,6 +4311,18 @@ class OGSService: ObservableObject {
         self.ogsWebsocket.emit(command: "chat/join", data: ["channel": "game-\(ogsID)"])
     }
     
+    /// The account that the socket is connected as, nil for a guest. Another
+    /// window can have signed in with the next one already.
+    var connectionAccountID: Int? {
+        ogsWebsocket.authenticatedUserID.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// Whether OGS sends the game's chat to this object now.
+    func receivesChat(of game: Game) -> Bool {
+        guard let gameID = game.ogsID, connectedGames[gameID] === game else { return false }
+        return connectedWithChat[gameID] == true
+    }
+
     @discardableResult
     func connect(
         to game: Game,

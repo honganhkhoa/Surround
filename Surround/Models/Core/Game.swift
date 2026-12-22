@@ -469,7 +469,18 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     /// `visibleChatLog`; this one keeps what the log itself needs whoever is
     /// blocked: the order of the lines, the read position and the numbers
     /// already given to shared variations.
+    ///
+    /// At each reconnect OGS resets the chat and sends it again line by line.
+    /// Emptied and filled again, it would move under the reader's finger, so
+    /// the lines stay until they are back.
     @Published var chatLog = [OGSChatLine]()
+    /// The lines from before a reset that are not back yet.
+    private var chatLinesToReplay = Set<OGSChatLine.ID>()
+    /// How long none has to come back for the rest to count as gone.
+    var chatReplayPatience: TimeInterval = 15
+    private var chatReplayCheck: Task<Void, Error>?
+    /// The account that OGS sent the lines to. Some are for it alone.
+    private var chatAccountID: Int?
     /// The players whose chat the account ignores (`block_chat` on OGS), as
     /// the game's service last gave them.
     @Published private(set) var chatHiddenPlayerIDs = Set<Int>()
@@ -477,21 +488,12 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     /// account ignores, in every channel and with their variations. A change
     /// to the block list changes it at once, in both directions.
     var visibleChatLog: [OGSChatLine] {
-        Self.chatLines(chatLog, hidingPlayers: chatHiddenPlayerIDs)
+        guard !chatHiddenPlayerIDs.isEmpty else { return chatLog }
+        return chatLog.filter { !chatHiddenPlayerIDs.contains($0.user.id) }
     }
-
-    static func chatLines(_ lines: [OGSChatLine], hidingPlayers playerIDs: Set<Int>) -> [OGSChatLine] {
-        playerIDs.isEmpty ? lines : lines.filter { !playerIDs.contains($0.user.id) }
-    }
-
-    /// The line with this ID. Where it is hidden, the first after it that
-    /// shows, or else the last before it.
-    static func shownChatLine(for id: OGSChatLine.ID, in lines: [OGSChatLine],
-                              hidingPlayers playerIDs: Set<Int>) -> OGSChatLine? {
-        guard let index = lines.firstIndex(where: { $0.id == id }) else { return nil }
-        func shows(_ line: OGSChatLine) -> Bool { !playerIDs.contains(line.user.id) }
-        return lines[index...].first(where: shows) ?? lines[..<index].last(where: shows)
-    }
+    /// Tells of each change of `visibleChatLog` once it is made, with the
+    /// lines from before it.
+    let visibleChatChanges = PassthroughSubject<[OGSChatLine], Never>()
 
     var positionByLastMoveNumber = [Int: BoardPosition]()
     
@@ -1566,9 +1568,6 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     
     private var lastSeenChatId: String? = nil
     private var lastSeenChatIndex: Int? = nil
-    /// After a chat reset, the time of the line last read, until the replay
-    /// brings that line back: lines up to it count as read meanwhile.
-    private var chatReadThroughTimestamp: Date? = nil
     /// The lines among the unread ones that are hidden, and so not counted.
     private var hiddenUnreadChatLineCount = 0
     /// The visible lines that arrived after the last one read.
@@ -1592,7 +1591,13 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     /// either way.
     private func hideChat(ofPlayers playerIDs: Set<Int>) {
         guard chatHiddenPlayerIDs != playerIDs else { return }
+        let old = visibleChatLog
         chatHiddenPlayerIDs = playerIDs
+        countUnreadChatLines()
+        visibleChatChanges.send(old)
+    }
+
+    private func countUnreadChatLines() {
         hiddenUnreadChatLineCount = hiddenChatLineCount(after: lastSeenChatIndex)
         let unread = unreadChatLineCount
         if chatUnreadCount != unread { chatUnreadCount = unread }
@@ -1618,45 +1623,82 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
                 }
             }
         }
-        let insertionIndex: Int
-        if let latest = chatLog.last, line.timestamp < latest.timestamp {
-            let previousIndex = chatLog.lastIndex { $0.timestamp <= line.timestamp }
-            insertionIndex = previousIndex.map { $0 + 1 } ?? 0
+        if chatLog.isEmpty { chatAccountID = ogs?.connectionAccountID }
+        let old = visibleChatLog
+        let index: Int
+        if let earlier = chatLog.lastIndex(where: { $0.id == line.id }) {
+            // OGS sent it again, as in a replay.
+            index = earlier
+            chatLog[index] = line
         } else {
-            insertionIndex = chatLog.endIndex
+            if let latest = chatLog.last, line.timestamp < latest.timestamp {
+                index = chatLog.lastIndex { $0.timestamp <= line.timestamp }.map { $0 + 1 } ?? 0
+            } else {
+                index = chatLog.endIndex
+            }
+            chatLog.insert(line, at: index)
+            if let readIndex = lastSeenChatIndex, index <= readIndex {
+                lastSeenChatIndex = readIndex + 1
+            } else if chatHiddenPlayerIDs.contains(line.user.id) {
+                hiddenUnreadChatLineCount += 1
+            }
         }
-        chatLog.insert(line, at: insertionIndex)
-
-        if line.id == lastSeenChatId {
-            chatReadThroughTimestamp = nil
-            lastSeenChatIndex = insertionIndex
-            hiddenUnreadChatLineCount = hiddenChatLineCount(after: insertionIndex)
-        } else if let readIndex = lastSeenChatIndex, insertionIndex <= readIndex {
-            lastSeenChatIndex = readIndex + 1
-        } else if let readThrough = chatReadThroughTimestamp, line.timestamp <= readThrough {
-            // The replay reached another read line before finding the saved ID.
-            lastSeenChatIndex = insertionIndex
-        } else if chatHiddenPlayerIDs.contains(line.user.id) {
-            hiddenUnreadChatLineCount += 1
+        if line.id == lastSeenChatId, index > lastSeenChatIndex ?? -1 {
+            lastSeenChatIndex = index
+            hiddenUnreadChatLineCount = hiddenChatLineCount(after: index)
         }
 
         // A hidden line is in the log and is never counted as unread.
         chatUnreadCount = unreadChatLineCount
-    }
-    
-    func resetChats() {
-        // The read position is an index into the log, which empties. The
-        // replay brings the line last read back, and with it the index.
-        // A second reset can interrupt the replay before it reaches that line.
-        if chatReadThroughTimestamp == nil, let index = lastSeenChatIndex, chatLog.indices.contains(index) {
-            chatReadThroughTimestamp = chatLog[index].timestamp
+        if chatLinesToReplay.remove(line.id) != nil {
+            awaitChatReplay()
+        } else {
+            visibleChatChanges.send(old)
         }
-        lastSeenChatIndex = nil
-        self.chatLog.removeAll()
-        hiddenUnreadChatLineCount = 0
+    }
+
+    func resetChats() {
         if let ogsId = self.ogsID {
             lastSeenChatId = preferences[.lastSeenChatIdByOGSGameId]?[ogsId]
         }
+        chatLinesToReplay = Set(chatLog.map(\.id))
+        if chatAccountID == ogs?.connectionAccountID {
+            awaitChatReplay()
+        } else {
+            removeChatLinesToReplay()
+        }
+    }
+
+    /// OGS says neither when a replay is over nor what it leaves out, as a line
+    /// that a moderator removed. Those go once none came back for a while.
+    private func awaitChatReplay() {
+        chatReplayCheck?.cancel()
+        guard !chatLinesToReplay.isEmpty else { return }
+        let step = chatReplayPatience / 10
+        chatReplayCheck = Task { @MainActor [weak self] in
+            // In steps, of which only one can end while the app is suspended.
+            for _ in 1...10 {
+                try await Task.sleep(for: .seconds(step))
+                try Task.checkCancellation()
+                // Without a connection none can come. The next one starts over.
+                guard let self, self.ogs?.receivesChat(of: self) ?? true else { return }
+            }
+            self?.removeChatLinesToReplay()
+        }
+    }
+
+    private func removeChatLinesToReplay() {
+        chatReplayCheck?.cancel()
+        let old = visibleChatLog, gone = chatLinesToReplay
+        chatLinesToReplay = []
+        guard !gone.isEmpty else { return }
+        if let index = lastSeenChatIndex {
+            let readLines = chatLog.prefix(index + 1).filter { !gone.contains($0.id) }
+            lastSeenChatIndex = readLines.isEmpty ? nil : readLines.count - 1
+        }
+        chatLog.removeAll { gone.contains($0.id) }
+        countUnreadChatLines()
+        visibleChatChanges.send(old)
     }
     
     func markAllChatAsRead() {
@@ -1670,7 +1712,6 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
             chatUnreadCount = 0
         }
         lastSeenChatIndex = chatLog.count - 1
-        chatReadThroughTimestamp = nil
         hiddenUnreadChatLineCount = 0
         if lastSeenChatId != lastChat.id {
             var lastSeenChatIdByOGSGameId = preferences[.lastSeenChatIdByOGSGameId] ?? [Int: String]()

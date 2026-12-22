@@ -1325,7 +1325,7 @@ final class OGSBlockedPlayersTests: XCTestCase {
         BlocksURLProtocol.answer(.body(blocks(chat: [ignoredID])))
         socket.deliverBlocksChanged()
         waitUntil("the block") { service.chatBlockedPlayerIDs == [self.ignoredID] }
-        XCTAssertEqual(game.chatUnreadCount, 0, "An empty chat has no unread line.")
+        XCTAssertEqual(game.chatUnreadCount, 0, "Both lines are read.")
         XCTAssertTrue(counts.allSatisfy { $0 >= 0 }, "Published after the reset: \(counts)")
     }
 
@@ -1406,6 +1406,32 @@ final class OGSBlockedPlayersTests: XCTestCase {
         XCTAssertEqual(game.chatUnreadCount, 1)
         game.addChatLine(lastRead)
         XCTAssertEqual(game.chatUnreadCount, 1)
+    }
+
+    /// The lines from before a reset still show until the replay has caught
+    /// up: a player blocked meanwhile is gone from them at once.
+    func testABlockDuringAReplayHidesTheLinesThatStillShow() throws {
+        let socket = FakeWebsocket()
+        let service = makeFixtureService(socket: socket)
+        let game = makeGame(id: 54, service: service)
+        let lines = [
+            try chatLine(id: "a", from: strangerID, at: 1), try chatLine(id: "b", from: ignoredID, at: 2),
+            try chatLine(id: "c", from: strangerID, at: 3),
+        ]
+        lines.forEach(game.addChatLine)
+        var shown = [[String]]()
+        game.visibleChatChanges.sink { _ in shown.append(game.visibleChatLog.map(\.id)) }.store(in: &cancellables)
+
+        game.resetChats()
+        game.addChatLine(lines[0])
+        BlocksURLProtocol.answer(.body(blocks(chat: [ignoredID])))
+        socket.deliverBlocksChanged()
+        waitUntil("the block") { service.chatBlockedPlayerIDs == [self.ignoredID] }
+        XCTAssertEqual(shown, [["a", "c"]])
+        lines.dropFirst().forEach(game.addChatLine)
+        XCTAssertEqual(shown, [["a", "c"]])
+        XCTAssertEqual(game.visibleChatLog.map(\.id), ["a", "c"])
+        XCTAssertEqual(game.chatLog.map(\.id), ["a", "b", "c"])
     }
 
     // MARK: Writing to an ignored player

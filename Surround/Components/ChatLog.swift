@@ -216,19 +216,34 @@ struct ChatLog: View {
     @State private var scrollPosition = ScrollPosition(idType: String.self, edge: .bottom)
     @State private var scrollPhase: ScrollPhase = .idle
     @State private var transcriptOverflows = false
-    @State private var window = ChatLogWindow()
+    /// The picker for active games can change the game in place. The window of
+    /// the game before must not say which lines of this one are laid out.
+    @State private var windowByGameID = [GameID: ChatLogWindow]()
     @State private var placeKeeper = ChatLogPlaceKeeper()
     /// The reader's line belongs at the top of the list. It goes back there
     /// whenever the list or its lines change, until the reader scrolls.
     @State private var pinsReadingAnchor = false
 
+    private var window: ChatLogWindow {
+        get { windowByGameID[game.ID] ?? ChatLogWindow() }
+        nonmutating set { windowByGameID = [game.ID: newValue] }
+    }
+
     /// The line the reader was last at, away from the latest message.
-    private var readingAnchor: OGSChatLine.ID? {
+    private var readingAnchor: ChatLogAnchor? {
         session.isAtEndOfChat ? nil : session.scrollAnchor
     }
 
-    private var firstVisibleLineID: OGSChatLine.ID? {
-        game.chatLog.first { visibleLineIDs.contains($0.id) }?.id
+    /// That line, or the one that stands in for it. Nil until one of them is
+    /// there: a game opened again gets its chat line by line.
+    private var readingLineID: OGSChatLine.ID? {
+        guard let readingAnchor else { return nil }
+        let lines = game.visibleChatLog
+        return readingAnchor.index(in: lines).map { lines[$0].id }
+    }
+
+    private var firstVisibleLine: OGSChatLine? {
+        game.visibleChatLog.first { visibleLineIDs.contains($0.id) }
     }
 
     private static func isUserScrolling(_ phase: ScrollPhase) -> Bool {
@@ -241,9 +256,8 @@ struct ChatLog: View {
 
     private func setFollowsLatestMessages(_ follows: Bool) {
         if followsLatestMessages != follows { followsLatestMessages = follows }
-        if !follows && (window.firstLineID == nil || window.holdsAroundTheReadersLine) {
-            window.hold(in: game.visibleChatLog, anchor: readingAnchor)
-        }
+        let lines = game.visibleChatLog
+        if !follows && !window.isHeld(in: lines) { window.hold(in: lines, readingAnchor: readingAnchor) }
     }
 
     /// Asked of the list itself: SwiftUI's geometry can be a step behind it.
@@ -259,7 +273,7 @@ struct ChatLog: View {
         pinsReadingAnchor = false
         setFollowsLatestMessages(atEnd)
         session.recordScrollPosition(
-            atEnd: atEnd, anchor: firstVisibleLineID, userInitiated: true
+            atEnd: atEnd, anchor: firstVisibleLine.map(ChatLogAnchor.init), userInitiated: true
         )
         if atEnd { game.markAllChatAsRead() }
     }
@@ -296,13 +310,17 @@ struct ChatLog: View {
     /// Another line is the first on screen, away from the latest message. The
     /// reader went there, or a change of the list or its lines did it. While
     /// the list settles, the reader's line goes back to the top. Later it only
-    /// gives way once it is off screen, as with a page that VoiceOver scrolls.
+    /// gives way once it is off screen, as with a page that VoiceOver scrolls,
+    /// and not before it is there.
     private func firstVisibleLineChanged(whileSettling wasSettling: Bool) {
+        let readingLineID = readingLineID
         guard isVisible, !followsLatestMessages, scrollPhase != .tracking,
-              let firstVisibleLineID, firstVisibleLineID != readingAnchor else { return }
-        if let readingAnchor, pinsReadingAnchor, wasSettling || placeKeeper.isSettling {
-            scrollToReadingAnchor(readingAnchor)
-        } else if !pinsReadingAnchor || !visibleLineIDs.contains(where: { $0 == readingAnchor }) {
+              let first = firstVisibleLine?.id, first != readingLineID else { return }
+        if !pinsReadingAnchor || readingAnchor == nil {
+            rememberUserPosition(atEnd: false)
+        } else if wasSettling || placeKeeper.isSettling {
+            scrollToReadingAnchor()
+        } else if let readingLineID, !visibleLineIDs.contains(readingLineID) {
             rememberUserPosition(atEnd: false)
         }
     }
@@ -327,23 +345,22 @@ struct ChatLog: View {
     /// enough: an iPhone's list is taller for a moment as it turns upright,
     /// which near the end leaves the line short of the top.
     private func placeReadingAnchor() {
-        guard isVisible, !followsLatestMessages, let readingAnchor,
+        guard isVisible, !followsLatestMessages, readingAnchor != nil,
               !Self.isUserScrolling(scrollPhase) else { return }
         pinsReadingAnchor = true
         // A finger rests on the list: once it is lifted.
         guard scrollPhase != .tracking else { return }
         placeKeeper.listWillSettle(then: addEarlierLinesIfNear)
-        scrollToReadingAnchor(readingAnchor)
+        scrollToReadingAnchor()
     }
 
-    /// Sends the list to the reader's line, or while a reconnect has yet to
-    /// bring that line back, to the end of the chat. On iOS 18 a request for
-    /// the line the position holds already, as it does after the reader's own
-    /// scroll, changes nothing: a line asked for before it was back would
-    /// never be scrolled to.
-    private func scrollToReadingAnchor(_ readingAnchor: OGSChatLine.ID) {
-        if game.visibleChatLog.contains(where: { $0.id == readingAnchor }) {
-            scrollPosition.scrollTo(id: readingAnchor, anchor: .top)
+    /// Sends the list to the reader's line, or until that line is there, to
+    /// the end of the chat. On iOS 18 a request for the line the position
+    /// holds already, as it does after the reader's own scroll, changes
+    /// nothing: a line asked for too early would never be scrolled to.
+    private func scrollToReadingAnchor() {
+        if let readingLineID {
+            scrollPosition.scrollTo(id: readingLineID, anchor: .top)
         } else {
             scrollPosition.scrollTo(edge: .bottom)
         }
@@ -357,13 +374,10 @@ struct ChatLog: View {
         // Sent to a line, SwiftUI can go to where it was before others joined
         // above it. So they wait until the list is there.
         guard !placeKeeper.isSettling else { return }
-        // A reconnect empties the chat and replays it. The lines the reader
-        // had come back by themselves, so the window stays as it was.
-        let isReplaying = [window.firstLineID, readingAnchor].contains { id in
-            id != nil && !game.chatLog.contains { $0.id == id }
-        }
-        guard !isReplaying || Self.isUserScrolling(scrollPhase) else { return }
-        if window.addEarlierLines(in: game.visibleChatLog, anchor: readingAnchor) {
+        // A chat that still loads brings the lines the reader had by itself,
+        // so the window stays as it was.
+        guard !window.isWaiting(in: game.visibleChatLog) else { return }
+        if window.addEarlierLines(in: game.visibleChatLog, readingAnchor: readingAnchor) {
             placeKeeper.earlierLinesWillJoin()
         }
     }
@@ -372,12 +386,18 @@ struct ChatLog: View {
         selection.wrappedValue = nil
     }
 
-    /// The chat's lines changed, or those a block hides. The model publishes
-    /// both before it stores them.
-    private func transcriptChanged(_ chatLog: [OGSChatLine], hidingPlayers hiddenPlayerIDs: Set<Int>) {
-        let shown = Game.chatLines(chatLog, hidingPlayers: hiddenPlayerIDs)
+    /// The lines that show changed from `old`: new ones came, a replay ended
+    /// without some, or the players that a block hides are others.
+    private func transcriptChanged(from old: [OGSChatLine]) {
+        let shown = game.visibleChatLog
         if !selectionStillExists(in: shown) { clearSelection() }
-        leaveHiddenLines(of: chatLog, hidingPlayers: hiddenPlayerIDs)
+        // As it is laid out, with the lines before the change.
+        if let readingAnchor {
+            window.keep(readingAnchor, in: old)
+            // Not in a chat that still loads: the line can be hidden and
+            // others that follow it on their way.
+            if readingAnchor.index(in: old) != nil { followIfTheRestIsHidden() }
+        }
         if followsLatestMessages {
             if scrollPhase == .idle { window.follow(in: shown) }
             // The new row joins the layout after this model emission.
@@ -388,31 +408,27 @@ struct ChatLog: View {
                 }
             }
         } else if let readingAnchor {
-            // A reconnect takes all lines away and brings them back one by
-            // one. The window waits for the reader's, which is in its place
-            // once enough others follow it.
-            window.keep(readingAnchor, in: shown)
-            let isGone = !shown.contains { $0.id == readingAnchor }
-            let isOnItsWay = pinsReadingAnchor && (placeKeeper.isSettling
-                ? firstVisibleLineID != readingAnchor
-                : !visibleLineIDs.contains(readingAnchor))
-            if isGone || isOnItsWay { DispatchQueue.main.async(execute: placeReadingAnchor) }
+            // The reader's line is in its place once enough others follow it,
+            // until more come before it. The list waits for it at its end.
+            let isInPlace = readingLineID.map {
+                placeKeeper.isSettling ? firstVisibleLine?.id == $0 : visibleLineIDs.contains($0)
+            } ?? false
+            if (pinsReadingAnchor && !isInPlace) || readingAnchor.isMoved(from: old, to: shown) {
+                DispatchQueue.main.async(execute: placeReadingAnchor)
+            }
         }
     }
 
-    /// A block can hide the line the reader is at, or the first one laid out.
-    /// The next line that shows takes its place.
-    private func leaveHiddenLines(of chatLog: [OGSChatLine], hidingPlayers hiddenPlayerIDs: Set<Int>) {
-        guard !hiddenPlayerIDs.isEmpty else { return }
-        func shownLine(for id: OGSChatLine.ID) -> OGSChatLine.ID? {
-            Game.shownChatLine(for: id, in: chatLog, hidingPlayers: hiddenPlayerIDs)?.id
-        }
-        if let first = window.firstLineID, let line = shownLine(for: first), line != first {
-            window.begin(at: line)
-        }
-        if let readingAnchor, let line = shownLine(for: readingAnchor), line != readingAnchor {
-            session.recordScrollPosition(atEnd: false, anchor: line, userInitiated: true)
-        }
+    /// A block can hide the line the reader is at and all that follow it, as
+    /// with many messages of one player. The chat then ends before them, and
+    /// the reader is at its end.
+    private func followIfTheRestIsHidden() {
+        guard let readingAnchor, readingLineID == nil,
+              readingAnchor.index(in: game.chatLog) != nil else { return }
+        window = ChatLogWindow()
+        pinsReadingAnchor = false
+        session.recordScrollPosition(atEnd: true, anchor: nil, userInitiated: true)
+        setFollowsLatestMessages(true)
     }
 
     private func clearSelectionAndDismissInput() {
@@ -457,7 +473,7 @@ struct ChatLog: View {
         // A blocked player's lines are not among the visible ones, so they
         // take no row, no move divider and no part in merging their neighbors.
         let lines = game.visibleChatLog
-        let start = window.start(in: lines, anchor: readingAnchor)
+        let start = window.start(in: lines, readingAnchor: readingAnchor)
         let target = selection.wrappedValue?.target
         return ForEach(ChatLogRow.snapshot(of: lines, from: start), id: \.chatLine.id) { row in
             ChatLogRowView(
@@ -559,7 +575,7 @@ struct ChatLog: View {
                 } action: { _, step in
                     if step != nil { DispatchQueue.main.async { addEarlierLines() } }
                 }
-                .onChange(of: window.firstLineID) { _, _ in
+                .onChange(of: window) { _, _ in
                     // Each batch brings the next while the reader is near.
                     // Not in this update, where the list has yet to move on.
                     DispatchQueue.main.async(execute: addEarlierLinesIfNear)
@@ -595,11 +611,9 @@ struct ChatLog: View {
                 )
                 .onAppear {
                     isVisible = true
-                    placeKeeper.listAppears()
-                    leaveHiddenLines(of: game.chatLog, hidingPlayers: game.chatHiddenPlayerIDs)
+                    followIfTheRestIsHidden()
                     if let readingAnchor {
-                        // A replay may have yet to bring the reader's line
-                        // back: the window waits for it.
+                        // The window waits for a line that is not there yet.
                         if followsLatestMessages { followsLatestMessages = false }
                         window.keep(readingAnchor, in: game.visibleChatLog)
                         placeReadingAnchor()
@@ -608,6 +622,8 @@ struct ChatLog: View {
                         scrollToLatestMessageIfFollowing()
                         game.markAllChatAsRead()
                     }
+                    // Once more when they are laid out, as after new lines.
+                    transcriptChanged(from: game.visibleChatLog)
                 }
                 .onDisappear {
                     isVisible = false
@@ -620,23 +636,22 @@ struct ChatLog: View {
                     session.resetReadingPosition()
                     followsLatestMessages = true
                     scrollPhase = .idle
-                    window = ChatLogWindow()
                     pinsReadingAnchor = false
                     visibleLineIDs = []
                     placeKeeper.listWillSettle(then: addEarlierLinesIfNear)
                     scrollPosition.scrollTo(edge: .bottom)
                     if isVisible { game.markAllChatAsRead() }
                 }
-                .onReceive(game.$chatHiddenPlayerIDs.dropFirst()) { hiddenPlayerIDs in
-                    // A selected line can be one a new block hides. Lines a
-                    // change to the list hides or brings back move the
-                    // latest one, as a new line does, and the reader's.
-                    transcriptChanged(game.chatLog, hidingPlayers: hiddenPlayerIDs)
-                    DispatchQueue.main.async(execute: placeReadingAnchor)
+                .onChange(of: ObjectIdentifier(game)) { _, _ in
+                    // Another object can also come for the same game, with
+                    // other lines, or none yet. The reader's place goes with
+                    // it, after all else that changes.
+                    DispatchQueue.main.async {
+                        pinsReadingAnchor = readingAnchor != nil
+                        transcriptChanged(from: game.visibleChatLog)
+                    }
                 }
-                .onReceive(game.$chatLog) { newChatLog in
-                    transcriptChanged(newChatLog, hidingPlayers: game.chatHiddenPlayerIDs)
-                }
+                .onReceive(game.visibleChatChanges, perform: transcriptChanged)
             }
             if showsComposer && ogs.user != nil {
                 Divider()

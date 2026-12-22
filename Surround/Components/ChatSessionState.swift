@@ -65,12 +65,12 @@ final class ChatSessionState: ObservableObject {
     @Published private(set) var wantsInputFocus = false
     @Published private(set) var focusRestorationRevision = 0
     @Published private(set) var composerPresentationID = UUID()
-    var scrollAnchor: String?
+    var scrollAnchor: ChatLogAnchor?
     private(set) var isAtEndOfChat = true
 
     /// Layout changes can move the visible end without changing reading intent.
     /// Only a user scroll may enter history mode or resume following messages.
-    func recordScrollPosition(atEnd: Bool, anchor: String?, userInitiated: Bool) {
+    func recordScrollPosition(atEnd: Bool, anchor: ChatLogAnchor?, userInitiated: Bool) {
         guard userInitiated else { return }
         isAtEndOfChat = atEnd
         if atEnd {
@@ -370,7 +370,7 @@ final class ChatLogPlaceKeeper {
     private var contentSize: NSKeyValueObservation?
     private var contentOffset: NSKeyValueObservation?
     private var settling: Task<Void, Never>?
-    /// Where the list was at the last change told.
+    /// Where the list was at the last change told, or since then came to rest.
     private var end: GameChatEnd?
     private var isMoveDue = false
     private var isInteracting = false
@@ -422,6 +422,15 @@ final class ChatLogPlaceKeeper {
         movesForAnotherReason?.cancel()
         movesForAnotherReason = nil
         isForNewLines = false
+        listRests()
+    }
+
+    /// The reader's next move starts from where the list is now. A scroll
+    /// view tells of a change of its size or insets along with its offset, but
+    /// nothing says that it always will. Next to a place from before one, a
+    /// move to the end in one step would pass for a move that the change made.
+    private func listRests() {
+        if !isMoveDue { end = listEnd }
     }
 
     private func listMovesForAnotherReason() {
@@ -436,6 +445,7 @@ final class ChatLogPlaceKeeper {
             // Asked here, as the list can be sent on after the last step ended
             // and before the main thread gets to this.
             guard !Task.isCancelled else { return }
+            listRests()
             action()
         }
     }
@@ -453,17 +463,11 @@ final class ChatLogPlaceKeeper {
         return GameChatEnd(list)
     }
 
-    /// Chat shows the list again. Where it was before tells nothing of the
-    /// reader's next move.
-    func listAppears() {
-        end = nil
-    }
-
     func keepPlace(in list: UIScrollView?) {
         guard list !== self.list else { return }
         self.list = list
         expectsEarlierLines = false
-        end = nil
+        end = listEnd
         // The offset moves in the same step as the size, so no frame shows
         // another place, and a swipe goes on at its speed.
         contentSize = list?.observe(\.contentSize, options: [.old, .new]) { [weak self] list, change in

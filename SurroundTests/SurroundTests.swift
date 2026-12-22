@@ -125,214 +125,245 @@ final class ChatLogSnapshotTests: XCTestCase {
 final class ChatLogWindowTests: XCTestCase {
     private let batch = ChatLogWindow.batch, opening = ChatLogWindow.opening
 
+    /// Each sent a second after the one before.
     private func lines(_ range: Range<Int>) throws -> [OGSChatLine] {
-        try range.map { try makeChatLine(id: "line-\($0)", moveNumber: nil) }
+        try range.map { try makeChatLine(id: "line-\($0)", moveNumber: nil, date: $0) }
+    }
+
+    private func anchor(_ number: Int) -> ChatLogAnchor {
+        ChatLogAnchor(lineID: "line-\(number)", timestamp: Date(timeIntervalSince1970: Double(number)))
+    }
+
+    /// A window opened at a line, or kept there before the lines changed.
+    private func window(at number: Int, in lines: [OGSChatLine]) -> ChatLogWindow {
+        var window = ChatLogWindow()
+        window.keep(anchor(number), in: lines)
+        return window
     }
 
     func testAShortChatIsThereInFull() throws {
         let window = ChatLogWindow()
         for count in [0, 1, opening, opening + batch - 1] {
-            XCTAssertEqual(window.start(in: try lines(0..<count), anchor: nil), 0, "\(count) lines")
+            XCTAssertEqual(window.start(in: try lines(0..<count), readingAnchor: nil), 0, "\(count) lines")
         }
     }
 
     func testALongChatStartsWithItsLatestLines() throws {
         let window = ChatLogWindow()
-        XCTAssertEqual(window.start(in: try lines(0..<opening + batch), anchor: nil), batch)
+        XCTAssertEqual(window.start(in: try lines(0..<opening + batch), readingAnchor: nil), batch)
         // New lines move the start one batch at a time, not one line.
-        XCTAssertEqual(window.start(in: try lines(0..<opening + 2 * batch - 1), anchor: nil), batch)
-        XCTAssertEqual(window.start(in: try lines(0..<opening + 2 * batch), anchor: nil), 2 * batch)
-        XCTAssertEqual(window.start(in: try lines(0..<1000), anchor: nil), 1000 - opening)
+        XCTAssertEqual(window.start(in: try lines(0..<opening + 2 * batch - 1), readingAnchor: nil), batch)
+        XCTAssertEqual(window.start(in: try lines(0..<opening + 2 * batch), readingAnchor: nil), 2 * batch)
+        XCTAssertEqual(window.start(in: try lines(0..<1000), readingAnchor: nil), 1000 - opening)
     }
 
     func testTheWindowReachesBackToTheReadersLine() throws {
         let window = ChatLogWindow(), chat = try lines(0..<1000)
-        XCTAssertEqual(window.start(in: chat, anchor: "line-400"), 400 - opening)
-        XCTAssertEqual(window.start(in: chat, anchor: "line-3"), 0)
-        XCTAssertEqual(window.start(in: chat, anchor: "line-990"), 990 - opening)
-        XCTAssertEqual(window.start(in: chat, anchor: "gone"), 1000 - opening)
+        XCTAssertEqual(window.start(in: chat, readingAnchor: anchor(400)), 400 - opening)
+        XCTAssertEqual(window.start(in: chat, readingAnchor: anchor(3)), 0)
+        XCTAssertEqual(window.start(in: chat, readingAnchor: anchor(990)), 990 - opening)
+        XCTAssertEqual(window.start(in: chat, readingAnchor: anchor(1000)), 1000 - opening, "Neither it nor a later one is there.")
     }
 
     /// The UI tests' long chat is one that does not open in full.
     func testTheLongChatFixtureHasEarlierLines() throws {
-        let start = ChatLogWindow().start(in: try lines(0..<SurroundUITestContract.longChatLineCount), anchor: nil)
+        let start = ChatLogWindow().start(in: try lines(0..<SurroundUITestContract.longChatLineCount), readingAnchor: nil)
         XCTAssertGreaterThan(start, SurroundUITestContract.longChatEarlierLine)
     }
 
     func testNewLinesDoNotMoveAHeldWindow() throws {
         var window = ChatLogWindow()
-        window.hold(in: try lines(0..<opening + batch), anchor: nil)
-        XCTAssertEqual(window.firstLineID, "line-\(batch)")
-        XCTAssertEqual(window.start(in: try lines(0..<1000), anchor: nil), batch)
-        // Holding it again keeps the same first line.
-        window.hold(in: try lines(0..<1000), anchor: "line-990")
-        XCTAssertEqual(window.firstLineID, "line-\(batch)")
+        let chat = try lines(0..<1000)
+        window.hold(in: Array(chat.prefix(opening + batch)), readingAnchor: nil)
+        XCTAssertTrue(window.isHeld(in: chat))
+        for count in [opening + batch, opening + 2 * batch, 1000] {
+            XCTAssertEqual(window.start(in: Array(chat.prefix(count)), readingAnchor: nil), batch, "\(count) lines")
+        }
+        // Holding it again keeps the same first line, and so does the reader
+        // who goes on to other lines.
+        window.hold(in: chat, readingAnchor: anchor(990))
+        for number in [990, 400, 12, 10] {
+            window.keep(anchor(number), in: chat)
+            XCTAssertEqual(window.start(in: chat, readingAnchor: anchor(number)), batch, "At line \(number).")
+        }
     }
 
     func testEarlierLinesJoinOneBatchAtATime() throws {
         var window = ChatLogWindow()
         let chat = try lines(0..<opening + batch)
-        XCTAssertEqual(window.start(in: chat, anchor: nil), batch)
-        XCTAssertTrue(window.addEarlierLines(in: chat, anchor: nil))
-        XCTAssertEqual(window.start(in: chat, anchor: nil), 0)
-        XCTAssertFalse(window.addEarlierLines(in: chat, anchor: nil))
+        XCTAssertEqual(window.start(in: chat, readingAnchor: nil), batch)
+        XCTAssertTrue(window.addEarlierLines(in: chat, readingAnchor: nil))
+        XCTAssertEqual(window.start(in: chat, readingAnchor: nil), 0)
+        XCTAssertFalse(window.addEarlierLines(in: chat, readingAnchor: nil))
 
-        window = ChatLogWindow()
         let longer = try lines(0..<1000)
-        var starts = [window.start(in: longer, anchor: nil)]
-        while window.addEarlierLines(in: longer, anchor: nil) {
-            starts.append(window.start(in: longer, anchor: nil))
+        for opened in [ChatLogWindow(), self.window(at: 990, in: longer)] {
+            var window = opened
+            var starts = [window.start(in: longer, readingAnchor: nil)]
+            while window.addEarlierLines(in: longer, readingAnchor: nil) {
+                starts.append(window.start(in: longer, readingAnchor: nil))
+            }
+            XCTAssertEqual(starts, Array(stride(from: starts[0], through: 0, by: -batch)))
         }
-        XCTAssertEqual(starts, Array(stride(from: 1000 - opening, through: 0, by: -batch)))
     }
 
     func testALongWindowMovesWithTheLatestLinesAgain() throws {
         var window = ChatLogWindow()
-        window.hold(in: try lines(0..<opening + batch), anchor: nil)
-        XCTAssertEqual(window.firstLineID, "line-\(batch)")
-        window.follow(in: try lines(0..<batch + 3 * opening))
-        XCTAssertEqual(window.firstLineID, "line-\(batch)")
-        window.follow(in: try lines(0..<batch + 3 * opening + 1))
-        XCTAssertNil(window.firstLineID)
-        XCTAssertEqual(window.start(in: try lines(0..<batch + 3 * opening + 1), anchor: nil), batch + 2 * opening)
+        window.hold(in: try lines(0..<opening + batch), readingAnchor: nil)
+        let long = try lines(0..<batch + 3 * opening), longer = try lines(0..<batch + 3 * opening + 1)
+        window.follow(in: long)
+        XCTAssertEqual(window.start(in: long, readingAnchor: nil), batch)
+        window.follow(in: longer)
+        XCTAssertFalse(window.isHeld(in: longer))
+        XCTAssertEqual(window.start(in: longer, readingAnchor: nil), batch + 2 * opening)
     }
 
-    /// A reset empties the chat until its replay brings the first line back.
-    func testAMissingFirstLineFallsBackUntilItReturns() throws {
-        var window = ChatLogWindow()
+    /// The chat can go and come back line by line. The window begins where it
+    /// did once the reader's line is there.
+    func testAReplayBringsBackTheWindowAsItWas() throws {
         let chat = try lines(0..<1000)
-        window.hold(in: chat, anchor: "line-300")
-        XCTAssertEqual(window.firstLineID, "line-\(300 - opening)")
-
-        XCTAssertEqual(window.start(in: [], anchor: "line-300"), 0)
-        XCTAssertEqual(window.start(in: Array(chat.prefix(batch)), anchor: "line-300"), 0)
-        XCTAssertEqual(window.start(in: chat, anchor: "line-300"), 300 - opening)
-
-        window.hold(in: [], anchor: nil)
-        XCTAssertEqual(window.firstLineID, "line-\(300 - opening)")
+        var window = window(at: 300, in: chat)
+        XCTAssertTrue(window.addEarlierLines(in: chat, readingAnchor: anchor(300)))
+        for count in [0, batch, opening + batch, 300] {
+            let replayed = Array(chat.prefix(count))
+            window.keep(anchor(300), in: replayed)
+            XCTAssertTrue(window.isWaiting(in: replayed))
+            XCTAssertLessThan(count - window.start(in: replayed, readingAnchor: anchor(300)), opening + batch, "\(count) lines back")
+        }
+        XCTAssertFalse(window.isWaiting(in: chat))
+        XCTAssertEqual(window.start(in: chat, readingAnchor: anchor(300)), 300 - opening - batch)
     }
 
     /// Chat reopened at the reader's line, 950 of 1,000, while a replay had
-    /// brought back only the first 20. Held then, the window would keep them
-    /// and all that follow: it waits for the reader's line.
+    /// brought back only the first 20. Held by one of those, the window would
+    /// keep them and all that follow: it waits for the reader's line.
     func testTheWindowWaitsForTheReadersLineThatAReplayBringsBack() throws {
-        var window = ChatLogWindow()
         let chat = try lines(0..<1000)
+        var window = window(at: 950, in: Array(chat.prefix(20)))
         for count in 20...chat.count {
-            window.keep("line-950", in: Array(chat.prefix(count)))
-            if count == 950 { XCTAssertNil(window.firstLineID, "Not before the reader's line is back.") }
+            let replayed = Array(chat.prefix(count))
+            XCTAssertEqual(window.isWaiting(in: replayed), count <= 950, "\(count) lines back")
+            let rows = count - window.start(in: replayed, readingAnchor: anchor(950))
+            XCTAssertLessThanOrEqual(rows, 1000 - 950 + opening, "\(count) lines back")
+            window.keep(anchor(950), in: replayed)
         }
-        XCTAssertEqual(window.firstLineID, "line-\(950 - opening)")
-        XCTAssertEqual(chat.count - window.start(in: chat, anchor: "line-950"), 1000 - 950 + opening)
+        XCTAssertEqual(window.start(in: chat, readingAnchor: anchor(950)), 950 - opening)
     }
 
     /// Chat reopened at the reader's line while a replay had brought back only
     /// the latest lines. Out of order, the reader's line can come after them,
     /// and the lines before it later still.
     func testTheWindowHoldsAsManyLinesBeforeTheReadersLineAsComeBack() throws {
-        var window = ChatLogWindow()
         let chat = try lines(0..<200), latest = Array(chat.suffix(opening))
-        window.keep("line-120", in: latest)
-        XCTAssertNil(window.firstLineID, "Not held without the reader's line.")
-        window.keep("line-120", in: [chat[120]] + latest)
-        XCTAssertEqual(window.firstLineID, "line-120", "No line before it is back yet.")
-        window.keep("line-120", in: Array(chat[100...]))
-        XCTAssertEqual(window.firstLineID, "line-100")
-        window.keep("line-120", in: chat)
-        XCTAssertEqual(window.firstLineID, "line-\(120 - opening)")
-        window.keep("line-120", in: chat + (try lines(200..<300)))
-        XCTAssertEqual(window.firstLineID, "line-\(120 - opening)", "New lines do not move it.")
+        var window = window(at: 120, in: latest)
+        for (replayed, start) in [
+            (latest, 0), ([chat[120]] + latest, 0), (Array(chat[100...]), 0), (chat, 120 - opening),
+            (chat + (try lines(200..<300)), 120 - opening),
+        ] {
+            window.keep(anchor(120), in: replayed)
+            XCTAssertEqual(window.start(in: replayed, readingAnchor: anchor(120)), start, "\(replayed.count) lines back")
+        }
     }
 
-    /// Lines 0 to 19 replayed, then the reader's line, 950 of 1,000, then all
-    /// the others: held at line 0, the window would lay out every line.
+    /// The first 100 lines replayed, then the reader's, 950 of 1,000, then
+    /// after a pause all the others. Earlier lines join in the pause, or the
+    /// reader goes on by a few lines: held by an early line, the window would
+    /// lay out every line after it.
     func testAReplayOutOfOrderLaysOutOnlyTheLinesAroundTheReadersLine() throws {
-        var window = ChatLogWindow()
-        let chat = try lines(0..<1000)
-        window.keep("line-950", in: Array(chat.prefix(20)) + [chat[950]])
-        XCTAssertEqual(window.firstLineID, "line-0")
-        window.keep("line-950", in: Array(chat.prefix(500)) + [chat[950]])
-        XCTAssertEqual(window.firstLineID, "line-\(500 - opening)")
-        window.keep("line-950", in: Array(chat.prefix(951)))
-        window.keep("line-950", in: chat)
-        XCTAssertEqual(window.firstLineID, "line-\(950 - opening)")
-        XCTAssertEqual(chat.count - window.start(in: chat, anchor: "line-950"), 1000 - 950 + opening)
-    }
-
-    /// Once the reader moves, or earlier lines join, the window stays as it
-    /// is laid out: lines that come back before the reader's line join it.
-    func testTheWindowStaysAsItIsOnceTheReaderMoves() throws {
         let chat = try lines(0..<1000), early = Array(chat.prefix(100)) + [chat[950]]
-        var window = ChatLogWindow()
-        window.keep("line-950", in: early)
-        XCTAssertEqual(window.firstLineID, "line-\(100 - opening)")
-        XCTAssertTrue(window.holdsAroundTheReadersLine)
-        window.hold(in: early, anchor: "line-950")
-        XCTAssertFalse(window.holdsAroundTheReadersLine)
-        window.keep("line-950", in: chat)
-        XCTAssertEqual(window.firstLineID, "line-\(100 - opening)", "Held by the reader.")
+        let before = window(at: 950, in: chat)
+        XCTAssertEqual(before.start(in: early, readingAnchor: anchor(950)), 100 - opening)
+        XCTAssertEqual(before.start(in: chat, readingAnchor: anchor(950)), 950 - opening)
 
-        window = ChatLogWindow()
-        window.keep("line-950", in: early)
-        XCTAssertTrue(window.addEarlierLines(in: early, anchor: "line-950"))
-        window.keep("line-950", in: chat)
-        XCTAssertEqual(window.firstLineID, "line-\(100 - opening - batch)", "Earlier lines joined.")
+        var paused = before
+        XCTAssertFalse(paused.isWaiting(in: early), "Earlier lines can join.")
+        XCTAssertTrue(paused.addEarlierLines(in: early, readingAnchor: anchor(950)))
+        XCTAssertEqual(paused.start(in: early, readingAnchor: anchor(950)), 100 - opening - batch)
+        paused.keep(anchor(950), in: early)
+        XCTAssertEqual(paused.start(in: chat, readingAnchor: anchor(950)), 950 - opening - batch)
+
+        let later = early + chat[951...]
+        paused.keep(anchor(953), in: later)
+        XCTAssertEqual(paused.start(in: later, readingAnchor: anchor(953)), 100 - opening - batch, "Nothing moves as the reader goes on.")
+        XCTAssertEqual(paused.start(in: chat, readingAnchor: anchor(953)), 950 - opening - batch)
     }
 
-    /// Held after the reader's line, by a block or by the reader before a
-    /// reconnect, a window reaches back to the reader's line.
+    /// A moderator removed the reader's line, and the replay leaves it out.
+    func testTheNextLineStandsInForOneThatAReplayLeavesOut() throws {
+        let chat = try lines(0..<1000), window = window(at: 400, in: chat)
+        func replayed(_ count: Int, leavingOut gone: Range<Int>) -> [OGSChatLine] {
+            chat.prefix(count).enumerated().filter { !gone.contains($0.offset) }.map(\.element)
+        }
+        XCTAssertTrue(window.isWaiting(in: replayed(400, leavingOut: 400..<401)))
+        for (count, gone) in [(402, 400..<401), (1000, 400..<401), (1000, 400..<405), (1000, 380..<401)] {
+            let lines = replayed(count, leavingOut: gone)
+            XCTAssertEqual(anchor(400).index(in: lines).map { lines[$0].id }, "line-\(gone.upperBound)")
+            XCTAssertFalse(window.isWaiting(in: lines), "Earlier lines can join again.")
+            XCTAssertEqual(window.start(in: lines, readingAnchor: anchor(400)), gone.lowerBound - opening)
+        }
+        // It was only late, and the reader goes back to it.
+        XCTAssertEqual(anchor(400).index(in: chat), 400)
+        // The last line of the chat: the next message to come stands in.
+        XCTAssertNil(anchor(999).index(in: replayed(1000, leavingOut: 999..<1000)))
+        XCTAssertEqual(anchor(999).index(in: replayed(1000, leavingOut: 999..<1000) + (try lines(1000..<1001))), 999)
+    }
+
+    /// Chat takes the reader's line back to the top where it moved. A new
+    /// message leaves it, and the list, where they are.
+    func testOnlyLinesBeforeTheReadersMoveIt() throws {
+        let chat = try lines(0..<100), anchor = anchor(60)
+        XCTAssertFalse(anchor.isMoved(from: chat, to: chat + (try lines(100..<101))), "A new message.")
+        XCTAssertFalse(anchor.isMoved(from: Array(chat[...60]), to: chat), "The lines after it.")
+        XCTAssertTrue(anchor.isMoved(from: Array(chat[..<20]) + [chat[60]], to: Array(chat[...20]) + [chat[60]]), "One before it.")
+        XCTAssertTrue(anchor.isMoved(from: chat, to: []), "A reset.")
+        XCTAssertTrue(anchor.isMoved(from: Array(chat[..<60]), to: Array(chat[...60])), "It is back.")
+        XCTAssertTrue(anchor.isMoved(from: Array(chat[..<60]), to: Array(chat[..<60]) + [chat[61]]), "The next one stands in.")
+        XCTAssertTrue(anchor.isMoved(from: Array(chat[..<60]) + [chat[61]], to: Array(chat[...61])), "It came back later.")
+    }
+
+    /// Held by the latest message as the reader left it, the window reaches
+    /// back to a line before it at which Chat opens again.
     func testAWindowHeldAfterTheReadersLineReachesBackToIt() throws {
         let chat = try lines(0..<200)
         var window = ChatLogWindow()
-        window.begin(at: "line-150")
-        window.keep("line-170", in: chat)
-        XCTAssertEqual(window.firstLineID, "line-150", "A line the window holds.")
-        window.keep("line-150", in: chat)
-        XCTAssertEqual(window.firstLineID, "line-150", "The first line held.")
-        window.keep("gone", in: chat)
-        XCTAssertEqual(window.firstLineID, "line-150")
-        window.keep("line-120", in: Array(chat.prefix(140)))
-        XCTAssertEqual(window.firstLineID, "line-150", "The first line held is not back yet.")
-        window.keep("line-120", in: chat)
-        XCTAssertEqual(window.firstLineID, "line-\(120 - opening)")
-
-        let unheld = ChatLogWindow()
+        window.hold(in: chat, readingAnchor: nil)
+        window.keep(anchor(170), in: chat)
+        XCTAssertEqual(window.start(in: chat, readingAnchor: anchor(170)), 150, "A line the window holds.")
+        window.keep(anchor(120), in: chat)
+        XCTAssertEqual(window.start(in: chat, readingAnchor: anchor(120)), 120 - opening)
         XCTAssertEqual(
-            unheld.start(in: chat, anchor: "line-120"), 120 - opening,
-            "Without a first line, the window finds the reader's line itself."
+            ChatLogWindow().start(in: chat, readingAnchor: anchor(120)), 120 - opening,
+            "Not held, the window finds the reader's line itself."
         )
     }
 
-    /// Without a first line of its own, a window would begin at another line
-    /// with every change of the reader's, and the list would run on by itself.
-    func testABlockThatHidesTheFirstLineMovesItToTheNextOne() throws {
-        let chat = try (0..<200).map { try makeChatLine(id: "line-\($0)", moveNumber: nil, playerID: $0 % 3) }
-        var window = ChatLogWindow()
-        window.hold(in: chat, anchor: "line-\(opening + 60)")
-        XCTAssertEqual(window.firstLineID, "line-60")
+    /// Held by no line, a window would begin at another one with every change
+    /// of the reader's, and the list would run on by itself.
+    func testABlockThatHidesTheLineThatHoldsTheWindow() throws {
+        let chat = try (0..<200).map { try makeChatLine(id: "line-\($0)", moveNumber: nil, playerID: $0 % 3, date: $0) }
+        var window = window(at: 111, in: chat)
+        XCTAssertEqual(window.start(in: chat, readingAnchor: anchor(111)), 111 - opening)
 
-        let shown = Game.chatLines(chat, hidingPlayers: [0])
-        window.begin(at: try XCTUnwrap(Game.shownChatLine(for: "line-60", in: chat, hidingPlayers: [0])).id)
-        for readersLine in ["line-199", "line-110", "line-70", nil] {
-            XCTAssertEqual(shown[window.start(in: shown, anchor: readersLine)].id, "line-61")
+        let shown = chat.filter { $0.user.id != 0 }
+        let start = try XCTUnwrap(shown.firstIndex { $0.id == "line-112" }) - opening
+        for number in [199, 112, 70] {
+            XCTAssertEqual(window.start(in: shown, readingAnchor: anchor(number)), start)
         }
-        XCTAssertTrue(window.addEarlierLines(in: shown, anchor: "line-70"))
-        XCTAssertEqual(shown[window.start(in: shown, anchor: "line-70")].id, "line-46", "\(batch) lines that show before it.")
+        XCTAssertTrue(window.isHeld(in: shown))
+        XCTAssertTrue(window.addEarlierLines(in: shown, readingAnchor: anchor(70)))
+        XCTAssertEqual(window.start(in: shown, readingAnchor: anchor(70)), start - batch, "\(batch) lines that show before it.")
     }
 
-    func testAHiddenLineGivesWayToTheNearestOneThatShows() throws {
-        let chat = try [("a", 1), ("b", 2), ("c", 2), ("d", 3)].map {
-            try makeChatLine(id: $0.0, moveNumber: nil, playerID: $0.1)
+    func testAHiddenLineGivesWayToTheNextOneThatShows() throws {
+        let chat = try (0..<4).map { try makeChatLine(id: "line-\($0)", moveNumber: nil, playerID: [1, 2, 2, 3][$0], date: $0) }
+        func line(for number: Int, hidingPlayers players: Set<Int>) -> String? {
+            let shown = chat.filter { !players.contains($0.user.id) }
+            return anchor(number).index(in: shown).map { shown[$0].id }
         }
-        func line(for id: String, hidingPlayers players: Set<Int>) -> String? {
-            Game.shownChatLine(for: id, in: chat, hidingPlayers: players)?.id
-        }
-        XCTAssertEqual(line(for: "b", hidingPlayers: []), "b")
-        XCTAssertEqual(line(for: "b", hidingPlayers: [2]), "d")
-        XCTAssertEqual(line(for: "d", hidingPlayers: [3]), "c", "None after it shows.")
-        XCTAssertEqual(line(for: "d", hidingPlayers: [2, 3]), "a")
-        XCTAssertNil(line(for: "d", hidingPlayers: [1, 2, 3]))
-        XCTAssertNil(line(for: "gone", hidingPlayers: [2]))
+        XCTAssertEqual(line(for: 1, hidingPlayers: []), "line-1")
+        XCTAssertEqual(line(for: 1, hidingPlayers: [2]), "line-3")
+        XCTAssertEqual(line(for: 0, hidingPlayers: [1, 2]), "line-3")
+        XCTAssertNil(line(for: 3, hidingPlayers: [3]), "The chat ends before it.")
     }
 }
 
@@ -655,14 +686,83 @@ final class ChatLogPlaceKeeperTests: XCTestCase {
         keeper.listHasSettled()
     }
 
-    /// Where the list was before Chat went away tells nothing of the reader.
-    func testAListThatShowsAgainStartsOver() {
+    /// The keyboard changes the list's height. UIKit tells of that as a change
+    /// of the offset, also where the offset stays as it was.
+    func testAChangeOfTheListsHeightAloneIsTold() {
         let keeper = ChatLogPlaceKeeper(), list = makeList(at: 100, keptBy: keeper)
-        keeper.listAppears()
+        let resized = moves(of: keeper) { list.frame.size.height = 300 }
+        XCTAssertEqual(resized.count, 1)
+        XCTAssertFalse(isReadersMove(resized.first))
+        XCTAssertTrue(isReadersMove(moves(of: keeper) { list.contentOffset.y = 1700 }.first), "One jump to the end.")
+        keeper.listHasSettled()
+    }
+
+    /// Chat opens with a list that is laid out already. The first move, in one
+    /// step to the end as with the keys of a keyboard, is the reader's.
+    func testTheFirstMoveStartsFromWhereTheListWasLaidOut() {
+        let list = UIScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+        list.contentSize = CGSize(width: 300, height: 2000)
+        list.contentOffset.y = 700
+        let keeper = ChatLogPlaceKeeper()
+        keeper.keepPlace(in: UIScrollView())
+        keeper.keepPlace(in: list)
         let told = moves(of: keeper) { list.contentOffset.y = 1600 }
         XCTAssertEqual(told.count, 1)
-        XCTAssertNil(told.first?.old)
-        XCTAssertFalse(isReadersMove(told.first))
+        XCTAssertEqual(told.first?.old?.distance, 900)
+        XCTAssertTrue(isReadersMove(told.first))
+    }
+
+    /// A keeper counts its second in steps, so it is longer on a busy device.
+    /// This waits for another keeper's, which ends with one that began just
+    /// before, or a moment apart.
+    private func waitForAKeepersSecond() {
+        let isOver = expectation(description: "The second is over.")
+        ChatLogPlaceKeeper().listWillSettle { isOver.fulfill() }
+        wait(for: [isOver], timeout: 30)
+        RunLoop.main.run(until: .now + 0.1)
+    }
+
+    /// Tells nobody of the space at its bottom.
+    private final class SilentList: UIScrollView {
+        var bottomInset: CGFloat = 0
+        override var adjustedContentInset: UIEdgeInsets { UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0) }
+    }
+
+    /// The keeper does not count on being told of every change of the list's
+    /// size and insets. Once the list is at rest, its next move starts from
+    /// what they are then.
+    func testTheNextMoveOfAListAtRestStartsFromWhereItIs() throws {
+        let rests: [(String, (ChatLogPlaceKeeper) -> Void)] = [
+            ("A second after a change of its size.", { $0.listWasResized(); self.waitForAKeepersSecond() }),
+            ("Once it has settled.", { $0.listWillSettle {}; self.waitForAKeepersSecond() }),
+            ("At a touch.", { $0.listWasResized(); $0.listHasSettled() }),
+        ]
+        for (rest, comesToRest) in rests {
+            let list = SilentList(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+            list.contentSize = CGSize(width: 300, height: 2000)
+            list.contentOffset.y = 700
+            let keeper = ChatLogPlaceKeeper()
+            keeper.keepPlace(in: list)
+            XCTAssertTrue(moves(of: keeper) { list.bottomInset = 100 }.isEmpty)
+            comesToRest(keeper)
+            let told = moves(of: keeper) { list.contentOffset.y = 1700 }
+            XCTAssertEqual(told.count, 1)
+            let move = try XCTUnwrap(told.first)
+            XCTAssertEqual(move.old?.distance, 1000, rest)
+            XCTAssertTrue(move.end.isReached)
+            XCTAssertTrue(isReadersMove(move), rest)
+        }
+    }
+
+    /// The reader touches the list in the turn that moved it.
+    func testAMoveIsToldAlsoWhenTheListSettlesBeforeThat() {
+        let keeper = ChatLogPlaceKeeper(), list = makeList(at: 100, keptBy: keeper)
+        let told = moves(of: keeper) {
+            list.contentOffset.y = 1600
+            keeper.listHasSettled()
+        }
+        XCTAssertEqual(told.count, 1)
+        XCTAssertEqual(told.first?.old?.distance, 1500)
     }
 }
 
@@ -670,10 +770,11 @@ private func makeChatLine(
     id: String,
     moveNumber: Int?,
     playerID: Int = 1,
-    channel: String = "main"
+    channel: String = "main",
+    date: Int = 1
 ) throws -> OGSChatLine {
     var line: [String: Any] = [
-        "chat_id": id, "date": 1, "player_id": playerID,
+        "chat_id": id, "date": date, "player_id": playerID,
         "username": "player", "body": id,
     ]
     line["move_number"] = moveNumber

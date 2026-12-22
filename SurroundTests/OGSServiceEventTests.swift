@@ -171,6 +171,7 @@ final class OGSServiceEventTests: XCTestCase {
         var onStatusChanged: (() -> Void)?
         var authenticationConfigProvider: () -> OGSUIConfig? = { nil }
         var authenticated = true
+        var authenticatedUserID: Int?
         var opened = true
         var status = OGSWebsocketStatus.connected
         var drift = 0.0
@@ -571,6 +572,8 @@ final class OGSServiceEventTests: XCTestCase {
             receivedVariation.markups[BoardPoint(row: 0, column: 0)]?.shapes,
             [.circle]
         )
+        // A reconnect has yet to bring that line back.
+        socket.deliver(name: "game/243/reset-chats")
         socket.emissions.removeAll()
 
         try service.shareVariation(
@@ -2726,6 +2729,115 @@ final class OGSServiceEventTests: XCTestCase {
         socket.openSocket(authenticate: true)
         XCTAssertEqual(socket.emissions.filter { $0.command == "game/connect" }.count, 1)
         XCTAssertEqual(socket.emissions.filter { $0.command == "chat/join" }.count, 1)
+    }
+
+    /// Some lines are for one account alone. The service may no longer know a
+    /// game that is still open, as in a tab that was left. And with a second
+    /// window, the next account can be stored while this one's socket still
+    /// brings the last account's lines.
+    func testAnotherAccountDoesNotGetTheLastOnesChat() throws {
+        for anotherWindowSignsIn in [false, true] {
+            let socket = FakeWebsocket()
+            let service = makeService(socket: socket, installsObservers: false)
+            let next = try makeUIConfig(jwt: "new-test-jwt", userID: 2)
+            service.ogsUIConfig = try makeUIConfig(jwt: "old-test-jwt", userID: 1)
+            socket.authenticatedUserID = 1
+            socket.openSocket(authenticate: true)
+            if anotherWindowSignsIn { service.preferences[.ogsUIConfig] = next }
+            let game = Game(ogsGame: try makeEmptyGameData(id: 51, phase: "finished"))
+            game.ogs = service
+            let owner = OGSService.GameConnectionOwner.explicit(UUID())
+            service.connect(to: game, withChat: true, owner: owner)
+            socket.deliver(name: "game/51/reset-chats")
+            socket.deliver(name: "game/51/chat", data: makePersonalChatLine(1))
+            service.disconnect(from: game, owner: owner)
+            XCTAssertEqual(game.visibleChatLog.count, 1)
+
+            service.ogsUIConfig = next
+            socket.authenticatedUserID = 2
+            socket.openSocket(authenticate: true)
+            service.connect(to: game, withChat: true, owner: owner)
+            socket.deliver(name: "game/51/reset-chats")
+            XCTAssertTrue(game.visibleChatLog.isEmpty)
+            XCTAssertEqual(game.chatUnreadCount, 0)
+
+            socket.deliver(name: "game/51/chat", data: makePersonalChatLine(2))
+            socket.deliver(name: "game/51/reset-chats")
+            XCTAssertEqual(game.visibleChatLog.map(\.id), ["note 2"], "It is for this account.")
+        }
+    }
+
+    /// A guest's first lines can come before the socket has its identity.
+    func testAGuestsChatStaysOverAReconnect() throws {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket, installsObservers: false)
+        socket.openSocket()
+        let game = Game(ogsGame: try makeEmptyGameData(id: 52, phase: "finished"))
+        game.ogs = service
+        service.connect(to: game, withChat: true, owner: .explicit(UUID()))
+        socket.deliver(name: "game/52/chat", data: makePersonalChatLine())
+        socket.authenticatedUserID = 0
+        socket.deliver(name: "game/52/reset-chats")
+        XCTAssertEqual(game.visibleChatLog.count, 1)
+    }
+
+    /// Without the game's connection no line can come, so a replay that was
+    /// cut off is not over. The next one starts again.
+    func testALostConnectionDoesNotEndAChatReplay() throws {
+        for leavesTheGame in [false, true] {
+            let socket = FakeWebsocket()
+            let service = makeService(socket: socket, installsObservers: false)
+            service.ogsUIConfig = try makeUIConfig(jwt: "test-jwt", userID: 1)
+            socket.openSocket(authenticate: true)
+            let game = Game(ogsGame: try makeEmptyGameData(id: 49, phase: "finished"))
+            game.ogs = service
+            game.chatReplayPatience = 0.5
+            let owner = OGSService.GameConnectionOwner.explicit(UUID())
+            service.connect(to: game, withChat: true, owner: owner)
+            for number in 1...3 { socket.deliver(name: "game/49/chat", data: makePersonalChatLine(number)) }
+            socket.deliver(name: "game/49/reset-chats")
+            socket.deliver(name: "game/49/chat", data: makePersonalChatLine(1))
+
+            if leavesTheGame { service.disconnect(from: game, owner: owner) } else { socket.dropSocket() }
+            waitAsForAReplay(steps: 3, of: .milliseconds(50))
+            if leavesTheGame {
+                service.connect(to: game, withChat: true, owner: owner)
+            } else {
+                socket.openSocket(authenticate: true)
+            }
+            // Connected again, and OGS has yet to answer.
+            XCTAssertTrue(service.receivesChat(of: game))
+            waitAsForAReplay(steps: 10, of: .milliseconds(50))
+            XCTAssertEqual(game.visibleChatLog.map(\.id), ["note 1", "note 2", "note 3"])
+
+            game.chatReplayPatience = 0.05
+            socket.deliver(name: "game/49/reset-chats")
+            for number in 1...2 { socket.deliver(name: "game/49/chat", data: makePersonalChatLine(number)) }
+            XCTAssertEqual(game.visibleChatLog.count, 3)
+            let isOver = expectation(description: "The replay is over without the third line.")
+            let observation = game.visibleChatChanges.sink { _ in isOver.fulfill() }
+            defer { observation.cancel() }
+            wait(for: [isOver], timeout: 5)
+            XCTAssertEqual(game.visibleChatLog.map(\.id), ["note 1", "note 2"])
+        }
+    }
+
+    /// A game waits for a replay in ten steps. Counted the same way, a wait of
+    /// the test's is as much longer on a busy device as the game's is.
+    private func waitAsForAReplay(steps: Int, of step: Duration) {
+        let isOver = expectation(description: "\(steps) steps are over.")
+        Task { @MainActor in
+            for _ in 1...steps { try? await Task.sleep(for: step) }
+            isOver.fulfill()
+        }
+        wait(for: [isOver], timeout: 30)
+    }
+
+    private func makePersonalChatLine(_ number: Int = 1) -> [String: Any] {
+        ["channel": "personal", "line": [
+            "chat_id": "note \(number)", "date": Double(number), "player_id": 1, "username": "player",
+            "body": "To myself",
+        ] as [String: Any]]
     }
 
     func testPushedUserJWTUpdatesConfigWithoutReconnecting() throws {

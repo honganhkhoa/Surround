@@ -4,6 +4,10 @@ import XCTest
 final class ChatSessionStateTests: XCTestCase {
     private enum SendError: Error { case unavailable }
 
+    private func line(_ id: String) -> ChatLogAnchor {
+        ChatLogAnchor(lineID: id, timestamp: .distantPast)
+    }
+
     func testChannelDraftsRemainIndependentAcrossSwitches() {
         let session = ChatSessionState()
         session.setMessage("Public draft", in: .main)
@@ -155,7 +159,7 @@ final class ChatSessionStateTests: XCTestCase {
         session.composerAppeared(id: composer, shareFocusRequestID: nil)
         session.recordInputFocus(true, composerID: composer)
         session.setMessage("Finish this thought after viewing a profile", in: .main)
-        session.scrollAnchor = "earlier-message"
+        session.scrollAnchor = line("earlier-message")
         let response = PassthroughSubject<Void, Error>()
         session.sendMessage(in: .main) { _, _ in response.eraseToAnyPublisher() }
         let oldRevision = session.focusRevision
@@ -173,7 +177,7 @@ final class ChatSessionStateTests: XCTestCase {
 
         XCTAssertFalse(session.wantsInputFocus)
         XCTAssertEqual(session.message(in: .main), "Finish this thought after viewing a profile")
-        XCTAssertEqual(session.scrollAnchor, "earlier-message")
+        XCTAssertEqual(session.scrollAnchor, line("earlier-message"))
         XCTAssertTrue(session.isSending)
 
         response.send(completion: .failure(SendError.unavailable))
@@ -384,7 +388,7 @@ final class ChatSessionStateTests: XCTestCase {
         // viewport and lazy content settle, without a user scrolling history.
         for _ in 0..<3 {
             session.recordScrollPosition(
-                atEnd: false, anchor: "earlier-message", userInitiated: false
+                atEnd: false, anchor: line("earlier-message"), userInitiated: false
             )
         }
         XCTAssertTrue(session.isAtEndOfChat)
@@ -394,27 +398,27 @@ final class ChatSessionStateTests: XCTestCase {
     func testOlderReadingPositionSurvivesKeyboardDismissalAndNewMessages() {
         let session = ChatSessionState()
         session.recordScrollPosition(
-            atEnd: false, anchor: "move-42", userInitiated: true
+            atEnd: false, anchor: line("move-42"), userInitiated: true
         )
         // A larger viewport can temporarily expose the bottom, and an append
         // can hide it again. Neither event should replace the user's bookmark.
         session.recordScrollPosition(
-            atEnd: true, anchor: "latest-message", userInitiated: false
+            atEnd: true, anchor: line("latest-message"), userInitiated: false
         )
         session.recordScrollPosition(
-            atEnd: false, anchor: "move-57", userInitiated: false
+            atEnd: false, anchor: line("move-57"), userInitiated: false
         )
         XCTAssertFalse(session.isAtEndOfChat)
-        XCTAssertEqual(session.scrollAnchor, "move-42")
+        XCTAssertEqual(session.scrollAnchor, line("move-42"))
     }
 
     func testScrollingBackToLatestMessageResumesFollowingAcrossReplacement() {
         let session = ChatSessionState()
         session.recordScrollPosition(
-            atEnd: false, anchor: "move-42", userInitiated: true
+            atEnd: false, anchor: line("move-42"), userInitiated: true
         )
         session.recordScrollPosition(
-            atEnd: true, anchor: "latest-message", userInitiated: true
+            atEnd: true, anchor: line("latest-message"), userInitiated: true
         )
         session.recordScrollPosition(
             atEnd: false, anchor: nil, userInitiated: false
@@ -426,13 +430,13 @@ final class ChatSessionStateTests: XCTestCase {
     func testTransientMissingVisibleRowsRetainOlderBookmark() {
         let session = ChatSessionState()
         session.recordScrollPosition(
-            atEnd: false, anchor: "move-42", userInitiated: true
+            atEnd: false, anchor: line("move-42"), userInitiated: true
         )
         session.recordScrollPosition(
             atEnd: false, anchor: nil, userInitiated: true
         )
         XCTAssertFalse(session.isAtEndOfChat)
-        XCTAssertEqual(session.scrollAnchor, "move-42")
+        XCTAssertEqual(session.scrollAnchor, line("move-42"))
         session.reset()
         XCTAssertTrue(session.isAtEndOfChat)
         XCTAssertNil(session.scrollAnchor)
@@ -925,7 +929,7 @@ final class ChatSessionStateTests: XCTestCase {
         first.setMessage("First game message", in: .main)
         let response = PassthroughSubject<Void, Error>()
         first.sendMessage(in: .main) { _, _ in response.eraseToAnyPublisher() }
-        first.recordScrollPosition(atEnd: false, anchor: "older-first-game-message",
+        first.recordScrollPosition(atEnd: false, anchor: line("older-first-game-message"),
                                    userInitiated: true)
         store.deactivate(gameID: .OGS(101), accountID: 7)
         let second = store.session(for: .OGS(102), accountID: 7)
