@@ -1489,19 +1489,26 @@ def is_priority_query(activity):
 
 
 def simulator_app_process(simulator, pid=None):
-    """Identify one installation of Surround on this simulator by PID, start time and path.
+    """Return the private process identity, a public outcome and elapsed seconds.
 
     Simulator apps are host processes. Read executable names, never arguments,
     and keep the listing out of the diagnostics. With LC_ALL=C, lstart is
     five fields (Tue Dec 22 10:57:41 2026). A path can contain spaces.
     """
+    started = time.monotonic()
+
+    def result(outcome, identity=None):
+        return identity, outcome, round(time.monotonic() - started, 3)
+
     selection = ["-axww"] if pid is None else ["-ww", "-p", str(pid)]
     try:
         listing = subprocess.run(["ps", *selection, "-o", "pid=,lstart=,comm="], env=dict(os.environ, LC_ALL="C"),
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                  text=True, errors="replace", check=True, timeout=2)
+    except subprocess.TimeoutExpired:
+        return result("timeout")
     except (OSError, subprocess.SubprocessError):
-        return None
+        return result("error")
     app = re.compile(r"/.*/CoreSimulator/Devices/" + re.escape(simulator.upper())
                      + r"/data/Containers/Bundle/Application/" + UUID_PATTERN + r"/Surround\.app/Surround")
     found = None
@@ -1510,9 +1517,9 @@ def simulator_app_process(simulator, pid=None):
         if len(fields) != 7 or not fields[0].isdigit() or not app.fullmatch(fields[-1]):
             continue
         if found is not None or int(fields[0]) <= 0:
-            return None
+            return result("ambiguous")
         found = (int(fields[0]), " ".join(fields[1:6]), fields[-1])
-    return found
+    return result("found", found) if found else result("missing")
 
 
 class StackCaptures:
@@ -1576,6 +1583,7 @@ class StackCaptures:
         if keyboard:
             kind = "appIdleWait"  # Keep the ordinary idle-stack record for the incident summary.
         name = "{:02d}-{}-{}".format(len(self.records) + 1, kind, (test or "between-tests").rsplit("/", 1)[-1])
+        requested = time.monotonic()
         record = {"kind": kind, "test": test, "activity": activity,
                   "quietSeconds": None if quiet is None else round(quiet, 1),
                   "atUTC": utc_stamp(), "directory": "stacks/" + name}
@@ -1586,7 +1594,8 @@ class StackCaptures:
                 else "backboardd dropped touch events")
         print("[SurroundCI] {} in {}; sampling stacks into {}.".format(
             what, test or "no test", self.output / "stacks" / name), file=sys.stderr, flush=True)
-        future = self.pool.submit(self.capture, kind, self.output / "stacks" / name, record, still, keyboard, query_app)
+        future = self.pool.submit(self.capture, kind, self.output / "stacks" / name, record, still,
+                                  requested, keyboard, query_app)
         if keyboard:
             self.keyboard_future = future
         else:
@@ -1622,17 +1631,24 @@ class StackCaptures:
     def query_jobs(self, directory, record, query_app, still):
         # Nine of ten lookups in runs 461–472 timed out in launchctl.
         # Never wait on the early read or trust a cached PID on its own.
-        start = time.monotonic()
+        info = record["queryProcess"] = {"source": None, "verification": "not attempted"}
         candidate = None
-        if query_app.done() and not query_app.cancelled() and not query_app.exception():
-            candidate = query_app.result()
-        if candidate and simulator_app_process(self.simulator, candidate[0]) == candidate:
-            record["queryProcess"] = {"source": "ps", "verificationSeconds": round(time.monotonic() - start, 3)}
-            return {"app": candidate[0]}
+        if not query_app.done():
+            info["prefetch"] = "pending"
+        elif query_app.cancelled() or query_app.exception():
+            info["prefetch"] = "unavailable"
+        else:
+            candidate, info["prefetch"], info["prefetchSeconds"] = query_app.result()
+        if candidate and still():
+            current, outcome, info["verificationSeconds"] = simulator_app_process(self.simulator, candidate[0])
+            if current == candidate:
+                info.update(source="ps", verification="matched")
+                return {"app": candidate[0]}
+            info["verification"] = "mismatch" if current else outcome
         if not still():
-            record["queryProcess"] = {"source": None, "reason": "query ended before fallback"}
+            info["reason"] = "query ended before fallback"
             return {}
-        record["queryProcess"] = {"source": "launchctl", "reason": "unverified" if candidate else "no candidate"}
+        info.update(source="launchctl", reason="unverified" if candidate else "no candidate")
         return self.jobs(directory, record)
 
     def release_query_slot(self, record):
@@ -1642,7 +1658,7 @@ class StackCaptures:
             if not is_priority_query(record["activity"]):
                 self.other_queries -= 1
 
-    def capture(self, kind, directory, record, still, keyboard=False, query_app=None):
+    def capture(self, kind, directory, record, still, requested, keyboard=False, query_app=None):
         notice = None
         try:
             directory.mkdir(parents=True)
@@ -1651,6 +1667,7 @@ class StackCaptures:
                 notice = self.pool.submit(collect, command, directory / "notify.log", KEYBOARD_NOTICE_SECONDS,
                                           self.stop.is_set, survivors=self.survivors)
             if kind == "ownGameQuery" and query_app is not None:
+                record["discoveryDelaySeconds"] = round(time.monotonic() - requested, 3)
                 pids = self.query_jobs(directory, record, query_app, still)
             else:
                 pids = self.jobs(directory, record)
@@ -1659,9 +1676,10 @@ class StackCaptures:
             if not roles:
                 if "launchctl" in record:
                     record["error"] = missing_jobs(record["launchctl"], CAPTURE_ROLES[kind])
-                if kind == "ownGameQuery" and not still():
-                    record.update(rounds=[], activityEndedBeforeRound=1)
-                    self.release_query_slot(record)
+                if kind == "ownGameQuery":
+                    record["rounds"] = []
+                    if not still():
+                        record["activityEndedBeforeRound"] = 1
                 return
             # The rounds count from the first, which starts once the job list is
             # read: a slow list delays them all and never bunches them.
@@ -1678,8 +1696,6 @@ class StackCaptures:
                     # A wait or query can end during process discovery. Check even the first round.
                     if kind in APP_STALLS and not still():
                         record["activityEndedBeforeRound"] = number
-                        if kind == "ownGameQuery" and number == 1:
-                            self.release_query_slot(record)
                         break
                     taken = {"atUTC": utc_stamp()}
                     if kind == "appIdleWait" and not keyboard:
@@ -1698,6 +1714,8 @@ class StackCaptures:
         except Exception as error:  # A capture never ends the step.
             record["error"] = "{}: {}".format(type(error).__name__, error)
         finally:
+            if kind == "ownGameQuery" and not record.get("rounds"):
+                self.release_query_slot(record)
             if notice is not None:
                 record["keyboardSnapshot"] = notice.result()
 
@@ -1824,6 +1842,12 @@ class StallWatch:
                 self.test_started = wall_time(now)
         elif activity:
             description = activity.group(1)
+            # XCTest can retry while the app is still evaluating the first request.
+            # Keep the original timer and pending capture only for that exact query.
+            if (self.activity and self.activity["kind"] == "ownGameQuery"
+                    and QUERY_RETRY.search(description)
+                    and QUERY_RETRY.sub("", description) == self.activity["description"]):
+                return
             self.close(now, description[:200])
             kind = {APP_IDLE_WAIT: "appIdleWait", SYNTHESIZE_EVENT: "touchConfirmation"}.get(description)
             self.activity = {"description": description, "since": now, "kind": kind, "asked": False}
@@ -1841,9 +1865,9 @@ class StallWatch:
                     self.activity.update(kind="ownGameQuery", checkpoint=self.checkpoint)
         elif self.watch_own_game_queries and self.test == OWN_GAME_TEST:
             checkpoint = OWN_GAME_CHECKPOINT.match(text)
+            if (checkpoint or ": error: -[" in text) and (self.activity or {}).get("kind") == "ownGameQuery":
+                self.close(now, text)
             if checkpoint:
-                if (self.activity or {}).get("kind") == "ownGameQuery":
-                    self.close(now, text)
                 self.checkpoint = checkpoint.groupdict()
 
     def check(self, now):

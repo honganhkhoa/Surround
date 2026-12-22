@@ -1448,15 +1448,19 @@ PID    COMMAND          %CPU      TIME     STATE    MEM
                             APP_PS + "UITests-Runner", "4555 Surround", APP_PS.rsplit("/", 1)[0]])
         with mock.patch.object(supervise.subprocess, "run") as ps:
             ps.return_value.stdout = others
-            self.assertIsNone(supervise.simulator_app_process(UDID))
+            self.assertEqual(supervise.simulator_app_process(UDID)[:2], (None, "missing"))
             ps.return_value.stdout += "\n" + APP_PS
-            process = supervise.simulator_app_process(UDID)
+            process, outcome, seconds = supervise.simulator_app_process(UDID)
+            self.assertEqual(outcome, "found")
+            self.assertGreaterEqual(seconds, 0)
             self.assertEqual(process[:2], (APP_PID, "Tue Dec 22 10:57:41 2026"))
             self.assertIn("Test Runner", process[-1])
             ps.return_value.stdout += "\n" + APP_PS.replace(str(APP_PID), "7123")
-            self.assertIsNone(supervise.simulator_app_process(UDID))
+            self.assertEqual(supervise.simulator_app_process(UDID)[:2], (None, "ambiguous"))
             ps.side_effect = subprocess.TimeoutExpired("ps", 2)
-            self.assertIsNone(supervise.simulator_app_process(UDID))
+            self.assertEqual(supervise.simulator_app_process(UDID)[:2], (None, "timeout"))
+            ps.side_effect = OSError("ps unavailable")
+            self.assertEqual(supervise.simulator_app_process(UDID)[:2], (None, "error"))
 
     def test_simulator_jobs_name_exact_jobs_and_one_app_only(self):
         self.assertEqual(supervise.simulator_jobs(LAUNCHCTL_LISTING),
@@ -1747,7 +1751,7 @@ PID    COMMAND          %CPU      TIME     STATE    MEM
         self.assertEqual(late["keyboardTraceStartUTC"], first["keyboardTraceStartUTC"])
         self.assertIn("notRead", late)
 
-    def test_own_game_queries_require_the_ipad_opt_in_and_exact_test_and_exclude_xctest_retries(self):
+    def test_own_game_queries_require_the_ipad_opt_in_and_exact_test_and_ignore_orphan_retries(self):
         for enabled, lines in [
                 (False, [OWN_GAME_STARTED, OPEN_GAME, DETAIL_QUERY]),
                 (False, [OWN_GAME_STARTED, ENTRY_FIND]),
@@ -1843,6 +1847,8 @@ PID    COMMAND          %CPU      TIME     STATE    MEM
         self.assertTrue(asked[1][4]())
         watch.feed(ENTRY_QUERY + " (retry 1)", 48)
         watch.check(60)
+        self.assertTrue(asked[1][4]())
+        watch.feed(ENTRY_FIND + " (retry 2)", 79)
         self.assertFalse(asked[1][4]())
         self.assertEqual(len(asked), 2)
         self.assertEqual(watch.idle_waits, [])
@@ -3007,6 +3013,25 @@ class SupervisorProcessTests(unittest.TestCase):
     def samples(self):
         return self.calls("sample.jsonl")
 
+    def test_only_an_exact_retry_preserves_the_original_own_game_query(self):
+        for end in (HOME_FIND + " (retry 1)", ENTRY_FIND, ENTRY_QUERY + " (retry 1)", OPEN_GAME,
+                    " t = 56.00s Synthesize event", "file.swift:1: error: -[T.C test] : Failed to tap",
+                    " t = 60.00s Terminate com.honganhkhoa.Surround:4555", OWN_GAME_STARTED):
+            with self.subTest(end=end):
+                asked = []
+                watch = supervise.StallWatch(lambda *args: asked.append(args), watch_own_game_queries=True)
+                watch.feed(OWN_GAME_STARTED, 0)
+                watch.feed(ENTRY_FIND, 1)
+                watch.feed(ENTRY_FIND + " (retry 1)", 9)
+                watch.check(11)
+                watch.feed(ENTRY_FIND + " (retry 2)", 40)
+                watch.check(55)
+                request, = asked
+                self.assertEqual(request[3], 10)
+                self.assertTrue(request[4]())
+                watch.feed(end, 56)
+                self.assertFalse(request[4]())
+
     def test_an_own_game_query_samples_only_the_app_once_and_still_reruns_on_timeout(self):
         self.env.update(FAKE_APP_PS=APP_PS, FAKE_LAUNCHCTL_EXIT="1")
         failure = dict(QUERY_TIMEOUT_SUMMARY["testFailures"][0], testIdentifierString=OWN_GAME.split("/", 1)[1] + "()",
@@ -3023,6 +3048,11 @@ class SupervisorProcessTests(unittest.TestCase):
         capture, = status["stacks"]["captures"]
         self.assertEqual((capture["kind"], capture["test"]), ("ownGameQuery", OWN_GAME))
         self.assertEqual(capture["queryProcess"]["source"], "ps")
+        self.assertGreaterEqual(capture["discoveryDelaySeconds"], 0)
+        self.assertEqual(capture["queryProcess"]["prefetch"], "found")
+        self.assertEqual(capture["queryProcess"]["verification"], "matched")
+        self.assertGreaterEqual(capture["queryProcess"]["prefetchSeconds"], 0)
+        self.assertGreaterEqual(capture["queryProcess"]["verificationSeconds"], 0)
         self.assertNotIn("launchctl", capture)
         self.assertNotIn("Test Runner", json.dumps(status))
         self.assertEqual(capture["checkpoint"], {"cycle": "2/4", "phase": "switch-own-game",
@@ -3039,19 +3069,63 @@ class SupervisorProcessTests(unittest.TestCase):
                 captures, "jobs", return_value={"app": 1234}) as fallback:
             ps.return_value.stdout = APP_PS
             future = captures.prepare_query_app()
-            self.assertEqual(future.result(timeout=5)[0], APP_PID)
+            self.assertEqual(future.result(timeout=5)[0][0], APP_PID)
             for row in ("", APP_PS.replace("10:57:41", "10:58:02"), APP_PS.replace("FC405C8B", "AD105C8B"),
                         APP_PS.replace(UDID, "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA")):
                 ps.return_value.stdout = row
                 record = {}
                 self.assertEqual(captures.query_jobs(self.diagnostics, record, future, lambda: True), {"app": 1234})
                 self.assertEqual(record["queryProcess"]["source"], "launchctl")
+                self.assertEqual(record["queryProcess"]["verification"], "mismatch" if row and UDID in row else "missing")
+                self.assertIn("verificationSeconds", record["queryProcess"])
                 self.assertEqual(ps.call_args.args[0][1:4], ["-ww", "-p", str(APP_PID)])
             self.assertEqual(fallback.call_count, 4)
             pending = concurrent.futures.Future()
-            self.assertEqual(captures.query_jobs(self.diagnostics, {}, pending, lambda: True), {"app": 1234})
+            self.assertEqual(captures.query_jobs(self.diagnostics, record, pending, lambda: True), {"app": 1234})
+            self.assertEqual(record["queryProcess"]["prefetch"], "pending")
             pending.set_exception(OSError("failed to read the process list"))
-            self.assertEqual(captures.query_jobs(self.diagnostics, {}, pending, lambda: True), {"app": 1234})
+            self.assertEqual(captures.query_jobs(self.diagnostics, record, pending, lambda: True), {"app": 1234})
+            self.assertEqual(record["queryProcess"]["prefetch"], "unavailable")
+            ps.side_effect = subprocess.TimeoutExpired("ps", 2)
+            early = captures.prepare_query_app()
+            early.result(timeout=5)
+            self.assertEqual(captures.query_jobs(self.diagnostics, record, early, lambda: True), {"app": 1234})
+            self.assertEqual(record["queryProcess"]["prefetch"], "timeout")
+            self.assertIn("prefetchSeconds", record["queryProcess"])
+            self.assertEqual(record["queryProcess"]["verification"], "not attempted")
+
+    def test_own_game_retries_during_verification_and_fallback_keep_one_capture(self):
+        # Run 477. The first retry arrived while the original Find was still evaluating.
+        captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+        self.addCleanup(captures.finish, 0)
+        watch = supervise.StallWatch(captures.request, watch_own_game_queries=True,
+                                     prepare_query_app=captures.prepare_query_app)
+
+        def process(simulator, pid=None):
+            if pid is None:
+                return (APP_PID, "start", "path"), "found", 0.04
+            watch.feed(ENTRY_FIND + " (retry 1)", 196.88)
+            return None, "timeout", 2.1
+
+        def jobs(directory, record):
+            watch.feed(ENTRY_FIND + " (retry 2)", 228.01)
+            return {"app": APP_PID}
+
+        with mock.patch.object(supervise, "simulator_app_process", process), mock.patch.object(
+                captures, "jobs", jobs), mock.patch.object(captures, "sample", return_value={"callGraph": True}) as sample:
+            watch.feed(OWN_GAME_STARTED, 0)
+            watch.feed(SWITCH_GAME, 154)
+            watch.feed(ENTRY_FIND, 165.75)
+            watch.query_app.result(timeout=5)
+            watch.check(177.16)
+            captures.future.result(timeout=5)
+            watch.check(260)
+            sample.assert_called_once()
+        capture, = captures.records
+        self.assertEqual(capture["queryProcess"]["source"], "launchctl")
+        self.assertEqual(capture["queryProcess"]["verification"], "timeout")
+        self.assertEqual(capture["queryProcess"]["verificationSeconds"], 2.1)
+        self.assertTrue(capture["rounds"][0]["sample"]["callGraph"])
 
     def test_own_game_query_expiring_during_verification_returns_its_slots_without_a_slow_lookup(self):
         captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
@@ -3061,9 +3135,9 @@ class SupervisorProcessTests(unittest.TestCase):
 
         def process(simulator, pid=None):
             if pid is None:
-                return (APP_PID, "start", "path")
-            watch.feed(HOME_FIND + " (retry 1)", 12)
-            return None
+                return (APP_PID, "start", "path"), "found", 0.01
+            watch.feed(ENTRY_FIND, 12)
+            return None, "missing", 1.5
 
         with mock.patch.object(supervise, "simulator_app_process", process), mock.patch.object(
                 captures, "jobs") as jobs, mock.patch.object(captures, "sample") as sample:
@@ -3075,7 +3149,36 @@ class SupervisorProcessTests(unittest.TestCase):
             sample.assert_not_called()
             jobs.assert_not_called()
         self.assertEqual(captures.records[0]["activityEndedBeforeRound"], 1)
+        self.assertEqual(captures.records[0]["queryProcess"], {
+            "source": None, "prefetch": "found", "prefetchSeconds": 0.01,
+            "verification": "missing", "verificationSeconds": 1.5, "reason": "query ended before fallback"})
         self.assertEqual((captures.counts["ownGameQuery"], captures.other_queries), (0, 0))
+
+    def test_own_game_query_missing_a_pid_during_retries_does_not_spend_a_sample(self):
+        captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+        self.addCleanup(captures.finish, 0)
+        watch = supervise.StallWatch(captures.request, watch_own_game_queries=True)
+
+        def jobs(directory, record):
+            if len(captures.records) <= 3:
+                watch.feed(query + " (retry 1)", 40 * index + 32)
+                record["launchctl"] = {"exitCode": -15, "error": "timed out after 15 s"}
+                return {}
+            return {"app": APP_PID}
+
+        with mock.patch.object(captures, "jobs", jobs), mock.patch.object(
+                captures, "sample", return_value={"callGraph": True}) as sample:
+            watch.feed(OWN_GAME_STARTED, 0)
+            for index, query in enumerate((HOME_FIND, ENTRY_FIND, HOME_FIND, HOME_FIND)):
+                watch.feed(query, 40 * index + 1)
+                watch.check(40 * index + 11)
+                captures.future.result(timeout=5)
+            sample.assert_called_once()
+        for missed in captures.records[:3]:
+            self.assertIn("timed out", missed["error"])
+            self.assertNotIn("activityEndedBeforeRound", missed)
+        self.assertEqual((captures.counts["ownGameQuery"], captures.other_queries), (1, 1))
+        self.assertEqual(captures.skipped, {})
 
     def test_own_game_query_expiring_during_a_failed_job_list_keeps_the_error_and_returns_the_slot(self):
         captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
@@ -3084,7 +3187,7 @@ class SupervisorProcessTests(unittest.TestCase):
 
         def timeout(directory, record):
             record["launchctl"] = {"exitCode": -15, "error": "timed out after 15 s"}
-            watch.feed(ENTRY_QUERY + " (retry 1)", 32)
+            watch.feed(ENTRY_FIND, 32)
             return {}
 
         with mock.patch.object(captures, "jobs", timeout):
@@ -3111,7 +3214,7 @@ class SupervisorProcessTests(unittest.TestCase):
         self.assertEqual(captures.records, [])
 
         def jobs(*args):
-            watch.feed(ENTRY_QUERY + " (retry 1)", 46)
+            watch.feed(ENTRY_FIND, 46)
             return {"app": APP_PID}
 
         with mock.patch.object(captures, "jobs", jobs), mock.patch.object(captures, "sample") as sample:
@@ -3135,7 +3238,7 @@ class SupervisorProcessTests(unittest.TestCase):
 
                 def jobs(directory, record):
                     if len(captures.records) == 2:
-                        watch.feed(expired + " (retry 1)", 36)
+                        watch.feed(ENTRY_FIND, 36)
                     return {"app": APP_PID}
 
                 with mock.patch.object(captures, "jobs", jobs), mock.patch.object(
