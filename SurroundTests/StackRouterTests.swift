@@ -11,6 +11,108 @@ final class StackRouterTests: XCTestCase {
     private var firstPlayer: User { User(username: "First player", id: 101) }
     private var secondPlayer: User { User(username: "Second player", id: 102) }
 
+    /// A tab's stack outlives its views. While SwiftUI builds a tab again,
+    /// as for a new account, the new view appears before the old one goes,
+    /// and the stack stays active throughout: a game in it keeps its
+    /// connection, which follows each change of `isActive`. Should the old
+    /// view go first, the stack is inactive until the new one appears.
+    func testAStackStaysActiveWhileAnyOfItsViewsIsOnScreen() {
+        let router = Router(tab: .privateMessages)
+        var published: [Bool] = []
+        let subscription = router.$isActive.dropFirst().sink { published.append($0) }
+        defer { subscription.cancel() }
+        let first = UUID(), second = UUID(), third = UUID()
+        router.setActive(true, host: first)
+        router.setActive(true, host: second)
+        router.setActive(false, host: first)
+        XCTAssertEqual(published, [true], "The new view appeared before the old one went: active throughout")
+
+        router.setActive(false, host: second)
+        router.setActive(true, host: third)
+        XCTAssertEqual(published, [true, false, true], "The old view went first: inactive until the new one appeared")
+
+        router.setActive(true, host: third)
+        router.setActive(false, host: third)
+        XCTAssertEqual(published, [true, false, true, false], "A view counts once")
+    }
+
+    /// SwiftUI can drop a view's state without saying that the view
+    /// disappeared, as when the system disconnects a background scene. The
+    /// view's mark on its stack goes with its state, and a tab's stack whose
+    /// last view went starts over: it is then what a new stack is, as when
+    /// each view owned its stack. A presented stack goes with its view.
+    func testATabsStackStartsOverWhenItsLastViewGoes() {
+        let nav = NavigationService()
+        let router = Router(tab: .home)
+        let old = UUID(), new = UUID()
+        router.addHost(old)
+        router.setActive(true, host: old)
+        var reports: [Bool] = []
+        router.reportTopRouteShowsGame { reports.append($0) }
+        router.present(.game(41))
+        let link = PendingGameOpen(rootView: .home, ogsGameID: 42, clearsItsTab: true)
+        router.clearTab(for: link, using: nav)
+        router.openProfile(firstPlayer)
+        router.clearTab(for: link, using: nav)
+        XCTAssertEqual(router.path.count, 1, "An open clears its tab once")
+        // The tab hid the tab bar while selected, then was left, and its
+        // screens asked for something else: it follows the selected tab.
+        let screen = UUID()
+        router.setTabBarHidden(true, at: router.path.last, owner: screen)
+        _ = router.hidesTabBar(tabIsSelected: true, selectedTabHidesTabBar: false)
+        router.removeTabBarRequest(owner: screen)
+        _ = router.hidesTabBar(tabIsSelected: false, selectedTabHidesTabBar: false)
+        XCTAssertTrue(router.hidesTabBar(tabIsSelected: false, selectedTabHidesTabBar: true))
+
+        router.addHost(new)
+        router.removeHost(old)
+        XCTAssertEqual(router.path.count, 1, "The view made before the old one went still draws it")
+        XCTAssertFalse(router.isActive, "The old view's mark went with its state")
+
+        router.removeHost(new)
+        XCTAssertEqual(router.path, [], "The stack starts over")
+        router.present(.game(43))
+        XCTAssertEqual(reports, [false, true, false], "The old views' container hears nothing more")
+        router.openProfile(firstPlayer)
+        router.clearTab(for: link, using: nav)
+        XCTAssertEqual(router.path, [], "A new stack clears its tab for the same open")
+        XCTAssertFalse(router.hidesTabBar(tabIsSelected: false, selectedTabHidesTabBar: true),
+                       "A new stack has asked nothing of the tab bar")
+
+        let sheet = Router()
+        sheet.addHost(old)
+        sheet.openProfile(firstPlayer)
+        sheet.removeHost(old)
+        XCTAssertEqual(sheet.path.count, 1, "A presented stack is no tab's, and goes with its view")
+    }
+
+    /// The stack hears of a view's state going on the main queue's next
+    /// turn, never while SwiftUI tears views down. A view built again, as
+    /// for a new account, has made its own state by then, and the stack
+    /// keeps its screens; once the last view's state has gone, the stack
+    /// starts over.
+    func testATabsStackHearsOfItsViewsGoingOnTheMainQueue() {
+        let router = Router(tab: .home)
+        var views = [StackHostLifetime(router: router)]
+        router.openProfile(firstPlayer)
+        views.append(StackHostLifetime(router: router))
+        views.removeFirst()
+        turnTheMainQueue()
+        XCTAssertEqual(router.path.count, 1, "The view built again still draws the stack")
+
+        views.removeAll()
+        XCTAssertEqual(router.path.count, 1, "Nothing changes while SwiftUI tears the view down")
+        turnTheMainQueue()
+        XCTAssertEqual(router.path, [], "The stack starts over once its last view has gone")
+    }
+
+    /// Lets the main queue run what was put on it before.
+    private func turnTheMainQueue() {
+        let turned = expectation(description: "The main queue turned")
+        DispatchQueue.main.async { turned.fulfill() }
+        wait(for: [turned], timeout: 2)
+    }
+
     func testSidebarOcclusionExcludesClosedNavigationChromeAndKeepsPhysicalEdges() {
         let physical = EdgeInsets(top: 24, leading: 20, bottom: 34, trailing: 12)
         let closed = EdgeInsets(top: 58, leading: 84, bottom: 34, trailing: 12)

@@ -74,9 +74,16 @@ final class RootOpponentSelection {
 }
 
 /// One instance belongs to one navigation stack, including each presented sheet.
+/// A tab's own stack belongs to the window (`NavigationService.stack(for:)`);
+/// a presented stack's belongs to its view.
 /// Conversation drafts belong to the window (ConversationDraftStore), so no
 /// route change here can drop one.
 final class StackRouter: ObservableObject {
+    /// A tab's own stack, or with nil a sheet's, a cover's or a popover's.
+    init(tab: RootView? = nil) {
+        tabRoot = tab
+    }
+
     /// Compact presentation of Messages' selected root peer. Generic Profile
     /// conversations keep their own route, including when they share this peer.
     func presentMessagesConversation(_ user: OGSUser) {
@@ -143,6 +150,50 @@ final class StackRouter: ObservableObject {
     func setActive(_ active: Bool) {
         guard isActive != active else { return }
         isActive = active
+    }
+
+    /// The views that draw this stack, for as long as SwiftUI keeps their
+    /// state (`addHost(_:)`). A tab's stack outlives its views: while
+    /// SwiftUI builds a tab again, as for a new account, the new view comes
+    /// before the old one goes.
+    private var hosts = Set<UUID>()
+    /// Those of them on screen in the selected tab.
+    private var activeHosts = Set<UUID>()
+
+    /// The view `host` draws this stack from now on. Told as SwiftUI makes
+    /// the view's state, never from its appearance.
+    func addHost(_ host: UUID) {
+        hosts.insert(host)
+    }
+
+    /// SwiftUI dropped the state of the view `host`, whether or not that
+    /// view said it had disappeared, as when the system disconnects a
+    /// background scene whose window comes back later. A tab's stack whose
+    /// last view went starts over at its root, as it did when each view
+    /// owned its stack: a window that comes back shows each tab's root, and
+    /// the games its lists show.
+    func removeHost(_ host: UUID) {
+        hosts.remove(host)
+        setActive(false, host: host)
+        guard hosts.isEmpty, tabRoot != nil else { return }
+        startOver()
+    }
+
+    /// The view `host` that draws this stack is on screen in the selected
+    /// tab, or no longer is. The stack is active while any such view is.
+    func setActive(_ active: Bool, host: UUID) {
+        if active { activeHosts.insert(host) } else { activeHosts.remove(host) }
+        setActive(!activeHosts.isEmpty)
+    }
+
+    /// What a new stack has: no screen over its root, and nothing asked of
+    /// the tab bar or reported to the tab's container.
+    private func startOver() {
+        topRouteShowsGameReport = nil
+        path = []
+        hidTabBarWhileSelected = false
+        followsSelectedTab = false
+        openThatClearedTab = nil
     }
 
     /// Whether the screen for `route` is on top: nothing is pushed above it and
@@ -374,11 +425,10 @@ final class StackRouter: ObservableObject {
     /// does: a game opened from a profile there closes the list and opens
     /// in the window instead of being pushed.
     var gameOpenOverride: ((Int) -> Void)?
-    /// The tab whose own stack this is, which that stack sets as it appears;
-    /// nil in a sheet, a cover or a popover. A game picked on a tab's stack
-    /// takes the place of the opens that would replace it
-    /// (`NavigationService.gameIsPicked(on:)`).
-    var tabRoot: RootView?
+    /// The tab whose own stack this is; nil in a sheet, a cover or a
+    /// popover. A game picked on a tab's stack takes the place of the opens
+    /// that would replace it (`NavigationService.gameIsPicked(on:)`).
+    let tabRoot: RootView?
     /// The connection status of the Activity list in this stack, while the
     /// list is in it. The cards the list pushes dim their actions by it, as
     /// its rows do, and a conversation pushed above it is Activity's.
@@ -626,8 +676,10 @@ final class SwiftUITabStacks: ObservableObject {
         router.tabStacks = self
     }
 
-    /// Whether `tab`'s screens ask for the tab bar to hide. A tab that has
-    /// not been shown yet has no stack, and asks for nothing.
+    /// Whether `tab`'s screens ask for the tab bar to hide. A tab whose
+    /// stack has not been drawn yet is not registered here, and its screens
+    /// have asked for nothing; the window's stack for it may already hold
+    /// screens.
     func screensHideTabBar(in tab: RootView) -> Bool {
         stacks[tab]?.router?.screensHideTabBar ?? false
     }
@@ -664,6 +716,30 @@ struct AppSidebarInsets: Equatable {
         guard let closed else { return false }
         return current.top > max(physicalTop, closed.top) + 0.5
             || current.bottom > max(physicalBottom, closed.bottom) + 0.5
+    }
+}
+
+/// A view that draws a stack, for as long as SwiftUI keeps its state
+/// (`StackHost`): the stack hears of it as the state is made, and again as
+/// the state goes, whether or not the view said it had disappeared
+/// (`StackRouter.addHost(_:)`, `removeHost(_:)`). Outside the app's own
+/// views, so the unit tests can make and release one.
+final class StackHostLifetime: ObservableObject {
+    let id = UUID()
+    private weak var router: StackRouter?
+
+    init(router: StackRouter) {
+        self.router = router
+        router.addHost(id)
+    }
+
+    deinit {
+        // Never publish while SwiftUI is tearing views down: the stack hears
+        // on the main queue's next turn, after a view SwiftUI builds again
+        // in the same update has made its own state. A presented stack may
+        // go with its view first, and then there is nothing to tell.
+        let id = id
+        DispatchQueue.main.async { [weak router] in router?.removeHost(id) }
     }
 }
 
@@ -1061,8 +1137,8 @@ private struct ActivityPlaceRegistration: ViewModifier {
 extension View {
     /// Hides Activity's bar while this screen is on top of its tab's stack:
     /// Game Detail and conversations. Pass nil while the screen shows
-    /// nothing that hides it. Apply inside an AppNavigationStack, which
-    /// supplies the StackRouter and the tab.
+    /// nothing that hides it. Apply inside a stack (`TabStack` or
+    /// `AppNavigationStack`), which supplies the StackRouter and the tab.
     func activityPlace(_ place: ActivityModel.Place?) -> some View {
         modifier(ActivityPlaceRegistration(place: place))
     }
@@ -1169,7 +1245,7 @@ struct AppNavigationLink<Label: View, Destination: View>: View {
 
 extension View {
     /// Boolean destinations have their own navigation content host, independent
-    /// of the root and StackRoute destination builder in AppNavigationStack.
+    /// of the root and StackRoute destination builder of a stack (`StackHost`).
     func appNavigationDestination<Destination: View>(
         isPresented: Binding<Bool>,
         @ViewBuilder destination: @escaping () -> Destination
@@ -1213,24 +1289,73 @@ private struct OwningTabRootKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// The tab whose stack shows this view. AppNavigationStack sets it from
-    /// its rootView, so it is nil in presented stacks (sheets, popovers) and
-    /// in roots without tabs (compatibility scenes, previews).
+    /// The tab whose stack shows this view. Every stack sets it
+    /// (`StackHost`): a tab's stack to its tab, and a presented stack
+    /// (sheets, covers, popovers) or a root without tabs (compatibility
+    /// scenes, previews) to nil, so presented content never takes its
+    /// presenter's tab.
     var owningTabRoot: RootView? {
         get { self[OwningTabRootKey.self] }
         set { self[OwningTabRootKey.self] = newValue }
     }
 }
 
-/// Owns the root and StackRoute destination layout. Direct-view and Boolean
-/// pushes use AppNavigationLink/appNavigationDestination for the same policy.
+/// A tab's own stack. Its router is the window's
+/// (`NavigationService.stack(for:)`), made with the window and kept for its
+/// life. When SwiftUI builds this view again, as it does Messages' and
+/// Profile's for a new account, the new view is made before the old one
+/// goes, so the stack does not start over (for a new account the window
+/// has emptied those two stacks itself, `NavigationService.attach(_:)`).
+/// Once every view of the tab has gone, as when the system disconnects the
+/// window, the stack starts over at its root (`StackRouter.removeHost(_:)`).
+struct TabStack<Content: View>: View {
+    private let navigation: StackRouter
+    private let content: () -> Content
+
+    /// `tab`'s stack in `window`.
+    init(_ tab: RootView, in window: NavigationService,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.init(window.stack(for: tab), content: content)
+    }
+
+    /// A tab's stack, the one its window made (`NavigationService.stack(for:)`).
+    init(_ stack: StackRouter, @ViewBuilder content: @escaping () -> Content) {
+        assert(stack.tabRoot != nil, "A tab's stack is the window's, which knows its tab")
+        navigation = stack
+        self.content = content
+    }
+
+    var body: some View {
+        StackHost(rootView: navigation.tabRoot, navigation: navigation, content: content)
+    }
+}
+
+/// The stack of a sheet's, a cover's or a popover's content, or of a root
+/// without tabs (compatibility scenes, previews). It owns its router.
 ///
 /// As the root of a sheet's, a cover's or a popover's content it takes the
 /// window's navigation from its presenter, not from the environment it
 /// inherits: `takesNavigation(of:)` hands it over. On the Mac the content's
-/// first build can come before that environment, and this body reads the
-/// navigation.
+/// first build can come before that environment, and the stack's body reads
+/// the navigation.
 struct AppNavigationStack<Content: View>: View {
+    @StateObject private var navigation = StackRouter()
+    private let content: () -> Content
+
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
+
+    var body: some View {
+        StackHost(rootView: nil, navigation: navigation, content: content)
+    }
+}
+
+/// Owns the root and StackRoute destination layout of a tab's stack
+/// (`TabStack`) or a presented one (`AppNavigationStack`). Direct-view and
+/// Boolean pushes use AppNavigationLink/appNavigationDestination for the
+/// same policy.
+private struct StackHost<Content: View>: View {
     @EnvironmentObject private var nav: NavigationService
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
     private var gameThemeID = SurroundTheme.standard.rawValue
@@ -1239,17 +1364,23 @@ struct AppNavigationStack<Content: View>: View {
     @Environment(\.duoTabContext) private var duoTabContext
     #endif
     @Environment(\.usesSwiftUITabBar) private var usesSwiftUITabBar
-    @StateObject private var navigation = StackRouter()
+    /// The tab whose own stack this is; nil for a presented stack.
+    private let rootView: RootView?
+    @ObservedObject private var navigation: StackRouter
+    private let content: () -> Content
     @State private var isVisible = false
-    var rootView: RootView? = nil
-    init(rootView: RootView? = nil, router: StackRouter? = nil,
-         @ViewBuilder content: @escaping () -> Content) {
-        self.rootView = rootView
-        _navigation = StateObject(wrappedValue: router ?? StackRouter())
-        self.content = content
-    }
+    /// This view among those that draw its stack, for as long as SwiftUI
+    /// keeps its state.
+    @StateObject private var lifetime: StackHostLifetime
 
-    @ViewBuilder var content: () -> Content
+    init(rootView: RootView?, navigation: StackRouter, content: @escaping () -> Content) {
+        self.rootView = rootView
+        self.navigation = navigation
+        self.content = content
+        // Made once per view state, so the stack hears of it as SwiftUI
+        // makes the view, not as the view appears.
+        _lifetime = StateObject(wrappedValue: StackHostLifetime(router: navigation))
+    }
 
     /// The native Back button belongs to this host, outside the destination's
     /// tint scope. Illustrated garden and keepsake scenes need matching ink.
@@ -1312,11 +1443,9 @@ struct AppNavigationStack<Content: View>: View {
         .environment(\.openPlayerProfile) { navigation.openProfile($0) }
         .environment(\.openPlayerConversation) { navigation.openConversation($0) }
         .onAppear {
-            navigation.tabRoot = rootView
             isVisible = true
             updateActivity()
             reportGameRoutes()
-            reportHomesGame()
         }
         .onDisappear {
             isVisible = false
@@ -1334,7 +1463,7 @@ struct AppNavigationStack<Content: View>: View {
     }
 
     private func updateActivity() {
-        navigation.setActive(isVisible && (rootView == nil || rootView == nav.main.rootView))
+        navigation.setActive(isVisible && (rootView == nil || rootView == nav.main.rootView), host: lifetime.id)
     }
 
     /// A tab's own stack in the iPad container tells its tab's context
@@ -1347,15 +1476,6 @@ struct AppNavigationStack<Content: View>: View {
         navigation.reportTopRouteShowsGame { [weak iPadTabContext] shows in
             iPadTabContext?.setGameAskedFor(shows)
         }
-    }
-
-    /// Home's own stack tells the window's navigation whether Home's game is
-    /// the screen on top. Only then does an open of another Home game
-    /// change the game in place: with a profile pushed over the game it
-    /// pops that screen (`NavigationService.homesGameIsOnTop`).
-    private func reportHomesGame() {
-        guard rootView == .home else { return }
-        nav.homesGameIsOnTop = { [weak navigation] in navigation?.isOnTop(.homeGame) == true }
     }
 
     @ViewBuilder

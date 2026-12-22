@@ -219,7 +219,7 @@ struct MainView: View {
     }
 
     private func hostedTabContent(_ root: RootView) -> AnyView {
-        AnyView(windowEnvironment(root.navigationView
+        AnyView(windowEnvironment(root.navigationView(in: nav)
             .id(root == .privateMessages || root == .profile ? ogs.user?.id : nil))
             .modifier(AppReviewHostedPresentation(root: root))
             .environment(\.appReviewCoordinator, environment.appReviewCoordinator)
@@ -282,20 +282,20 @@ struct MainView: View {
     private func swiftUITabs(selection: Binding<RootView>) -> some View {
         TabView(selection: selection) {
             Tab(value: RootView.home) {
-                RootView.home.navigationView
+                RootView.home.navigationView(in: nav)
             } label: {
                 RootView.home.label
             }
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.navigationHome)
             Tab(value: RootView.publicGames) {
-                RootView.publicGames.navigationView
+                RootView.publicGames.navigationView(in: nav)
             } label: {
                 RootView.publicGames.label
             }
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.navigationPublicGames)
             if ogs.isLoggedIn {
                 Tab(value: RootView.privateMessages) {
-                    RootView.privateMessages.navigationView.id(ogs.user?.id)
+                    RootView.privateMessages.navigationView(in: nav).id(ogs.user?.id)
                 } label: {
                     RootView.privateMessages.label
                 }
@@ -305,7 +305,7 @@ struct MainView: View {
                 )
             }
             Tab(value: RootView.profile) {
-                RootView.profile.navigationView
+                RootView.profile.navigationView(in: nav)
             } label: {
                 RootView.profile.label
             }
@@ -320,7 +320,7 @@ struct MainView: View {
             // fold; hide it only after another destination is selected.
             TabSection("Surround") {
                 Tab(value: RootView.settings) {
-                    RootView.settings.navigationView
+                    RootView.settings.navigationView(in: nav)
                 } label: {
                     RootView.settings.label
                 }
@@ -331,7 +331,7 @@ struct MainView: View {
                         && nav.main.rootView != .settings
                 )
                 Tab(value: RootView.about) {
-                    RootView.about.navigationView
+                    RootView.about.navigationView(in: nav)
                 } label: {
                     RootView.about.label
                 }
@@ -344,7 +344,7 @@ struct MainView: View {
             }
             TabSection("OGS") {
                 Tab(value: RootView.browser) {
-                    RootView.browser.navigationView
+                    RootView.browser.navigationView(in: nav)
                 } label: {
                     RootView.browser.label
                 }

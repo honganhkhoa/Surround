@@ -6,7 +6,8 @@ struct PrivateMessagesView: View {
     @EnvironmentObject private var nav: NavigationService
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.duoTabContext) private var duoTabContext
-    @StateObject private var navigation = StackRouter()
+    /// Messages' own stack, the one its window made for it and keeps.
+    @ObservedObject private var navigation: StackRouter
     @State private var playerSearchQuery = ""
     @State private var isSearchingPlayers = false
     @State private var playerSearchPhase: MessagesPlayerSearchPhase = .idle
@@ -70,6 +71,12 @@ struct PrivateMessagesView: View {
         playerSearchQuery = ""
     }
 
+    /// Messages drawing `stack`, the one its window made for Messages and
+    /// keeps (`RootView.navigationView(in:)` hands it over).
+    init(stack: StackRouter) {
+        navigation = stack
+    }
+
     var body: some View {
         GeometryReader { container in
             // The native host remains measurable while a destination covers the
@@ -77,7 +84,7 @@ struct PrivateMessagesView: View {
             let size = duoTabContext?.layoutSize ?? container.size
             let mode: Bool? = size.width > 0 && size.height > 0
                 ? MessagesColumnLayout(size: size, divisions: container.messagesDivisionFrames).usesColumns : nil
-            AppNavigationStack(rootView: .privateMessages, router: navigation) {
+            TabStack(navigation) {
                 GeometryReader { geometry in
                     let layout = MessagesColumnLayout(size: geometry.size,
                         divisions: geometry.messagesDivisionFrames, usesColumns: usesColumns)
@@ -168,8 +175,10 @@ struct PrivateMessagesView: View {
             }
         }
         .onChange(of: navigation.path) { _, _ in searchFocused = false }
+        // The window has already emptied Messages' stack for the new
+        // account (`NavigationService.attach(_:)`); what goes here is this
+        // view's own.
         .onChange(of: ogs.user?.id) { _, _ in
-            navigation.path = []
             selectedPeer = nil
             searchFocused = false
             isSearchingPlayers = false

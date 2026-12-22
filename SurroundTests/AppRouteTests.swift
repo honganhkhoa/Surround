@@ -348,7 +348,7 @@ final class AppRouteTests: XCTestCase {
         let covering = Covering()
         navigation.windowPresentations = covering
         navigation.looksAgain = covering.looksAgain
-        navigation.home.activeGame = makeGame(39)
+        showHomesGame(39, in: navigation)
         navigation.requestGameOpen(try route(.home, game: 40))
         let request = try XCTUnwrap(navigation.pendingGameOpen)
         XCTAssertTrue(navigation.isClearingTheWindow)
@@ -1157,7 +1157,7 @@ final class AppRouteTests: XCTestCase {
         ]
         for (name, open, game) in opens {
             let (navigation, covering) = coveredWindow()
-            navigation.home.activeGame = makeGame(41)
+            showHomesGame(41, in: navigation)
             let resets = countResets(of: navigation)
 
             try open(navigation)
@@ -1173,7 +1173,7 @@ final class AppRouteTests: XCTestCase {
 
         // It takes the place of one that waits.
         let (navigation, covering) = coveredWindow()
-        navigation.home.activeGame = makeGame(41)
+        showHomesGame(41, in: navigation)
         navigation.openMessagesInbox()
         navigation.goToActiveGame(game: makeGame(47))
         XCTAssertEqual(navigation.home.activeGame?.ogsID, 47)
@@ -1183,17 +1183,27 @@ final class AppRouteTests: XCTestCase {
 
     /// Home's game changes in place only while it is the screen on top of
     /// Home's stack, and Home the tab on screen. With a profile pushed over
-    /// it the same open pops the profile, so it waits.
+    /// it the same open pops the profile, so it waits. The window reads its
+    /// own Home stack, with or without Home's views, which these tests never
+    /// build: Home's views used to tell it, and before they did it took
+    /// Home's game to be on top.
     @MainActor
     func testAHomeGameThatIsNotOnTopDoesNotChangeInPlace() throws {
         try skipOnTheMac()
         let (navigation, covering) = coveredWindow()
-        navigation.home.activeGame = makeGame(41)
-        navigation.homesGameIsOnTop = { false }
+        showHomesGame(41, in: navigation)
+        navigation.stack(for: .home).openProfile(playerID: 7)
         navigation.goToActiveGame(game: makeGame(45))
         XCTAssertEqual(navigation.home.activeGame?.ogsID, 41, "A profile covers Home's game")
         covering.goes()
         XCTAssertEqual(navigation.home.activeGame?.ogsID, 45)
+
+        let (unshown, underway) = coveredWindow()
+        unshown.home.activeGame = makeGame(41)
+        unshown.goToActiveGame(game: makeGame(45))
+        XCTAssertEqual(unshown.home.activeGame?.ogsID, 41, "Home's stack does not show its game yet")
+        underway.goes()
+        XCTAssertEqual(unshown.home.activeGame?.ogsID, 45)
 
         let (elsewhere, overIt) = coveredWindow()
         elsewhere.main.rootView = .publicGames
@@ -1360,8 +1370,8 @@ final class AppRouteTests: XCTestCase {
 
     /// An open that comes after the pick is later still: it waits for the
     /// clearing under way, and runs once the window is clear. The pick is in
-    /// Public games: after one on Home, an open to Home only changes the game
-    /// Home shows, and runs at once.
+    /// Public games: after one on Home, once Home's stack shows the game, an
+    /// open to Home only changes it, and runs at once.
     @MainActor
     func testAnOpenAfterAPickWaitsAndRuns() throws {
         try skipOnTheMac()
@@ -1399,7 +1409,7 @@ final class AppRouteTests: XCTestCase {
         ]
         for (name, open, hasRun) in opens {
             let (navigation, covering) = coveredWindow()
-            navigation.home.activeGame = makeGame(40)
+            showHomesGame(40, in: navigation)
             try open(navigation)
             covering.goes(looks: NavigationService.emptyLooksInARow - 1)
             XCTAssertFalse(hasRun(navigation), "\(name) waits")
@@ -1452,13 +1462,14 @@ final class AppRouteTests: XCTestCase {
     }
 
     /// Picking the game below a profile again returns to it, and is a pick
-    /// all the same: the open that waits never runs.
+    /// all the same: the open that waits never runs. The window's own Home
+    /// stack knows its tab before any view of it appears: views used to
+    /// tell it as they appeared.
     @MainActor
     func testAPickOfTheGameBelowAProfileEndsTheOpenThatWaits() throws {
         try skipOnTheMac()
         let (navigation, covering) = coveredWindow()
-        let stack = StackRouter()
-        stack.tabRoot = .home
+        let stack = navigation.stack(for: .home)
         let picked = makeGame(41)
         stack.openGame(picked, using: navigation)
         stack.openProfile(playerID: 7)
@@ -1476,10 +1487,70 @@ final class AppRouteTests: XCTestCase {
     /// A tab's own stack, or with nil a sheet's, with a profile pushed on it.
     @MainActor
     private func stackWithAProfile(on rootView: RootView?) -> StackRouter {
-        let stack = StackRouter()
-        stack.tabRoot = rootView
+        let stack = StackRouter(tab: rootView)
         stack.openProfile(playerID: 7)
         return stack
+    }
+
+    /// Home shows `id`'s game on top of its stack, where Home's views put it
+    /// (`StackDestinationBinding`), which these tests never build.
+    @MainActor
+    private func showHomesGame(_ id: Int, in navigation: NavigationService) {
+        navigation.home.activeGame = makeGame(id)
+        navigation.stack(for: .home).present(.homeGame)
+    }
+
+    /// Each tab has one stack, the window's, made with it and kept for its
+    /// life, and each knows its tab. A window's stacks are its own.
+    @MainActor
+    func testEachTabHasOneStackThatKnowsItsTab() {
+        let navigation = NavigationService(), other = NavigationService()
+        var stacks = Set<ObjectIdentifier>()
+        for tab in RootView.allCases {
+            let stack = navigation.stack(for: tab)
+            XCTAssertEqual(stack.tabRoot, tab)
+            XCTAssertTrue(stack === navigation.stack(for: tab), "\(tab) keeps its stack")
+            XCTAssertFalse(stack === other.stack(for: tab), "\(tab): each window has its own")
+            stacks.insert(ObjectIdentifier(stack))
+        }
+        XCTAssertEqual(stacks.count, RootView.allCases.count)
+        XCTAssertNil(StackRouter().tabRoot, "A sheet's stack is no tab's")
+    }
+
+    /// Messages and Profile show the account's own screens: as the account
+    /// changes their stacks go back to their roots, and no other tab's
+    /// does. The same account set again changes nothing. A window ties
+    /// itself to its own account once, however often its root is built, and
+    /// keeps that tie.
+    @MainActor
+    func testAnAccountChangeEmptiesMessagesAndProfile() {
+        let navigation = NavigationService(), ogs = OGSService.previewInstance()
+        let other = OGSService.previewInstance()
+        ogs.user = OGSUser(username: "First", id: 101)
+        other.user = OGSUser(username: "Elsewhere", id: 201)
+        navigation.attach(ogs)
+        navigation.attach(ogs)
+        navigation.attach(other)
+        let tabs: [RootView] = [.home, .privateMessages, .profile]
+        for tab in tabs { navigation.stack(for: tab).openProfile(playerID: 7) }
+        let messagesPaths = Count(navigation.stack(for: .privateMessages).$path.dropFirst())
+
+        ogs.user = OGSUser(username: "First", id: 101)
+        other.user = OGSUser(username: "Elsewhere too", id: 202)
+        for tab in tabs {
+            XCTAssertEqual(navigation.stack(for: tab).path.count, 1,
+                           "\(tab): the same account, and another window's")
+        }
+
+        ogs.user = OGSUser(username: "Second", id: 102)
+        XCTAssertEqual(messagesPaths.value, 1, "Messages' stack is emptied once")
+        XCTAssertEqual(navigation.stack(for: .privateMessages).path, [])
+        XCTAssertEqual(navigation.stack(for: .profile).path, [])
+        XCTAssertEqual(navigation.stack(for: .home).path.count, 1, "Home keeps its screens")
+
+        navigation.stack(for: .profile).openProfile(playerID: 7)
+        ogs.user = nil
+        XCTAssertEqual(navigation.stack(for: .profile).path, [], "Signing out is a change too")
     }
 
     /// The game on top of a stack.

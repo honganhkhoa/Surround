@@ -307,6 +307,45 @@ class NavigationService: ObservableObject {
     /// never publish through this service.
     let swiftUITabStacks = SwiftUITabStacks()
 
+    /// Each tab's own stack, made with the window and kept for its life. A
+    /// tab keeps its screens however often SwiftUI builds its views again,
+    /// and the window reads any tab's stack whether or not its views exist
+    /// yet. A constant, so a path's change never publishes through this
+    /// service. Sheets, covers and popovers keep stacks of their own.
+    private let tabStacks = Dictionary(uniqueKeysWithValues: RootView.allCases.map {
+        ($0, StackRouter(tab: $0))
+    })
+
+    /// `tab`'s own stack.
+    func stack(for tab: RootView) -> StackRouter {
+        guard let stack = tabStacks[tab] else { preconditionFailure("Every tab has a stack") }
+        return stack
+    }
+
+    /// Empties Messages' and Profile's stacks as the window's account
+    /// changes (`attach(_:)`).
+    private var accountChanges: AnyCancellable?
+
+    /// Ties the window to its account, once. Messages and Profile show the
+    /// signed-in account's screens, so their stacks go back to their roots
+    /// as soon as the account changes, before SwiftUI builds those tabs
+    /// again for the new one. Messages' views, and Profile's in the UIKit
+    /// tab containers, used to own their stacks and went with the account;
+    /// Profile's in SwiftUI's `TabView` was emptied by `AccountProfileView`,
+    /// which still empties the iPad account sheet's own stack. The same
+    /// account set again changes nothing.
+    func attach(_ ogs: OGSService) {
+        guard accountChanges == nil else { return }
+        accountChanges = ogs.$user
+            .map { $0?.id }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                self?.stack(for: .privateMessages).reset(preserving: nil)
+                self?.stack(for: .profile).reset(preserving: nil)
+            }
+    }
+
     /// Set by the window's root: navigation waits while this window's account
     /// is covered by a moderator superchat.
     var navigationHold: NavigationHold?
@@ -350,10 +389,6 @@ class NavigationService: ObservableObject {
     /// and one look, or a second, can fall in between.
     static let emptyLooksInARow = 3
     private static let log = Logger(subsystem: "com.honganhkhoa.Surround", category: "Navigation")
-    /// Whether Home's stack shows Home's game on top, with no screen pushed
-    /// over it. Set by Home's stack (`AppNavigationStack`); with none, as in
-    /// tests, it does while Home has a game.
-    var homesGameIsOnTop: (() -> Bool)?
 
     private func holdsInternal(_ navigation: HeldNavigation) -> Bool {
         if navigationHold?.isCovered == true {
@@ -443,9 +478,10 @@ class NavigationService: ObservableObject {
     /// Whether an open only changes the game of the Game Detail that Home's
     /// route already shows, on top of Home's stack. With a profile pushed
     /// over Home's game the same open pops that screen, so it waits like any
-    /// other.
+    /// other, as it does before Home's stack shows the game at all.
     private func changesHomesGameInPlace(_ navigation: HeldNavigation) -> Bool {
-        guard main.rootView == .home, home.activeGame != nil, homesGameIsOnTop?() ?? true else { return false }
+        guard main.rootView == .home, home.activeGame != nil,
+              stack(for: .home).isOnTop(.homeGame) else { return false }
         switch navigation {
         case .gameOpen(let route, _), .route(let route):
             return route.rootView == .home && route.ogsGameID != nil
@@ -832,24 +868,28 @@ enum RootView: String, CaseIterable, Identifiable {
         }
     }
     
+    /// This tab's stack and screens in `navigation`'s window, whose stack
+    /// it is (`NavigationService.stack(for:)`).
     @ViewBuilder
-    var navigationView : some View {
+    func navigationView(in navigation: NavigationService) -> some View {
         if self == .privateMessages {
-            PrivateMessagesView()
+            // Messages lays its columns out around its stack, which it
+            // draws itself.
+            view(in: navigation)
         } else {
-            AppNavigationStack(rootView: self) { self.view }
+            TabStack(self, in: navigation) { view(in: navigation) }
         }
     }
 
     @ViewBuilder
-    var view: some View {
+    private func view(in navigation: NavigationService) -> some View {
         switch self {
         case .home:
             HomeView()
         case .publicGames:
             PublicGamesList()
         case .privateMessages:
-            PrivateMessagesView()
+            PrivateMessagesView(stack: navigation.stack(for: .privateMessages))
         case .profile:
             AccountProfileView()
         case .settings:

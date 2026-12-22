@@ -60,6 +60,8 @@ struct MainViewWrapper: View {
         // covered; set before the first body returns, so a cold launch from a
         // link is held too.
         nav.holdNavigationWhileCovered(by: ogs, store: .shared)
+        // Messages' and Profile's stacks follow the account. Once per window.
+        nav.attach(ogs)
         return Group {
             #if OGS_BETA
             MainView()
@@ -179,6 +181,7 @@ private struct OfflineUITestRootView: View {
         }
         let sgs = SurroundService.offlineUITestInstance
         let nav = NavigationService()
+        nav.attach(ogs)
         let compatibilityScene = SurroundUITestContract.compatibilityScene
 
         if let compatibilityScene {
