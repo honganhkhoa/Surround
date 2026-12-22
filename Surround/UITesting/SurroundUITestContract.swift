@@ -13,6 +13,7 @@ enum SurroundUITestContract {
     /// DEBUG: shows and logs each window's connection status from the real
     /// socket and network path (in-app notices). Production root only.
     static let connectionStatusProbeLaunchArgument = "--surround-connection-status-probe"
+    static let keyboardIdleProbeLaunchArgument = "--surround-keyboard-idle-probe"
     static let animationDiagnosticsLaunchArgument =
         "--surround-animation-diagnostics"
     static let screenshotLaunchArgument = "--surround-app-store-screenshots"
@@ -1531,6 +1532,12 @@ extension SurroundUITestContract {
     /// passes TEST_RUNNER_SURROUND_UI_NOTICES_HOST_PROBE), split on whitespace.
     static func noticesHostProbeArguments(_ environment: [String: String]) -> [String] {
         (environment["SURROUND_UI_NOTICES_HOST_PROBE"] ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+
+    /// The iPhone runner passes the checked Swift method name without parentheses.
+    static func probesKeyboardIdle(in caller: String, environment: [String: String]) -> Bool {
+        guard let method = environment["SURROUND_UI_KEYBOARD_IDLE"] else { return false }
+        return caller == method + "()"
     }
 
     /// Opens the Activity list once at launch, over the offline root:

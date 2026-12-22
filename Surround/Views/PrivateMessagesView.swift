@@ -57,6 +57,9 @@ struct PrivateMessagesView: View {
         searchFocused = true
     }
     private func setPlayerSearchActive(_ active: Bool) {
+        #if DEBUG && MAIN_APP
+        KeyboardIdleProbe.record("search active=\(active) animated=\(!reduceMotion)")
+        #endif
         // Animate only entering/leaving player discovery, never fold geometry
         // or the keyboard-driven size of the navigation container.
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
@@ -64,6 +67,9 @@ struct PrivateMessagesView: View {
         }
     }
     private func cancelPlayerSearch() {
+        #if DEBUG && MAIN_APP
+        KeyboardIdleProbe.record("cancel")
+        #endif
         setPlayerSearchActive(false)
         playerSearchPhase = .idle
         searchFocused = false
@@ -322,6 +328,9 @@ struct PrivateMessagesView: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .onChange(of: searchFocused) { _, focused in
+            #if DEBUG && MAIN_APP
+            KeyboardIdleProbe.record("focus=\(focused)")
+            #endif
             if focused { setPlayerSearchActive(true) }
         }
     }

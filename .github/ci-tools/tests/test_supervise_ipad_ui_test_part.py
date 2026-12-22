@@ -73,6 +73,10 @@ HOME_FIND = '    t =    32.75s         Find the "screen.home" ScrollView'
 # What XCTest printed before CI run 40534450628's continuity timeout, which matched a main-thread hang.
 NOT_IDLE = "    t =   124.85s App animations complete notification not received, will attempt to continue."
 APP_IDLE_WAIT = "    t =    64.82s     Wait for com.honganhkhoa.Surround to idle"
+KEYBOARD_SELECTOR = "SurroundUITests/ActivityBarUITests/testTheBarHidesWithTheKeyboard"
+KEYBOARD_STARTED = "Test Case '-[SurroundUITests.ActivityBarUITests testTheBarHidesWithTheKeyboard]' started."
+SEARCH_TAP = '    t =    19.29s Tap "messages.playerSearchField" TextField'
+SEARCH_FIND = '    t =     7.23s     Find the "messages.playerSearchField" TextField'
 SPRINGBOARD_IDLE_WAIT = "    t =     3.41s Wait for com.apple.springboard to idle"
 PASSED_SUMMARY = {"result": "Passed", "failedTests": 0, "passedTests": 1, "testFailures": []}
 EMPTY_SUMMARY = {"result": "Passed", "failedTests": 0, "passedTests": 0, "testFailures": []}
@@ -501,6 +505,8 @@ FAKE_XCRUN = textwrap.dedent("""\
         print(json.dumps({{"devices": {{"com.apple.CoreSimulator.SimRuntime.iOS-26-5": [device]}}}}))
     elif arguments[:3] == ["simctl", "io", arguments[2]] and arguments[3] == "screenshot":
         Path(arguments[4]).write_bytes(b"fake screenshot")
+    elif arguments[:2] == ["simctl", "spawn"] and arguments[3:5] == ["notifyutil", "-p"]:
+        sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
     elif arguments[:2] == ["simctl", "spawn"] and arguments[3:5] == ["launchctl", "list"]:
         import time
         time.sleep(float(os.environ.get("FAKE_LAUNCHCTL_SECONDS", "0")))
@@ -541,7 +547,7 @@ FAKE_XCRUN = textwrap.dedent("""\
             source = "STEP_LOG"
         elif arguments[-1] == 'process == "SpringBoard"':
             source = "SPRINGBOARD_LOG"
-        elif arguments[-1] == {idle!r}:
+        elif {idle!r} in arguments[-1]:
             source = "IDLE_LOG"
         else:
             source = "TOUCH_LOG"
@@ -1628,6 +1634,97 @@ PID    COMMAND          %CPU      TIME     STATE    MEM
         # Only the app's idle waits are kept.
         self.assertEqual(len(watch.idle_waits), 1)
 
+    def test_keyboard_watch_reserves_its_capture_for_the_search_and_traces_every_long_wait(self):
+        for selector in (KEYBOARD_SELECTOR, None):
+            asked = []
+            watch = supervise.StallWatch(lambda *args: asked.append(args[0]), watch_keyboard_idle=selector)
+            watch.feed(KEYBOARD_STARTED.replace("ActivityBarUITests", "OtherUITests"), 0)
+            watch.feed(SEARCH_TAP, 0.5)
+            watch.feed(APP_IDLE_WAIT, 1)
+            watch.check(21)
+            watch.feed(KEYBOARD_STARTED, 30)
+            watch.feed(APP_IDLE_WAIT, 31)  # A slow launch gets an ordinary capture.
+            watch.check(51)
+            watch.feed(SEARCH_FIND, 51.5)
+            watch.feed(APP_IDLE_WAIT, 52)
+            watch.check(71.9)
+            watch.feed(APP_IDLE_WAIT, 72)
+            watch.check(92)
+            watch.check(93)
+            watch.feed(NOT_IDLE, 132)
+            watch.feed(APP_IDLE_WAIT, 133)
+            watch.check(153)
+            watch.close(193)
+            watch.reset()
+            self.assertIsNone(watch.test_started)
+            self.assertFalse(watch.keyboard_armed)
+            watch.feed(KEYBOARD_STARTED, 200)
+            watch.feed(SEARCH_TAP, 201)
+            watch.feed(APP_IDLE_WAIT, 202)
+            watch.check(222)
+            enabled = selector is not None
+            first = "keyboardIdleWait" if enabled else "appIdleWait"
+            self.assertEqual(asked, ["appIdleWait", "appIdleWait", first, "appIdleWait", "appIdleWait"])
+            self.assertEqual(["keyboardStart" in w for w in watch.idle_waits], [False] + [enabled] * 4)
+            if enabled:
+                _, launch, wait, later, rerun = watch.idle_waits
+                self.assertAlmostEqual(wait["start"] - wait["keyboardStart"], 42, delta=0.05)
+                self.assertEqual(launch["keyboardStart"], wait["keyboardStart"])
+                self.assertEqual(later["keyboardStart"], wait["keyboardStart"])
+                self.assertNotEqual(rerun["keyboardStart"], wait["keyboardStart"])
+
+    def test_keyboard_watch_rearms_after_an_attempt_without_a_long_search_wait(self):
+        asked = []
+        selector = KEYBOARD_SELECTOR.replace("testTheBarHidesWithTheKeyboard", "testRenamed")
+        started = KEYBOARD_STARTED.replace("testTheBarHidesWithTheKeyboard", "testRenamed")
+        watch = supervise.StallWatch(lambda *args: asked.append(args[0]), watch_keyboard_idle=selector)
+        watch.feed(started, 0)
+        watch.feed(SEARCH_FIND, 1)
+        watch.feed(SPRINGBOARD_IDLE_WAIT, 2)
+        watch.check(22)
+        watch.feed(started.replace("started.", "failed (23.000 seconds)."), 23)
+        self.assertIsNone(watch.test_started)
+        self.assertFalse(watch.keyboard_armed)
+        watch.feed(started, 30)
+        watch.feed(APP_IDLE_WAIT, 31)
+        watch.check(51)
+        watch.feed(SEARCH_TAP, 52)
+        watch.feed(APP_IDLE_WAIT, 53)
+        watch.check(73)
+        self.assertEqual(asked, ["appIdleWait", "keyboardIdleWait"])
+
+    def test_keyboard_trace_keeps_its_slot_and_counts_only_the_wait_even_with_longer_waits(self):
+        waits = [dict(test=CANCELLED_SELECTOR, start=n, end=n + 60, endedWith=None)
+                 for n in range(0, 600, 100)]
+        waits.extend(dict(test=KEYBOARD_SELECTOR, keyboardStart=attempt, start=start, end=end, endedWith=None)
+                     for attempt, start, end in [(600, 601, 622), (600, 645, 670), (600, 675, 710), (800, 810, 850)])
+        request, reply = [pair[1] for pair in supervise.XCTEST_IDLE_LINES[:2]]
+        lines = [(613, request), (614, reply), (644.8, request), (663, "snapshot"), (671, reply),
+                 (676, request), (700, reply), (811, request)]
+        with tempfile.TemporaryDirectory() as output, \
+                mock.patch.object(supervise, "read_window", return_value=(lines, {}, None)) as read:
+            records = supervise.idle_wait_logs(UDID, waits, Path(output), lambda: 600, lambda: False, keep=False)
+        self.assertEqual(read.call_count, supervise.IDLE_WAIT_READS)
+        self.assertEqual(read.call_args_list[0].args[:4], (UDID, 599, 726, supervise.KEYBOARD_PREDICATE))
+        self.assertEqual(read.call_args_list[1].args[:4], (UDID, 799, 866, supervise.KEYBOARD_PREDICATE))
+        launch, first, later, rerun, *others = records["longest"]
+        self.assertEqual(launch["log"], "xctest-idle-log-1.ndjson")
+        self.assertEqual((first["log"], later["log"]), (launch["log"], launch["log"]))
+        self.assertEqual(rerun["log"], "xctest-idle-log-2.ndjson")
+        self.assertEqual(sum("query" in r for r in records["longest"]), supervise.IDLE_WAIT_READS)
+        self.assertEqual(len(others), supervise.IDLE_WAIT_READS - 2)
+        self.assertEqual((first["counts"]["animationsIdleRequests"], first["counts"]["animationsIdleReplies"]),
+                         (1, 0))
+        self.assertEqual((later["counts"]["animationsIdleRequests"], later["counts"]["animationsIdleReplies"]),
+                         (1, 1))
+        self.assertEqual(rerun["animationsUnansweredSinceUTC"], supervise.utc_stamp(811))
+        self.assertEqual(first["animationsUnansweredSinceUTC"], supervise.utc_stamp(644.8))
+        self.assertEqual(first["keyboardTraceStartUTC"], supervise.utc_stamp(600))
+        self.assertTrue(all("log" not in w for w in others))
+        late = supervise.idle_wait_logs(UDID, waits, None, lambda: 0, lambda: False, keep=False)["longest"][0]
+        self.assertEqual(late["keyboardTraceStartUTC"], first["keyboardTraceStartUTC"])
+        self.assertIn("notRead", late)
+
     def test_own_game_queries_require_the_ipad_opt_in_and_exact_test_and_exclude_xctest_retries(self):
         for enabled, lines in [
                 (False, [OWN_GAME_STARTED, OPEN_GAME, DETAIL_QUERY]),
@@ -1874,9 +1971,10 @@ class SupervisorProcessTests(unittest.TestCase):
         return [(line.split()[0], int(line.split()[1])) for line in path.read_text().splitlines()] if path.exists() else []
 
     def command(self, deadline=600, min_rerun=0, interrupt_grace=5, touch_log_limit=20, stall_scale=1,
-                watch_drops=False, watch_queries=False):
+                watch_drops=False, watch_queries=False, watch_keyboard=False):
         return [sys.executable, str(SCRIPT), "--simulator", UDID, "--deadline-seconds", str(deadline)] + (
                 ["--watch-dropped-events"] if watch_drops else []) + (
+                ["--watch-keyboard-idle", KEYBOARD_SELECTOR] if watch_keyboard else []) + (
                 ["--watch-own-game-queries"] if watch_queries else []) + [
                 "--diagnostics", str(self.diagnostics), "--min-rerun-seconds", str(min_rerun),
                 "--touch-log-seconds", str(touch_log_limit), "--stall-scale", str(stall_scale),
@@ -2991,6 +3089,56 @@ class SupervisorProcessTests(unittest.TestCase):
                 captures.future.result(timeout=5)
         self.assertEqual([r["activity"] for r in captures.records], [ENTRY_QUERY, HOME_FIND, HOME_FIND])
         self.assertEqual(captures.skipped, {"ownGameQuery": 1})
+
+    def test_keyboard_sample_does_not_wait_for_a_notice_probe_or_ordinary_worker(self):
+        captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+        self.addCleanup(captures.finish, 0)
+        captures.probe_read = threading.Event()
+        captures.counts["appIdleWait"] = supervise.STACK_CAPTURE_LIMITS["appIdleWait"]
+        ready, sampled, notified = threading.Event(), threading.Event(), threading.Event()
+        captures.future = captures.pool.submit(ready.wait, 5)
+
+        def notice(*args, **kwargs):
+            notified.set()
+            return {"sampledBeforeReturn": sampled.wait(3)}
+
+        def sample(*args, **kwargs):
+            seen = notified.wait(3)
+            sampled.set()
+            return {"notificationStarted": seen}
+
+        try:
+            with mock.patch.object(captures, "jobs", return_value={"app": APP_PID}), \
+                    mock.patch.object(supervise, "collect", notice), mock.patch.object(captures, "sample", sample):
+                captures.request("keyboardIdleWait", KEYBOARD_SELECTOR, APP_IDLE_WAIT, 20, lambda: True)
+                captures.keyboard_future.result(timeout=5)
+        finally:
+            ready.set()
+        self.assertEqual(captures.before_probe, 0)
+        capture, = captures.records
+        self.assertTrue(capture["keyboardSnapshot"]["sampledBeforeReturn"])
+        self.assertTrue(capture["rounds"][0]["sample"]["notificationStarted"])
+
+    def test_keyboard_wait_posts_once_and_keeps_one_normal_priority_sample_and_log_even_on_success(self):
+        self.env.update(FAKE_SAMPLE_SYMBOL_SECONDS="0.5", FAKE_NOTIFY_EXIT="1")
+        probe = dict(xctest_line(time.time(), "focus=true"), category="KeyboardInvestigation")
+        (self.root / "idle-log.ndjson").write_text(touch_log(probe))
+        scenario = {"exit": 0, "summary": PASSED_SUMMARY, "console": [KEYBOARD_STARTED, SEARCH_TAP, APP_IDLE_WAIT,
+                    [3, KEYBOARD_STARTED.replace("started.", "passed (3.000 seconds).")]]}
+        result = self.run_supervisor({"first": scenario}, watch_keyboard=True, stall_scale=0.05)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        capture, = self.status()["stacks"]["captures"]
+        self.assertEqual(capture["kind"], "appIdleWait")
+        self.assertEqual(capture["keyboardSnapshot"]["exitCode"], 1)
+        notice, = [c for c in self.calls("xcrun.jsonl") if "notifyutil" in c]
+        self.assertEqual(notice, ["simctl", "spawn", UDID, "notifyutil", "-p",
+                                  "com.honganhkhoa.Surround.debug.keyboard.snapshot"])
+        taken, = capture["rounds"]
+        self.assertTrue(taken["sample"]["callGraph"])
+        self.assertEqual(self.calls("taskpolicy.jsonl"), [])
+        wait, = self.status()["idleWaits"]["longest"]
+        self.assertIn('category == "KeyboardInvestigation"', wait["query"]["command"][-1])
+        self.assertIn("focus=true", (self.diagnostics / wait["log"]).read_text())
 
     def test_a_quiet_idle_wait_samples_the_app_three_times_and_decides_nothing(self):
         # Scaled by 0.05, the app is sampled after 1 s of quiet, its rounds starting 0.25 s apart.
