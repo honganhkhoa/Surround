@@ -310,6 +310,149 @@ class GameTests: XCTestCase {
         XCTAssertEqual(preferences[.lastSeenChatIdByOGSGameId]?[43], "third")
     }
 
+    /// The IDs of the lines that a game's chat shows after each change that
+    /// it tells of.
+    private final class ShownChat {
+        private(set) var changes = [[String]]()
+        private var observation: AnyCancellable?
+
+        init(of game: Game) {
+            var shown = game.visibleChatLog.map(\.id)
+            observation = game.visibleChatChanges.sink { [weak self, unowned game] old in
+                XCTAssertEqual(old.map(\.id), shown, "It comes with the lines from before the change.")
+                shown = game.visibleChatLog.map(\.id)
+                self?.changes.append(shown)
+            }
+        }
+    }
+
+    private func chatLines(_ numbers: ClosedRange<Int>) throws -> [OGSChatLine] {
+        try numbers.map { try chatLine(id: "\($0)", timestamp: Double($0)) }
+    }
+
+    private func makeGame(withChat chat: [OGSChatLine]) throws -> Game {
+        let suite = "GameTests.chat-replay.\(UUID().uuidString)"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { preferences.removePersistentDomain(forName: suite) }
+        let game = Game(width: 5, height: 5, blackName: "black", whiteName: "white", gameId: .OGS(44))
+        game.preferences = preferences
+        chat.forEach(game.addChatLine)
+        return game
+    }
+
+    func testAChatShowsEachLineOfItsFirstReplay() throws {
+        let game = try makeGame(withChat: []), shown = ShownChat(of: game)
+        game.resetChats()
+        for line in try chatLines(1...3) { game.addChatLine(line) }
+        XCTAssertEqual(shown.changes, [["1"], ["1", "2"], ["1", "2", "3"]])
+    }
+
+    /// A chat whose first `count` lines are read.
+    private func makeGame(withChat chat: [OGSChatLine], readUpTo count: Int) throws -> Game {
+        let game = try makeGame(withChat: Array(chat.prefix(count)))
+        game.markAllChatAsRead()
+        chat.dropFirst(count).forEach(game.addChatLine)
+        return game
+    }
+
+    /// Emptied and filled again, a chat would move under the reader's finger.
+    func testAReconnectKeepsTheChatWhileOGSReplaysIt() throws {
+        let chat = try chatLines(1...4), ids = chat.map(\.id)
+        for order in [[0, 1, 2, 3], [3, 2, 1, 0], [2, 3, 0, 1]] {
+            let game = try makeGame(withChat: chat, readUpTo: 2), shown = ShownChat(of: game)
+            game.resetChats()
+            game.addChatLine(chat[0])
+            // The connection can break again before the replay is over.
+            game.resetChats()
+            for index in order {
+                XCTAssertEqual(game.visibleChatLog.map(\.id), ids)
+                XCTAssertEqual(game.chatUnreadCount, 2)
+                game.addChatLine(chat[index])
+            }
+            XCTAssertEqual(shown.changes, [], "Replayed as \(order).")
+            game.addChatLine(try chatLine(id: "5", timestamp: 5))
+            XCTAssertEqual(shown.changes, [ids + ["5"]])
+            XCTAssertEqual(game.chatUnreadCount, 3)
+        }
+    }
+
+    /// Those of a moment ago, and those that the lost connection missed.
+    func testNewMessagesShowDuringAReplay() throws {
+        let chat = try chatLines(1...6), before = chat.filter { !["3", "6"].contains($0.id) }
+        let game = try makeGame(withChat: before), shown = ShownChat(of: game)
+        game.resetChats()
+        for number in [6, 1, 3, 2, 4, 5] { game.addChatLine(chat[number - 1]) }
+        XCTAssertEqual(shown.changes, [["1", "2", "4", "5", "6"], ["1", "2", "3", "4", "5", "6"]])
+        // One that came by itself can come again with the replay.
+        game.addChatLine(chat[5])
+        XCTAssertEqual(game.visibleChatLog.map(\.id), chat.map(\.id))
+        XCTAssertEqual(game.chatUnreadCount, 6)
+    }
+
+    /// Lines that a moderator removed do not come back.
+    func testLinesThatAReplayLeavesOutGoOnceNoMoreComeBack() throws {
+        let chat = try chatLines(1...6)
+        for (gone, unread) in [([3], 2), ([4], 2), ([6], 1), ([1, 2, 3, 4], 2), ([1, 2, 3, 4, 5, 6], 0)] {
+            let left = (1...6).filter { !gone.contains($0) }.map(String.init)
+            let game = try makeGame(withChat: chat, readUpTo: 4), shown = ShownChat(of: game)
+            game.chatReplayPatience = 0.05
+            let isOver = expectation(description: "The replay is over without \(gone).")
+            let observation = game.visibleChatChanges.sink { _ in isOver.fulfill() }
+            game.resetChats()
+            for line in chat where left.contains(line.id) { game.addChatLine(line) }
+            XCTAssertEqual(shown.changes, [])
+            wait(for: [isOver], timeout: 5)
+            observation.cancel()
+            XCTAssertEqual(shown.changes, [left])
+            XCTAssertEqual(game.chatUnreadCount, unread, "Without \(gone).")
+            game.addChatLine(try chatLine(id: "7", timestamp: 7))
+            XCTAssertEqual(game.chatUnreadCount, unread + 1, "Without \(gone).")
+        }
+
+        // Messages that keep coming do not put it off.
+        let game = try makeGame(withChat: chat), deadline = Date() + 5
+        game.chatReplayPatience = 0.1
+        game.resetChats()
+        var number = 7
+        while game.visibleChatLog.first?.id == "1", Date() < deadline {
+            game.addChatLine(try chatLine(id: "\(number)", timestamp: Double(number)))
+            number += 1
+            RunLoop.main.run(until: Date() + 0.02)
+        }
+        XCTAssertEqual(game.visibleChatLog.map(\.id), (7..<number).map(String.init))
+
+        // Those that come back do, however slowly.
+        let slow = try makeGame(withChat: chat)
+        slow.chatReplayPatience = 0.2
+        slow.resetChats()
+        for line in chat.dropFirst() {
+            RunLoop.main.run(until: Date() + 0.08)
+            XCTAssertEqual(slow.visibleChatLog.count, 6, "Before line \(line.id) is back.")
+            slow.addChatLine(line)
+        }
+    }
+
+    /// Chat marks what it shows as read, and during a replay that is more than
+    /// what is back.
+    func testReadingDuringAReplayKeepsTheReadPosition() throws {
+        let before = try chatLines(1...3)
+        for missed in [[], try chatLines(4...5)] {
+            let chat = before + missed
+            for replayed in 0...before.count {
+                let game = try makeGame(withChat: before)
+                game.resetChats()
+                missed.forEach(game.addChatLine)
+                before.prefix(replayed).forEach(game.addChatLine)
+                game.markAllChatAsRead()
+                XCTAssertEqual(game.preferences[.lastSeenChatIdByOGSGameId]?[44], chat.last?.id)
+                chat.dropFirst(replayed).forEach(game.addChatLine)
+                XCTAssertEqual(game.chatUnreadCount, 0, "\(replayed) of \(chat.count) lines back.")
+                game.addChatLine(try chatLine(id: "6", timestamp: 6))
+                XCTAssertEqual(game.chatUnreadCount, 1, "\(replayed) of \(chat.count) lines back.")
+            }
+        }
+    }
+
     func testRengoUpdateWaitsForMissingPlayersWithoutChangingOrder() {
         let game = GameTests.sampleGame(ogsId: 26_268_396)
         game.gameData?.rengo = true

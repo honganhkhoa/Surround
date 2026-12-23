@@ -3032,6 +3032,24 @@ extension OGSService {
             )
         }
 
+        if SurroundUITestContract.addsLongChatToCompatibilityFixture {
+            for number in 1...SurroundUITestContract.longChatLineCount {
+                // One to four lines of text, so the rows differ in height.
+                fixtureGame.addChatLine(
+                    makeChatLine(
+                        id: SurroundUITestContract.longChatLineID(number),
+                        moveNumber: 91,
+                        body: "Message \(number)." + String(
+                            repeating: " More words to wrap.",
+                            count: number * 7 % 5
+                        ),
+                        user: number / 3 % 2 == 0
+                            ? fixtureUser : fixtureGame.whitePlayer!
+                    )
+                )
+            }
+        }
+
         let waitingGame1 = makeFixtureGame(
             from: AppStoreScreenshotProfileData.cobaltFoxOpening,
             clock: cobaltFoxClock

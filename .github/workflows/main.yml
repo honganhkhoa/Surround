@@ -137,7 +137,7 @@ jobs:
           .github/ci-tools/run-iphone-ui-tests.sh build \
             "${{ steps.simulator.outputs.id }}" "iPhone-iOS${{ matrix.ios }}"
 
-      - name: Run compact account and Messages navigation tests
+      - name: Run compact account, Messages navigation and long chat tests
         if: ${{ !cancelled() && steps.iphone_ui_build.outcome == 'success' }}
         timeout-minutes: 25
         shell: bash

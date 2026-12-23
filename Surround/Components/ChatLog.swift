@@ -56,19 +56,151 @@ struct ChatLogSelectionPreview {
 
 private struct GameChatTranscriptLayout: Equatable {
     let containerSize: CGSize
-    let contentSize: CGSize
     let contentInsets: EdgeInsets
+    let overflows: Bool
 
-    var overflows: Bool {
-        contentSize.height > containerSize.height - contentInsets.top - contentInsets.bottom
+    init(_ geometry: ScrollGeometry) {
+        containerSize = geometry.containerSize
+        contentInsets = geometry.contentInsets
+        overflows = geometry.contentSize.height
+            > containerSize.height - contentInsets.top - contentInsets.bottom
+    }
+}
+
+/// Inside the transcript, hands the scroll view around it to `placeKeeper`.
+private struct ChatLogListFinder: UIViewRepresentable {
+    let placeKeeper: ChatLogPlaceKeeper
+
+    func makeUIView(context: Context) -> FinderView {
+        FinderView(placeKeeper: placeKeeper)
+    }
+
+    func updateUIView(_ uiView: FinderView, context: Context) {}
+
+    final class FinderView: UIView {
+        private let placeKeeper: ChatLogPlaceKeeper
+
+        init(placeKeeper: ChatLogPlaceKeeper) {
+            self.placeKeeper = placeKeeper
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            isAccessibilityElement = false
+            accessibilityElementsHidden = true
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            var ancestor = superview
+            while let view = ancestor, !(view is UIScrollView) { ancestor = view.superview }
+            placeKeeper.keepPlace(in: ancestor as? UIScrollView)
+        }
+    }
+}
+
+/// A message with its move divider. The transcript is built again with every
+/// move, clock update and typed letter, and lays out all its rows, so a row
+/// skips its part unless what it draws changed. Its actions are not compared:
+/// those of an older pass still act on the same game.
+private struct ChatLogRowView: View, Equatable {
+    @Environment(\.colorScheme) private var colorScheme
+
+    let row: ChatLogRow
+    let game: Game
+    let isOwnMessage: Bool
+    /// The sender's name reads this setting itself. It is here to draw the
+    /// name again when the setting changes.
+    let hidesRank: Bool
+    let isMoveSelected: Bool
+    let isLineSelected: Bool
+    let selectMove: (Int) -> Void
+    let selectLine: (OGSChatLine) -> Void
+    /// From the transcript's environment: each pass of the game screen sets a
+    /// new closure there, which would build every row that reads it again.
+    let openProfile: ((OGSUser) -> Void)?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.game === rhs.game
+            && lhs.isOwnMessage == rhs.isOwnMessage
+            && lhs.hidesRank == rhs.hidesRank
+            && lhs.isMoveSelected == rhs.isMoveSelected
+            && lhs.isLineSelected == rhs.isLineSelected
+            && (lhs.openProfile == nil) == (rhs.openProfile == nil)
+            && lhs.row.looksLike(rhs.row)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let moveNumber = row.moveDividerNumber {
+                Button {
+                    selectMove(moveNumber)
+                } label: {
+                    ZStack {
+                        Divider()
+                            .allowsHitTesting(false)
+                        HStack {
+                            Spacer()
+                            Text("Move \(moveNumber)")
+                                .font(.caption2)
+                                .padding(.leading, 5)
+                                .background {
+                                    RoundedRectangle(cornerRadius: 4)
+                                        .fill(
+                                            Color(
+                                                colorScheme == .dark
+                                                    ? UIColor.systemBackground
+                                                    : UIColor.systemGray6
+                                            )
+                                        )
+                                }
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 4)
+                                        .stroke(
+                                            isMoveSelected ? Color.accentColor : .clear,
+                                            lineWidth: 2
+                                        )
+                                }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isMoveSelected ? .isSelected : [])
+                .accessibilityIdentifier(
+                    SurroundUITestContract.AccessibilityID.gameChatMove(moveNumber)
+                )
+                Spacer().frame(height: 2)
+            }
+            ChatLine(
+                chatLine: row.chatLine,
+                showUsername: !row.shouldMerge,
+                horizontalAlignment: isOwnMessage ? .trailing : .leading,
+                isSelected: isLineSelected,
+                accessibilityIdentifier: SurroundUITestContract
+                    .AccessibilityID.gameChatLine(row.chatLine.id),
+                select: {
+                    selectLine(row.chatLine)
+                },
+                openProfile: openProfile.map { action in
+                    { action(row.chatLine.user) }
+                }
+            )
+            Spacer().frame(height: 2)
+        }
     }
 }
 
 struct ChatLog: View {
+    @Environment(\.openPlayerProfile) private var openPlayerProfile
+    @Setting(.hidesRank) private var hidesRank: Bool
     @ObservedObject var game: Game
     @ObservedObject var session: ChatSessionState
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.openPlayerProfile) private var openPlayerProfile
     @EnvironmentObject var ogs: OGSService
     var selection: Binding<ChatLogSelection?> = .constant(nil)
     var selectedChannel: Binding<OGSChatSendChannel> = .constant(.main)
@@ -79,39 +211,175 @@ struct ChatLog: View {
     var onCancelVariationSharing: () -> Void = {}
     
     @State private var isVisible = false
-    @State private var visibleScrollAnchor: String?
+    @State private var visibleLineIDs: Set<OGSChatLine.ID> = []
     @State private var followsLatestMessages = true
     @State private var scrollPosition = ScrollPosition(idType: String.self, edge: .bottom)
     @State private var scrollPhase: ScrollPhase = .idle
-    @State private var transcriptLayout: GameChatTranscriptLayout?
+    @State private var transcriptOverflows = false
+    /// The picker for active games can change the game in place. The window of
+    /// the game before must not say which lines of this one are laid out.
+    @State private var windowByGameID = [GameID: ChatLogWindow]()
+    @State private var placeKeeper = ChatLogPlaceKeeper()
+    /// The reader's line belongs at the top of the list. It goes back there
+    /// whenever the list or its lines change, until the reader scrolls.
+    @State private var pinsReadingAnchor = false
+
+    private var window: ChatLogWindow {
+        get { windowByGameID[game.ID] ?? ChatLogWindow() }
+        nonmutating set { windowByGameID = [game.ID: newValue] }
+    }
+
+    /// The line the reader was last at, away from the latest message.
+    private var readingAnchor: ChatLogAnchor? {
+        session.isAtEndOfChat ? nil : session.scrollAnchor
+    }
+
+    /// That line, or the one that stands in for it. Nil until one of them is
+    /// there: a game opened again gets its chat line by line.
+    private var readingLineID: OGSChatLine.ID? {
+        guard let readingAnchor else { return nil }
+        let lines = game.visibleChatLog
+        return readingAnchor.index(in: lines).map { lines[$0].id }
+    }
+
+    private var firstVisibleLine: OGSChatLine? {
+        game.visibleChatLog.first { visibleLineIDs.contains($0.id) }
+    }
 
     private static func isUserScrolling(_ phase: ScrollPhase) -> Bool {
         phase == .interacting || phase == .decelerating
     }
 
-    private func rememberUserPosition(in geometry: ScrollGeometry) {
-        guard isVisible, geometry.containerSize.height > 0,
-              geometry.contentSize.height > 0 else { return }
-        let atEnd = geometry.visibleRect.maxY - geometry.contentInsets.bottom
-            >= geometry.contentSize.height - 2
-        if followsLatestMessages != atEnd { followsLatestMessages = atEnd }
+    /// Earlier lines join while the reader is this near to the first one laid
+    /// out, so that they are there before a swipe gets to them.
+    private static let earlierLinesDistance: CGFloat = 1500
+
+    private func setFollowsLatestMessages(_ follows: Bool) {
+        if followsLatestMessages != follows { followsLatestMessages = follows }
+        let lines = game.visibleChatLog
+        if !follows && !window.isHeld(in: lines) { window.hold(in: lines, readingAnchor: readingAnchor) }
+    }
+
+    /// Asked of the list itself: SwiftUI's geometry can be a step behind it.
+    private func rememberUserPositionWhereTheListIs() {
+        guard isVisible, let end = placeKeeper.listEnd else { return }
+        rememberUserPosition(atEnd: end.isReached)
+    }
+
+    private func rememberUserPosition(atEnd: Bool) {
+        // The list is the reader's now, as after a touch: where Chat sent it
+        // is behind it, and the reader's next move counts at once.
+        placeKeeper.listHasSettled()
+        pinsReadingAnchor = false
+        setFollowsLatestMessages(atEnd)
         session.recordScrollPosition(
-            atEnd: atEnd, anchor: visibleScrollAnchor, userInitiated: true
+            // Among the hidden lines too, as a block can end.
+            atEnd: atEnd, anchor: firstVisibleLine.map { ChatLogAnchor($0, in: game.chatLog) }, userInitiated: true
         )
         if atEnd { game.markAllChatAsRead() }
     }
 
-    private func scrollToLatestMessageIfFollowing() {
+    /// Whether the reader moved the list.
+    private func isReadersMove(_ move: ChatLogPlaceKeeper.Move) -> Bool {
+        move.end.isReadersMove(
+            from: move.old, interacting: move.isInteracting, settling: placeKeeper.isSettling,
+            followsNewLines: followsLatestMessages && placeKeeper.settlesForNewLines
+        )
+    }
+
+    /// The list moved, or a size that says where its end is changed. Where
+    /// the reader leaves it, Chat follows the latest message or not, also
+    /// after a move it took for another's.
+    private func listMoved(_ move: ChatLogPlaceKeeper.Move) {
+        guard isVisible else { return }
+        let isReached = move.end.isReached, wasReached = move.old?.isReached
+        if isReadersMove(move) {
+            if isReached != wasReached || isReached != followsLatestMessages {
+                rememberUserPosition(atEnd: isReached)
+            }
+        } else if isReached && wasReached == false {
+            if followsLatestMessages {
+                game.markAllChatAsRead()
+            } else {
+                // The list grew, as the keyboard went away, and the reader's
+                // line came down with the end of the chat.
+                pinsReadingAnchor = true
+            }
+        }
+    }
+
+    /// Another line is the first on screen, away from the latest message. The
+    /// reader went there, or a change of the list or its lines did it. While
+    /// the list settles, the reader's line goes back to the top. Later it only
+    /// gives way once it is off screen, as with a page that VoiceOver scrolls,
+    /// and not before it is there.
+    private func firstVisibleLineChanged(whileSettling wasSettling: Bool) {
+        let readingLineID = readingLineID
+        guard isVisible, !followsLatestMessages, scrollPhase != .tracking,
+              let first = firstVisibleLine?.id, first != readingLineID else { return }
+        if !pinsReadingAnchor || readingAnchor == nil {
+            rememberUserPosition(atEnd: false)
+        } else if wasSettling || placeKeeper.isSettling {
+            scrollToReadingAnchor()
+        } else if let readingLineID, !visibleLineIDs.contains(readingLineID) {
+            rememberUserPosition(atEnd: false)
+        }
+    }
+
+    private func scrollToLatestMessageIfFollowing(forNewLines: Bool = false) {
         guard isVisible, followsLatestMessages, session.isAtEndOfChat,
-              scrollPhase != .tracking, !Self.isUserScrolling(scrollPhase) else { return }
-        if let layout = transcriptLayout, layout.overflows,
-           let latestMessageID = game.visibleChatLog.last?.id {
-            // Lazy rows can still have estimated heights during a keyboard
-            // resize. Target the actual last row rather than an estimated
-            // content offset, which can temporarily land beyond all content.
+              scrollPhase != .tracking, scrollPhase != .interacting else { return }
+        // A swipe that runs out at the end is over.
+        scrollPhase = .idle
+        placeKeeper.listWillSettle(forNewLines: forNewLines, then: addEarlierLinesIfNear)
+        if transcriptOverflows, let latestMessageID = game.visibleChatLog.last?.id {
+            // A repeated edge request can stay at the old end, so ask for
+            // the last row itself.
             scrollPosition.scrollTo(id: latestMessageID, anchor: .bottom)
         } else {
             scrollPosition.scrollTo(edge: .bottom)
+        }
+    }
+
+    /// Brings the reader's line to the top of the list, and back there with
+    /// every change that follows until the reader scrolls. One time is not
+    /// enough: an iPhone's list is taller for a moment as it turns upright,
+    /// which near the end leaves the line short of the top.
+    private func placeReadingAnchor() {
+        guard isVisible, !followsLatestMessages, readingAnchor != nil,
+              !Self.isUserScrolling(scrollPhase) else { return }
+        pinsReadingAnchor = true
+        // A finger rests on the list: once it is lifted.
+        guard scrollPhase != .tracking else { return }
+        placeKeeper.listWillSettle(then: addEarlierLinesIfNear)
+        scrollToReadingAnchor()
+    }
+
+    /// Sends the list to the reader's line, or until that line is there, to
+    /// the end of the chat. On iOS 18 a request for the line the position
+    /// holds already, as it does after the reader's own scroll, changes
+    /// nothing: a line asked for too early would never be scrolled to.
+    private func scrollToReadingAnchor() {
+        if let readingLineID {
+            scrollPosition.scrollTo(id: readingLineID, anchor: .top)
+        } else {
+            scrollPosition.scrollTo(edge: .bottom)
+        }
+    }
+
+    private func addEarlierLinesIfNear() {
+        if placeKeeper.isNearTop(within: Self.earlierLinesDistance) { addEarlierLines() }
+    }
+
+    private func addEarlierLines() {
+        // Sent to a line, SwiftUI can go to where it was before others joined
+        // above it. So they wait until the list is there.
+        guard !placeKeeper.isSettling else { return }
+        // A chat that still loads brings the lines the reader had by itself,
+        // so the window stays as it was.
+        guard !window.isWaiting(in: game.visibleChatLog) else { return }
+        if window.addEarlierLines(in: game.visibleChatLog, readingAnchor: readingAnchor) {
+            placeKeeper.earlierLinesWillJoin()
         }
     }
 
@@ -119,19 +387,49 @@ struct ChatLog: View {
         selection.wrappedValue = nil
     }
 
-    /// The lines shown changed: `shown`, which the model publishes before
-    /// it stores them.
-    private func transcriptChanged(shown: [OGSChatLine]) {
+    /// The lines that show changed from `old`: new ones came, a replay ended
+    /// without some, or the players that a block hides are others.
+    private func transcriptChanged(from old: [OGSChatLine]) {
+        let shown = game.visibleChatLog
         if !selectionStillExists(in: shown) { clearSelection() }
+        // As it is laid out, with the lines before the change.
+        if let readingAnchor {
+            window.keep(readingAnchor, in: old)
+            // Not in a chat that still loads: the line can be hidden and
+            // others that follow it on their way.
+            if readingAnchor.index(in: old) != nil { followIfTheRestIsHidden() }
+        }
         if followsLatestMessages {
-            // Lazy rows may join layout after this model emission.
+            if scrollPhase == .idle { window.follow(in: shown) }
+            // The new row joins the layout after this model emission.
             DispatchQueue.main.async {
-                scrollToLatestMessageIfFollowing()
+                scrollToLatestMessageIfFollowing(forNewLines: true)
                 if isVisible && session.isAtEndOfChat {
                     game.markAllChatAsRead()
                 }
             }
+        } else if let readingAnchor {
+            // The reader's line is in its place once enough others follow it,
+            // until more come before it. The list waits for it at its end.
+            let isInPlace = readingLineID.map {
+                placeKeeper.isSettling ? firstVisibleLine?.id == $0 : visibleLineIDs.contains($0)
+            } ?? false
+            if (pinsReadingAnchor && !isInPlace) || readingAnchor.isMoved(from: old, to: shown) {
+                DispatchQueue.main.async(execute: placeReadingAnchor)
+            }
         }
+    }
+
+    /// A block can hide the line the reader is at and all that follow it, as
+    /// with many messages of one player. The chat then ends before them, and
+    /// the reader is at its end.
+    private func followIfTheRestIsHidden() {
+        guard let readingAnchor, readingLineID == nil,
+              readingAnchor.index(in: game.chatLog) != nil else { return }
+        window = ChatLogWindow()
+        pinsReadingAnchor = false
+        session.recordScrollPosition(atEnd: true, anchor: nil, userInitiated: true)
+        setFollowsLatestMessages(true)
     }
 
     private func clearSelectionAndDismissInput() {
@@ -172,88 +470,25 @@ struct ChatLog: View {
         )
     }
 
-    var chatLines: some View {
-        // Lazy rows can outlive this version of the game's chat. Capture each
-        // line and its neighboring-row metadata together before rendering.
-        // A blocked player's lines are not among them, so they take no row,
-        // no move divider and no part in merging their neighbors.
-        let rows = ChatLogRow.snapshot(of: game.visibleChatLog)
-        return ForEach(rows, id: \.chatLine) { row in
-            VStack(spacing: 0) {
-                let chatLine = row.chatLine
-                if let moveNumber = row.moveDividerNumber {
-                    let moveTarget = ChatLogSelection.Target.move(
-                        moveNumber
-                    )
-                    Button {
-                        toggleMoveSelection(moveNumber)
-                    } label: {
-                        ZStack {
-                            Divider()
-                                .allowsHitTesting(false)
-                            HStack {
-                                Spacer()
-                                Text("Move \(moveNumber)")
-                                    .font(.caption2)
-                                    .padding(.leading, 5)
-                                    .background {
-                                        RoundedRectangle(cornerRadius: 4)
-                                            .fill(
-                                                Color(
-                                                    colorScheme == .dark
-                                                        ? UIColor.systemBackground
-                                                        : UIColor.systemGray6
-                                                )
-                                            )
-                                    }
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius: 4)
-                                            .stroke(
-                                                selection.wrappedValue?.target
-                                                    == moveTarget
-                                                    ? Color.accentColor
-                                                    : .clear,
-                                                lineWidth: 2
-                                            )
-                                    }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(
-                        selection.wrappedValue?.target == moveTarget
-                            ? .isSelected
-                            : []
-                    )
-                    .accessibilityIdentifier(
-                        SurroundUITestContract.AccessibilityID.gameChatMove(
-                            moveNumber
-                        )
-                    )
-                    Spacer().frame(height: 2)
-                }
-                let lineTarget = ChatLogSelection.Target.chatLine(chatLine.id)
-                ChatLine(
-                    chatLine: chatLine,
-                    showUsername: !row.shouldMerge,
-                    horizontalAlignment: ogs.user?.id == chatLine.user.id
-                        ? .trailing
-                        : .leading,
-                    isSelected: selection.wrappedValue?.target == lineTarget,
-                    accessibilityIdentifier: SurroundUITestContract
-                        .AccessibilityID.gameChatLine(chatLine.id),
-                    select: {
-                        toggleChatLineSelection(chatLine)
-                    },
-                    openProfile: openPlayerProfile.map { action in
-                        { action(chatLine.user) }
-                    }
-                )
-                Spacer().frame(height: 2)
-            }
-            .id(row.chatLine.id)
+    private var chatLines: some View {
+        // A blocked player's lines are not among the visible ones, so they
+        // take no row, no move divider and no part in merging their neighbors.
+        let lines = game.visibleChatLog
+        let start = window.start(in: lines, readingAnchor: readingAnchor)
+        let target = selection.wrappedValue?.target
+        return ForEach(ChatLogRow.snapshot(of: lines, from: start), id: \.chatLine.id) { row in
+            ChatLogRowView(
+                row: row,
+                game: game,
+                isOwnMessage: ogs.user?.id == row.chatLine.user.id,
+                hidesRank: hidesRank,
+                isMoveSelected: target != nil && target == row.moveDividerNumber.map(ChatLogSelection.Target.move),
+                isLineSelected: target == .chatLine(row.chatLine.id),
+                selectMove: toggleMoveSelection,
+                selectLine: toggleChatLineSelection,
+                openProfile: openPlayerProfile
+            )
+            .equatable()
         }
     }
 
@@ -274,7 +509,12 @@ struct ChatLog: View {
         VStack(spacing: 0) {
             GeometryReader { scrollViewGeometry in
                 ScrollView {
-                    LazyVStack(spacing: 0) {
+                    // Not lazy: a lazy stack estimates the height of rows it
+                    // does not show. When an iPhone turned, the estimate went
+                    // back and forth between two values and the list moved
+                    // with it, other rows showed, and so on for ever: the
+                    // app hung. `window` keeps the number of rows in check.
+                    VStack(spacing: 0) {
                         chatLines
                         Color.clear.frame(height: 8)
                     }
@@ -294,6 +534,10 @@ struct ChatLog: View {
                             .onTapGesture(perform: clearSelectionAndDismissInput)
                             .accessibilityHidden(true)
                     }
+                    .background {
+                        ChatLogListFinder(placeKeeper: placeKeeper)
+                            .frame(width: 0, height: 0)
+                    }
                 }
                 .scrollPosition($scrollPosition, anchor: followsLatestMessages ? .bottom : .top)
                 .defaultScrollAnchor(
@@ -304,60 +548,61 @@ struct ChatLog: View {
                     followsLatestMessages ? .bottom : nil, for: .sizeChanges
                 )
                 .onScrollGeometryChange(for: GameChatTranscriptLayout.self) { geometry in
-                    GameChatTranscriptLayout(
-                        containerSize: geometry.containerSize,
-                        contentSize: geometry.contentSize,
-                        contentInsets: geometry.contentInsets
-                    )
+                    GameChatTranscriptLayout(geometry)
                 } action: { oldLayout, layout in
-                    guard layout.containerSize.height > 0,
-                          layout.contentSize.height > 0 else { return }
-                    transcriptLayout = layout
+                    guard layout.containerSize.height > 0 else { return }
+                    if transcriptOverflows != layout.overflows { transcriptOverflows = layout.overflows }
                     // The keyboard and folds use the settled viewport. A resize
                     // never changes the user's reading intent. Appends follow
-                    // through the chat log itself: a content size change alone
-                    // can come from this scroll realizing lazy rows of another
-                    // estimated height, and answering it would never settle.
+                    // through the chat log itself.
                     guard oldLayout.containerSize != layout.containerSize
                             || oldLayout.contentInsets != layout.contentInsets else { return }
+                    placeKeeper.listWasResized()
+                    let changesWidth = oldLayout.containerSize.width != layout.containerSize.width
+                    // A swipe that runs out ends with a turn: from here on the
+                    // lines move because of the turn.
+                    if changesWidth && scrollPhase == .decelerating { scrollPhase = .idle }
                     scrollToLatestMessageIfFollowing()
+                    // In another width lines wrap at other words, and the
+                    // same offset shows other messages.
+                    if pinsReadingAnchor || changesWidth { placeReadingAnchor() }
                 }
-                .onScrollGeometryChange(for: Bool?.self) { geometry in
+                .onScrollGeometryChange(for: Int?.self) { geometry in
+                    // In steps, to ask again as the reader goes on.
+                    let distance = geometry.visibleRect.minY
                     guard geometry.containerSize.height > 0,
-                          geometry.contentSize.height > 0 else { return nil }
-                    return geometry.visibleRect.maxY - geometry.contentInsets.bottom
-                        >= geometry.contentSize.height - 2
-                } action: { _, atEnd in
-                    guard isVisible, let atEnd else { return }
-                    let userInitiated = Self.isUserScrolling(scrollPhase)
-                    session.recordScrollPosition(
-                        atEnd: atEnd, anchor: visibleScrollAnchor,
-                        userInitiated: userInitiated
-                    )
-                    if userInitiated && followsLatestMessages != atEnd {
-                        followsLatestMessages = atEnd
-                    }
-                    if atEnd && followsLatestMessages { game.markAllChatAsRead() }
+                          distance < Self.earlierLinesDistance else { return nil }
+                    return Int((distance / 250).rounded(.down))
+                } action: { _, step in
+                    if step != nil { DispatchQueue.main.async { addEarlierLines() } }
                 }
+                .onChange(of: window) { _, _ in
+                    // Each batch brings the next while the reader is near.
+                    // Not in this update, where the list has yet to move on.
+                    DispatchQueue.main.async(execute: addEarlierLinesIfNear)
+                }
+                .onReceive(placeKeeper.moves, perform: listMoved)
                 .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.5) { ids in
-                    guard isVisible, Self.isUserScrolling(scrollPhase) else { return }
-                    let visibleIDs = Set(ids)
-                    visibleScrollAnchor = game.chatLog.first {
-                        visibleIDs.contains($0.id)
-                    }?.id
-                    session.recordScrollPosition(
-                        atEnd: followsLatestMessages, anchor: visibleScrollAnchor,
-                        userInitiated: true
-                    )
-                }
-                .onScrollPhaseChange { oldPhase, newPhase, context in
                     guard isVisible else { return }
+                    visibleLineIDs = Set(ids)
+                    // Earlier lines are laid out, but the list has yet to
+                    // move on by their height.
+                    guard !placeKeeper.expectsEarlierLines else { return }
+                    // Once the other changes of this update are known.
+                    let wasSettling = placeKeeper.isSettling
+                    DispatchQueue.main.async { firstVisibleLineChanged(whileSettling: wasSettling) }
+                }
+                .onScrollPhaseChange { _, newPhase in
+                    guard isVisible else { return }
+                    let oldPhase = scrollPhase
                     scrollPhase = newPhase
                     if Self.isUserScrolling(newPhase)
                         || (newPhase == .idle && Self.isUserScrolling(oldPhase)) {
-                        rememberUserPosition(in: context.geometry)
+                        placeKeeper.listHasSettled()
+                        rememberUserPositionWhereTheListIs()
                     } else if newPhase == .idle && oldPhase == .tracking {
                         scrollToLatestMessageIfFollowing()
+                        if pinsReadingAnchor { placeReadingAnchor() }
                     }
                 }
                 .coordinateSpace(name: "scrollView")
@@ -367,36 +612,47 @@ struct ChatLog: View {
                 )
                 .onAppear {
                     isVisible = true
-                    followsLatestMessages = session.isAtEndOfChat
-                    if let anchor = session.scrollAnchor, !session.isAtEndOfChat {
-                        scrollPosition.scrollTo(id: anchor, anchor: .top)
+                    followIfTheRestIsHidden()
+                    if let readingAnchor {
+                        // The window waits for a line that is not there yet.
+                        if followsLatestMessages { followsLatestMessages = false }
+                        window.keep(readingAnchor, in: game.visibleChatLog)
+                        placeReadingAnchor()
                     } else {
+                        setFollowsLatestMessages(session.isAtEndOfChat)
                         scrollToLatestMessageIfFollowing()
                         game.markAllChatAsRead()
                     }
+                    // Once more when they are laid out, as after new lines.
+                    transcriptChanged(from: game.visibleChatLog)
                 }
                 .onDisappear {
                     isVisible = false
                     scrollPhase = .idle
+                    placeKeeper.listHasSettled()
                 }
                 .onChange(of: game.ID) { _, _ in
                     // The active-game picker retains this transcript view. Its
                     // local reading intent must reset with the owning session.
                     session.resetReadingPosition()
                     followsLatestMessages = true
-                    visibleScrollAnchor = nil
+                    scrollPhase = .idle
+                    pinsReadingAnchor = false
+                    visibleLineIDs = []
+                    placeKeeper.listWillSettle(then: addEarlierLinesIfNear)
                     scrollPosition.scrollTo(edge: .bottom)
                     if isVisible { game.markAllChatAsRead() }
                 }
-                .onReceive(game.$chatHiddenPlayerIDs.dropFirst()) { hiddenPlayerIDs in
-                    // A selected line can be one a new block hides. Lines a
-                    // change to the list hides or brings back move the
-                    // latest one, as a new line does.
-                    transcriptChanged(shown: Game.chatLines(game.chatLog, hidingPlayers: hiddenPlayerIDs))
+                .onChange(of: ObjectIdentifier(game)) { _, _ in
+                    // Another object can also come for the same game, with
+                    // other lines, or none yet. The reader's place goes with
+                    // it, after all else that changes.
+                    DispatchQueue.main.async {
+                        pinsReadingAnchor = readingAnchor != nil
+                        transcriptChanged(from: game.visibleChatLog)
+                    }
                 }
-                .onReceive(game.$chatLog) { newChatLog in
-                    transcriptChanged(shown: Game.chatLines(newChatLog, hidingPlayers: game.chatHiddenPlayerIDs))
-                }
+                .onReceive(game.visibleChatChanges, perform: transcriptChanged)
             }
             if showsComposer && ogs.user != nil {
                 Divider()

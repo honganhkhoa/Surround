@@ -1916,6 +1916,7 @@ class OGSService: ObservableObject {
             // The transport has gone away, so none of these subscriptions are
             // currently active. Keep only explicit desired state for reconnect.
             gamesAwaitingAutoResignReset.formUnion(connectedGames.keys)
+            connectedGames.values.forEach { $0.chatConnectionEnded() }
             self.connectedGames.removeAll()
             self.connectedWithChat.removeAll()
             #if MAIN_APP || TESTING
@@ -2404,7 +2405,11 @@ class OGSService: ObservableObject {
                 }
             }
         case "reset-chats":
-            connectedGame.resetChats()
+            // One can be on its way as the chat is turned off. No line comes
+            // after it.
+            if connectedWithChat[ogsGameId] == true {
+                connectedGame.resetChats()
+            }
         case "player_update":
             if let update = data as? [String: Any] {
                 let decoder = DictionaryDecoder()
@@ -4282,7 +4287,9 @@ class OGSService: ObservableObject {
             gameID: gameID,
             with: OGSServiceError.conditionalMovesUpdateInterrupted
         )
-        let wasConnected = connectedGames.removeValue(forKey: gameID) != nil
+        let connectedGame = connectedGames.removeValue(forKey: gameID)
+        connectedGame?.chatConnectionEnded()
+        let wasConnected = connectedGame != nil
         let wasConnectedWithChat = connectedWithChat.removeValue(forKey: gameID) ?? false
         if wasConnected { gamesAwaitingAutoResignReset.insert(gameID) }
 
@@ -4311,6 +4318,12 @@ class OGSService: ObservableObject {
         self.ogsWebsocket.emit(command: "chat/join", data: ["channel": "game-\(ogsID)"])
     }
     
+    /// The account that the socket is connected as, nil for a guest. Another
+    /// window can have signed in with the next one already.
+    var connectionAccountID: Int? {
+        ogsWebsocket.authenticatedUserID.flatMap { $0 > 0 ? $0 : nil }
+    }
+
     @discardableResult
     func connect(
         to game: Game,
@@ -4396,6 +4409,7 @@ class OGSService: ObservableObject {
 
             let wasConnectedWithChat = connectedWithChat[gameID] ?? false
             if wasConnectedWithChat != desired.withChat {
+                desired.game.chatConnectionEnded()
                 connectedWithChat[gameID] = desired.withChat
                 self.ogsWebsocket.emit(command: "game/disconnect", data: ["game_id": gameID])
                 if wasConnectedWithChat {

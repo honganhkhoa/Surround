@@ -119,10 +119,13 @@ struct ChatLogRow {
     let moveDividerNumber: Int?
     let shouldMerge: Bool
 
-    static func snapshot(of chatLog: [OGSChatLine]) -> [Self] {
-        var previousLine: OGSChatLine?
-        var lastMoveNumber: Int?
-        return chatLog.map { line in
+    /// The rows of `chatLog` from the line at `start` on, each as it is among
+    /// all of them: the first one keeps its place after the line before it.
+    static func snapshot(of chatLog: [OGSChatLine], from start: Int = 0) -> [Self] {
+        let earlier = chatLog.prefix(start)
+        var previousLine = earlier.last
+        var lastMoveNumber = earlier.last { $0.moveNumber != nil }?.moveNumber
+        return chatLog.dropFirst(start).map { line in
             let shouldMerge = previousLine.map {
                 $0.moveNumber == line.moveNumber
                     && $0.user.id == line.user.id
@@ -143,6 +146,128 @@ struct ChatLogRow {
                 shouldMerge: shouldMerge
             )
         }
+    }
+
+    /// Whether both rows draw the same.
+    func looksLike(_ other: Self) -> Bool {
+        moveDividerNumber == other.moveDividerNumber
+            && shouldMerge == other.shouldMerge
+            && chatLine.looksLike(other.chatLine)
+    }
+}
+
+/// A line that Chat keeps a place by, and when it was sent. A moderator can
+/// remove the line, a block can hide it, and OGS sends a chat line by line.
+/// The next line after it stands in for it, until the line itself is there.
+struct ChatLogAnchor: Equatable {
+    let lineID: OGSChatLine.ID
+    let timestamp: Date
+    /// The lines right before it that were sent in the same second. OGS counts
+    /// no finer, and none of these comes after it.
+    var linesOfItsSecondBefore: Set<OGSChatLine.ID> = []
+
+    /// Nil while neither the line nor a later one is there.
+    func index(in lines: [OGSChatLine]) -> Int? {
+        lines.firstIndex { $0.id == lineID } ?? lines.firstIndex {
+            $0.timestamp >= timestamp && !linesOfItsSecondBefore.contains($0.id)
+        }
+    }
+
+    /// Whether the line is at another place in `new`, because others came or
+    /// went before it, or because another one stands in for it. Lines after
+    /// it, as new messages, leave it where it is.
+    func isMoved(from old: [OGSChatLine], to new: [OGSChatLine]) -> Bool {
+        guard let oldIndex = index(in: old), let newIndex = index(in: new) else { return true }
+        return oldIndex != newIndex || old[oldIndex].id != new[newIndex].id
+    }
+}
+
+extension ChatLogAnchor {
+    init(_ line: OGSChatLine, in lines: [OGSChatLine]) {
+        let before = lines.prefix { $0.id != line.id }.reversed().prefix { $0.timestamp == line.timestamp }
+        self.init(lineID: line.id, timestamp: line.timestamp, linesOfItsSecondBefore: Set(before.map(\.id)))
+    }
+}
+
+/// Which lines of a long chat are laid out. Chat measures every row it has,
+/// because a lazy stack only estimates the rows it does not show (see
+/// `ChatLog`). So it starts with the latest lines, and takes in earlier ones
+/// as the reader nears the first of them.
+struct ChatLogWindow: Equatable {
+    /// How many of its latest lines a chat opens with, and up to a batch
+    /// more.
+    static let opening = 50
+    /// How many lines come at a time: few, as laying them out takes a frame
+    /// while the reader scrolls.
+    static let batch = 10
+
+    private struct Hold: Equatable {
+        let anchor: ChatLogAnchor
+        var linesBefore: Int
+    }
+
+    /// The line that holds the window, and how many lines before it are laid
+    /// out. Counted from the reader's line, they stay as many while a replay
+    /// brings lines back. A first line picked then could be an early one, and
+    /// all that came after it would be laid out. Nil while the window moves
+    /// with the latest message, one batch at a time.
+    private var held: Hold?
+
+    /// The index of the first line laid out. While nothing holds the window,
+    /// or a replay has yet to bring back what does, it has the latest lines,
+    /// and as many before `readingAnchor`, the line the reader was at.
+    func start(in lines: [OGSChatLine], readingAnchor: ChatLogAnchor?) -> Int {
+        if let held, let index = held.anchor.index(in: lines) { return max(0, index - held.linesBefore) }
+        let latest = max(0, lines.count - Self.opening) / Self.batch * Self.batch
+        guard let index = readingAnchor?.index(in: lines) else { return latest }
+        return min(latest, max(0, index - Self.opening))
+    }
+
+    func isHeld(in lines: [OGSChatLine]) -> Bool {
+        held?.anchor.index(in: lines) != nil
+    }
+
+    /// Whether a replay has yet to bring back the line that holds the window.
+    func isWaiting(in lines: [OGSChatLine]) -> Bool {
+        held != nil && !isHeld(in: lines)
+    }
+
+    /// The reader moved away from the latest message: the window stays as it
+    /// is laid out, and new lines no longer move it.
+    mutating func hold(in lines: [OGSChatLine], readingAnchor: ChatLogAnchor?) {
+        guard !isHeld(in: lines), let latest = lines.last else { return }
+        let start = start(in: lines, readingAnchor: readingAnchor)
+        held = Hold(anchor: ChatLogAnchor(latest, in: lines), linesBefore: lines.count - 1 - start)
+    }
+
+    /// The reader's line holds the window from here on. Asked before the lines
+    /// change, the window stays as it is laid out. As Chat opens at that line,
+    /// it gets as many lines before it as a chat opens with, now or once a
+    /// replay brings them back.
+    mutating func keep(_ readingAnchor: ChatLogAnchor, in lines: [OGSChatLine]) {
+        guard held?.anchor != readingAnchor else { return }
+        var linesBefore = Self.opening
+        if let index = readingAnchor.index(in: lines) {
+            let start = start(in: lines, readingAnchor: readingAnchor)
+            if start == 0 { linesBefore = max(index, linesBefore) } else if index >= start { linesBefore = index - start }
+        }
+        held = Hold(anchor: readingAnchor, linesBefore: linesBefore)
+    }
+
+    /// A new line came while the reader is at the latest message: a window
+    /// that has grown long moves with the latest lines again. It first grows
+    /// to three times what it opens with, so that the few lines a tall list
+    /// may take in on opening do not go and come again.
+    mutating func follow(in lines: [OGSChatLine]) {
+        if lines.count - start(in: lines, readingAnchor: nil) > 3 * Self.opening { held = nil }
+    }
+
+    /// Takes in the batch before the first line. False if there is none.
+    mutating func addEarlierLines(in lines: [OGSChatLine], readingAnchor: ChatLogAnchor?) -> Bool {
+        guard start(in: lines, readingAnchor: readingAnchor) > 0 else { return false }
+        hold(in: lines, readingAnchor: readingAnchor)
+        held?.linesBefore += Self.batch
+        return true
     }
 }
 
@@ -429,6 +554,20 @@ struct OGSChatLine: Decodable, Identifiable, Hashable {
 
     static func == (lhs: OGSChatLine, rhs: OGSChatLine) -> Bool {
         return lhs.id == rhs.id
+    }
+
+    /// Whether both draw the same message. Lines are equal by ID alone, but a
+    /// replay can bring one back that differs: with the position its
+    /// variation needs, say, or its author's new rank.
+    func looksLike(_ other: Self) -> Bool {
+        id == other.id
+            && body == other.body
+            && isPlainTextBody == other.isPlainTextBody
+            && isAnalysis == other.isAnalysis
+            && channel == other.channel
+            && user == other.user
+            && reviewID == other.reviewID
+            && variation?.position === other.variation?.position
     }
     
     func hash(into hasher: inout Hasher) {

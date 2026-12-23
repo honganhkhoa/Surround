@@ -49,13 +49,15 @@ fi
 derived_data_path="${derived_data_root%/}/Surround-iPhoneUITests-${simulator_id}"
 
 readonly test_target="SurroundUITests"
-# The navigation step: the compact account journey, Messages' two, and a link
-# over Game history.
+# The navigation step: the compact account journey, Messages' two, a link over
+# Game history, and the turns with a long chat open, which used to hang an
+# iPhone.
 readonly navigation_test_cases=(
   ProfileUITests/testCompactAccountMenuPushesOwnProfileAndOpensSettings
   SurroundUITests/testMessagesNavigationIsHiddenWhenSignedOut
   SurroundUITests/testMessagesNavigationRemainsAvailableWithoutThreads
   SurroundUITests/testALinksGameTakesThePlaceOfGameHistory
+  GameContinuityUITests/testALongChatKeepsItsPlaceAcrossNativeRotation
 )
 # The game control step: the own-game freeze regression and eight journeys of
 # the in-game control in a phone's bars.
@@ -133,10 +135,12 @@ common_arguments=(
 # Each deadline holds the step and one rerun of its longest journey at the
 # slowest a hosted iOS 26 iPhone ran them from November 20 to 30, 2026. The
 # navigation step took up to 11 minutes and the compact account journey up to
-# four. The game control step took 17 minutes at the median and up to 23, and
-# the own-game navigation journey nine and a half at the median and up to
-# eleven and a half. The Activity bar step took up to 19 minutes, and its
-# journeys about one each and up to three and a half.
+# four. The long chat journey came after that: it takes 40 to 50 seconds on a
+# local simulator, so about twice that on a hosted iOS 26 iPhone. The game
+# control step took 17 minutes at the median and up to 23, and the own-game
+# navigation journey nine and a half at the median and up to eleven and a
+# half. The Activity bar step took up to 19 minutes, and its journeys about
+# one each and up to three and a half.
 readonly navigation_deadline_seconds=$((21 * 60))
 readonly game_control_deadline_seconds=$((41 * 60))
 readonly activity_bar_deadline_seconds=$((26 * 60))
@@ -237,7 +241,7 @@ case "$phase" in
       selection_arguments+=("-only-testing:${test_target}/${test_case}")
     done
 
-    echo "Running the iPhone compact account, Messages and link navigation UI tests."
+    echo "Running the iPhone compact account, Messages, link navigation and long chat UI tests."
     run_supervised_tests "$navigation_deadline_seconds" "$short_test_allowance_seconds" Navigation \
       "${selection_arguments[@]}"
     ;;

@@ -1,5 +1,6 @@
 import Combine
-import Foundation
+import SwiftUI
+import UIKit
 
 /// One game owns this state; adaptive chat views only present it.
 final class ChatSessionState: ObservableObject {
@@ -64,12 +65,12 @@ final class ChatSessionState: ObservableObject {
     @Published private(set) var wantsInputFocus = false
     @Published private(set) var focusRestorationRevision = 0
     @Published private(set) var composerPresentationID = UUID()
-    var scrollAnchor: String?
+    var scrollAnchor: ChatLogAnchor?
     private(set) var isAtEndOfChat = true
 
     /// Layout changes can move the visible end without changing reading intent.
     /// Only a user scroll may enter history mode or resume following messages.
-    func recordScrollPosition(atEnd: Bool, anchor: String?, userInitiated: Bool) {
+    func recordScrollPosition(atEnd: Bool, anchor: ChatLogAnchor?, userInitiated: Bool) {
         guard userInitiated else { return }
         isAtEndOfChat = atEnd
         if atEnd {
@@ -334,5 +335,252 @@ final class GameChatSessionStore: ObservableObject {
             sessionObservations.removeValue(forKey: key)?.cancel()
             sessions.removeValue(forKey: key)?.reset()
         }
+    }
+}
+
+/// Keeps the messages on screen where they are while earlier ones join above
+/// them. SwiftUI does that only for a list at its end. Anywhere else, and in
+/// the middle of a swipe, its offset stays as far from the top as it was, and
+/// the reader would go back by as much as the content grew: far enough to ask
+/// for the next lines, and so on to the start of the chat.
+///
+/// All that the content grows by counts. A new message moves the reader by its
+/// height if it comes in the same frame as earlier ones.
+///
+/// It also tells Chat of every change of where the list is, from the list
+/// itself. SwiftUI's reports of a scroll view's geometry run at most two
+/// changes in a frame and drop the rest for good: the reader's return to the
+/// end, amid earlier lines joining, went untold.
+@MainActor
+final class ChatLogPlaceKeeper {
+    /// A change of where the list is, or of a size that says where its end is.
+    struct Move {
+        let old: GameChatEnd?
+        let end: GameChatEnd
+        /// A finger moved the list since the change before.
+        let isInteracting: Bool
+    }
+
+    /// Each change, once the turn of the main thread that made it is over.
+    /// A layout sets the list's sizes and offset one after the other: told
+    /// together, they show that the list moved with its content.
+    let moves = PassthroughSubject<Move, Never>()
+
+    private weak var list: UIScrollView?
+    private var contentSize: NSKeyValueObservation?
+    private var contentOffset: NSKeyValueObservation?
+    private var settling: Task<Void, Never>?
+    /// Where the list was at the last change told, or since then came to rest.
+    private var end: GameChatEnd?
+    private var isMoveDue = false
+    private var isInteracting = false
+    private var movesWithEarlierLines = false
+
+    /// The content grows at its top with the next layout.
+    private(set) var expectsEarlierLines = false
+
+    /// Whether the list may still be on its way to the line it was sent to.
+    var isSettling: Bool { settling != nil }
+
+    /// Whether the list settles only for new lines that it follows. Chat then
+    /// moves it to its end and nowhere else.
+    var settlesForNewLines: Bool {
+        isSettling && isForNewLines && movesForAnotherReason == nil
+    }
+
+    private var isForNewLines = false
+
+    /// For a second after Chat sent the list elsewhere, or its size changed,
+    /// the list can still move without the reader. New lines that keep it
+    /// settling do not make that second longer.
+    private var movesForAnotherReason: Task<Void, Never>?
+
+    func earlierLinesWillJoin() {
+        expectsEarlierLines = true
+    }
+
+    /// The list was sent to a line. It has a second to get there.
+    func listWillSettle(forNewLines: Bool = false, then action: @escaping () -> Void) {
+        isForNewLines = forNewLines
+        if !forNewLines { listMovesForAnotherReason() }
+        settling?.cancel()
+        settling = afterASecond { [self] in
+            settling = nil
+            action()
+        }
+    }
+
+    /// A turn or the keyboard changed the list's size. Its offset can follow
+    /// a moment later, without the reader.
+    func listWasResized() {
+        listMovesForAnotherReason()
+    }
+
+    func listHasSettled() {
+        settling?.cancel()
+        settling = nil
+        movesForAnotherReason?.cancel()
+        movesForAnotherReason = nil
+        isForNewLines = false
+        listRests()
+    }
+
+    /// The reader's next move starts from where the list is now. A scroll
+    /// view tells of a change of its size or insets along with its offset, but
+    /// nothing says that it always will. Next to a place from before one, a
+    /// move to the end in one step would pass for a move that the change made.
+    private func listRests() {
+        if !isMoveDue { end = listEnd }
+    }
+
+    private func listMovesForAnotherReason() {
+        movesForAnotherReason?.cancel()
+        movesForAnotherReason = afterASecond { [self] in movesForAnotherReason = nil }
+    }
+
+    /// Counted in steps: on a slow device one layout alone can take longer.
+    private func afterASecond(_ action: @escaping () -> Void) -> Task<Void, Never> {
+        Task {
+            for _ in 1...10 { try? await Task.sleep(for: .milliseconds(100)) }
+            // Asked here, as the list can be sent on after the last step ended
+            // and before the main thread gets to this.
+            guard !Task.isCancelled else { return }
+            listRests()
+            action()
+        }
+    }
+
+    /// Whether less than `distance` of the content is above what the list
+    /// shows.
+    func isNearTop(within distance: CGFloat) -> Bool {
+        guard let list else { return false }
+        return list.contentOffset.y + list.adjustedContentInset.top < distance
+    }
+
+    /// Where the list is now, from its end.
+    var listEnd: GameChatEnd? {
+        guard let list, list.bounds.height > 0, list.contentSize.height > 0 else { return nil }
+        return GameChatEnd(list)
+    }
+
+    func keepPlace(in list: UIScrollView?) {
+        guard list !== self.list else { return }
+        self.list = list
+        expectsEarlierLines = false
+        end = listEnd
+        // The offset moves in the same step as the size, so no frame shows
+        // another place, and a swipe goes on at its speed.
+        contentSize = list?.observe(\.contentSize, options: [.old, .new]) { [weak self] list, change in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.expectsEarlierLines, let old = change.oldValue?.height,
+                   let new = change.newValue?.height, new != old {
+                    self.expectsEarlierLines = false
+                    if new > old { self.moveDown(list, by: new - old) }
+                }
+                self.listChanged(list)
+            }
+        }
+        contentOffset = list?.observe(\.contentOffset) { [weak self] list, _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.movesWithEarlierLines else { return }
+                self.listChanged(list)
+            }
+        }
+    }
+
+    /// Earlier lines joined above the list. It goes down with them, and stays
+    /// as far from its end as it was: that is no move of the reader's, also
+    /// when the reader moved it in the same turn.
+    private func moveDown(_ list: UIScrollView, by height: CGFloat) {
+        movesWithEarlierLines = true
+        list.contentOffset.y += height
+        movesWithEarlierLines = false
+        end = end?.withEarlierLines(height)
+    }
+
+    private func listChanged(_ list: UIScrollView) {
+        if list.isDragging { isInteracting = true }
+        guard !isMoveDue else { return }
+        isMoveDue = true
+        DispatchQueue.main.async { [weak self] in self?.tellMove() }
+    }
+
+    private func tellMove() {
+        isMoveDue = false
+        let interacting = isInteracting
+        isInteracting = false
+        guard let new = listEnd, new != end else { return }
+        let old = end
+        end = new
+        // The list moves a moment after a turn or the keyboard, without the
+        // reader: Chat's own report of that can come too late.
+        if let old, !old.hasSameContainer(as: new) { listWasResized() }
+        moves.send(Move(old: old, end: new, isInteracting: interacting))
+    }
+}
+
+/// Where Chat's list is from its end, and the sizes that say where its end is.
+struct GameChatEnd: Equatable {
+    let isReached: Bool
+    /// How far the bottom of the list is above the end of its content.
+    let distance: CGFloat
+    private let containerSize: CGSize
+    private let contentInsets: UIEdgeInsets
+    private let contentHeight: CGFloat
+
+    /// A list that follows rests with its latest message at the bottom, the
+    /// 8 points of space below it short of its end.
+    init(offset: CGFloat, contentHeight: CGFloat, containerSize: CGSize, contentInsets: UIEdgeInsets) {
+        self.init(
+            distance: contentHeight - (offset + containerSize.height - contentInsets.bottom),
+            contentHeight: contentHeight, containerSize: containerSize, contentInsets: contentInsets
+        )
+    }
+
+    init(_ list: UIScrollView) {
+        self.init(
+            offset: list.contentOffset.y, contentHeight: list.contentSize.height,
+            containerSize: list.bounds.size, contentInsets: list.adjustedContentInset
+        )
+    }
+
+    private init(distance: CGFloat, contentHeight: CGFloat, containerSize: CGSize, contentInsets: UIEdgeInsets) {
+        self.distance = distance
+        self.contentHeight = contentHeight
+        self.containerSize = containerSize
+        self.contentInsets = contentInsets
+        isReached = distance <= 10
+    }
+
+    /// The same place, with earlier lines `height` tall above it.
+    func withEarlierLines(_ height: CGFloat) -> Self {
+        Self(distance: distance, contentHeight: contentHeight + height, containerSize: containerSize, contentInsets: contentInsets)
+    }
+
+    func hasSameSizes(as other: Self) -> Bool {
+        hasSameContainer(as: other) && contentHeight == other.contentHeight
+    }
+
+    /// The size of the list and the space at its edges, which a turn and the
+    /// keyboard change.
+    func hasSameContainer(as other: Self) -> Bool {
+        containerSize == other.containerSize && contentInsets == other.contentInsets
+    }
+
+    /// Whether the reader brought the list here from `old`. New lines, the
+    /// keyboard and a turn move the end too, also while a swipe runs out, but
+    /// then a size changes. With the same sizes, only the reader can have
+    /// moved a list that has settled, also without a touch: with VoiceOver,
+    /// the status bar or the keys of a keyboard. Some systems report no
+    /// scroll phase for those. While the list settles, Chat moves it too, and
+    /// after a turn so does the list itself, a moment after its size. But a
+    /// list that settles only for new lines that it follows goes to its end
+    /// alone: away from it, any move is the reader's doing.
+    func isReadersMove(from old: Self?, interacting: Bool, settling: Bool, followsNewLines: Bool) -> Bool {
+        if interacting { return true }
+        guard let old, old.hasSameSizes(as: self) else { return false }
+        if followsNewLines && !isReached && distance > old.distance { return true }
+        return !settling
     }
 }
