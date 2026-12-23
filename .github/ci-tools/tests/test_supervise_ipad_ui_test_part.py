@@ -2,6 +2,7 @@
 """Supervisor regression tests use fake xcodebuild and xcrun only, never a real simulator."""
 
 import argparse
+import concurrent.futures
 from datetime import datetime, timedelta, timezone
 import importlib.util
 import io
@@ -327,6 +328,8 @@ UNDEFINED_KEY_FRAMES = (XCTEST_ENDED_FRAMES[:2]
 
 # A simulator's `launchctl list`, with the app's and its runner's jobs as iOS 26.5 names them.
 APP_PID, BACKBOARDD_PID, SPRINGBOARD_PID, TESTMANAGERD_PID = 4555, 4101, 4102, 4103
+APP_PS = (f" {APP_PID} Tue Dec 22 10:57:41 2026     /Users/Test Runner/Library/Developer/CoreSimulator/Devices/"
+          f"{UDID}/data/Containers/Bundle/Application/FC405C8B-A226-4FB4-AF44-CA12C58C3CC1/Surround.app/Surround")
 LAUNCHCTL_LISTING = ("PID\tStatus\tLabel\n{}\t0\tcom.apple.backboardd\n{}\t0\tcom.apple.SpringBoard\n"
                      "-\t0\tcom.apple.ReportCrash\n{}\t0\tcom.apple.testmanagerd\n"
                      "{}\t0\tUIKitApplication:com.honganhkhoa.Surround[8a1c][rb-legacy]\n"
@@ -608,8 +611,11 @@ FAKE_TASKPOLICY = textwrap.dedent("""\
 """).format(python=sys.executable)
 FAKE_PS = textwrap.dedent("""\
     #!{python}
-    import sys
-    print("%5s   0:12.34  98.0 R    123456" % sys.argv[-1])
+    import os, sys
+    if sys.argv[-1] == "pid=,lstart=,comm=":
+        print(os.environ.get("FAKE_APP_PS", ""))
+    else:
+        print("%5s   0:12.34  98.0 R    123456" % sys.argv[-1])
 """).format(python=sys.executable)
 # The Mac's uptime takes 3 s to read at the step's end, its second read.
 FAKE_SLOW_SYSCTL = textwrap.dedent("""\
@@ -1436,6 +1442,26 @@ PID    COMMAND          %CPU      TIME     STATE    MEM
         self.assertEqual((around["vm_stat"], before["vm_stat"]["intervals"], "intervalsLeftOut" in before["vm_stat"]),
                          ({"intervals": 0, "intervalsLeftOut": 1}, 2, False))
 
+    def test_own_game_process_requires_one_exact_simulator_installation(self):
+        others = "\n".join([APP_PS.replace(UDID, "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"),
+                            APP_PS.replace("FC405C8B-A226-4FB4-AF44-CA12C58C3CC1", "dead"),
+                            APP_PS + "UITests-Runner", "4555 Surround", APP_PS.rsplit("/", 1)[0]])
+        with mock.patch.object(supervise.subprocess, "run") as ps:
+            ps.return_value.stdout = others
+            self.assertEqual(supervise.simulator_app_process(UDID)[:2], (None, "missing"))
+            ps.return_value.stdout += "\n" + APP_PS
+            process, outcome, seconds = supervise.simulator_app_process(UDID)
+            self.assertEqual(outcome, "found")
+            self.assertGreaterEqual(seconds, 0)
+            self.assertEqual(process[:2], (APP_PID, "Tue Dec 22 10:57:41 2026"))
+            self.assertIn("Test Runner", process[-1])
+            ps.return_value.stdout += "\n" + APP_PS.replace(str(APP_PID), "7123")
+            self.assertEqual(supervise.simulator_app_process(UDID)[:2], (None, "ambiguous"))
+            ps.side_effect = subprocess.TimeoutExpired("ps", 2)
+            self.assertEqual(supervise.simulator_app_process(UDID)[:2], (None, "timeout"))
+            ps.side_effect = OSError("ps unavailable")
+            self.assertEqual(supervise.simulator_app_process(UDID)[:2], (None, "error"))
+
     def test_simulator_jobs_name_exact_jobs_and_one_app_only(self):
         self.assertEqual(supervise.simulator_jobs(LAUNCHCTL_LISTING),
                          {"app": APP_PID, "backboardd": BACKBOARDD_PID, "SpringBoard": SPRINGBOARD_PID,
@@ -1725,7 +1751,7 @@ PID    COMMAND          %CPU      TIME     STATE    MEM
         self.assertEqual(late["keyboardTraceStartUTC"], first["keyboardTraceStartUTC"])
         self.assertIn("notRead", late)
 
-    def test_own_game_queries_require_the_ipad_opt_in_and_exact_test_and_exclude_xctest_retries(self):
+    def test_own_game_queries_require_the_ipad_opt_in_and_exact_test_and_ignore_orphan_retries(self):
         for enabled, lines in [
                 (False, [OWN_GAME_STARTED, OPEN_GAME, DETAIL_QUERY]),
                 (False, [OWN_GAME_STARTED, ENTRY_FIND]),
@@ -1742,6 +1768,26 @@ PID    COMMAND          %CPU      TIME     STATE    MEM
                     watch.check(now)
                 watch.check(60)
                 self.assertEqual(asked, [])
+
+    def test_own_game_process_lookup_starts_once_per_launch_and_attempt_only_when_watched(self):
+        for enabled in (False, True):
+            prepare = mock.Mock(side_effect=[object(), object(), object()])
+            watch = supervise.StallWatch(mock.Mock(), watch_own_game_queries=enabled, prepare_query_app=prepare)
+            for line in [CANCELLED_TOUCH_STARTED, ENTRY_FIND, OWN_GAME_STARTED, OPEN_GAME,
+                         ENTRY_QUERY + " (retry 1)"]:
+                watch.feed(line, 0)
+            prepare.assert_not_called()
+            watch.feed(ENTRY_QUERY, 1)
+            watch.feed(ENTRY_FIND, 2)
+            self.assertEqual(prepare.call_count, int(enabled))
+            watch.feed(" t = 3.0s Terminate com.honganhkhoa.Surround:4555", 3)
+            self.assertIsNone(watch.query_app)
+            watch.feed(" t = 4.0s Launch com.honganhkhoa.Surround", 4)
+            watch.feed(HOME_FIND, 5)
+            watch.feed(OWN_GAME_STARTED, 6)
+            self.assertIsNone(watch.query_app)
+            watch.feed(DETAIL_QUERY, 7)
+            self.assertEqual(prepare.call_count, 3 if enabled else 0)
 
     def test_own_game_queries_include_later_polls_and_finds_in_the_same_phase(self):
         # In run 445 the first check took 9.27 s, then a second took 20.40 s and Find took 31.76 s.
@@ -1801,6 +1847,8 @@ PID    COMMAND          %CPU      TIME     STATE    MEM
         self.assertTrue(asked[1][4]())
         watch.feed(ENTRY_QUERY + " (retry 1)", 48)
         watch.check(60)
+        self.assertTrue(asked[1][4]())
+        watch.feed(ENTRY_FIND + " (retry 2)", 79)
         self.assertFalse(asked[1][4]())
         self.assertEqual(len(asked), 2)
         self.assertEqual(watch.idle_waits, [])
@@ -2965,7 +3013,27 @@ class SupervisorProcessTests(unittest.TestCase):
     def samples(self):
         return self.calls("sample.jsonl")
 
+    def test_only_an_exact_retry_preserves_the_original_own_game_query(self):
+        for end in (HOME_FIND + " (retry 1)", ENTRY_FIND, ENTRY_QUERY + " (retry 1)", OPEN_GAME,
+                    " t = 56.00s Synthesize event", "file.swift:1: error: -[T.C test] : Failed to tap",
+                    " t = 60.00s Terminate com.honganhkhoa.Surround:4555", OWN_GAME_STARTED):
+            with self.subTest(end=end):
+                asked = []
+                watch = supervise.StallWatch(lambda *args: asked.append(args), watch_own_game_queries=True)
+                watch.feed(OWN_GAME_STARTED, 0)
+                watch.feed(ENTRY_FIND, 1)
+                watch.feed(ENTRY_FIND + " (retry 1)", 9)
+                watch.check(11)
+                watch.feed(ENTRY_FIND + " (retry 2)", 40)
+                watch.check(55)
+                request, = asked
+                self.assertEqual(request[3], 10)
+                self.assertTrue(request[4]())
+                watch.feed(end, 56)
+                self.assertFalse(request[4]())
+
     def test_an_own_game_query_samples_only_the_app_once_and_still_reruns_on_timeout(self):
+        self.env.update(FAKE_APP_PS=APP_PS, FAKE_LAUNCHCTL_EXIT="1")
         failure = dict(QUERY_TIMEOUT_SUMMARY["testFailures"][0], testIdentifierString=OWN_GAME.split("/", 1)[1] + "()",
                        testName=OWN_GAME.rsplit("/", 1)[1] + "()")
         first = self.query_timeout(summary=dict(QUERY_TIMEOUT_SUMMARY, testFailures=[failure]),
@@ -2979,12 +3047,157 @@ class SupervisorProcessTests(unittest.TestCase):
         self.assertIn("-only-testing:" + OWN_GAME, self.calls()[1])
         capture, = status["stacks"]["captures"]
         self.assertEqual((capture["kind"], capture["test"]), ("ownGameQuery", OWN_GAME))
+        self.assertEqual(capture["queryProcess"]["source"], "ps")
+        self.assertGreaterEqual(capture["discoveryDelaySeconds"], 0)
+        self.assertEqual(capture["queryProcess"]["prefetch"], "found")
+        self.assertEqual(capture["queryProcess"]["verification"], "matched")
+        self.assertGreaterEqual(capture["queryProcess"]["prefetchSeconds"], 0)
+        self.assertGreaterEqual(capture["queryProcess"]["verificationSeconds"], 0)
+        self.assertNotIn("launchctl", capture)
+        self.assertNotIn("Test Runner", json.dumps(status))
         self.assertEqual(capture["checkpoint"], {"cycle": "2/4", "phase": "switch-own-game",
                                                  "orientation": "1", "state": "outage"})
         taken, = capture["rounds"]
         self.assertTrue(taken["sample"]["callGraph"])
         self.assertEqual(self.samples(), [[str(APP_PID), "2", "10", "-file",
                                            str(self.diagnostics / capture["directory"] / "app-1.txt")]])
+
+    def test_own_game_process_rechecks_the_pid_start_and_path_or_uses_the_simulator(self):
+        captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+        self.addCleanup(captures.finish, 0)
+        with mock.patch.object(supervise.subprocess, "run") as ps, mock.patch.object(
+                captures, "jobs", return_value={"app": 1234}) as fallback:
+            ps.return_value.stdout = APP_PS
+            future = captures.prepare_query_app()
+            self.assertEqual(future.result(timeout=5)[0][0], APP_PID)
+            for row in ("", APP_PS.replace("10:57:41", "10:58:02"), APP_PS.replace("FC405C8B", "AD105C8B"),
+                        APP_PS.replace(UDID, "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA")):
+                ps.return_value.stdout = row
+                record = {}
+                self.assertEqual(captures.query_jobs(self.diagnostics, record, future, lambda: True), {"app": 1234})
+                self.assertEqual(record["queryProcess"]["source"], "launchctl")
+                self.assertEqual(record["queryProcess"]["verification"], "mismatch" if row and UDID in row else "missing")
+                self.assertIn("verificationSeconds", record["queryProcess"])
+                self.assertEqual(ps.call_args.args[0][1:4], ["-ww", "-p", str(APP_PID)])
+            self.assertEqual(fallback.call_count, 4)
+            pending = concurrent.futures.Future()
+            self.assertEqual(captures.query_jobs(self.diagnostics, record, pending, lambda: True), {"app": 1234})
+            self.assertEqual(record["queryProcess"]["prefetch"], "pending")
+            pending.set_exception(OSError("failed to read the process list"))
+            self.assertEqual(captures.query_jobs(self.diagnostics, record, pending, lambda: True), {"app": 1234})
+            self.assertEqual(record["queryProcess"]["prefetch"], "unavailable")
+            ps.side_effect = subprocess.TimeoutExpired("ps", 2)
+            early = captures.prepare_query_app()
+            early.result(timeout=5)
+            self.assertEqual(captures.query_jobs(self.diagnostics, record, early, lambda: True), {"app": 1234})
+            self.assertEqual(record["queryProcess"]["prefetch"], "timeout")
+            self.assertIn("prefetchSeconds", record["queryProcess"])
+            self.assertEqual(record["queryProcess"]["verification"], "not attempted")
+
+    def test_own_game_retries_during_verification_and_fallback_keep_one_capture(self):
+        # Run 477. The first retry arrived while the original Find was still evaluating.
+        captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+        self.addCleanup(captures.finish, 0)
+        watch = supervise.StallWatch(captures.request, watch_own_game_queries=True,
+                                     prepare_query_app=captures.prepare_query_app)
+
+        def process(simulator, pid=None):
+            if pid is None:
+                return (APP_PID, "start", "path"), "found", 0.04
+            watch.feed(ENTRY_FIND + " (retry 1)", 196.88)
+            return None, "timeout", 2.1
+
+        def jobs(directory, record):
+            watch.feed(ENTRY_FIND + " (retry 2)", 228.01)
+            return {"app": APP_PID}
+
+        with mock.patch.object(supervise, "simulator_app_process", process), mock.patch.object(
+                captures, "jobs", jobs), mock.patch.object(captures, "sample", return_value={"callGraph": True}) as sample:
+            watch.feed(OWN_GAME_STARTED, 0)
+            watch.feed(SWITCH_GAME, 154)
+            watch.feed(ENTRY_FIND, 165.75)
+            watch.query_app.result(timeout=5)
+            watch.check(177.16)
+            captures.future.result(timeout=5)
+            watch.check(260)
+            sample.assert_called_once()
+        capture, = captures.records
+        self.assertEqual(capture["queryProcess"]["source"], "launchctl")
+        self.assertEqual(capture["queryProcess"]["verification"], "timeout")
+        self.assertEqual(capture["queryProcess"]["verificationSeconds"], 2.1)
+        self.assertTrue(capture["rounds"][0]["sample"]["callGraph"])
+
+    def test_own_game_query_expiring_during_verification_returns_its_slots_without_a_slow_lookup(self):
+        captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+        self.addCleanup(captures.finish, 0)
+        watch = supervise.StallWatch(captures.request, watch_own_game_queries=True,
+                                     prepare_query_app=captures.prepare_query_app)
+
+        def process(simulator, pid=None):
+            if pid is None:
+                return (APP_PID, "start", "path"), "found", 0.01
+            watch.feed(ENTRY_FIND, 12)
+            return None, "missing", 1.5
+
+        with mock.patch.object(supervise, "simulator_app_process", process), mock.patch.object(
+                captures, "jobs") as jobs, mock.patch.object(captures, "sample") as sample:
+            watch.feed(OWN_GAME_STARTED, 0)
+            watch.feed(HOME_FIND, 1)
+            watch.query_app.result(timeout=5)
+            watch.check(11)
+            captures.future.result(timeout=5)
+            sample.assert_not_called()
+            jobs.assert_not_called()
+        self.assertEqual(captures.records[0]["activityEndedBeforeRound"], 1)
+        self.assertEqual(captures.records[0]["queryProcess"], {
+            "source": None, "prefetch": "found", "prefetchSeconds": 0.01,
+            "verification": "missing", "verificationSeconds": 1.5, "reason": "query ended before fallback"})
+        self.assertEqual((captures.counts["ownGameQuery"], captures.other_queries), (0, 0))
+
+    def test_own_game_query_missing_a_pid_during_retries_does_not_spend_a_sample(self):
+        captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+        self.addCleanup(captures.finish, 0)
+        watch = supervise.StallWatch(captures.request, watch_own_game_queries=True)
+
+        def jobs(directory, record):
+            if len(captures.records) <= 3:
+                watch.feed(query + " (retry 1)", 40 * index + 32)
+                record["launchctl"] = {"exitCode": -15, "error": "timed out after 15 s"}
+                return {}
+            return {"app": APP_PID}
+
+        with mock.patch.object(captures, "jobs", jobs), mock.patch.object(
+                captures, "sample", return_value={"callGraph": True}) as sample:
+            watch.feed(OWN_GAME_STARTED, 0)
+            for index, query in enumerate((HOME_FIND, ENTRY_FIND, HOME_FIND, HOME_FIND)):
+                watch.feed(query, 40 * index + 1)
+                watch.check(40 * index + 11)
+                captures.future.result(timeout=5)
+            sample.assert_called_once()
+        for missed in captures.records[:3]:
+            self.assertIn("timed out", missed["error"])
+            self.assertNotIn("activityEndedBeforeRound", missed)
+        self.assertEqual((captures.counts["ownGameQuery"], captures.other_queries), (1, 1))
+        self.assertEqual(captures.skipped, {})
+
+    def test_own_game_query_expiring_during_a_failed_job_list_keeps_the_error_and_returns_the_slot(self):
+        captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+        self.addCleanup(captures.finish, 0)
+        watch = supervise.StallWatch(captures.request, watch_own_game_queries=True)
+
+        def timeout(directory, record):
+            record["launchctl"] = {"exitCode": -15, "error": "timed out after 15 s"}
+            watch.feed(ENTRY_FIND, 32)
+            return {}
+
+        with mock.patch.object(captures, "jobs", timeout):
+            watch.feed(OWN_GAME_STARTED, 0)
+            watch.feed(ENTRY_QUERY, 1)
+            watch.check(11)
+            captures.future.result(timeout=5)
+        capture, = captures.records
+        self.assertIn("timed out", capture["error"])
+        self.assertEqual((capture["activityEndedBeforeRound"], captures.counts["ownGameQuery"]), (1, 0))
 
     def test_an_own_game_query_waits_for_the_probe_and_rechecks_after_process_discovery(self):
         captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
@@ -3001,7 +3214,7 @@ class SupervisorProcessTests(unittest.TestCase):
         self.assertEqual(captures.records, [])
 
         def jobs(*args):
-            watch.feed(ENTRY_QUERY + " (retry 1)", 46)
+            watch.feed(ENTRY_FIND, 46)
             return {"app": APP_PID}
 
         with mock.patch.object(captures, "jobs", jobs), mock.patch.object(captures, "sample") as sample:
@@ -3025,7 +3238,7 @@ class SupervisorProcessTests(unittest.TestCase):
 
                 def jobs(directory, record):
                     if len(captures.records) == 2:
-                        watch.feed(expired + " (retry 1)", 36)
+                        watch.feed(ENTRY_FIND, 36)
                     return {"app": APP_PID}
 
                 with mock.patch.object(captures, "jobs", jobs), mock.patch.object(
