@@ -64,6 +64,11 @@ CRASH_FAILURE = re.compile(r"Test crashed with signal (?:term|kill)\.?")
 # rerun; a hang that only makes queries time out reads like a stall.
 QUERY_TIMEOUT_FAILURE = re.compile(
     r"Failed to (?:get matching snapshots?|resolve query): Timed out while evaluating UI query\.?")
+# A tap looks up its target both before and during event synthesis. Only
+# the first lookup can qualify, and only with matching console evidence.
+TAP_QUERY_TIMEOUT = re.compile(
+    r'Failed to tap ("[A-Za-z0-9_.-]+" (?:Button|Switch)): Timed out while evaluating UI query\.?')
+TEST_ERROR = re.compile(r"^.+\.swift:\d+: error: -\[(\w+)\.(\w+) (\w+)\] : (.+)$")
 # The failure text XCTest records when the app goes away under a UI query. It
 # names a rerun cause only beside the app's crash report for one fault of
 # XCTest's own. XCTest's library inside the app, XCTAutomationSupport,
@@ -287,11 +292,49 @@ def selector_of(failure):
     return target + "/" + re.sub(r"\(\)$", "", identifier)
 
 
-def cause_of(text):
-    """The rerun cause a failure's own text names: "crash", "queryTimeout", "lostConnection" or None."""
+def tap_query_timeouts(lines):
+    """Map a test to its tap timeout only when it failed finding the target before the touch."""
+    matches = {}
+    activities = deque(maxlen=5)
+    current = evidence = None
+    for line in lines:
+        started = STARTED_TEST_CASE.search(line)
+        if started:
+            current = "/".join(started.group(1, 2, 3))
+            matches.pop(current, None)
+            activities.clear()
+            evidence = None
+        elif current and ENDED_TEST_CASE.search(line):
+            failed = FAILED_TEST_CASE.search(line)
+            if evidence and failed and "/".join(failed.group(1, 2, 3)) == current:
+                matches[current] = evidence
+            current = None
+        elif current and ": error:" in line:
+            error = TEST_ERROR.fullmatch(line.rstrip())
+            if evidence is None and error and "/".join(error.group(1, 2, 3)) == current:
+                timeout = TAP_QUERY_TIMEOUT.fullmatch(error[4])
+                if timeout:
+                    target = timeout[1]
+                    find = "Find the " + target
+                    if list(activities) == ["Tap " + target, APP_IDLE_WAIT, find,
+                                            find + " (retry 1)", find + " (retry 2)"]:
+                        evidence = error[4]
+                        continue
+            # Another error in this test makes the sequence ambiguous.
+            evidence = False
+        elif current:
+            activity = ACTIVITY.match(line)
+            if activity:
+                activities.append(activity[1])
+    return matches
+
+
+def cause_of(failure, tap_timeouts=None):
+    """A tap timeout needs the same failure in the result bundle and the console."""
+    text = (failure.get("failureText") or "").strip()
     if CRASH_FAILURE.fullmatch(text):
         return "crash"
-    if QUERY_TIMEOUT_FAILURE.fullmatch(text):
+    if QUERY_TIMEOUT_FAILURE.fullmatch(text) or (tap_timeouts and tap_timeouts.get(selector_of(failure)) == text):
         return "queryTimeout"
     if LOST_CONNECTION_FAILURE.fullmatch(text):
         return "lostConnection"
@@ -308,14 +351,14 @@ def lost_connection_pids(summary):
     return lost
 
 
-def tests_needing_touch_evidence(summary):
+def tests_needing_touch_evidence(summary, tap_timeouts=None):
     """The failed tests with a failure whose text names no cause: only a
     touch the simulator cancelled during the test can still have one rerun."""
     return sorted({selector_of(failure) for failure in summary.get("testFailures") or []
-                   if selector_of(failure) and cause_of((failure.get("failureText") or "").strip()) is None})
+                   if selector_of(failure) and cause_of(failure, tap_timeouts) is None})
 
 
-def rerun_candidates(summary, cancelled=(), unread=None):
+def rerun_candidates(summary, cancelled=(), unread=None, tap_timeouts=None):
     """Return ({selector: causes}, None) when every failure is a signal crash,
     a UI query timeout, a connection to the app lost under a UI query, or in
     one of the `cancelled` tests, during which the simulator cancelled a
@@ -333,7 +376,7 @@ def rerun_candidates(summary, cancelled=(), unread=None):
         text = (failure.get("failureText") or "").strip()
         if not selector:
             return None, "a failure has no test identifier"
-        cause = cause_of(text)
+        cause = cause_of(failure, tap_timeouts)
         if cause is None:
             if selector not in cancelled:
                 reason = "{} failed with: {}".format(identifier, text[:200])
@@ -760,7 +803,7 @@ def rerun_decision(attempt, summary, summary_error, reports, recovered, remainin
         return None, "the step reached its deadline"
     if summary is None:
         return None, "the result bundle could not be read: " + (summary_error or "unknown error")
-    tests, reason = rerun_candidates(summary, cancelled, unread)
+    tests, reason = rerun_candidates(summary, cancelled, unread, attempt.get("tapQueryTimeouts"))
     if reason:
         return None, reason
     if attempt["consoleMarkers"].get("executionTimeAllowanceFailures"):
@@ -2885,7 +2928,8 @@ def touch_evidence(supervisor, args, summary, attempt, output, status, rerun_wit
     status["cancelledTouches"] = None
     if summary is None or attempt["externalSignal"] or attempt["stoppedAtDeadline"]:
         return {}, None
-    starts = {test: attempt["failedTestStarts"][test] for test in tests_needing_touch_evidence(summary)
+    tap_timeouts = attempt.get("tapQueryTimeouts")
+    starts = {test: attempt["failedTestStarts"][test] for test in tests_needing_touch_evidence(summary, tap_timeouts)
               if test in attempt["failedTestStarts"]}
     if not starts:
         return {}, None
@@ -2897,8 +2941,8 @@ def touch_evidence(supervisor, args, summary, attempt, output, status, rerun_wit
     if state != "Booted":
         tests, reason, remaining = rerun_with(set(starts))
         if tests:
-            needed = rerun_seconds(rerun_candidates(summary, set(starts))[0], attempt["failedTestSeconds"],
-                                   args.min_rerun_seconds)
+            candidates = rerun_candidates(summary, set(starts), tap_timeouts=tap_timeouts)[0]
+            needed = rerun_seconds(candidates, attempt["failedTestSeconds"], args.min_rerun_seconds)
             record["boot"] = boot_simulator(args.simulator, min(BOOT_LIMIT_SECONDS, remaining - needed),
                                             output / "boot.log", lambda: bool(supervisor.external_signals))
             if not record["boot"]["finished"]:
@@ -2971,6 +3015,13 @@ def collect_failure(supervisor, args, bundle, attempt, report_dirs, since, statu
             summary_error = str(error)
     else:
         summary_error = "no result bundle at " + bundle
+    if summary and any(TAP_QUERY_TIMEOUT.fullmatch((f.get("failureText") or "").strip())
+                       for f in summary.get("testFailures") or []):
+        try:
+            with (output / "console.log").open(errors="replace") as lines:
+                attempt["tapQueryTimeouts"] = tap_query_timeouts(lines)
+        except OSError as error:
+            status["errors"].append("console.log: " + str(error))
     reports, recovered, status["coreSimulatorLog"] = collect_crash_evidence(
         args, report_dirs, since, output, "", status)
     status["simulatorDevices"] = bounded_tool(
@@ -2995,7 +3046,7 @@ def collect_failure(supervisor, args, bundle, attempt, report_dirs, since, statu
     status["crashSummary"] = status["causeSummary"] = None
     if not tests:
         return None, None, None
-    candidates = rerun_candidates(summary, cancelled)[0]
+    candidates = rerun_candidates(summary, cancelled, tap_timeouts=attempt.get("tapQueryTimeouts"))[0]
     causes = sorted(set().union(*candidates.values()))
     needed = rerun_seconds(candidates, attempt["failedTestSeconds"], args.min_rerun_seconds)
     status["rerun"].update(causes=causes, neededSeconds=round(needed))

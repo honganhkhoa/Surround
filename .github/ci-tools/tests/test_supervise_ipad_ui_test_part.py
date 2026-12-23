@@ -71,6 +71,25 @@ DETAIL_QUERY = '    t =   219.72s         Checking existence of `"game.detail.26
 ENTRY_QUERY = '    t =   246.42s         Checking existence of `"game.activeGames.entry.26268399" Button`'
 ENTRY_FIND = '    t =   166.95s         Find the "game.activeGames.entry.26268399" Button'
 HOME_FIND = '    t =    32.75s         Find the "screen.home" ScrollView'
+# The lookup that failed during the second game's tap in CI run 477.
+TAP_TARGET = '"game.activeGames.entry.26268399" Button'
+TAP_TIMEOUT = "Failed to tap " + TAP_TARGET + ": Timed out while evaluating UI query."
+TAP_CONSOLE = [
+    OWN_GAME_STARTED,
+    "    t =   165.71s     Tap " + TAP_TARGET,
+    "    t =   165.71s         Wait for com.honganhkhoa.Surround to idle",
+    "    t =   165.75s         Find the " + TAP_TARGET,
+    "    t =   196.88s             Find the " + TAP_TARGET + " (retry 1)",
+    "    t =   228.01s             Find the " + TAP_TARGET + " (retry 2)",
+    "SurroundUITests.swift:2468: error: -[SurroundUITests.SurroundUITests "
+    "testOwnGameNavigationAndSwitchingRemainResponsive] : " + TAP_TIMEOUT,
+    "    t =   265.47s Tear Down",
+    OWN_GAME_STARTED.replace("started.", "failed (273.990 seconds)."),
+]
+TAP_SUMMARY = {"failedTests": 1, "testFailures": [{
+    "targetName": "SurroundUITests", "testIdentifierString": OWN_GAME.split("/", 1)[1] + "()",
+    "failureText": TAP_TIMEOUT,
+}]}
 # What XCTest printed before CI run 40534450628's continuity timeout, which matched a main-thread hang.
 NOT_IDLE = "    t =   124.85s App animations complete notification not received, will attempt to continue."
 APP_IDLE_WAIT = "    t =    64.82s     Wait for com.honganhkhoa.Surround to idle"
@@ -765,6 +784,54 @@ class DecisionTests(unittest.TestCase):
             tests, reason = self.decide(summary=self.query_timeout(text), reports=())
             self.assertIsNone(tests, text)
             self.assertIn("failed with", reason)
+
+    def test_tap_query_timeout_requires_the_same_test_target_and_failure_in_both_records(self):
+        for target in (TAP_TARGET, '"quickMatch.board.13" Switch'):
+            text = TAP_TIMEOUT.replace(TAP_TARGET, target)
+            console = [line.replace(TAP_TARGET, target) for line in TAP_CONSOLE]
+            evidence = supervise.tap_query_timeouts(console)
+            self.assertEqual(evidence, {OWN_GAME: text})
+            summary = self.query_timeout(text, OWN_GAME.split("/", 1)[1] + "()")
+            attempt = dict(self.ATTEMPT, tapQueryTimeouts=evidence)
+            self.assertEqual(self.decide(summary, reports=(), attempt=attempt), ([OWN_GAME], None))
+            self.assertEqual(supervise.tests_needing_touch_evidence(summary, evidence), [])
+            self.assertIsNone(self.decide(summary, reports=())[0])
+            for other in (self.query_timeout(text), self.query_timeout(text.replace(target, '"other" Button'),
+                                                                     OWN_GAME.split("/", 1)[1] + "()")):
+                self.assertIsNone(self.decide(other, reports=(), attempt=attempt)[0])
+
+    def test_tap_query_timeout_rejects_later_finds_other_activities_and_incomplete_evidence(self):
+        touch = "    t = 165.73s         Synthesize event"
+        for console in (
+                TAP_CONSOLE[1:], TAP_CONSOLE[:-1], TAP_CONSOLE[:4] + TAP_CONSOLE[5:],
+                TAP_CONSOLE[:3] + [touch] + TAP_CONSOLE[3:],
+                TAP_CONSOLE[:5] + [HOME_FIND] + TAP_CONSOLE[5:],
+                TAP_CONSOLE[:5] + [QUERY_TIMEOUT_STARTED] + TAP_CONSOLE[5:],
+                TAP_CONSOLE[:6] + [TAP_CONSOLE[6]] + TAP_CONSOLE[6:],
+                TAP_CONSOLE + TAP_CONSOLE[:1],
+                [line.replace(" (retry 1)", " (retry 2)") for line in TAP_CONSOLE],
+                [line.replace(TAP_TARGET, '"other" Button') if i == 4 else line
+                 for i, line in enumerate(TAP_CONSOLE)],
+                [line.replace("testOwnGame", "testOther") if i == 6 else line
+                 for i, line in enumerate(TAP_CONSOLE)],
+                [line.replace(TAP_TARGET, '"other" Cell') for line in TAP_CONSOLE],
+                [line.replace(TAP_TIMEOUT, "XCTAssertTrue failed - " + TAP_TIMEOUT) for line in TAP_CONSOLE],
+                [line.replace(TAP_TIMEOUT, TAP_TIMEOUT + " Retrying") for line in TAP_CONSOLE],
+                [line.replace("Timed out while evaluating UI query", "process main thread busy")
+                 for line in TAP_CONSOLE]):
+            with self.subTest(console=console):
+                self.assertEqual(supervise.tap_query_timeouts(console), {})
+
+    def test_tap_query_timeout_keeps_crash_hang_time_and_other_failure_guards(self):
+        attempt = dict(self.ATTEMPT, tapQueryTimeouts=supervise.tap_query_timeouts(TAP_CONSOLE),
+                       failedTestSeconds={OWN_GAME: 273.990})
+        self.assertIn("needs 374 s", self.decide(TAP_SUMMARY, reports=(), remaining=373, attempt=attempt)[1])
+        self.assertIn("Surround", self.decide(TAP_SUMMARY, reports=("Surround",), attempt=attempt)[1])
+        busy = dict(attempt, appNotIdle={OWN_GAME: "App event loop idle notification not received"})
+        self.assertIn("did not go idle", self.decide(TAP_SUMMARY, reports=(), attempt=busy)[1])
+        extra = dict(TAP_SUMMARY["testFailures"][0], failureText="XCTAssertTrue failed")
+        mixed = dict(TAP_SUMMARY, testFailures=TAP_SUMMARY["testFailures"] + [extra])
+        self.assertIn("XCTAssertTrue failed", self.decide(mixed, reports=(), attempt=attempt)[1])
 
     def test_query_timeouts_keep_the_other_gates(self):
         self.assertIn("Surround", self.decide(summary=QUERY_TIMEOUT_SUMMARY, reports=("Surround",))[1])
@@ -2525,6 +2592,31 @@ class SupervisorProcessTests(unittest.TestCase):
         self.assertEqual(status["rerun"]["boot"]["states"], ["Booted"])
         self.assertIsNone(status["crashSummary"])
         self.assertEqual(status["attempts"][0]["failedTestSeconds"], {QUERY_SELECTOR: 129.486})
+
+    def test_tap_query_timeout_reruns_only_that_test_once_and_a_skip_stays_red(self):
+        first = self.query_timeout(summary=TAP_SUMMARY, console=TAP_CONSOLE)
+        for rerun, expected in (({"exit": 0, "summary": PASSED_SUMMARY}, 0),
+                                ({"exit": 0, "summary": SKIPPED_SUMMARY, "console": skip_lines(OWN_GAME)}, 65),
+                                (first, 65)):
+            with self.subTest(rerun=rerun):
+                self.tearDown()
+                self.setUp()
+                result = self.run_supervisor({"first": first, "rerun": rerun})
+                self.assertEqual(result.returncode, expected, result.stdout)
+                status = self.status()
+                self.assertEqual(status["attempts"][0]["tapQueryTimeouts"], {OWN_GAME: TAP_TIMEOUT})
+                self.assertEqual(status["rerun"]["causes"], ["queryTimeout"])
+                self.assertEqual(status["rerun"]["neededSeconds"], 374)
+                self.assertIsNone(status["cancelledTouches"])
+                _, command = self.calls()
+                self.assertEqual([arg for arg in command if "-testing" in arg], ["-only-testing:" + OWN_GAME])
+
+    def test_tap_query_timeout_after_synthesis_does_not_get_a_query_rerun(self):
+        console = TAP_CONSOLE[:3] + [" t = 165.74s Synthesize event"] + TAP_CONSOLE[3:]
+        result = self.run_supervisor({"first": self.query_timeout(summary=TAP_SUMMARY, console=console)})
+        self.assertEqual(result.returncode, 65, result.stdout)
+        self.assertIn(TAP_TIMEOUT, self.status()["rerun"]["reasonNotRerun"])
+        self.assertEqual(len(self.calls()), 1)
 
     def test_only_a_note_ending_the_apps_last_idle_wait_blocks_a_query_timeout_rerun(self):
         other = "Test Case '-[SurroundUITests.MessagesNavigationUITests testOther]' started."
