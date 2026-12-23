@@ -2421,8 +2421,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let gameIDs = Contract.liveBannerCorrespondenceGameIDs
         let liveGameID = Contract.fixtureGameID
         let historyGameID = Contract.liveBannerHistoryGameID
-        let popover = app.descendants(matching: .any)
-            .matching(identifier: id.gameActiveGamesPopover).firstMatch
+        // Both containers have explicit identifiers. Check only that attribute
+        // instead of also fetching labels, values and placeholders on every visit.
+        func container(_ identifier: String) -> XCUIElement {
+            app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
+        }
+        let popover = container(id.gameActiveGamesPopover)
+        let history = container(id.screenGameHistory)
         let board = app.descendants(matching: .any)
             .matching(identifier: id.gameBoard).firstMatch
         let firstState = app.descendants(matching: .any)
@@ -2809,7 +2815,6 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
         func openHistoryGame() {
             tapOnHome(id.homeHistoryViewAll, description: "Home's history list", liesAbove: false)
-            let history = app.descendants(matching: .any).matching(identifier: id.screenGameHistory).firstMatch
             guard requireWithEvidence(history.exists(within: 10),
                                       "Game history must open within ten seconds.") else { return }
             // Home keeps its own row for the game behind the pushed list.
@@ -2845,8 +2850,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 }
 
                 checkpoint("switch-own-game", cycle: cycle)
-                let picker = openGameControlPopover(in: app)
-                let secondGame = picker.buttons.matching(
+                openGameControlPopover(in: app, popover: popover)
+                // Keep the button named in XCTest's readiness checks so the
+                // CI supervisor can prioritize a stalled entry lookup.
+                let secondGame = popover.buttons.matching(
                     identifier: id.gameActiveGamesEntry(gameIDs[1])
                 ).firstMatch
                 tapReady(secondGame, description: "second own correspondence game")
@@ -2875,15 +2882,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 openGame(historyGameID, cycle: cycle, by: openHistoryGame)
                 checkpoint("return-to-game-history", cycle: cycle)
                 tapBack(to: "Game history", description: "Back to Game history")
-                element(id.screenGameHistory, in: app)
+                requireWithEvidence(history.exists(within: 10),
+                                    "Back must return to Game history within ten seconds.")
                 leaves(historyGameID)
                 stepOnClose()
                 checkpoint("return-home-from-game-history", cycle: cycle)
                 tapBack(to: "Active games", description: "Back to Home from Game history")
                 element(id.screenHome, in: app)
-                XCTAssertTrue(pollUntil(timeout: 10) {
-                    !app.descendants(matching: .any).matching(identifier: id.screenGameHistory).firstMatch.exists
-                }, "Back must leave Game history.")
+                XCTAssertTrue(pollUntil(timeout: 10) { !history.exists }, "Back must leave Game history.")
                 checkTheBarOnHome(cycle: cycle, after: "Back from Game history")
                 checkpoint("complete", cycle: cycle)
             }

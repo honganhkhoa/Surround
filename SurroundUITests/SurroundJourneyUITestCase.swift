@@ -1394,10 +1394,12 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     /// missed hold is retried once and recorded unless the journey checks
     /// that the first hold works.
     @discardableResult
-    func openGameControlPopover(in app: XCUIApplication, retryMissedHold: Bool = true,
+    func openGameControlPopover(in app: XCUIApplication, popover expectedPopover: XCUIElement? = nil,
+                                retryMissedHold: Bool = true,
                                 file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let id = SurroundUITestContract.AccessibilityID.self
-        let popover = app.descendants(matching: .any).matching(identifier: id.gameActiveGamesPopover).firstMatch
+        let popover = expectedPopover ?? app.descendants(matching: .any)
+            .matching(identifier: id.gameActiveGamesPopover).firstMatch
         let control = app.buttons.matching(identifier: id.gameActiveGamesButton).firstMatch
         let overflow = app.buttons.matching(NSPredicate(
             format: "identifier IN %@ OR label == %@",
