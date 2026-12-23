@@ -2455,13 +2455,38 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             return satisfied
         }
 
+        // Experiment branch only. Compare two reads of the same settled screen.
+        // The clock bounds join the runner's markers to the app's AX trace.
+        func compareQueries(_ scene: String, cycle: Int, expected: Bool,
+                            current: XCUIElement, exact: XCUIElement) {
+            let order = cycle.isMultiple(of: 2) ? ["B", "A"] : ["A", "B"]
+            for (index, variant) in order.enumerated() {
+                let query = variant == "A" ? current : exact
+                let start = Date().timeIntervalSince1970
+                let uptime = ProcessInfo.processInfo.systemUptime
+                let found = query.exists
+                let elapsed = ProcessInfo.processInfo.systemUptime - uptime
+                let end = Date().timeIntervalSince1970
+                let line = "[IdentifierAB] cycle=\(cycle) scene=\(scene) variant=\(variant) order=\(index + 1) "
+                    + "start=\(start) end=\(end) elapsed=\(elapsed) exists=\(found)\n"
+                FileHandle.standardOutput.write(Data(line.utf8))
+                XCTAssertEqual(found, expected, "Unexpected presence for \(scene) query \(variant) in cycle \(cycle)")
+            }
+        }
+
+        func exactDescendant(_ identifier: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
+        }
+
         /// Taps the target once it exists and is hittable: at `point` when
         /// one is given, else wherever XCTest aims an element tap.
-        func tapReady(_ target: XCUIElement, description: String, at point: XCUICoordinate? = nil) {
+        func tapReady(_ target: XCUIElement, description: String, at point: XCUICoordinate? = nil,
+                      beforeTap: () -> Void = {}) {
             guard requireWithEvidence(target.exists(within: 10),
                                       "Expected \(description)."),
                   requireWithEvidence(waitUntilHittable(target, timeout: 10),
                                       "Expected responsive \(description) within ten seconds.") else { return }
+            beforeTap()
             if let point {
                 point.tap()
             } else {
@@ -2849,7 +2874,16 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 let secondGame = picker.buttons.matching(
                     identifier: id.gameActiveGamesEntry(gameIDs[1])
                 ).firstMatch
-                tapReady(secondGame, description: "second own correspondence game")
+                let exactPicker = exactDescendant(id.gameActiveGamesPopover)
+                let exactGame = exactPicker.buttons.matching(NSPredicate(
+                    format: "identifier == %@", id.gameActiveGamesEntry(gameIDs[1])
+                )).firstMatch
+                // Exercise both implementations on real actions in each orientation.
+                let useExact = cycle == 2 || cycle == 3
+                tapReady(useExact ? exactGame : secondGame, description: "second own correspondence game") {
+                    compareQueries("popover", cycle: cycle, expected: true, current: picker, exact: exactPicker)
+                    compareQueries("entry", cycle: cycle, expected: true, current: secondGame, exact: exactGame)
+                }
                 waitForGame(gameIDs[1])
                 // A switch in place draws the state the screen shows now.
                 checkFirstState(in: gameIDs[1], meeting: cycleState, cycle: cycle)
@@ -2876,14 +2910,18 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 checkpoint("return-to-game-history", cycle: cycle)
                 tapBack(to: "Game history", description: "Back to Game history")
                 element(id.screenGameHistory, in: app)
+                let history = app.descendants(matching: .any).matching(identifier: id.screenGameHistory).firstMatch
+                let exactHistory = exactDescendant(id.screenGameHistory)
+                compareQueries("history-present", cycle: cycle, expected: true, current: history, exact: exactHistory)
                 leaves(historyGameID)
                 stepOnClose()
                 checkpoint("return-home-from-game-history", cycle: cycle)
                 tapBack(to: "Active games", description: "Back to Home from Game history")
                 element(id.screenHome, in: app)
                 XCTAssertTrue(pollUntil(timeout: 10) {
-                    !app.descendants(matching: .any).matching(identifier: id.screenGameHistory).firstMatch.exists
+                    !(useExact ? exactHistory : history).exists
                 }, "Back must leave Game history.")
+                compareQueries("history-absent", cycle: cycle, expected: false, current: history, exact: exactHistory)
                 checkTheBarOnHome(cycle: cycle, after: "Back from Game history")
                 checkpoint("complete", cycle: cycle)
             }

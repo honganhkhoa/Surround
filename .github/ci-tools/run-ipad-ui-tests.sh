@@ -5,7 +5,7 @@ set -euo pipefail
 usage() {
   echo "Usage:" >&2
   echo "  $0 derived-data-path <simulator UDID>" >&2
-  echo "  $0 <build|preflight|main|main-1|main-2|main-3|profile|profile-1|profile-2|profile-3|messages|messages-1|messages-2|messages-3|messages-4|activity|activity-bar|game-control|composer|continuity|continuity-1|continuity-2> <simulator UDID> <result label>" >&2
+  echo "  $0 <build|identifier-ab|preflight|main|main-1|main-2|main-3|profile|profile-1|profile-2|profile-3|messages|messages-1|messages-2|messages-3|messages-4|activity|activity-bar|game-control|composer|continuity|continuity-1|continuity-2> <simulator UDID> <result label>" >&2
 }
 
 if (( $# == 0 )); then
@@ -20,14 +20,14 @@ case "$phase" in
       exit 64
     fi
     ;;
-  build|preflight|main|main-1|main-2|main-3|profile|profile-1|profile-2|profile-3|messages|messages-1|messages-2|messages-3|messages-4|activity|activity-bar|game-control|composer|continuity|continuity-1|continuity-2)
+  build|identifier-ab|preflight|main|main-1|main-2|main-3|profile|profile-1|profile-2|profile-3|messages|messages-1|messages-2|messages-3|messages-4|activity|activity-bar|game-control|composer|continuity|continuity-1|continuity-2)
     if (( $# != 3 )); then
       usage
       exit 64
     fi
     ;;
   *)
-    echo "Expected phase derived-data-path, build, preflight, main, main-1, main-2, main-3, profile, profile-1, profile-2, profile-3, messages, messages-1, messages-2, messages-3, messages-4, activity, activity-bar, game-control, composer, continuity, continuity-1, or continuity-2; received: $phase" >&2
+    echo "Expected phase derived-data-path, build, identifier-ab, preflight, main, main-1, main-2, main-3, profile, profile-1, profile-2, profile-3, messages, messages-1, messages-2, messages-3, messages-4, activity, activity-bar, game-control, composer, continuity, continuity-1, or continuity-2; received: $phase" >&2
     exit 64
     ;;
 esac
@@ -382,6 +382,13 @@ case "$phase" in
     xcodebuild build-for-testing \
       "${common_arguments[@]}" \
       "-only-testing:${test_target}"
+    ;;
+
+  identifier-ab)
+    mkdir -p TestResults
+    run_supervised_tests "$part_deadline_seconds" \
+      "TestResults/SurroundUITests-${result_label}-IdentifierAB.xcresult" \
+      "-only-testing:${test_case}/testOwnGameNavigationAndSwitchingRemainResponsive"
     ;;
 
   preflight)
