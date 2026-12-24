@@ -702,9 +702,16 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
         #if targetEnvironment(macCatalyst)
         app.activate()
         #endif
+        // CI's main iPad jobs launch the app for the first time here, and that
+        // can be very slow. XCTest first waits for the app to become idle and
+        // gives up after a minute. On iPadOS 26.5 it did so in 2 of 32 runs
+        // (December 20 to 24, 2026): one found the scene 14 seconds into this
+        // wait, the other hadn't after 26. The wait ends as soon as the scene
+        // is there.
         element(
             SurroundUITestContract.AccessibilityID.compatibilityScreen(scene),
-            in: app
+            in: app,
+            timeout: 60
         )
         waitForSceneContent(scene, in: app)
         return app
@@ -2957,13 +2964,14 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
     private func element(
         _ identifier: String,
         in app: XCUIApplication,
+        timeout: TimeInterval = 15,
         file: StaticString = #filePath,
         line: UInt = #line
     ) -> XCUIElement {
         let element = app.descendants(matching: .any)
             .matching(identifier: identifier)
             .firstMatch
-        let appeared = element.waitForExistence(timeout: 15)
+        let appeared = element.waitForExistence(timeout: timeout)
         if !appeared {
             let hierarchy = XCTAttachment(string: app.debugDescription)
             hierarchy.name =
