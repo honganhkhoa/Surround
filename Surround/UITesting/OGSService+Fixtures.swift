@@ -4384,31 +4384,53 @@ extension OGSService {
 /// `--surround-game-control-cycle`: in the live-banner fixture, game
 /// 26268404, the challenges the user received and the socket of every
 /// window's service step to the next `GameControlCycleState` each time a
-/// Game Detail screen leaves, or opens. Game Detail tells the driver;
-/// nothing is posted, so devices run it as simulators do.
+/// game's screen leaves, or opens, and once more as one leaves whose board
+/// (`SingleGameView`, everything between the bars) went before it. The screens
+/// tell the driver; nothing is posted, so devices run it as simulators do.
 enum GameControlCycleDriver {
     private typealias State = SurroundUITestContract.GameControlCycleState
     private static let log = Logger(subsystem: "com.honganhkhoa.Surround", category: "GameControlCycle")
     /// The state the windows show, the launch's first.
     private static var state = State.chip
-    /// The Game Detail screens whose content has come on screen, until
-    /// each screen leaves.
-    private static var screensShown = Set<UUID>()
+    /// One time a game's screen shows its game, until the screen leaves.
+    private final class Visit { var keptItsBoard = true }
+    private static var visits = [UUID: Visit]()
 
-    /// A screen's content came on screen: a step when the screen has just
-    /// opened, not when its content comes back while the screen stays.
-    static func screenAppeared(_ screen: UUID) {
-        guard screensShown.insert(screen).inserted else { return }
+    /// A screen's game came on screen: a step when the screen has just
+    /// opened, not when the game comes back while the screen stays.
+    static func gameAppeared(on screen: UUID) {
+        guard visits[screen] == nil else { return }
+        visits[screen] = Visit()
         step(on: .onAppear)
     }
 
+    /// A screen's board left, as it does with its screen, in the same pass,
+    /// in either order. A turn later the visit still goes on only if the
+    /// board left alone.
+    static func boardLeft(_ screen: UUID) {
+        guard let visit = visits[screen] else { return }
+        DispatchQueue.main.async { visit.keptItsBoard = false }
+    }
+
+    /// A screen left. If its board went before it, the page slid away blank,
+    /// said "Loading game…" or was built again on the way, which
+    /// `GameRouteScreen` and `LastShownGame` prevent. That takes one step
+    /// more, whichever way the cycle goes, so the journey's check of Home
+    /// fails. A page that goes too early together with its screen takes one
+    /// step only.
     static func screenLeft(_ screen: UUID) {
-        screensShown.remove(screen)
         step(on: .onDisappear)
+        guard let visit = visits.removeValue(forKey: screen), !visit.keptItsBoard else { return }
+        log.error("GAME-CONTROL-CYCLE a game's board left before its screen")
+        step()
     }
 
     private static func step(on event: SurroundUITestContract.GameControlCycle) {
         guard SurroundUITestContract.gameControlDrivers.cycle == event else { return }
+        step()
+    }
+
+    private static func step() {
         state = state.next
         let services = SuperchatDebugCommands.registeredServices
         for service in services {

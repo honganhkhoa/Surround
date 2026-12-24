@@ -46,6 +46,7 @@ struct SingleGameView: View {
     #endif
     #if DEBUG && MAIN_APP
     @State private var hasAppliedUITestScene = false
+    @Environment(\.gameControlCycleScreen) private var gameControlCycleScreen
     #endif
     @State var pendingMove: Move? = nil
     @State var pendingPosition: BoardPosition? = nil
@@ -1316,6 +1317,11 @@ struct SingleGameView: View {
             // Preserve analysis, markups, and chat selection across both pushed
             // destinations and tab switches. Game/mode changes below reset
             // them; removing this game route destroys the retained view state.
+            #if DEBUG && MAIN_APP
+            // The own-game journey's driver compares this with the screen's
+            // leaving.
+            if let gameControlCycleScreen { GameControlCycleDriver.boardLeft(gameControlCycleScreen) }
+            #endif
         }
         .onReceive(game.moveTree.objectWillChange) {
             DispatchQueue.main.async {

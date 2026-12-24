@@ -1631,3 +1631,29 @@ extension StackRouterTests {
         }
     }
 }
+
+/// What a screen draws once the game it shows has been let go. This proves
+/// the record alone. That a game's page stays until its screen has gone, the
+/// own-game journey checks (`GameControlCycleDriver.screenLeft`).
+final class LastShownGameTests: XCTestCase {
+    func testAScreenKeepsTheGameItDrewLast() {
+        let shown = LastShownGame()
+        let first = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(41))
+        let next = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(42))
+
+        XCTAssertNil(shown.keep(nil), "A screen that never had a game draws none.")
+        XCTAssertTrue(shown.keep(first) === first)
+        XCTAssertTrue(shown.keep(nil) === first, "Back lets the game go before the screen has gone.")
+        XCTAssertTrue(shown.keep(next) === next, "Another game takes its place at once.")
+        let nextAnew = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(42))
+        XCTAssertTrue(shown.keep(nextAnew) === nextAnew, "So does another model of the same game.")
+        XCTAssertTrue(shown.keep(nil) === nextAnew)
+
+        var last: Game? = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(43))
+        weak var held: Game?
+        held = shown.keep(last)
+        last = nil
+        XCTAssertNotNil(held, "The screen may be the last to hold its game.")
+        XCTAssertTrue(shown.keep(nil) === held)
+    }
+}

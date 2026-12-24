@@ -129,3 +129,20 @@ final class GameDetailConnectionCoordinator {
         )
     }
 }
+
+/// The game a screen last drew. Back lets the game go while its page still
+/// slides away, and one pass without a game would take the whole Game Detail
+/// away: the next builds it again, and the tab bar comes back too early, or
+/// comes and goes. `onChange` notes a game a pass too late for that, so the
+/// screen notes it as it draws, by reference, which redraws nothing, as
+/// `ActivityBarLastDrawn` does.
+final class LastShownGame {
+    private var game: Game?
+
+    /// What to draw: `game`, or while there is none, the one drawn last.
+    /// There is none at all only until the first.
+    func keep(_ game: Game?) -> Game? {
+        if let game { self.game = game }
+        return self.game
+    }
+}

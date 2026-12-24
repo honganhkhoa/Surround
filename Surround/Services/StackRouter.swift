@@ -1540,8 +1540,9 @@ private struct StackHost<Content: View>: View {
                 // window says it there; none in a presented stack.
                 .rootConnectionLine(rootView)
                 // Each screen draws its own custom bar, so it slides with
-                // each push and pop; a route that shows a game or a
-                // conversation draws none.
+                // each push and pop between screens that keep the tab bar. A
+                // route that shows a game or a conversation draws none, and
+                // under one the bar goes and comes in place, with the tab bar.
                 .activityCustomBar(.root)
                 .modifier(AppNavigationContentLayout())
                 .environment(\.owningStackRoute, nil)
@@ -1686,7 +1687,7 @@ private struct GameRouteScreen: View {
         if let pageShows { return pageShows }
         // A route still on the stack has lost its page, and says so. One
         // that is leaving keeps what its page showed, and Game Detail then
-        // draws the game it showed (`GameDetailView`'s departing game).
+        // draws the game it showed (`LastShownGame`).
         if navigation.path.contains(route) {
             return Shown(form: .failed, gameID: shownLast?.gameID ?? routesGameID, showsCarousel: false)
         }
@@ -1740,6 +1741,9 @@ private struct GameRouteScreen: View {
         .onChange(of: pageShows, initial: true) { _, pageShows in
             if let pageShows { shownLast = pageShows }
         }
+        #if DEBUG
+        .modifier(GameControlCycleScreen())
+        #endif
     }
 }
 #endif

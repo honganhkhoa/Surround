@@ -17,6 +17,12 @@ final class IPadTabContext {
     /// show, hidden once its hide completes) and unavailable without a
     /// sidebar. Never `sidebarVisible`, which follows layout a turn late.
     private(set) var activitySidebar = ActivityHostPolicy.Sidebar.unavailable
+    /// Whether the container keeps the window's tab bar away, as a screen of
+    /// the selected tab asks. The custom Activity bar stays away as long. It
+    /// is the coordinator's own record, copied with the sidebar's into every
+    /// tab, so after a game the bar never shows before the sidebar's return,
+    /// whether Back or a change of tab left it.
+    private(set) var isTabBarAway = false
     /// A docked keyboard covers this window, as the coordinator reads each
     /// keyboard notification's end frame against the window
     /// (`ActivityBarHostState.keyboardIsOverWindow`): the custom Activity bar
@@ -62,9 +68,10 @@ final class IPadTabContext {
         physicalHorizontalInsets = metrics.insets.physical
     }
 
-    fileprivate func setActivitySidebar(_ sidebar: ActivityHostPolicy.Sidebar) {
-        guard sidebar != activitySidebar else { return }
-        activitySidebar = sidebar
+    /// Both copies at once, so the custom bar reads them in the same update.
+    fileprivate func setActivitySidebar(_ sidebar: ActivityHostPolicy.Sidebar, isTabBarAway isAway: Bool) {
+        if isAway != isTabBarAway { isTabBarAway = isAway }
+        if sidebar != activitySidebar { activitySidebar = sidebar }
     }
 
     fileprivate func setActivityKeyboardOverWindow(_ over: Bool) {
@@ -203,8 +210,9 @@ struct IPadTabContainer: UIViewControllerRepresentable {
         /// setTabBarHidden(true), shown once setTabBarHidden(false) has
         /// returned and the person's sidebar choice is restored.
         private var requestedTabBar = ActivityTabBarRecord.shown
-        /// A setTabBarHidden call runs. A request made inside its layout
-        /// waits for it to return, so the record never changes mid-call.
+        /// A setTabBarHidden call runs, or the sidebar's change that belongs
+        /// to it. A request made inside their layout waits for both to
+        /// return, so the record never changes in between.
         private var tabBarChangeInProgress = false
         private var tabBarRequestWaits = false
         /// The container's view has come into a window: the first set waits
@@ -291,7 +299,9 @@ struct IPadTabContainer: UIViewControllerRepresentable {
             // Seeded once the tabs are in place: from iPadOS 26 UIKit
             // restores the sidebar itself. No view has read the copies yet.
             seedSidebarRecord(reason: "make", recomputes: false)
-            for context in contexts.values { context.setActivitySidebar(accessorySidebar) }
+            for context in contexts.values {
+                context.setActivitySidebar(accessorySidebar, isTabBarAway: requestedTabBar == .hidden)
+            }
             // The Now section, in the sidebar's bottom bar on every iPadOS.
             nowSection.sizingOptions = .intrinsicContentSize
             // The sidebar's own insets, but not the keyboard's. A keyboard
@@ -710,12 +720,16 @@ struct IPadTabContainer: UIViewControllerRepresentable {
         /// the sidebar and restores the person's choice, then records shown
         /// and recomputes, which sets the accessory only once the sidebar
         /// record says hidden. The tab bar changes only where UIKit's differs
-        /// from the request, and every call recomputes.
+        /// from the request, and every call recomputes and renews SwiftUI's
+        /// copy of the records.
         private func applyTabBarVisibility() {
             guard let controller else { return }
+            scheduleSidebarCopy()
             guard !tabBarChangeInProgress else {
-                // Asked inside setTabBarHidden's own layout: the record holds
-                // until the call returns, and the request is applied then.
+                // Asked inside the layout of setTabBarHidden, or of the
+                // sidebar's change after it: the record holds until both have
+                // returned, and the request is applied then. Answered in
+                // there, a hide's record would be overwritten by the show's.
                 tabBarRequestWaits = true
                 recomputeAccessory(reason: "tabs.duringChange")
                 return
@@ -742,7 +756,6 @@ struct IPadTabContainer: UIViewControllerRepresentable {
                     hiddenHostBaselines.removeAll()
                     tabBarChangeInProgress = true
                     controller.setTabBarHidden(hidden, animated: controller.view.window != nil)
-                    tabBarChangeInProgress = false
                     // UIKit animates a sidebar change as a morph with the
                     // floating tab bar. In a turn or a resize that bar can
                     // still be outside the window just after the tab bar comes
@@ -757,6 +770,7 @@ struct IPadTabContainer: UIViewControllerRepresentable {
                     } else {
                         closeSidebar()
                     }
+                    tabBarChangeInProgress = false
                 }
             }
             if tabBarRequestWaits {
@@ -897,10 +911,12 @@ struct IPadTabContainer: UIViewControllerRepresentable {
             setSidebarRecord(isSidebarAvailable && !controller.sidebar.isHidden, reason: "sidebar.set")
         }
 
-        /// SwiftUI's copy of the sidebar, a main-queue turn after it changes,
-        /// so nothing publishes inside the layout that changed it. As it
-        /// turns from shown, a popover the Now section opened closes: it
-        /// would point at nothing.
+        /// SwiftUI's copy of the sidebar's record and the tab bar's, a
+        /// main-queue turn after either changes, so nothing publishes inside
+        /// the layout that changed it. It says what this container has done,
+        /// not which tab is selected: that can change before the container
+        /// follows. As the sidebar turns from shown, a popover the Now
+        /// section opened closes: it would point at nothing.
         private func scheduleSidebarCopy() {
             guard !sidebarCopyScheduled else { return }
             sidebarCopyScheduled = true
@@ -909,9 +925,11 @@ struct IPadTabContainer: UIViewControllerRepresentable {
                 self.sidebarCopyScheduled = false
                 let copy = self.accessorySidebar
                 let wasShown = self.contexts.values.contains { $0.activitySidebar == .shown }
-                for context in self.contexts.values { context.setActivitySidebar(copy) }
+                let isTabBarAway = self.requestedTabBar == .hidden
+                for context in self.contexts.values { context.setActivitySidebar(copy, isTabBarAway: isTabBarAway) }
                 #if DEBUG && MAIN_APP
-                NoticesHostProbeLog.event("bar.sidebar", [("phase", "copy"), ("sidebar", copy.rawValue)],
+                NoticesHostProbeLog.event("bar.sidebar", [("phase", "copy"), ("sidebar", copy.rawValue),
+                                                          ("tabBarAway", NoticesHostProbeLog.flag(isTabBarAway))],
                                           key: "bar.sidebar.copy")
                 #endif
                 if wasShown, copy != .shown { self.parent.closeNowSectionPopover() }

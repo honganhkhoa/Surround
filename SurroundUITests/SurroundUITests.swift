@@ -2321,14 +2321,15 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     /// control's popover, open the live game and a finished one. Debug
     /// drivers keep the live game's clock ticking and step the control's
     /// state as each screen closes, or opens, so every hide meets every form
-    /// of the control and its absence. After each Back, Home's Activity bar,
-    /// or the Now section on an iPad with its sidebar shown, shows what the
-    /// state leads with, and no game shows a bar, as the bar's Debug element
-    /// says, so every hide also meets the bar, whose content changes inside
-    /// it with on-appear. On the Duo every cycle keeps the pose Device Hub
-    /// set, so the journey never turns it; its games show the control as the
-    /// rail's native item, whose countdown isn't read, and in the wide poses
-    /// draw their own Back.
+    /// of the control and its absence. A game whose board goes before its
+    /// screen has slid away takes one step more, and so fails the check of
+    /// Home. After each Back, Home's Activity bar, or the Now section on an
+    /// iPad with its sidebar shown, shows what the state leads with, and no
+    /// game shows a bar, as the bar's Debug element says, so every hide also
+    /// meets the bar, whose content changes inside it with on-appear. On the
+    /// Duo every cycle keeps the pose Device Hub set, so the journey never
+    /// turns it; its games show the control as the rail's native item, whose
+    /// countdown isn't read, and in the wide poses draw their own Back.
     func testOwnGameNavigationAndSwitchingRemainResponsive() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("This regression exercises native iOS tab-bar layout.")
@@ -2779,7 +2780,16 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 return homeShows(cycleState, reading)
             }
             if shows { statesOnHome.insert(cycleState) }
-            requireWithEvidence(shows, "Cycle \(cycle): after \(back), Home's Activity shows the \(cycleState) state: \(reading).")
+            var ahead = ""
+            if !shows, homeShows(cycleState.next, reading) {
+                ahead = " The \(cycleState.next) state, the next one, looks like that. The cycle takes a step too many "
+                    + "when a game's board goes before its screen or a game was open twice (GAME-CONTROL-CYCLE in the "
+                    + "app's log)."
+                // Both have the same lead, and only the outage names itself.
+                if cycleState == .outage { ahead += " Or Home doesn't say that the connection is down." }
+            }
+            requireWithEvidence(shows, "Cycle \(cycle): after \(back), Home's Activity should show the \(cycleState) "
+                + "state, but shows: \(reading).\(ahead)")
         }
 
         /// In each game, no floating bar: no host applies one.
