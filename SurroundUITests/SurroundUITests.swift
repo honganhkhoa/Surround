@@ -2421,11 +2421,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let gameIDs = Contract.liveBannerCorrespondenceGameIDs
         let liveGameID = Contract.fixtureGameID
         let historyGameID = Contract.liveBannerHistoryGameID
-        // Both containers have explicit identifiers. Check only that attribute
-        // instead of also fetching labels, values and placeholders on every visit.
+        // Filter by exact ID first so only matches incur label, value and placeholder reads.
+        // The second matcher keeps the container ID in XCTest logs and stall reports.
         func container(_ identifier: String) -> XCUIElement {
             app.descendants(matching: .any)
-                .matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
+                .matching(NSPredicate(format: "identifier == %@", identifier))
+                .matching(identifier: identifier).firstMatch
         }
         let popover = container(id.gameActiveGamesPopover)
         let history = container(id.screenGameHistory)
