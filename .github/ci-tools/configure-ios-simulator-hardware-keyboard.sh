@@ -157,6 +157,11 @@ echo "Booting $simulator_name on $simulator_runtime with the selected keyboard p
 xcrun simctl boot "$simulator_id"
 xcrun simctl bootstatus "$simulator_id" -b
 
+# On GitHub's runners only, and it warns at most. It runs beside Simulator.app's
+# launch, because this step has a limit of ten minutes and once took 525 seconds.
+python3 "$(dirname "${BASH_SOURCE[0]}")/stop-simulator-push-service.py" "$simulator_id" &
+push_service_switch=$!
+
 echo "Launching Simulator.app for $simulator_name."
 open "$simulator_app" --args -CurrentDeviceUDID "$simulator_id"
 osascript -e 'tell application id "com.apple.iphonesimulator" to activate' \
@@ -205,4 +210,5 @@ if ! [[ "$hardware_keyboard_state" =~ ^[0-9]+$ ]] \
   echo "Warning: the booted simulator did not report an attached hardware keyboard; continuing because attachment is optional and the XCUI preflight verifies composer input." >&2
 fi
 
+wait "$push_service_switch" || true
 echo "Simulator keyboard setup complete: name=$simulator_name state=$simulator_state preference=$configured_value guestState=$hardware_keyboard_state"
