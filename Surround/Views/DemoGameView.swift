@@ -276,6 +276,26 @@ enum DemoTrayTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// The tray's switch between its tabs. It is a view of its own so that the
+/// clock's tick does not update it: with each update SwiftUI writes the
+/// current tab into the segmented control, and an update still waiting when
+/// the finger lifts puts the old tab back, so the tap is lost. Seen on
+/// iPadOS 18.6, in a slow hosted run.
+private struct DemoTrayTabs: View {
+    @ObservedObject var presentation: DemoGamePresentation
+
+    var body: some View {
+        Picker(selection: $presentation.tab) {
+            Text("Theme", comment: "Heading and accessibility label for the choice of theme").tag(DemoTrayTab.theme)
+            Text("Gameplay").tag(DemoTrayTab.gameplay)
+        } label: {
+            Text("What to try", comment: "Accessibility label of the demo game's choice between themes and gameplay settings")
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.demoTabs)
+    }
+}
+
 /// One theme in the demo's tray. The ring marks what the demo wears; the
 /// check marks the person's own theme. They sit on the same tile unless a
 /// locked theme is being tried.
@@ -496,7 +516,7 @@ struct DemoGameView: View {
             DemoGameContent(
                 session: session, game: session.game, worn: worn, saved: saved, isTrying: isTrying,
                 isShowingUnchosen: isShowingUnchosen,
-                store: store, tab: $presentation.tab, showsCoordinates: showsCoordinates, autoSubmits: autoSubmits,
+                store: store, presentation: presentation, showsCoordinates: showsCoordinates, autoSubmits: autoSubmits,
                 choose: choose,
                 cycleLook: cycleLook,
                 unlock: { unlockPage = worn.pickerTheme },
@@ -589,7 +609,7 @@ private struct DemoGameContent: View {
     let isTrying: Bool
     let isShowingUnchosen: Bool
     @ObservedObject var store: SurroundService
-    @Binding var tab: DemoTrayTab
+    @ObservedObject var presentation: DemoGamePresentation
     let showsCoordinates: Bool
     let autoSubmits: Bool
     let choose: (SurroundTheme) -> Void
@@ -760,17 +780,6 @@ private struct DemoGameContent: View {
         .accessibilityElement(children: .contain)
     }
 
-    private var tabs: some View {
-        Picker(selection: $tab) {
-            Text("Theme", comment: "Heading and accessibility label for the choice of theme").tag(DemoTrayTab.theme)
-            Text("Gameplay").tag(DemoTrayTab.gameplay)
-        } label: {
-            Text("What to try", comment: "Accessibility label of the demo game's choice between themes and gameplay settings")
-        }
-        .pickerStyle(.segmented)
-        .accessibilityIdentifier(ID.demoTabs)
-    }
-
     private func tile(_ theme: SurroundTheme, showsName: Bool = false) -> some View {
         DemoThemeTile(theme: theme, isWorn: theme == worn.pickerTheme, isMine: theme == saved.pickerTheme,
                       isLocked: !entitlements.unlocks(theme), showsName: showsName) {
@@ -831,9 +840,9 @@ private struct DemoGameContent: View {
     private func tray(_ form: DemoGameLayout.Tray, linksUnlock: Bool) -> some View {
         let short = form == .short
         return VStack(alignment: .leading, spacing: short ? 6 : 10) {
-            tabs
+            DemoTrayTabs(presentation: presentation)
                 .padding(.horizontal, short ? 12 : 16)
-            switch tab {
+            switch presentation.tab {
             case .theme:
                 themeRow(tile: short ? 62 : 70)
                 if short || linksUnlock {
@@ -938,10 +947,10 @@ private struct DemoGameContent: View {
     /// chat: every theme at once, and the two ways to unlock the one tried.
     private func panel(columns: Int) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            tabs
+            DemoTrayTabs(presentation: presentation)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    switch tab {
+                    switch presentation.tab {
                     case .theme:
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: columns), spacing: 6) {
                             ForEach(themes) { theme in
