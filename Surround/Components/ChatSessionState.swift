@@ -87,14 +87,35 @@ final class ChatSessionState: ObservableObject {
 
     private var sendCancellable: AnyCancellable?
     private var sendID: UUID?
-    private var activeComposerID: UUID?
-    private var isGamePresentationActive = true
+    /// A game's page on screen that can show this chat, also while its Chat is
+    /// closed. One without a name stands for any page until the first one says
+    /// that it shows. Previews and most tests have only that one.
+    private struct Page {
+        let id: UUID?
+        /// In a sheet or a popover, so over every tab's page.
+        let isPresented: Bool
+    }
+    /// The pages on screen that can show this chat, in the order in which they
+    /// came, a sheet's after every tab's. One game can be on two: in a sheet
+    /// over its own page, and, for a moment, on a page that a link or a change
+    /// of tabs leaves and on the one that shows the game next. The page that
+    /// is left can go after the other has come. The last one has the chat: the
+    /// field and its alert. It gives them back as it goes. The reader's place
+    /// in the chat is one for all.
+    private var pages = [Page(id: nil, isPresented: false)]
+    private var isGamePresentationActive: Bool { !pages.isEmpty }
+    /// Each page's field. A page that is hidden or covered can draw its next
+    /// one while another page has the chat.
+    private var composers: [UUID?: UUID] = [:]
+    private var activeComposerID: UUID? { pages.last.flatMap { composers[$0.id] } }
     /// Whether the failure's alert has shown, as the failure came or since.
     /// Only a told failure goes with its page: one that came while the page
     /// was away, or while its chat was closed, waits until the chat shows.
     private var isFailureTold = false
     private var hasFocusIntent = false
-    private var consumedShareFocusRequestID: UUID?
+    /// The shared variations that have asked for the keyboard. Each asks
+    /// once, though two can wait at a time, on two pages of the game.
+    private var usedShareFocusRequests: Set<UUID> = []
     private(set) var focusRevision = 0
     private var sizeTransitionFocus: (id: UUID, revision: Int)?
 
@@ -161,25 +182,34 @@ final class ChatSessionState: ObservableObject {
             } receiveValue: { _ in }
     }
 
-    func composerAppeared(id: UUID, shareFocusRequestID: UUID?) {
-        activeComposerID = id
-        guard isGamePresentationActive else { return }
+    func composerAppeared(id: UUID, on page: UUID? = nil, shareFocusRequestID: UUID?) {
+        composers[page] = id
+        guard isActiveComposer(id) else { return }
         askForFailureAlert()
         requestShareFocus(shareFocusRequestID)
     }
 
-    func composerDisappeared(id: UUID) {
-        guard activeComposerID == id else { return }
-        activeComposerID = nil
+    func composerDisappeared(id: UUID, on page: UUID? = nil) {
+        guard composers[page] == id else { return }
+        composers[page] = nil
     }
 
     /// The game screen was left or replaced by Zen, rather than resized.
     /// Keep drafts and requests, but reject focus events from its old composer.
-    func gamePresentationDisappeared() {
-        guard isGamePresentationActive else { return }
+    /// A page that did not have the chat ends nothing, and one that lies under
+    /// the page that goes has the chat again.
+    func gamePresentationDisappeared(from page: UUID? = nil) {
+        guard let index = pages.firstIndex(where: { $0.id == page }) else { return }
+        if index == pages.endIndex - 1 { endInput() }
+        pages.remove(at: index)
+        if isGamePresentationActive { askForFailureAlert() }
+    }
+
+    /// The page that has the chat loses it.
+    private func endInput() {
+        guard let page = pages.last else { return }
         sizeTransitionFocus = nil
-        isGamePresentationActive = false
-        activeComposerID = nil
+        composers[page.id] = nil
         // An alert that showed goes with the page, and its failure with it.
         if isFailureTold { failure = nil }
         if hasFocusIntent {
@@ -190,13 +220,18 @@ final class ChatSessionState: ObservableObject {
         composerPresentationID = UUID()
     }
 
-    func setGamePresentationActive(_ active: Bool) {
-        if active {
-            isGamePresentationActive = true
-            askForFailureAlert()
-        } else {
-            gamePresentationDisappeared()
+    /// `page` of the game is on screen, or is not any more. One that is there
+    /// already keeps its place. A tab's page that comes under a sheet's, as
+    /// when the window's size builds it again, does not take the chat from it.
+    func setGamePresentationActive(_ active: Bool, on page: UUID? = nil, isPresented: Bool = false) {
+        guard active else { return gamePresentationDisappeared(from: page) }
+        if page != nil { pages.removeAll { $0.id == nil } }
+        if !pages.contains(where: { $0.id == page }) {
+            let place = isPresented ? pages.endIndex : pages.firstIndex(where: \.isPresented) ?? pages.endIndex
+            if place == pages.endIndex { endInput() }
+            pages.insert(Page(id: page, isPresented: isPresented), at: place)
         }
+        askForFailureAlert()
     }
 
     func isActiveComposer(_ id: UUID) -> Bool {
@@ -235,9 +270,7 @@ final class ChatSessionState: ObservableObject {
     }
 
     func requestShareFocus(_ requestID: UUID?) {
-        guard let requestID,
-              requestID != consumedShareFocusRequestID else { return }
-        consumedShareFocusRequestID = requestID
+        guard let requestID, usedShareFocusRequests.insert(requestID).inserted else { return }
         requestInputFocus()
     }
 
@@ -286,9 +319,9 @@ final class ChatSessionState: ObservableObject {
         // queued focus callbacks must not carry over to the new session.
         focusRevision += 1
         hasFocusIntent = false
-        consumedShareFocusRequestID = nil
+        usedShareFocusRequests = []
         wantsInputFocus = false
-        activeComposerID = nil
+        composers.removeAll()
         composerPresentationID = UUID()
         resetReadingPosition()
     }
@@ -321,9 +354,9 @@ final class GameChatSessionStore: ObservableObject {
         return session
     }
 
-    func deactivate(gameID: GameID?, accountID: Int?) {
+    func deactivate(gameID: GameID?, accountID: Int?, on page: UUID? = nil) {
         sessions[Key(accountID: accountID, gameID: gameID)]?
-            .gamePresentationDisappeared()
+            .gamePresentationDisappeared(from: page)
     }
 
     /// Account changes must also invalidate callbacks held by old composers.

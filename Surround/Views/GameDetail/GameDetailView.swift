@@ -86,6 +86,8 @@ struct GameDetailView: View {
     @State private var showsCompactChatBoard = true
     @State private var variationShareDraft: VariationShareDraft?
     @State private var selectedChatChannel = OGSChatSendChannel.main
+    /// This page, to a chat that another page of its game can share.
+    @State private var chatPage = UUID()
     @EnvironmentObject private var chatSessions: GameChatSessionStore
     private var chatSession: ChatSessionState {
         chatSessions.session(for: (currentGame ?? departingGame)?.ID,
@@ -869,6 +871,7 @@ struct GameDetailView: View {
                     keyboardOverlap: keyboardOverlap(),
                     interaction: $interaction,
                     chatSession: chatSession,
+                    chatPage: chatPage,
                     gameControlState: gameControlState,
                     selectedConditionalVariation: $selectedConditionalVariation,
                     showsCompactChatBoard: $showsCompactChatBoard,
@@ -1180,7 +1183,7 @@ struct GameDetailView: View {
         ))
         .onChange(of: currentGame) { oldGame, newGame in
             if newGame.ID != oldGame.ID {
-                chatSessions.deactivate(gameID: oldGame.ID, accountID: ogs.user?.id)
+                chatSessions.deactivate(gameID: oldGame.ID, accountID: ogs.user?.id, on: chatPage)
                 selectedConditionalVariation = nil
                 showSettings = false
                 closeGameControlPopover()
@@ -1265,8 +1268,8 @@ struct GameDetailView: View {
             // header identity) share one profile action: the chat hand-off
             // ends composer focus before the push, so UIKit cannot restore it.
             .environment(\.openPlayerProfile, openPlayerProfile.map { openProfile in
-                { [chatSession] player in
-                    chatSession.gamePresentationDisappeared()
+                { [chatSession, chatPage] player in
+                    chatSession.gamePresentationDisappeared(from: chatPage)
                     openProfile(player)
                 }
             })

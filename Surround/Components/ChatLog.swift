@@ -502,6 +502,8 @@ private struct VariationSharePreviewRow: View {
 struct NewChatInput: View {
     var game: Game
     @ObservedObject var session: ChatSessionState
+    /// The game's page that this field is on.
+    var page: UUID? = nil
     @EnvironmentObject var ogs: OGSService
     @Environment(\.surroundTheme) private var theme
     var selectedChannel: Binding<OGSChatSendChannel> = .constant(.main)
@@ -838,7 +840,7 @@ struct NewChatInput: View {
         .background(backgroundColor)
         .onAppear {
             session.composerAppeared(
-                id: composerID,
+                id: composerID, on: page,
                 shareFocusRequestID: variationShareDraft.wrappedValue?.focusRequestID
             )
             if session.wantsInputFocus {
@@ -851,7 +853,7 @@ struct NewChatInput: View {
             }
         }
         .onDisappear {
-            session.composerDisappeared(id: composerID)
+            session.composerDisappeared(id: composerID, on: page)
         }
         .onChange(of: variationShareDraft.wrappedValue?.focusRequestID) {
             _, focusRequestID in

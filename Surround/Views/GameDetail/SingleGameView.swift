@@ -29,7 +29,6 @@ struct SingleGameView: View {
     @EnvironmentObject private var stackRouter: StackRouter
     @EnvironmentObject private var navigation: NavigationService
     @Environment(\.owningStackRoute) private var owningStackRoute
-    @State private var owningRootView: RootView?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.locale) private var locale
     @Environment(\.isVerticalToolbar) private var isVerticalToolbar
@@ -67,6 +66,8 @@ struct SingleGameView: View {
         nonmutating set { interaction.selectPanel(newValue) }
     }
     @ObservedObject var chatSession: ChatSessionState
+    /// This page, to a chat that another page of its game can share.
+    var chatPage: UUID? = nil
     @ObservedObject var gameControlState = GameControlState()
     var selectedConditionalVariation: Binding<ConditionalMoveBranch?> = .constant(nil)
     @State private var preferredNextPositionByPosition =
@@ -127,8 +128,13 @@ struct SingleGameView: View {
     }
 
     private var isChatRouteActive: Bool {
-        (owningRootView == nil || navigation.rootView == owningRootView)
+        (stackRouter.tabRoot == nil || navigation.rootView == stackRouter.tabRoot)
             && stackRouter.path.last == owningStackRoute
+    }
+
+    private func tellChatWhetherItShows() {
+        chatSession.setGamePresentationActive(isChatRouteActive && !zenMode, on: chatPage,
+                                              isPresented: stackRouter.tabRoot == nil)
     }
 
     private var chatSelection: Binding<ChatLogSelection?> {
@@ -910,7 +916,7 @@ struct SingleGameView: View {
     }
 
     private var chatComposer: some View {
-        NewChatInput(game: game, session: chatSession,
+        NewChatInput(game: game, session: chatSession, page: chatPage,
                      selectedChannel: selectedChatChannel,
                      variationShareDraft: currentGameVariationShareDraft,
                      onInteraction: chatInteractionOccurred,
@@ -1212,9 +1218,7 @@ struct SingleGameView: View {
             pendingMove: $pendingMove,
             pendingPosition: $pendingPosition
         ))
-        .onChange(of: isChatRouteActive) { _, active in
-            chatSession.setGamePresentationActive(active && !zenMode)
-        }
+        .onChange(of: isChatRouteActive) { _, _ in tellChatWhetherItShows() }
         #if SURROUND_ANIMATION_DIAGNOSTICS
         .surroundAnimationObservation(
             "game.content", ownerID: animationObservationID,
@@ -1253,8 +1257,7 @@ struct SingleGameView: View {
                                   enabled: soundOnStonePlacement && isVisibleForAppReview)
         }
         .onAppear {
-            if owningRootView == nil { owningRootView = navigation.rootView }
-            chatSession.setGamePresentationActive(isChatRouteActive && !zenMode)
+            tellChatWhetherItShows()
             isVisibleForAppReview = true
             stoneSoundPlayer.prepare(theme: theme, enabled: soundOnStonePlacement)
             #if DEBUG && MAIN_APP
@@ -1309,7 +1312,7 @@ struct SingleGameView: View {
             stoneSoundPlayer.reset()
             // This owner survives adaptive layout changes. Leaving its route
             // suspends keyboard focus without discarding the chat draft.
-            chatSession.gamePresentationDisappeared()
+            chatSession.gamePresentationDisappeared(from: chatPage)
             // Preserve analysis, markups, and chat selection across both pushed
             // destinations and tab switches. Game/mode changes below reset
             // them; removing this game route destroys the retained view state.
@@ -1390,7 +1393,7 @@ struct SingleGameView: View {
             }
         }
         .onChange(of: zenMode) { _, newValue in
-            chatSession.setGamePresentationActive(!newValue && isChatRouteActive)
+            tellChatWhetherItShows()
             if !newValue && currentGameVariationShareDraft.wrappedValue != nil {
                 // Leaving Zen explicitly resumes the suspended sharing flow.
                 // A size-class change alone keeps any keyboard dismissal.
@@ -1407,7 +1410,7 @@ struct SingleGameView: View {
             updateReviewGameObservation()
             // Drafts and pending sends belong to the game; GameDetail owns
             // this route's main-channel-on-switch policy.
-            chatSession.setGamePresentationActive(isChatRouteActive && !zenMode)
+            tellChatWhetherItShows()
             conditionalMoveRequest.updateContext(gameID: game.ID, accountID: ogs.user?.id)
             showingConditionalMoveSubmissionError = false
             preferredNextPositionByPosition.removeAll()
@@ -1441,6 +1444,9 @@ struct SingleGameView: View {
             stoneSoundPlayer.reset()
             stoneSoundPlayer.prepare(theme: theme, enabled: soundOnStonePlacement && isVisibleForAppReview)
             chatSession.reset()
+            // The new account's chat knows no page yet, and this one may
+            // stay on screen, as under a sheet.
+            tellChatWhetherItShows()
             conditionalMoveRequest.updateContext(gameID: game.ID, accountID: ogs.user?.id)
             showingConditionalMoveSubmissionError = false
             selectedChatItem = nil

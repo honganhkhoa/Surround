@@ -497,6 +497,102 @@ final class ChatSessionStateTests: XCTestCase {
         XCTAssertEqual(home.message(in: .malkovich), "Hidden-from-opponent note")
     }
 
+    /// A link can lead from a game's page, in another tab or over a profile,
+    /// to another page of the same game: the page that is left can go after
+    /// the other one has come, and must not end its chat.
+    func testThePageThatIsLeftEndsNothingOnceAnotherOneHasTheChat() {
+        let session = ChatSessionState()
+        let home = UUID(), publicGames = UUID(), composer = UUID(), returning = UUID()
+        session.setGamePresentationActive(true, on: home)
+        session.composerAppeared(id: UUID(), on: home, shareFocusRequestID: nil)
+        session.requestInputFocus()
+        session.failure = .variationRetryable
+
+        session.setGamePresentationActive(true, on: publicGames)
+        XCTAssertNil(session.failure, "Its alert goes with the page that is left.")
+        XCTAssertFalse(session.wantsInputFocus, "The keyboard goes with the page that is left.")
+        session.composerAppeared(id: composer, on: publicGames, shareFocusRequestID: nil)
+        session.composerAppeared(id: returning, on: home, shareFocusRequestID: nil)
+        session.gamePresentationDisappeared(from: home)
+        XCTAssertFalse(session.isActiveComposer(returning), "A hidden page's field")
+        session.setMessage("Hello", in: .main, from: composer)
+        XCTAssertEqual(session.message(in: .main), "Hello", "The page on screen still takes text.")
+        session.requestInputFocus()
+        session.setGamePresentationActive(true, on: publicGames)
+        XCTAssertTrue(session.wantsInputFocus, "It can say so again.")
+
+        session.gamePresentationDisappeared(from: publicGames)
+        XCTAssertFalse(session.isActiveComposer(composer), "As it goes itself, it ends the chat.")
+        // The page that is left can still draw its next field, last of all.
+        session.composerAppeared(id: UUID(), on: publicGames, shareFocusRequestID: nil)
+        session.setGamePresentationActive(true, on: home)
+        XCTAssertTrue(session.isActiveComposer(returning), "Each page has its own field.")
+    }
+
+    /// The same game in a sheet over its own page: the sheet's page has the
+    /// chat while it is there, also when the window's size builds the page
+    /// under it again. That page has the chat once the sheet's has gone,
+    /// though it never left the screen itself.
+    func testAPageUnderASheetHasItsChatAgainOnceTheSheetsPageHasGone() {
+        let session = ChatSessionState()
+        let under = UUID(), rebuilt = UUID(), sheet = UUID()
+        let sheetsField = UUID(), rebuiltField = UUID()
+        session.setGamePresentationActive(true, on: under)
+        session.composerAppeared(id: UUID(), on: under, shareFocusRequestID: nil)
+        session.requestInputFocus()
+
+        session.setGamePresentationActive(true, on: sheet, isPresented: true)
+        session.composerAppeared(id: sheetsField, on: sheet, shareFocusRequestID: nil)
+        XCTAssertFalse(session.wantsInputFocus, "The keyboard was the covered page's.")
+        session.setGamePresentationActive(true, on: under)
+        XCTAssertTrue(session.isActiveComposer(sheetsField), "The covered page says again that it is there.")
+        session.setGamePresentationActive(true, on: rebuilt)
+        session.composerAppeared(id: rebuiltField, on: rebuilt, shareFocusRequestID: nil)
+        session.gamePresentationDisappeared(from: under)
+        XCTAssertTrue(session.isActiveComposer(sheetsField), "It is built again under the sheet.")
+        session.requestInputFocus()
+
+        session.gamePresentationDisappeared(from: sheet)
+        XCTAssertFalse(session.wantsInputFocus, "The keyboard was the sheet's.")
+        session.setMessage("Hello", in: .main, from: rebuiltField)
+        XCTAssertEqual(session.message(in: .main), "Hello", "The page under the sheet takes text again.")
+        session.gamePresentationDisappeared(from: rebuilt)
+        XCTAssertFalse(session.isActiveComposer(rebuiltField))
+        session.requestInputFocus()
+        XCTAssertFalse(session.wantsInputFocus, "No page is left to take the keyboard.")
+    }
+
+    /// A variation that is shared asks for the keyboard once, also while
+    /// another one waits on another page of the game: each page draws its
+    /// field anew as it gets the chat back, and asks again.
+    func testEachSharedVariationAsksForTheKeyboardOnce() {
+        let session = ChatSessionState(), first = UUID(), second = UUID()
+        session.requestShareFocus(first)
+        session.requestShareFocus(second)
+        XCTAssertTrue(session.wantsInputFocus)
+        session.dismissInput()
+        for used in [first, second, first] {
+            session.requestShareFocus(used)
+            XCTAssertFalse(session.wantsInputFocus)
+        }
+        session.requestShareFocus(UUID())
+        XCTAssertTrue(session.wantsInputFocus)
+    }
+
+    /// Every page of a game resets another account's chat, a hidden one too.
+    func testAnotherAccountsChatGoesToThePageOnScreen() {
+        for hiddenPageIsLast in [true, false] {
+            let session = ChatSessionState(), page = UUID(), hidden = UUID(), composer = UUID()
+            for next in hiddenPageIsLast ? [page, hidden] : [hidden, page] {
+                session.reset()
+                session.setGamePresentationActive(next == page, on: next)
+            }
+            session.composerAppeared(id: composer, on: page, shareFocusRequestID: nil)
+            session.composerAppeared(id: UUID(), on: hidden, shareFocusRequestID: nil)
+            XCTAssertTrue(session.isActiveComposer(composer), "The hidden page came \(hiddenPageIsLast ? "last" : "first").")
+        }
+    }
+
     /// A failure's alert shows over the page with the chat only, and it is
     /// told once, whoever closes it.
     func testAFailuresAlertStaysWithItsPageAndIsToldOnce() {
@@ -708,14 +804,15 @@ final class ChatSessionStateTests: XCTestCase {
     }
 
     func testSwitchingGamesDeactivatesOldComposerWithoutRestoringFocus() {
-        let store = GameChatSessionStore()
+        let store = GameChatSessionStore(), page = UUID()
         let first = store.session(for: .OGS(101), accountID: 7)
         let oldComposer = UUID()
-        first.composerAppeared(id: oldComposer, shareFocusRequestID: nil)
+        first.setGamePresentationActive(true, on: page)
+        first.composerAppeared(id: oldComposer, on: page, shareFocusRequestID: nil)
         first.requestInputFocus()
         first.setMessage("Unsent first game draft", in: .main)
         let oldRevision = first.focusRevision
-        store.deactivate(gameID: .OGS(101), accountID: 7)
+        store.deactivate(gameID: .OGS(101), accountID: 7, on: page)
         first.recordInputFocus(true, composerID: oldComposer,
                                expectedRevision: oldRevision)
 
@@ -726,8 +823,8 @@ final class ChatSessionStateTests: XCTestCase {
         XCTAssertEqual(second.message(in: .main), "")
 
         let returned = store.session(for: .OGS(101), accountID: 7)
-        returned.setGamePresentationActive(true)
-        returned.composerAppeared(id: UUID(), shareFocusRequestID: nil)
+        returned.setGamePresentationActive(true, on: page)
+        returned.composerAppeared(id: UUID(), on: page, shareFocusRequestID: nil)
         XCTAssertEqual(returned.message(in: .main), "Unsent first game draft")
         XCTAssertFalse(returned.wantsInputFocus)
         XCTAssertFalse(returned.shouldRestoreInputFocus(
