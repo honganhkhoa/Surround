@@ -1578,4 +1578,26 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
             "value", equals: preferredChild, of: element(ID.gameBoard, in: app)
         )
     }
+
+    #if !targetEnvironment(macCatalyst)
+    /// Each name in sight opens its player's profile. A name is 13 points
+    /// high. iOS weighs all that lies under the finger, and iOS 18 gave a
+    /// tap in the very middle of a name to nobody where free space is above it.
+    func testNamesInALongChatOpenTheirProfiles() {
+        let app = launchLongChat()
+        let chatLog = element(ID.gameChatLog, in: app, matching: .scrollView)
+        let names = chatLog.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", ID.profileChatEntry("")))
+        let list = chatLog.frame
+        let inSight = names.allElementsBoundByIndex.filter { list.contains($0.frame) && $0.isHittable }.map(\.identifier)
+        XCTAssertFalse(inSight.isEmpty, "The long chat names its players.")
+        for name in inSight {
+            tap(names.matching(identifier: name).firstMatch, description: "The name over a message", in: app)
+            let profile = element(ID.screenPlayerProfile, in: app)
+            let named = NSPredicate(format: "identifier == %@ OR label == %@", "BackButton", "Back")
+            guard let back = visibleBack(named, in: app, description: "Back from the profile") else { return }
+            tap(back, description: "Back to the chat", in: app)
+            XCTAssertTrue(pollUntil(timeout: 10) { !profile.exists && chatLog.exists }, "Back leads to the chat again")
+        }
+    }
+    #endif
 }
