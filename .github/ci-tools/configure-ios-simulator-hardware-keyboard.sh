@@ -210,5 +210,14 @@ if ! [[ "$hardware_keyboard_state" =~ ^[0-9]+$ ]] \
   echo "Warning: the booted simulator did not report an attached hardware keyboard; continuing because attachment is optional and the XCUI preflight verifies composer input." >&2
 fi
 
-wait "$push_service_switch" || true
+# The switch can take three minutes when its calls hang, and this step has ten.
+# A step that is already late ends without it; the switch then ends beside the
+# build.
+while kill -0 "$push_service_switch" 2>/dev/null; do
+  if (( SECONDS >= 540 )); then
+    echo "Warning: the push service switch is still running; continuing without waiting for it." >&2
+    break
+  fi
+  sleep 1
+done
 echo "Simulator keyboard setup complete: name=$simulator_name state=$simulator_state preference=$configured_value guestState=$hardware_keyboard_state"
