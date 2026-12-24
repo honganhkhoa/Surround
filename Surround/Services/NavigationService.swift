@@ -901,8 +901,9 @@ class NavigationService: ObservableObject {
         guard pendingGameOpen?.id == request.id else { return }
         pendingGameOpen = nil
         guard let route = Self.gameRoute(of: request.rootView) else { return }
-        // Home offers the picker of the user's games for a game still on;
-        // Public games, as Game Detail does by default.
+        // Home offers the picker of the user's games for a game still on.
+        // Public games' game keeps Game Detail's default, though its route
+        // has no picker (`GameControlSwitch`).
         let showsCarousel = request.rootView != .home || game.gamePhase != .finished
         stack(for: request.rootView).put(.shown(game), showsCarousel: showsCarousel, at: route, .alone, by: .window)
     }

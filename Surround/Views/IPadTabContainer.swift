@@ -335,8 +335,12 @@ struct IPadTabContainer: UIViewControllerRepresentable {
             recomputeAccessory(reason: "update")
         }
 
-        /// The container goes, and every tab's views with it, whoever still
-        /// holds their controllers.
+        /// Empties the tabs as the container goes. On iPadOS 18, where UIKit
+        /// keeps the fixed tabs' controllers, SwiftUI then doesn't make the
+        /// selected tab's own views anew. It takes nothing away there, as it
+        /// draws no root outside a window: the old screens stay, and a page
+        /// over a stack's root is made anew all the same and goes on
+        /// following the stack (seen on 18.6).
         func releaseTabContent() {
             for host in hosts.values { host.rootView = AnyView(EmptyView()) }
         }

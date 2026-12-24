@@ -50,7 +50,13 @@ final class GameDetailConnectionCoordinator {
         observedRouter = router
         owningRoute = route
         lifetimeObservation = Publishers.CombineLatest(router.$isActive, router.$path)
-            .sink { [weak self] isActive, path in
+            // A window that comes back shows its games on the same stacks, in
+            // screens of its own. This one can outlive the window that closed,
+            // and would connect its game again beside theirs.
+            .prefix(untilOutputFrom: router.windowCloses)
+            .sink { [weak self] _ in
+                self?.release()
+            } receiveValue: { [weak self] isActive, path in
                 guard let self else { return }
                 if let route, !path.contains(route) {
                     self.release()

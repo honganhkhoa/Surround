@@ -210,6 +210,11 @@ final class StackRouter: ObservableObject {
         hosts[host] = isSelected
     }
 
+    /// Says that this stack's window closes. What followed the stack for a
+    /// view of that window, which can outlive it, lets go for good, as a Game
+    /// Detail's connection does (`GameDetailConnectionCoordinator`).
+    let windowCloses = PassthroughSubject<Void, Never>()
+
     /// This stack's window has closed, or the system took it away until the
     /// person comes back to it (`NavigationService.windowClosed()`). The
     /// stack forgets the window's views, which may never say that they left
@@ -217,6 +222,7 @@ final class StackRouter: ObservableObject {
     /// window that comes back shows each tab's root, or the game or Game
     /// history its list showed. A sheet that it shows again has a new stack.
     func windowClosed() {
+        windowCloses.send()
         hosts = [:]
         startOver()
     }
@@ -784,9 +790,10 @@ struct GamePage {
     }
 
     fileprivate(set) var content: Content
-    /// Whether Game Detail offers the picker of the user's games: on Home's
-    /// game where Home says so, and on Public games' game, as Game Detail
-    /// does by default; never on a history or a profile game.
+    /// Whether Game Detail may offer the picker of the user's games: on
+    /// Home's game where Home says so, and never on a history or a profile
+    /// game. Public games' game keeps Game Detail's default, true, though
+    /// only Home's route has the picker (`GameControlSwitch`).
     let showsCarousel: Bool
     /// This page among all its stack has had: a load answers only the page
     /// it was started for.
@@ -1652,10 +1659,10 @@ private struct StackHost<Content: View>: View {
 /// loads, or that it could not. A profile's game loads through the window
 /// (`NavigationService.loadPage(at:in:)`), so the load carries on while
 /// another screen or tab hides this one; appearing again starts nothing,
-/// and only Try again loads once more. A list's game has no load of its
-/// own: its route on the stack without its page says it failed, with no
-/// Try again. As the route leaves, its page goes at once, and the screen
-/// keeps what the page showed until it has gone.
+/// and only Try again or a new account loads once more. A list's game has
+/// no load of its own: its route on the stack without its page says it
+/// failed, with no Try again. As the route leaves, its page goes at once,
+/// and the screen keeps what the page showed until it has gone.
 private struct GameRouteScreen: View {
     @EnvironmentObject private var nav: NavigationService
     @EnvironmentObject private var navigation: StackRouter

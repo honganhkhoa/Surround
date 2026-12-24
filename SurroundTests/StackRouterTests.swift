@@ -968,10 +968,11 @@ final class StackRouterTests: XCTestCase {
 
     /// A game that opens in a tab takes the place of the tab's screens in one
     /// change of the path. Two changes close together, to the root and then
-    /// to the game, can leave a game's page with no game in it. The window
-    /// takes no screen away for a link until its game comes. For a game that
-    /// has to be fetched the tab's list does, first
-    /// (`testALinksFetchClearsItsTabOnce`); no list is here to do it.
+    /// to the game, can leave a game's page with no game in it. Where the tab
+    /// shows no game of its own, as here, the window takes none of its screens
+    /// away for a link until the game comes. For a game that has to be fetched
+    /// the tab's list does, first (`testALinksFetchClearsItsTabOnce`); no list
+    /// is here to do it.
     @MainActor
     func testAGameTakesThePlaceOfItsTabsScreensInOneChange() throws {
         let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(42))

@@ -2590,6 +2590,39 @@ final class OGSServiceEventTests: XCTestCase {
         XCTAssertFalse(socket.emissions.contains { $0.command == "game/connect" || $0.command == "chat/join" })
     }
 
+    /// A closed window's screens can outlive it, and a window that comes back
+    /// uses the same stacks. The old ones never connect their games there again.
+    func testAClosedWindowsScreenNeverConnectsItsGameAgain() throws {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        let game = Game(ogsGame: try makeEmptyGameData(id: 64))
+        let router = StackRouter(tab: .home)
+        router.push(.homeGame)
+        router.hostAppeared(UUID(), inSelectedTab: true)
+        let old = GameDetailConnectionCoordinator()
+        old.observeLifetime(in: router, route: .homeGame) { _ in }
+        old.connect(to: game, using: service)
+        XCTAssertEqual(old.connectedGameID, 64)
+        socket.emissions.removeAll()
+
+        router.windowClosed()
+
+        XCTAssertNil(old.connectedGameID)
+        XCTAssertEqual(socket.emissions.map(\.command), ["game/disconnect", "chat/part"])
+        XCTAssertEqual(router.path, [.homeGame], "A window that comes back shows its game again.")
+        socket.emissions.removeAll()
+
+        router.hostAppeared(UUID(), inSelectedTab: true)
+
+        XCTAssertNil(old.connectedGameID, "The closed window's screen shows its game to nobody.")
+        XCTAssertTrue(socket.emissions.isEmpty)
+        let new = GameDetailConnectionCoordinator()
+        new.observeLifetime(in: router, route: .homeGame) { _ in }
+        new.connect(to: game, using: service)
+        XCTAssertEqual(new.connectedGameID, 64)
+        XCTAssertEqual(socket.emissions.map(\.command), ["game/connect", "chat/join"])
+    }
+
     func testRootGameDefersAcquisitionUntilStackAppearsAndReleasesWithOwner() throws {
         let socket = FakeWebsocket()
         let service = makeService(socket: socket)
