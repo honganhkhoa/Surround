@@ -678,7 +678,9 @@ final class AppStoreScreenshotTests: SurroundUITestCase {
             app.terminate()
             // The widget page was laid out by hand through SpringBoard and is
             // the last page shown, so Home returns to it.
+            #if !targetEnvironment(macCatalyst)
             XCUIDevice.shared.press(.home)
+            #endif
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
             // The widget page is the last of two: a left swipe reaches it
             // from either page.
