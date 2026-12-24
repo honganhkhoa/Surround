@@ -554,6 +554,46 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    /// Your own profile in the Rematch sheet, and a finished game from it. On
+    /// an iPad that sheet is narrow in a wide window. The game used to begin
+    /// with the window's bars and change them for the sheet's during its push,
+    /// where UIKit ended the app on iPadOS 18.
+    func testAGameOpensFromAProfileInTheRematchSheet() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip(Self.iOSOnly)
+        #else
+        let app = launchLiveBanner()
+        let historyGameID = SurroundUITestContract.liveBannerHistoryGameID
+        let history = elementAfterScrolling(ID.homeHistoryViewAll, in: app, matching: .button)
+        scrollIntoTappableArea(history, in: app)
+        tap(history, description: "Open Game history", in: app)
+        let list = element(ID.screenGameHistory, in: app)
+        let row = list.descendants(matching: .any).matching(identifier: ID.homeHistoryGame(historyGameID)).firstMatch
+        XCTAssertTrue(row.exists(within: 10), "Game history lists the finished game")
+        scrollIntoTappableArea(row, in: app)
+        tap(row, description: "Open the finished game from Game history", in: app)
+        tap(ID.gameRematch, in: app, matching: .button)
+        element(ID.screenCustomGame, in: app)
+
+        let ownName = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "profile.entry.challenge.")).firstMatch
+        XCTAssertTrue(ownName.exists(within: 10), "The rematch editor names you as the challenger")
+        scrollIntoTappableArea(ownName, in: app)
+        tap(ownName, description: "Open your own profile in the sheet", in: app)
+        let profile = element(ID.screenPlayerProfile, in: app, matching: .scrollView)
+        let finished = elementAfterScrolling(ID.profileHistoryGame(historyGameID), in: app, within: profile)
+        tap(finished, description: "Open the finished game from your profile", in: app)
+        // The game under the sheet, and the same one in it, over the profile.
+        let games = app.descendants(matching: .any).matching(identifier: ID.gameDetail(historyGameID))
+        XCTAssertTrue(pollUntil(timeout: 10) { games.count == 2 && !profile.exists }, "The game opens in the sheet")
+        keepScreenshot("A finished game in the Rematch sheet", in: app)
+
+        let named = NSPredicate(format: "identifier == %@ OR label IN %@", "BackButton", ["Back", "Profile"])
+        guard let back = visibleBack(named, in: app, description: "Back in the sheet") else { return }
+        tap(back, description: "Back to the profile", in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { profile.exists && games.count == 1 }, "Back leads to the profile in the sheet")
+        #endif
+    }
+
     /// The Mac's control is the toolbar's native item with the system's
     /// badge. A click opens the popover, whose Live games section leads
     /// with the chip's game, and Escape closes it; nothing switches.

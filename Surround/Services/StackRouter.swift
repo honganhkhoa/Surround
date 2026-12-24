@@ -1223,7 +1223,9 @@ extension EnvironmentValues {
 }
 
 /// Owns the root and StackRoute destination layout. Direct-view and Boolean
-/// pushes use AppNavigationLink/appNavigationDestination for the same policy.
+/// pushes use AppNavigationLink/appNavigationDestination for the same policy,
+/// but don't get a presented stack's size class: none of them changes its bar
+/// by it.
 ///
 /// As the root of a sheet's, a cover's or a popover's content it takes the
 /// window's navigation from its presenter, not from the environment it
@@ -1239,6 +1241,7 @@ struct AppNavigationStack<Content: View>: View {
     @Environment(\.duoTabContext) private var duoTabContext
     #endif
     @Environment(\.usesSwiftUITabBar) private var usesSwiftUITabBar
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @StateObject private var navigation = StackRouter()
     @State private var isVisible = false
     var rootView: RootView? = nil
@@ -1290,6 +1293,19 @@ struct AppNavigationStack<Content: View>: View {
                         .activityCustomBar(route.drawsActivityBar ? .pushed : nil)
                         .modifier(AppNavigationContentLayout(overlaysIPadSidebar: route.showsGameDetail))
                         .environment(\.owningStackRoute, route)
+                        // A screen that is pushed in an iPad's narrow sheet
+                        // first gets the window's size class, regular, and a
+                        // moment later the sheet's own. So a game's page began
+                        // with a wide window's buttons and changed them once it
+                        // knew its width, just as UIKit laid out the bar for
+                        // the push. On iPadOS 18 that ended the app: UIKit
+                        // dropped its wrapper around a button's view and went
+                        // on using a constraint to it. So a presented stack
+                        // gives its routes' screens its own class, which is
+                        // right by then.
+                        .transformEnvironment(\.horizontalSizeClass) {
+                            if rootView == nil { $0 = horizontalSizeClass }
+                        }
                 }
         }
         .modifier(GameDetailLegacyTint(color: legacyGameDetailTint))
