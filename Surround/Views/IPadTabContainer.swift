@@ -29,7 +29,10 @@ final class IPadTabContext {
     /// hides while one does. Not whether the app shows one, which can be
     /// docked under another window.
     private(set) var activityKeyboardOverWindow = false
-    @ObservationIgnored private var hiddenTabBarOwners = Set<UUID>()
+    /// What this tab's screens ask of the tab bar.
+    @ObservationIgnored fileprivate private(set) var requests = IPadTabBarRequests() {
+        didSet { if requests.hideTabBar != oldValue.hideTabBar { onTabBarVisibilityChange?() } }
+    }
     @ObservationIgnored var onTabBarVisibilityChange: (() -> Void)?
     @ObservationIgnored var onToggleSidebar: (() -> Void)?
     /// This tab's top route shows Game Detail, from its stack's own path:
@@ -43,24 +46,28 @@ final class IPadTabContext {
         onToggleSidebar?()
     }
 
-    func setTabBarHidden(_ hidden: Bool, owner: UUID) {
-        let previous = prefersTabBarHidden
-        if hidden { hiddenTabBarOwners.insert(owner) }
-        else { hiddenTabBarOwners.remove(owner) }
-        if previous != prefersTabBarHidden { onTabBarVisibilityChange?() }
-    }
+    func setTabBarHidden(_ hidden: Bool, owner: UUID) { requests.setTabBarHidden(hidden, by: owner) }
 
     func removeTabBarHiddenRequest(owner: UUID) { setTabBarHidden(false, owner: owner) }
 
-    /// From the tab's StackRouter, as its top route starts or stops showing a
-    /// game: handed to the coordinator at once.
-    func setGameAskedFor(_ asked: Bool) {
+    /// From the tab's StackRouter, as its top route changes; nil is the root.
+    /// That a game is asked for goes to the coordinator at once. What the
+    /// route means for the tab bar before iPadOS 26 (`IPadTabBarRequests`)
+    /// counts a main-queue turn later, outside SwiftUI's update.
+    func setTopRoute(_ route: StackRoute?) {
+        if #unavailable(iOS 26) {
+            requests.setTopRoute(route)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                requests.applyTopRoute(hasSidebar: sidebarAvailable)
+            }
+        }
+        let asked = route?.showsGameDetail == true
         guard asked != isGameAskedFor else { return }
         isGameAskedFor = asked
         onGameAskedForChange?()
     }
 
-    fileprivate var prefersTabBarHidden: Bool { !hiddenTabBarOwners.isEmpty }
     fileprivate func update(_ metrics: IPadTabMetrics) {
         sidebarAvailable = metrics.sidebarAvailable
         sidebarVisible = metrics.sidebarVisible
@@ -188,6 +195,18 @@ struct IPadTabContainer: UIViewControllerRepresentable {
         private var changingSidebar = false
         private var selectingTab = false
         private var revealedByPerson = false
+        /// When the app last showed the sidebar again after a game or a
+        /// conversation. Before iPadOS 26 the open sidebar's own button stands
+        /// where Back was, so another tap on Back closes the sidebar that is
+        /// just coming back. UIKit doesn't say what closed it: for a second,
+        /// every closing is taken for such a tap, and undone. Someone who
+        /// meant to close it has to do it again after that. Nil from iPadOS 26
+        /// on, where the button stands at the sidebar's other end.
+        private var sidebarReturnBegan: CFTimeInterval?
+        /// How long after that a closing is undone, in seconds. Longer in UI
+        /// tests: a slow simulator can handle the last of a row of quick taps
+        /// long after it was made, and the test would then fail for its pace.
+        private let sidebarReturnLasts: CFTimeInterval = SurroundUITestContract.isEnabled ? 4 : 1
 
         // MARK: The Activity bar's records
         //
@@ -421,8 +440,9 @@ struct IPadTabContainer: UIViewControllerRepresentable {
             if persistsSidebarChoice { userDefaults[.iPadSidebarHidden] = hidden }
         }
 
-        /// Leaving a game puts back the person's choice. UIKit forgets its
-        /// own once the app changes the sidebar.
+        /// Puts back the person's choice after a game, or after another tap on
+        /// Back closed the sidebar. UIKit forgets its own once the app changes
+        /// the sidebar.
         private func restoreSidebarChoice() {
             guard let controller, !controller.isTabBarHidden else { return }
             if prefersSidebarHidden {
@@ -546,11 +566,17 @@ struct IPadTabContainer: UIViewControllerRepresentable {
                               animator: any UITabBarController.Sidebar.Animating) {
             // Only the person's own toggle beside content is a choice: not the
             // app's, not UIKit's after a selection or a resize, not over a game.
+            // Nor is what may be another tap on Back (`sidebarReturnBegan`).
             revealedByPerson = false
             if !changingSidebar, !selectingTab, !controller.isTabBarHidden,
                self.controller?.isTransitioningSize == false {
                 if !sidebar.isHidden {
                     revealedByPerson = true
+                } else if let sidebarReturnBegan, CACurrentMediaTime() - sidebarReturnBegan < sidebarReturnLasts {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.controller?.isTransitioningSize == false else { return }
+                        self.restoreSidebarChoice()
+                    }
                 } else if sidebarBesideContentSize == controller.view.bounds.size {
                     saveSidebarChoice(hidden: true)
                 }
@@ -738,7 +764,7 @@ struct IPadTabContainer: UIViewControllerRepresentable {
                 recomputeAccessory(reason: "tabs.duringChange")
                 return
             }
-            let hidden = contexts[selectedRoot]?.prefersTabBarHidden ?? false
+            let hidden = contexts[selectedRoot]?.requests.hideTabBar ?? false
             let requested: ActivityTabBarRecord = hidden ? .hidden : .shown
             let from = controller.isTabBarHidden == hidden ? requestedTabBar : (hidden ? .shown : .hidden)
             let reason = from == requested ? "tabs" : hidden ? "tabBar.hide" : "tabBar.show"
@@ -768,6 +794,9 @@ struct IPadTabContainer: UIViewControllerRepresentable {
                     let closeSidebar = {
                         self.setSidebarHidden(true)
                         self.restoreSidebarChoice()
+                        if #unavailable(iOS 26), !controller.sidebar.isHidden {
+                            self.sidebarReturnBegan = CACurrentMediaTime()
+                        }
                     }
                     if controller.isTransitioningSize {
                         UIView.performWithoutAnimation(closeSidebar)

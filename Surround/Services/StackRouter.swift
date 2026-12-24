@@ -42,7 +42,9 @@ extension StackRoute {
 
     /// Whether the screen draws Activity's custom bar where its window hosts
     /// one: every pushed screen but Game Detail's routes, a linked game's
-    /// loading and error screens included, and conversations.
+    /// loading and error screens included, and conversations. Before iPadOS 26
+    /// it also tells the iPad container from when on the tab bar can come back
+    /// (`IPadTabBarRequests`).
     var drawsActivityBar: Bool {
         switch self {
         case .homeGame, .historyGame, .publicGame, .game, .messagesConversation, .conversation: false
@@ -125,7 +127,7 @@ final class StackRouter: ObservableObject {
     @Published fileprivate(set) var path: [StackRoute] = [] {
         didSet {
             discardInactiveState()
-            reportTopRouteShowsGame()
+            if path.last != oldValue.last { topRouteReport?(path.last) }
             notePoppedScreens(after: oldValue)
             updateScreensHideTabBar()
         }
@@ -138,30 +140,20 @@ final class StackRouter: ObservableObject {
     }
     #endif
 
-    /// The top route shows Game Detail: a game's route, a linked game's
-    /// loading and error screens included.
-    var topRouteShowsGame: Bool { path.last?.showsGameDetail == true }
+    /// Told the top route, nil for the root, as it changes, from the path's
+    /// own change: as soon as a game is asked for, before the game's first
+    /// layout, and as soon as it is left. A tab's stack in the iPad container
+    /// installs it, so the container takes the Activity bar away before a
+    /// game lays out beside it. On iPadOS 18, in a window with a sidebar, it
+    /// also brings the tab bar back as the slide away from a game starts
+    /// (`IPadTabBarRequests`).
+    private var topRouteReport: ((StackRoute?) -> Void)?
 
-    /// Told as the top route starts or stops showing Game Detail, from the
-    /// path's own change: as soon as a game is asked for, before the game's
-    /// first layout. A tab's stack in the iPad container installs it, so the
-    /// container takes the Activity bar away before a game lays out beside it.
-    private var topRouteShowsGameReport: ((Bool) -> Void)?
-    private var reportedTopRouteShowsGame = false
-
-    /// Installs `report` and tells it at once whether the top route shows a
-    /// game now; later, each time that changes. Nil stops the reports.
-    func reportTopRouteShowsGame(to report: ((Bool) -> Void)?) {
-        topRouteShowsGameReport = report
-        reportedTopRouteShowsGame = topRouteShowsGame
-        report?(reportedTopRouteShowsGame)
-    }
-
-    private func reportTopRouteShowsGame() {
-        let shows = topRouteShowsGame
-        guard shows != reportedTopRouteShowsGame else { return }
-        reportedTopRouteShowsGame = shows
-        topRouteShowsGameReport?(shows)
+    /// Installs `report` and tells it the top route at once; later, each time
+    /// that changes. Nil stops the reports.
+    func reportTopRoute(to report: ((StackRoute?) -> Void)?) {
+        topRouteReport = report
+        report?(path.last)
     }
 
     private(set) var users: [Int: OGSUser] = [:]
@@ -238,7 +230,7 @@ final class StackRouter: ObservableObject {
     /// state, which can outlive the window, and hide the tab bar at the
     /// tab's root.
     private func startOver() {
-        topRouteShowsGameReport = nil
+        topRouteReport = nil
         tabBarRequests = [:]
         poppedTabBarOwners = []
         let kept = path.filter(\.isAListsOwn)
@@ -886,6 +878,50 @@ struct AppSidebarInsets: Equatable {
         guard let closed else { return false }
         return current.top > max(physicalTop, closed.top) + 0.5
             || current.bottom > max(physicalBottom, closed.bottom) + 0.5
+    }
+}
+
+/// What one tab's screens ask of the tab bar in the iPad container
+/// (`appTabBarHidden(_:)`), and for how long.
+///
+/// A screen asks from when it appears until it has gone, which is after its
+/// slide. On iPadOS 18 that is late in a window with a sidebar, shown or
+/// hidden: a list takes no tap during the slide, and few or none while UIKit
+/// then brings the bars back. So there they come back as the slide starts, and
+/// what the screens that were left ask counts no more.
+///
+/// From iPadOS 26 on a list and Back can take taps during the slide, and beside
+/// an open sidebar they lose most of them if the bars move meanwhile. In a
+/// narrow window the tab bar lies at the bottom, as on an iPhone. In both cases
+/// it comes back once the screen has gone.
+struct IPadTabBarRequests {
+    /// The screens that ask for no tab bar and have not gone.
+    private var screens = Set<UUID>()
+    /// The tab's top route; nil is the root.
+    private var topRoute: StackRoute?
+    private var count = true
+
+    var hideTabBar: Bool { count && !screens.isEmpty }
+
+    /// A screen that comes on screen counts at once. As a swipe back brings a
+    /// game up, the path still ends with the screen above it.
+    mutating func setTabBarHidden(_ hidden: Bool, by screen: UUID) {
+        if !hidden { screens.remove(screen) }
+        else if screens.insert(screen).inserted { count = true }
+    }
+
+    /// The tab's top route changed; nil is the root. It counts from
+    /// `applyTopRoute(hasSidebar:)` on. From iPadOS 26 on the container calls
+    /// neither.
+    mutating func setTopRoute(_ route: StackRoute?) { topRoute = route }
+
+    /// The update that changed the top route is over. With a game or a
+    /// conversation on top, what the screens ask counts. A screen with a tab
+    /// bar ends that for the screens that were left, if the window has a
+    /// sidebar, shown or hidden.
+    mutating func applyTopRoute(hasSidebar: Bool) {
+        if topRoute?.drawsActivityBar == false { count = true }
+        else if hasSidebar { count = false }
     }
 }
 
@@ -1581,7 +1617,7 @@ private struct StackHost<Content: View>: View {
         .environment(\.openPlayerConversation) { navigation.openConversation($0) }
         .onAppear {
             nav.hostAppeared(host, of: navigation, inSelectedTab: isInSelectedTab)
-            reportGameRoutes()
+            reportTopRoute()
         }
         .onDisappear { navigation.hostDisappeared(host) }
         .onChange(of: nav.rootView) { _, _ in
@@ -1591,16 +1627,16 @@ private struct StackHost<Content: View>: View {
 
     private var isInSelectedTab: Bool { rootView == nil || rootView == nav.rootView }
 
-    /// A tab's own stack in the iPad container tells its tab's context
-    /// whether its top route shows a game, from the path itself, which every
-    /// way a game opens in a tab goes through. The container then takes its
-    /// bar away before the game's first layout. Presented stacks inherit
-    /// their presenter's context but never report for its tab.
-    private func reportGameRoutes() {
+    /// A tab's own stack in the iPad container tells its tab's context its
+    /// top route, from the path itself, which every way a game opens in a
+    /// tab, and every way it is left, goes through. The container then takes
+    /// the Activity bar away before the game's first layout. On iPadOS 18, in
+    /// a window with a sidebar, it also brings the tab bar back as the slide
+    /// away from the game starts. Presented stacks inherit their presenter's
+    /// context but never report for its tab.
+    private func reportTopRoute() {
         guard rootView != nil, let iPadTabContext else { return }
-        navigation.reportTopRouteShowsGame { [weak iPadTabContext] shows in
-            iPadTabContext?.setGameAskedFor(shows)
-        }
+        navigation.reportTopRoute { [weak iPadTabContext] route in iPadTabContext?.setTopRoute(route) }
     }
 
     @ViewBuilder
@@ -1662,7 +1698,8 @@ private struct StackHost<Content: View>: View {
 /// and only Try again or a new account loads once more. A list's game has
 /// no load of its own: its route on the stack without its page says it
 /// failed, with no Try again. As the route leaves, its page goes at once,
-/// and the screen keeps what the page showed until it has gone.
+/// and the screen keeps what the page showed until it has gone, or until
+/// the next game comes to the same route, which it then shows too.
 private struct GameRouteScreen: View {
     @EnvironmentObject private var nav: NavigationService
     @EnvironmentObject private var navigation: StackRouter

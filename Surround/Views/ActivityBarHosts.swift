@@ -159,8 +159,8 @@ private struct ActivityCustomBarHost: ViewModifier {
 
 /// The inset at a screen's bottom, always present, with the bar inside only
 /// while it shows: there is content, no docked keyboard covers the window,
-/// on a root the registry doesn't hide it, no screen keeps the tab bar away,
-/// on top or on its way out, and, on iPad, the sidebar copy says hidden or
+/// on a root the registry doesn't hide it, the tab bar isn't away
+/// (`isTabBarAway`), and, on iPad, the sidebar copy says hidden or
 /// unavailable. A pushed game or conversation draws none of its own, so the
 /// registry's turn never adds an inset under one.
 private struct ActivityCustomBarInset: ViewModifier {

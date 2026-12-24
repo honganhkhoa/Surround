@@ -63,8 +63,8 @@ final class StackRouterTests: XCTestCase {
         let router = Router(tab: .home)
         let old = UUID(), new = UUID()
         router.hostAppeared(old, inSelectedTab: true)
-        var reports: [Bool] = []
-        router.reportTopRouteShowsGame { reports.append($0) }
+        var reports: [StackRoute?] = []
+        router.reportTopRoute { reports.append($0) }
         router.push(.game(41))
         let link = PendingGameOpen(rootView: .home, ogsGameID: 42, clearsItsTab: true)
         router.clearTab(for: link)
@@ -90,7 +90,8 @@ final class StackRouterTests: XCTestCase {
         router.tabChanged(for: new, isSelected: true)
         XCTAssertFalse(router.isActive, "A view that has outlived its window has no say")
         router.push(.game(43))
-        XCTAssertEqual(reports, [false, true, false], "The old views' container hears nothing more")
+        XCTAssertEqual(reports, [nil, .game(41), nil, .profile(playerID: firstPlayer.id, selectionID: nil)],
+                       "The old views' container hears nothing more")
         router.openProfile(firstPlayer)
         router.clearTab(for: link)
         XCTAssertEqual(router.path, [], "A new stack clears its tab for the same open")
@@ -408,7 +409,6 @@ final class StackRouterTests: XCTestCase {
 
         router.swiftUIWrites([.homeGame])
         XCTAssertEqual(router.path, [.homeGame], "What is on screen, page or not")
-        XCTAssertTrue(router.topRouteShowsGame)
         XCTAssertNil(router.pages[.homeGame])
         router.put(.shown(game), at: .homeGame, .alone, by: .test)
         XCTAssertEqual(router.path, [.homeGame])
@@ -1213,32 +1213,50 @@ final class StackRouterTests: XCTestCase {
 }
 
 extension StackRouterTests {
-    /// The iPad's early clear: a tab's router reports as soon as its top
-    /// route starts or stops showing a game, from the path itself, once per
-    /// change, whatever opened it.
-    func testTheTopRouteReportsAsAGameIsAskedForAndGoes() {
+    /// The iPad's bars follow the path: a tab's router reports its top route
+    /// as soon as it changes, from the path itself, once per change, whatever
+    /// opened or left it.
+    func testTheTopRouteIsReportedAsItChanges() {
         let router = Router()
-        var reports = [Bool]()
-        router.reportTopRouteShowsGame { reports.append($0) }
-        XCTAssertEqual(reports, [false], "Installing tells the current value at once.")
+        let profile = StackRoute.profile(playerID: firstPlayer.id, selectionID: nil)
+        var reports = [StackRoute?]()
+        router.reportTopRoute { reports.append($0) }
+        XCTAssertEqual(reports, [nil], "Installing tells the current one at once.")
 
         router.push(.homeGame)
-        XCTAssertEqual(reports, [false, true], "Before the game's first layout: the path's own change.")
+        XCTAssertEqual(reports, [nil, .homeGame], "Before the game's first layout: the path's own change.")
         router.openProfile(firstPlayer)
-        XCTAssertEqual(reports, [false, true, false], "A profile pushed over the game shows none.")
+        XCTAssertEqual(reports, [nil, .homeGame, profile], "A profile pushed over the game.")
         router.openGame(gameID: 77, using: NavigationService(), service: OGSService.previewInstance())
-        XCTAssertEqual(reports, [false, true, false, true], "A linked game from a pushed profile.")
+        XCTAssertEqual(reports, [nil, .homeGame, profile, .game(77)], "A linked game from a pushed profile.")
         router.remove(.game(77))
-        XCTAssertEqual(reports, [false, true, false, true, false])
-        router.openProfile(secondPlayer)
-        XCTAssertEqual(reports.count, 5, "Routes that show no game on top report nothing new.")
+        XCTAssertEqual(reports, [nil, .homeGame, profile, .game(77), profile], "As it is popped, not once it has gone.")
+        router.swiftUIWrites([profile])
+        XCTAssertEqual(reports.count, 5, "The game under it goes: the top route stays.")
         router.backToRoot()
-        XCTAssertEqual(reports.count, 5)
+        XCTAssertEqual(reports.count, 6)
 
+        router.reportTopRoute(to: nil)
         router.push(.publicGame)
-        router.reportTopRouteShowsGame(to: nil)
-        router.backToRoot()
-        XCTAssertEqual(reports, [false, true, false, true, false, true], "Nil stops the reports.")
+        XCTAssertEqual(reports, [nil, .homeGame, profile, .game(77), profile, nil], "Nil stops the reports.")
+    }
+
+    /// An open that replaces a tab's screens says so in one report, so the
+    /// iPad's tab bar has no moment to come back between two games of one
+    /// tab. A linked game that has to be fetched is the exception: its tab is
+    /// cleared first. An open that goes to another tab still shows the bar for
+    /// a moment.
+    func testAnOpenOverAGameIsReportedOnce() {
+        let router = Router()
+        router.push(.homeGame)
+        router.openProfile(firstPlayer)
+        var reports = [StackRoute?]()
+        router.reportTopRoute { reports.append($0) }
+        for id in [78, 79] {
+            let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(id))
+            router.put(.shown(game), at: .homeGame, .alone, by: .test)
+        }
+        XCTAssertEqual(reports, [.profile(playerID: firstPlayer.id, selectionID: nil), .homeGame])
     }
 }
 
@@ -1656,5 +1674,148 @@ final class LastShownGameTests: XCTestCase {
         last = nil
         XCTAssertNotNil(held, "The screen may be the last to hold its game.")
         XCTAssertTrue(shown.keep(nil) === held)
+    }
+}
+
+/// What a tab's screens ask of the iPad's tab bar, and for how long it counts.
+final class IPadTabBarRequestsTests: XCTestCase {
+    private let game = UUID()
+
+    /// The window the requests are for.
+    private enum Window: CaseIterable {
+        /// On iPadOS 18, the sidebar shown or hidden: the bars come back as a
+        /// slide starts.
+        case withASidebar
+        /// On iPadOS 18, too narrow for a sidebar: they wait until the game
+        /// has gone.
+        case narrow
+        /// Any window from iPadOS 26 on: they wait too. The container never
+        /// tells the requests the top route there
+        /// (`IPadTabContext.setTopRoute`, which no unit test runs).
+        case fromIPadOS26On
+
+        func shows(_ route: StackRoute?, in requests: inout IPadTabBarRequests) {
+            if self != .fromIPadOS26On { requests.setTopRoute(route) }
+        }
+
+        /// The update that changed the top route is over.
+        func updateEnds(_ requests: inout IPadTabBarRequests) {
+            if self != .fromIPadOS26On { requests.applyTopRoute(hasSidebar: self == .withASidebar) }
+        }
+    }
+
+    private let lists: [StackRoute?] = [nil, .gameHistory, .profile(playerID: 1, selectionID: nil)]
+
+    /// A game, or a conversation, was pushed over the root or a list, and
+    /// appeared, before or after the update that pushed it was over.
+    private func requestsOfAGame(_ route: StackRoute = .homeGame, over list: StackRoute? = nil, in window: Window,
+                                 line: UInt = #line) -> IPadTabBarRequests {
+        var requests = IPadTabBarRequests()
+        window.shows(list, in: &requests)
+        window.updateEnds(&requests)
+        window.shows(route, in: &requests)
+        var appearedLater = requests
+        requests.setTabBarHidden(true, by: game)
+        window.updateEnds(&requests)
+        XCTAssertTrue(requests.hideTabBar, "\(route) is on top; \(window)", line: line)
+        window.updateEnds(&appearedLater)
+        XCTAssertFalse(appearedLater.hideTabBar, "No screen asks yet, as while a linked game loads; \(window)", line: line)
+        appearedLater.setTabBarHidden(true, by: game)
+        XCTAssertTrue(appearedLater.hideTabBar, "\(route) is on top, and appeared later; \(window)", line: line)
+        return requests
+    }
+
+    func testOnIPadOS18TheTabBarComesBackAsTheSlideStarts() {
+        let window = Window.withASidebar
+        for list in lists {
+            for route in [StackRoute.homeGame, .historyGame, .game(7), .conversation(1), .messagesConversation(1)] {
+                let slide = "from \(route) to \(list.map { "\($0)" } ?? "the root")"
+                var requests = requestsOfAGame(route, over: list, in: window)
+                window.shows(list, in: &requests)
+                XCTAssertTrue(requests.hideTabBar, "The bars stay away until the update is over; \(slide)")
+                window.updateEnds(&requests)
+                XCTAssertFalse(requests.hideTabBar, "They come back as the slide starts; \(slide)")
+
+                requests.setTabBarHidden(true, by: game)
+                XCTAssertFalse(requests.hideTabBar, "The screen that leaves asks again, which counts no more; \(slide)")
+                requests.setTabBarHidden(false, by: game)
+                XCTAssertFalse(requests.hideTabBar, "It has gone; \(slide)")
+            }
+        }
+    }
+
+    func testElsewhereItWaitsUntilTheGameHasGone() {
+        for window in [Window.narrow, .fromIPadOS26On] {
+            for list in lists {
+                var requests = requestsOfAGame(.historyGame, over: list, in: window)
+                window.shows(list, in: &requests)
+                window.updateEnds(&requests)
+                XCTAssertTrue(requests.hideTabBar, "The game still slides away; \(window)")
+                requests.setTabBarHidden(false, by: game)
+                XCTAssertFalse(requests.hideTabBar, "It has gone; \(window)")
+            }
+        }
+    }
+
+    /// The bars are back, and a list or a profile opens while the game still
+    /// slides away.
+    func testAScreenThatOpensDuringTheSlideLeavesItThere() {
+        let window = Window.withASidebar
+        var requests = requestsOfAGame(in: window)
+        window.shows(nil, in: &requests)
+        window.updateEnds(&requests)
+        window.shows(.profile(playerID: 1, selectionID: nil), in: &requests)
+        XCTAssertFalse(requests.hideTabBar)
+        window.updateEnds(&requests)
+        XCTAssertFalse(requests.hideTabBar, "The profile keeps the bars, though the game has not gone yet")
+    }
+
+    func testTheNextGameKeepsItAway() {
+        let window = Window.withASidebar, next = UUID()
+        var requests = requestsOfAGame(in: window)
+        window.shows(nil, in: &requests)
+        window.shows(.publicGame, in: &requests)
+        window.updateEnds(&requests)
+        XCTAssertTrue(requests.hideTabBar, "Another game came in the update that popped the first")
+
+        window.shows(nil, in: &requests)
+        window.updateEnds(&requests)
+        window.shows(.game(7), in: &requests)
+        XCTAssertFalse(requests.hideTabBar, "The bars are back until the update that pushes the next game is over")
+        window.updateEnds(&requests)
+        XCTAssertTrue(requests.hideTabBar, "The next game was pushed while the last one slides away")
+        requests.setTabBarHidden(true, by: next)
+        requests.setTabBarHidden(false, by: game)
+        XCTAssertTrue(requests.hideTabBar, "The next game is on screen, and the last one has gone")
+    }
+
+    func testBackToAGameUnderAScreenHidesIt() {
+        for window in Window.allCases {
+            var requests = requestsOfAGame(in: window)
+            window.shows(.profile(playerID: 1, selectionID: nil), in: &requests)
+            window.updateEnds(&requests)
+            requests.setTabBarHidden(false, by: game)
+            XCTAssertFalse(requests.hideTabBar, "The profile covers the game; \(window)")
+
+            window.shows(.homeGame, in: &requests)
+            requests.setTabBarHidden(true, by: game)
+            XCTAssertTrue(requests.hideTabBar, "Back on the game; \(window)")
+            window.updateEnds(&requests)
+            XCTAssertTrue(requests.hideTabBar, "The update is over; \(window)")
+        }
+    }
+
+    func testASwipeBackToAGameHidesItAsTheGameAppears() {
+        for window in Window.allCases {
+            var requests = requestsOfAGame(in: window)
+            window.shows(.profile(playerID: 1, selectionID: nil), in: &requests)
+            window.updateEnds(&requests)
+            requests.setTabBarHidden(false, by: game)
+
+            requests.setTabBarHidden(true, by: game)
+            XCTAssertTrue(requests.hideTabBar, "The game shows under the finger, the path still ends with the profile; \(window)")
+            requests.setTabBarHidden(false, by: game)
+            XCTAssertFalse(requests.hideTabBar, "The swipe was cancelled; \(window)")
+        }
     }
 }

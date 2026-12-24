@@ -1263,7 +1263,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let app = launchApp()
         element(id.screenHome, in: app)
         let settingsRow = app.cells.matching(identifier: id.navigationSettings).firstMatch
-        func visitGame() {
+        func visitGame(tapsOnBack: Int = 1) {
             tap(id.homeGamePlayerInfo(gameID), in: app)
             element(id.gameBoard, in: app)
             // iOS 18 exposes the destination title; newer UIKit uses BackButton.
@@ -1272,7 +1272,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 format: "identifier == %@ OR (identifier != %@ AND label == %@)",
                 "BackButton", id.gameActiveGamesButton, "Active games"
             )).firstMatch
-            tap(back, description: "Back to active games", in: app)
+            if tapsOnBack == 1 {
+                tap(back, description: "Back to active games", in: app)
+            } else {
+                XCTAssertTrue(waitUntilHittable(back, timeout: stateSettleTimeout), "Expected Back to be hittable")
+                back.tap(withNumberOfTaps: tapsOnBack, numberOfTouches: 1)
+            }
             XCTAssertTrue(app.navigationBars["Active games"].exists(within: 10))
             // Let the sidebar finish any change before checking it.
             Thread.sleep(forTimeInterval: 1)
@@ -1286,6 +1291,18 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Landscape opens with the sidebar shown")
         visitGame()
         XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Leaving a game brings the sidebar back")
+        if #unavailable(iOS 26) {
+            // The open sidebar's own button stands where Back was, so a later
+            // tap can close the sidebar that is just coming back. The app
+            // undoes that, and doesn't keep it as the person's choice. Without
+            // the undoing, two taps on that button cancel each other out, so
+            // this tries even and odd numbers of taps. A pass can't tell a
+            // closing that was undone from taps that missed the button.
+            for taps in [6, 7, 8] {
+                visitGame(tapsOnBack: taps)
+                XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "\(taps) quick taps on Back keep the sidebar open")
+            }
+        }
         rotateToPortraitAndBack()
         XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Rotating back to landscape brings the sidebar back")
 
