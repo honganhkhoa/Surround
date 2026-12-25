@@ -107,8 +107,8 @@ struct PublicGamesList: View {
         // game covers the list, so a game requested then, such as a link's,
         // would wait for Back. The list's reappearance runs this again, and
         // an open still under way carries on.
-        .onChange(of: nav.pendingGameOpen?.id, initial: true) {
-            let request = nav.pendingGameOpen?.rootView == .publicGames ? nav.pendingGameOpen : nil
+        .onChange(of: nav.gameOpenToFetch(in: .publicGames)?.id, initial: true) {
+            let request = nav.gameOpenToFetch(in: .publicGames)
             if let request, request.id == pendingGameOpenTask?.requestID { return }
             pendingGameOpenTask?.task.cancel()
             pendingGameOpenTask = nil

@@ -4,8 +4,9 @@ import XCTest
 /// probe (`NavigationProbe`), which plays the views' part. A test whose fault
 /// the navigation's rewrite has yet to remove expects to fail, strictly,
 /// until the step that removes it, which removes the mark; between steps only
-/// the probe changes. Those with no mark hold already and stay as guards. The
-/// game ids are ones no service has.
+/// the probe changes. Those with no mark hold already and stay as guards, but
+/// for the tests of a fetched game that waits for its tab to go: they end
+/// with that wait at step 2.1. The game ids are ones no service has.
 ///
 /// The steps, as the tests name them: from 1.3 the window loads a game linked
 /// from a biography once, into its own page; from 1.4 the tabs' stacks are
@@ -94,6 +95,93 @@ final class NavigationTwinTests: XCTestCase {
         probe.openGameHistory()
         probe.answer(90_004)
         XCTAssertEqual(probe.shows(.home), .screen(.gameHistory))
+    }
+
+    /// A fetched game that comes as its tab is left waits until the tab has
+    /// gone. If the person is back before the window looks again, the tab's
+    /// list appears again and fetches nothing: its game has come already.
+    @MainActor
+    func testAGameThatWaitsForItsTabToGoIsFetchedOnce() {
+        for tab in [RootView.home, .publicGames] {
+            let probe = NavigationProbe()
+            var looks: [() -> Void] = []
+            probe.window.looksAgain = { looks.append($0) }
+            let stack = probe.window.stack(for: tab)
+            let host = UUID()
+            probe.link(to: 90_015, in: tab)
+            stack.hostAppeared(host, inSelectedTab: true)
+            probe.select(.profile)
+            stack.tabChanged(for: host, isSelected: false)
+            probe.answer(90_015)
+            XCTAssertEqual(probe.shows(tab), .root, "\(tab) is still on screen, on its way out")
+
+            stack.hostDisappeared(host)
+            probe.select(tab)
+            XCTAssertEqual(probe.loads(of: 90_015), 1, "\(tab)'s game has come already")
+            probe.fail(90_015)
+            looks.forEach { $0() }
+            XCTAssertEqual(probe.shows(tab), .game(90_015))
+        }
+    }
+
+    /// Two fetches of one open: once one has brought the game, which waits
+    /// for its tab to go, the failure of the other takes nothing away, though
+    /// Public games' list then asks the window to end the open.
+    @MainActor
+    func testASecondFetchThatFailsTakesNoGameAway() throws {
+        let (probe, open, tabGoes) = try leave(.publicGames, whileFetchingTwice: 90_016)
+        probe.answer(90_016)
+        probe.window.clearPendingGameOpen(id: open.id)
+        tabGoes()
+        XCTAssertEqual(probe.shows(.publicGames), .game(90_016))
+
+        let other = NavigationProbe()
+        other.link(to: 90_018, in: .publicGames)
+        other.fail(90_018)
+        XCTAssertNil(other.window.pendingGameOpen, "With no game, the open ends as its fetch fails")
+    }
+
+    /// Two fetches of one open: Home's alert says that one has failed. As the
+    /// other brings the game after all, the alert goes, and the game shows
+    /// once Home has gone, even if the alert closes before Home hears of the
+    /// game, and so asks the window to end the open.
+    @MainActor
+    func testHomesAlertGoesAsTheGameComesAfterAll() throws {
+        let (probe, open, tabGoes) = try leave(.home, whileFetchingTwice: 90_017)
+        probe.fail(90_017)
+        XCTAssertEqual(probe.homesAlert, open.id)
+        probe.window.finishGameOpen(open, with: NavigationProbe.game(90_017))
+        probe.window.clearPendingGameOpen(id: open.id)
+        probe.settleViews()
+        XCTAssertNil(probe.homesAlert)
+        tabGoes()
+        XCTAssertEqual(probe.shows(.home), .game(90_017))
+    }
+
+    /// `tab` is being left while a link's game is fetched twice, by the old
+    /// views of its list and by new ones, as in a window that comes back.
+    /// The probe answers for the new ones, and the test for the old. Returns
+    /// what lets the tab go from the screen, as the window then sees.
+    @MainActor
+    private func leave(
+        _ tab: RootView, whileFetchingTwice gameID: Int
+    ) throws -> (probe: NavigationProbe, open: PendingGameOpen, tabGoes: () -> Void) {
+        let probe = NavigationProbe()
+        var looks: [() -> Void] = []
+        probe.window.looksAgain = { looks.append($0) }
+        let stack = probe.window.stack(for: tab)
+        let host = UUID()
+        probe.link(to: gameID, in: tab)
+        let open = try XCTUnwrap(probe.window.pendingGameOpen)
+        probe.buildViewsAgain(of: tab)
+        XCTAssertEqual(probe.loads(of: gameID), 2, "The old views' fetch and the new views'")
+        stack.hostAppeared(host, inSelectedTab: true)
+        probe.select(.profile)
+        stack.tabChanged(for: host, isSelected: false)
+        return (probe, open, {
+            stack.hostDisappeared(host)
+            looks.forEach { $0() }
+        })
     }
 
     // MARK: Back and UIKit's pops (78c14b84, 6ff030bb)
