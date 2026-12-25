@@ -189,6 +189,9 @@ boot_simulator() {
     echo "Warning: simctl bootstatus failed; xcodebuild boots the simulator for this step." >&2
   else
     echo "The simulator is booted; the wait took $((SECONDS - started)) s."
+    # On GitHub's runners only, and it warns at most. It runs beside
+    # xcodebuild's start and takes nothing from the step's deadline.
+    python3 .github/ci-tools/stop-simulator-push-service.py "$simulator_id" &
   fi
 }
 

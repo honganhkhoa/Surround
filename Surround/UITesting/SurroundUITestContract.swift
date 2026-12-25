@@ -1685,7 +1685,8 @@ extension SurroundUITestContract {
     /// live-banner fixture: game 26268404, the challenges the user received
     /// and the socket step through `GameControlCycleState`, one state each
     /// time a Game Detail leaves the screen, or each time one comes on
-    /// screen. The cycle moves by itself, so no command is posted.
+    /// screen, and one more as a game's screen leaves whose board went before
+    /// it. The cycle moves by itself, so no command is posted.
     static let gameControlCycleLaunchArgument = "--surround-game-control-cycle"
 
     /// `--surround-forum-224-control <low>,<high>`: version 2.4's compact

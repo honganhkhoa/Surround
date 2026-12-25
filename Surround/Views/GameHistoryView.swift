@@ -132,17 +132,8 @@ struct GameHistoryView: View {
         )
     }
 
-    @ViewBuilder
     var body: some View {
-        if player == nil {
-            historyContent
-                .stackDestination(isPresented: Binding(
-                    get: { nav.gameHistory.activeGame != nil },
-                    set: { if !$0 { nav.gameHistory.activeGame = nil } }
-                ), route: .historyGame)
-        } else {
-            historyContent
-        }
+        historyContent
     }
 
     private var historyContent: some View {
@@ -164,7 +155,7 @@ struct GameHistoryView: View {
                         if player != nil {
                             navigation.openGame(game, using: nav)
                         } else {
-                            nav.showHistoryGame(game)
+                            nav.showHistoryGame(game, in: navigation)
                         }
                     }
                     .accessibilityIdentifier(

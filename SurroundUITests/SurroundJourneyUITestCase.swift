@@ -1836,18 +1836,15 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
             navigationBar = app.navigationBars["Profile"].firstMatch
         } else {
             // Match the title to the identity already rendered by this
-            // profile. Its rank can be appended to the identity label.
+            // profile. Its rank can be appended to the identity label. By
+            // the title, not by the bar's place: an iPad's sidebar has a bar
+            // of its own, which can come in between two looks.
             let identity = header.staticTexts.firstMatch.label
-            let matchingBar = app.navigationBars.allElementsBoundByIndex.first { bar in
-                [bar.identifier, bar.label].contains { title in
-                    !title.isEmpty && (identity == title || identity.hasPrefix(title + " ["))
-                }
-            }
-            XCTAssertNotNil(matchingBar, "The other player's username must title its navigation bar.", file: file, line: line)
-            guard let matchingBar else { return }
-            navigationBar = matchingBar
+            let username = identity.range(of: " [").map { String(identity[..<$0.lowerBound]) } ?? identity
+            navigationBar = app.navigationBars[username].firstMatch
         }
-        XCTAssertTrue(navigationBar.exists(within: 10), file: file, line: line)
+        XCTAssertTrue(navigationBar.exists(within: 10), "The profile's name must title its navigation bar.",
+                      file: file, line: line)
         XCTAssertFalse(app.navigationBars.buttons["Close"].exists,
                        "Profiles must use stack navigation, without a modal Close action.",
                        file: file, line: line)

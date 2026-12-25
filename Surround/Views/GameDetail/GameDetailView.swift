@@ -51,8 +51,11 @@ struct GameDetailView: View {
 
     @Binding var currentGame: Game?
     /// Back clears the game as the slide-out begins. The screen keeps drawing
-    /// it until it is gone, instead of turning blank while still visible.
-    @State private var departingGame: Game?
+    /// the last one until it is gone, instead of turning blank while still
+    /// visible.
+    @State private var lastGame = LastShownGame()
+    /// The game to draw. Each read also notes the one there is.
+    private var shownGame: Game? { lastGame.keep(currentGame) }
     @State var activeGames: [Game] = []
     @State var activeGameByOGSID: [Int: Game] = [:]
     @State private var detailConnection = GameDetailConnectionCoordinator()
@@ -86,9 +89,11 @@ struct GameDetailView: View {
     @State private var showsCompactChatBoard = true
     @State private var variationShareDraft: VariationShareDraft?
     @State private var selectedChatChannel = OGSChatSendChannel.main
+    /// This page, to a chat that another page of its game can share.
+    @State private var chatPage = UUID()
     @EnvironmentObject private var chatSessions: GameChatSessionStore
     private var chatSession: ChatSessionState {
-        chatSessions.session(for: (currentGame ?? departingGame)?.ID,
+        chatSessions.session(for: shownGame?.ID,
                              accountID: ogs.user?.id)
     }
     @StateObject private var gameControlState = GameControlState()
@@ -97,11 +102,6 @@ struct GameDetailView: View {
     @EnvironmentObject private var stackRouter: StackRouter
     #if SURROUND_ANIMATION_DIAGNOSTICS
     @State private var animationObservationID = UUID()
-    #endif
-    #if DEBUG && MAIN_APP
-    /// This screen, for the in-game control's state cycle, which counts
-    /// screens that open and leave, not their content drawn again.
-    @State private var gameControlCycleScreen = UUID()
     #endif
 
     private func cycleFlowingInkTheme() {
@@ -129,11 +129,13 @@ struct GameDetailView: View {
     }
 
     /// Shows `game` as this route switches games: in place on Home's route,
-    /// through Home elsewhere. The chip, the picker, the popover's live rows
-    /// and Next all come here.
+    /// where the window changes the page of Home's route, and at a stack's
+    /// root, which shows its own game; through Home elsewhere. The chip, the
+    /// picker, the popover's live rows and Next all come here.
     private func showGame(_ game: Game) {
-        gameControlSwitch.perform(game, navigation: nav) { next in
-            withAnimation { currentGame = next }
+        gameControlSwitch.perform(game, on: owningStackRoute, in: stackRouter, navigation: nav,
+                                  animation: { change in withAnimation { change() } }) { next in
+            currentGame = next
         }
     }
 
@@ -494,7 +496,7 @@ struct GameDetailView: View {
     /// pose. Nil everywhere else.
     private var barZenCorner: ZenCornerPlacement? {
         guard zenMode, !hidesZenChrome, compactLandscape, zenControlForm == .topBar,
-              let windowGeometry, let game = currentGame ?? departingGame else { return nil }
+              let windowGeometry, let game = shownGame else { return nil }
         let size = CGSize(width: windowGeometry.contentFrame.width, height: windowGeometry.windowSize.height)
         let column = max(0, size.width - zenLayoutPlan(size: size, game: game)[.board].maxX)
         let content = windowGeometry.contentFrame, window = windowGeometry.windowFrame
@@ -513,7 +515,7 @@ struct GameDetailView: View {
     /// the same pass.
     private func contentZenCorner(in geometry: GeometryProxy) -> ZenCornerPlacement? {
         guard zenMode, hidesZenChrome, !hasActiveVerticalDisplayDivision,
-              let game = currentGame ?? departingGame else { return nil }
+              let game = shownGame else { return nil }
         let size = geometry.size
         let plan = zenLayoutPlan(size: size, game: game, division: SingleGameView.activeDivision(in: geometry),
                                  panelDivision: SingleGameView.availablePanelDivision(in: geometry))
@@ -846,7 +848,7 @@ struct GameDetailView: View {
         return VStack(alignment: .leading, spacing: compact ? nil : 0) {
             // Keep this view in one structural slot as the size class changes,
             // so folding preserves analysis and pending board moves.
-            if let currentGame = currentGame ?? departingGame {
+            if let currentGame = shownGame {
                 SingleGameView(
                     compact: compact,
                     game: currentGame,
@@ -867,6 +869,7 @@ struct GameDetailView: View {
                     keyboardOverlap: keyboardOverlap(),
                     interaction: $interaction,
                     chatSession: chatSession,
+                    chatPage: chatPage,
                     gameControlState: gameControlState,
                     selectedConditionalVariation: $selectedConditionalVariation,
                     showsCompactChatBoard: $showsCompactChatBoard,
@@ -968,9 +971,6 @@ struct GameDetailView: View {
                     .accessibilityHidden(true)
                 }
         }
-        #if DEBUG && MAIN_APP
-        .modifier(GameControlCycleScreen(id: gameControlCycleScreen))
-        #endif
     }
 
     var body: some View {
@@ -984,9 +984,6 @@ struct GameDetailView: View {
                   oldValue.analysisResetRevision == newValue.analysisResetRevision,
                   oldValue.isChatVisible != newValue.isChatVisible else { return }
             regularGameChatVisible = newValue.isChatVisible
-        }
-        .onChange(of: currentGame) { oldGame, newGame in
-            departingGame = newGame == nil ? oldGame : nil
         }
         .onChange(of: isVerticalToolbar, initial: true) { _, vertical in
             if !zenMode { verticalToolbarOutsideZen = vertical }
@@ -1022,7 +1019,7 @@ struct GameDetailView: View {
     }
 
     private func content(geometry: GeometryProxy) -> some View {
-        guard let currentGame = self.currentGame ?? departingGame else {
+        guard let currentGame = shownGame else {
             return AnyView(EmptyView())
         }
 
@@ -1178,7 +1175,7 @@ struct GameDetailView: View {
         ))
         .onChange(of: currentGame) { oldGame, newGame in
             if newGame.ID != oldGame.ID {
-                chatSessions.deactivate(gameID: oldGame.ID, accountID: ogs.user?.id)
+                chatSessions.deactivate(gameID: oldGame.ID, accountID: ogs.user?.id, on: chatPage)
                 selectedConditionalVariation = nil
                 showSettings = false
                 closeGameControlPopover()
@@ -1263,8 +1260,8 @@ struct GameDetailView: View {
             // header identity) share one profile action: the chat hand-off
             // ends composer focus before the push, so UIKit cannot restore it.
             .environment(\.openPlayerProfile, openPlayerProfile.map { openProfile in
-                { [chatSession] player in
-                    chatSession.gamePresentationDisappeared()
+                { [chatSession, chatPage] player in
+                    chatSession.gamePresentationDisappeared(from: chatPage)
                     openProfile(player)
                 }
             })
@@ -2625,28 +2622,27 @@ private struct GameControlFirstStateRecorder: ViewModifier {
 /// The in-game control's state cycle (`GameControlCycleDriver`) steps when
 /// this Game Detail's screen opens: here, outside the first state's record,
 /// whose first value is the state the screen opened in, and inside the tab
-/// bar's hide, so the step lands in the hide. Its content can leave and come
-/// back while the screen stays, as when Back clears the game on iOS 18, so
-/// the driver counts the screen, from `GameControlCycleScreen`.
+/// bar's hide, so the step lands in the hide. It names the screen, from
+/// `GameControlCycleScreen`, as the board does when it leaves
+/// (`SingleGameView`), so the driver can tell a board that went before its
+/// screen.
 private struct GameControlCycleHook: ViewModifier {
     @Environment(\.gameControlCycleScreen) private var screen
 
     @ViewBuilder func body(content: Content) -> some View {
         if SurroundUITestContract.gameControlDrivers.cycle != nil {
-            content.onAppear {
-                if let screen { GameControlCycleDriver.screenAppeared(screen) }
-            }
+            content.onAppear { if let screen { GameControlCycleDriver.gameAppeared(on: screen) } }
         } else {
             content
         }
     }
 }
 
-/// Game Detail's screen for the state cycle: it names the screen for the
-/// content's hook and steps the cycle when the screen leaves, outside the
-/// content, which can leave and come back while the screen stays.
-private struct GameControlCycleScreen: ViewModifier {
-    let id: UUID
+/// A game's screen for the state cycle, around everything its route shows
+/// (`GameRouteScreen`): it names the screen for the game inside and steps the
+/// cycle when the screen leaves, outside the game, which could leave alone.
+struct GameControlCycleScreen: ViewModifier {
+    @State private var id = UUID()
 
     @ViewBuilder func body(content: Content) -> some View {
         if SurroundUITestContract.gameControlDrivers.cycle != nil {
@@ -2664,7 +2660,7 @@ private struct GameControlCycleScreenKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    fileprivate var gameControlCycleScreen: UUID? {
+    var gameControlCycleScreen: UUID? {
         get { self[GameControlCycleScreenKey.self] }
         set { self[GameControlCycleScreenKey.self] = newValue }
     }

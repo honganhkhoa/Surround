@@ -111,7 +111,7 @@ struct HomeView: View {
 
     func showGameDetail(game: Game, showsCarousel: Bool = true) {
         print("Opening game \(game)")
-        nav.showHomeGame(game, showsCarousel: showsCarousel)
+        nav.showHomeGame(game, showsCarousel: showsCarousel, in: stackRouter)
     }
 
     /// Reloads the most recent finished games.
@@ -449,7 +449,7 @@ struct HomeView: View {
     private var historySection: some View {
         VStack(alignment: .leading, spacing: 0) {
             sectionHeader(String(localized: "Game history", comment: "Homeview")) {
-                Button(action: { nav.home.showingGameHistory = true }) {
+                Button(action: { stackRouter.present(.gameHistory) }) {
                     HStack(spacing: 4) {
                         Text("View full history", comment: "Homeview")
                         Image(systemName: "chevron.forward")
@@ -627,7 +627,7 @@ struct HomeView: View {
             let resolution = try await resolver.resolve(
                 gameID: request.ogsGameID,
                 onRESTRequired: {
-                    stackRouter.clearTab(for: request, using: nav)
+                    stackRouter.clearTab(for: request)
                     openingGameRequestID = request.id
                 }
             )
@@ -963,36 +963,17 @@ struct HomeView: View {
         } message: {
             Text("The game may have ended or could not be loaded. Please try again.")
         }
-        .stackDestination(isPresented: Binding(
-            get: { nav.home.activeGame != nil },
-            set: {
-                if !$0 {
-                    nav.home.activeGame = nil
-                    nav.home.activeGameShowsCarousel = true
-                }
-            }
-        ), route: .homeGame)
-        .stackDestination(
-            isPresented: Binding(
-                get: { nav.home.showingGameHistory },
-                set: { presented in
-                    if presented { nav.home.showingGameHistory = true }
-                    else { nav.closeGameHistory() }
-                }
-            ),
-            route: .gameHistory
-        )
         .onAppear {
             isVisible = true
             loadRecentFinishedGames()
             #if DEBUG && MAIN_APP
             if !allowsRemoteActivity && (OGSService.previewIntroEnabled || OGSService.previewOpeningEnabled) {
-                OGSService.previewHome { [nav, ogs] in
+                OGSService.previewHome { [nav, ogs, stackRouter] in
                     if OGSService.previewIntroEnabled {
                         OGSService.previewMark("Open")
                         nav.home.showingNewGameView = true
                     } else if let game = ogs.activeGames[SurroundUITestContract.fixtureGameID] {
-                        nav.showHomeGame(game, showsCarousel: true)
+                        nav.showHomeGame(game, showsCarousel: true, in: stackRouter)
                     } else {
                         OGSService.previewMark("MissingGame")
                     }

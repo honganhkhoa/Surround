@@ -58,6 +58,9 @@ jobs:
       - name: Test the UI incident summary
         run: python3 .github/ci-tools/tests/test_summarize_ui_incidents.py
 
+      - name: Test the push service switch
+        run: python3 .github/ci-tools/tests/test_stop_simulator_push_service.py
+
   test:
     runs-on: macos-26
     timeout-minutes: 30

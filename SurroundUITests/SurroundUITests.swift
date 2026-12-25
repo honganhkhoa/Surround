@@ -1263,7 +1263,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let app = launchApp()
         element(id.screenHome, in: app)
         let settingsRow = app.cells.matching(identifier: id.navigationSettings).firstMatch
-        func visitGame() {
+        func visitGame(tapsOnBack: Int = 1) {
             tap(id.homeGamePlayerInfo(gameID), in: app)
             element(id.gameBoard, in: app)
             // iOS 18 exposes the destination title; newer UIKit uses BackButton.
@@ -1272,7 +1272,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 format: "identifier == %@ OR (identifier != %@ AND label == %@)",
                 "BackButton", id.gameActiveGamesButton, "Active games"
             )).firstMatch
-            tap(back, description: "Back to active games", in: app)
+            if tapsOnBack == 1 {
+                tap(back, description: "Back to active games", in: app)
+            } else {
+                XCTAssertTrue(waitUntilHittable(back, timeout: stateSettleTimeout), "Expected Back to be hittable")
+                back.tap(withNumberOfTaps: tapsOnBack, numberOfTouches: 1)
+            }
             XCTAssertTrue(app.navigationBars["Active games"].exists(within: 10))
             // Let the sidebar finish any change before checking it.
             Thread.sleep(forTimeInterval: 1)
@@ -1286,6 +1291,18 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Landscape opens with the sidebar shown")
         visitGame()
         XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Leaving a game brings the sidebar back")
+        if #unavailable(iOS 26) {
+            // The open sidebar's own button stands where Back was, so a later
+            // tap can close the sidebar that is just coming back. The app
+            // undoes that, and doesn't keep it as the person's choice. Without
+            // the undoing, two taps on that button cancel each other out, so
+            // this tries even and odd numbers of taps. A pass can't tell a
+            // closing that was undone from taps that missed the button.
+            for taps in [6, 7, 8] {
+                visitGame(tapsOnBack: taps)
+                XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "\(taps) quick taps on Back keep the sidebar open")
+            }
+        }
         rotateToPortraitAndBack()
         XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Rotating back to landscape brings the sidebar back")
 
@@ -2321,14 +2338,15 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     /// control's popover, open the live game and a finished one. Debug
     /// drivers keep the live game's clock ticking and step the control's
     /// state as each screen closes, or opens, so every hide meets every form
-    /// of the control and its absence. After each Back, Home's Activity bar,
-    /// or the Now section on an iPad with its sidebar shown, shows what the
-    /// state leads with, and no game shows a bar, as the bar's Debug element
-    /// says, so every hide also meets the bar, whose content changes inside
-    /// it with on-appear. On the Duo every cycle keeps the pose Device Hub
-    /// set, so the journey never turns it; its games show the control as the
-    /// rail's native item, whose countdown isn't read, and in the wide poses
-    /// draw their own Back.
+    /// of the control and its absence. A game whose board goes before its
+    /// screen has slid away takes one step more, and so fails the check of
+    /// Home. After each Back, Home's Activity bar, or the Now section on an
+    /// iPad with its sidebar shown, shows what the state leads with, and no
+    /// game shows a bar, as the bar's Debug element says, so every hide also
+    /// meets the bar, whose content changes inside it with on-appear. On the
+    /// Duo every cycle keeps the pose Device Hub set, so the journey never
+    /// turns it; its games show the control as the rail's native item, whose
+    /// countdown isn't read, and in the wide poses draw their own Back.
     func testOwnGameNavigationAndSwitchingRemainResponsive() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("This regression exercises native iOS tab-bar layout.")
@@ -2786,7 +2804,16 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 return homeShows(cycleState, reading)
             }
             if shows { statesOnHome.insert(cycleState) }
-            requireWithEvidence(shows, "Cycle \(cycle): after \(back), Home's Activity shows the \(cycleState) state: \(reading).")
+            var ahead = ""
+            if !shows, homeShows(cycleState.next, reading) {
+                ahead = " The \(cycleState.next) state, the next one, looks like that. The cycle takes a step too many "
+                    + "when a game's board goes before its screen or a game was open twice (GAME-CONTROL-CYCLE in the "
+                    + "app's log)."
+                // Both have the same lead, and only the outage names itself.
+                if cycleState == .outage { ahead += " Or Home doesn't say that the connection is down." }
+            }
+            requireWithEvidence(shows, "Cycle \(cycle): after \(back), Home's Activity should show the \(cycleState) "
+                + "state, but shows: \(reading).\(ahead)")
         }
 
         /// In each game, no floating bar: no host applies one.
