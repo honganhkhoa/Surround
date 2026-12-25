@@ -6165,6 +6165,63 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    /// As the app leaves the screen, iPadOS 18 opens the sidebar over a game
+    /// and the tab container closes it again: the game's bar must not keep
+    /// the sidebar's room. Added at the end: a test declared earlier moves
+    /// every journey after it to another part of CI's main tests.
+    func testIPadGameBarKeepsItsPlaceWhileTheAppIsAway() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("The Mac sidebar is always shown.")
+        #else
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "The iPad tab sidebar only.")
+        let id = SurroundUITestContract.AccessibilityID.self
+        let app = launchApp()
+        element(id.screenHome, in: app)
+        let settingsRow = app.cells.matching(identifier: id.navigationSettings).firstMatch
+        XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Landscape opens with the sidebar shown")
+        let sidebarEdge = settingsRow.frame.maxX
+        // The game's sidebar button stands near the start of its bar, left of
+        // where the sidebar's rows ended. One snapshot reads it: just after a
+        // push the page that leaves still lists a button of its own.
+        var buttonFrame: CGRect?
+        func barHasItsPlace() -> Bool {
+            guard !iPadSidebarIsShown(in: app) else { return false }
+            buttonFrame = nativeSidebarToggle(in: app).flatMap { listedSnapshot(of: $0)?.frame }
+            return buttonFrame.map { $0.minX < sidebarEdge } ?? false
+        }
+
+        tap(id.homeGamePlayerInfo(SurroundUITestContract.fixtureGameID), in: app)
+        element(id.gameBoard, in: app)
+        XCTAssertTrue(
+            pollUntil(timeout: 10, condition: barHasItsPlace),
+            "The sidebar closes over a game, whose sidebar button belongs left of \(sidebarEdge); it stood at \(String(describing: buttonFrame))"
+        )
+        // Let the sidebar finish its change.
+        Thread.sleep(forTimeInterval: 1)
+
+        XCUIDevice.shared.press(.home)
+        // On iPadOS 18 XCTest can go on reporting the app in the foreground
+        // under the Home Screen, so its state only paces this.
+        if !app.wait(for: .runningBackground, timeout: 4) {
+            XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
+            _ = app.wait(for: .runningBackground, timeout: 6)
+        }
+        // As the app leaves, iPadOS 18 lays it out in other sizes for the app
+        // switcher's pictures and opens the sidebar. That is over by then.
+        Thread.sleep(forTimeInterval: 3)
+        app.activate()
+        element(id.gameBoard, in: app)
+        XCTAssertTrue(
+            pollUntil(timeout: 10, condition: barHasItsPlace),
+            "The game's sidebar button belongs left of \(sidebarEdge), where the sidebar's rows ended; it stood at \(String(describing: buttonFrame))"
+        )
+
+        // Opened sideways, the app brings the sidebar back as the game goes.
+        tapBackFromGame(to: "Active games", in: app)
+        XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Leaving the game brings the sidebar back")
+        #endif
+    }
+
     /// A link's game that has to be fetched can come just after another tab
     /// was chosen, while UIKit still takes Home away. Pushed there at once,
     /// it ended the app in most runs of this test on iOS 18.6 and 26.5 and

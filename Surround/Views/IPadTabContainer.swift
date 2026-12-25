@@ -1131,6 +1131,14 @@ private final class IPadTabGroupContentController: UIViewController {
     override func viewWillDisappear(_ animated: Bool) { hasAppeared = false; super.viewWillDisappear(animated) }
 }
 
+private extension UIViewController {
+    /// The navigation controller that a tab's `NavigationStack` is drawn by.
+    var innerNavigationController: UINavigationController? {
+        if let controller = self as? UINavigationController { return controller }
+        return children.lazy.compactMap(\.innerNavigationController).first
+    }
+}
+
 @available(iOS 18.0, *)
 private final class IPadTabBarController: UITabBarController {
     var onHorizontalSizeClassChange: ((Bool) -> Void)?
@@ -1199,6 +1207,14 @@ private final class IPadTabBarController: UITabBarController {
     private func closeSidebarIfReopened() {
         guard isTabBarHidden, !sidebar.isHidden else { return }
         sidebar.isHidden = true
+        // As the app leaves the screen, iPadOS 18 lays it out in other sizes
+        // for the app switcher and opens the sidebar. Closed again, it left
+        // its room in the game's navigation bar until the bar was next laid
+        // out: Back would stand where the sidebar ended. Seen on 18.6. On
+        // 26.5 and 27.2 the sidebar stays closed as the app leaves.
+        if #unavailable(iOS 26) {
+            selectedViewController?.innerNavigationController?.navigationBar.setNeedsLayout()
+        }
     }
 }
 
