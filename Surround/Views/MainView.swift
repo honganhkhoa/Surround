@@ -156,8 +156,8 @@ struct MainView: View {
 
     private func redirectSignedOutAccountDestination() {
         guard !ogs.isLoggedIn else { return }
-        if nav.main.rootView == .profile || nav.main.rootView == .privateMessages {
-            nav.main.rootView = .home
+        if nav.rootView == .profile || nav.rootView == .privateMessages {
+            nav.select(.home)
         }
     }
     
@@ -189,7 +189,7 @@ struct MainView: View {
                     })
                 })
             }
-            if nav.main.rootView == .publicGames {
+            if nav.rootView == .publicGames {
                 ogs.fetchPublicGames()
             }
         })
@@ -219,7 +219,7 @@ struct MainView: View {
     }
 
     private func hostedTabContent(_ root: RootView) -> AnyView {
-        AnyView(windowEnvironment(root.navigationView
+        AnyView(windowEnvironment(root.navigationView(in: nav)
             .id(root == .privateMessages || root == .profile ? ogs.user?.id : nil))
             .modifier(AppReviewHostedPresentation(root: root))
             .environment(\.appReviewCoordinator, environment.appReviewCoordinator)
@@ -235,14 +235,10 @@ struct MainView: View {
 
     @ViewBuilder
     private var tabNavigation: some View {
-        let navigationCurrentView = Binding<RootView>(
-            get: { nav.main.rootView },
-            set: { nav.main.rootView = $0 }
-        )
         #if os(iOS) && !targetEnvironment(macCatalyst)
         if NavigationService.usesIPadAccountSheets {
             IPadTabContainer(
-                selection: navigationCurrentView,
+                selection: nav.tabSelection,
                 isLoggedIn: ogs.isLoggedIn,
                 messagesBadgeCount: messagesBadgeCount,
                 onAccountSheet: { nav.main.accountSheet = $0 },
@@ -257,7 +253,7 @@ struct MainView: View {
             #if canImport(SwiftUI, _version: 8.0)
             if #available(iOS 27.0, *), UIDevice.current.userInterfaceIdiom == .phone {
                 DuoTabContainer(
-                    selection: navigationCurrentView,
+                    selection: nav.tabSelection,
                     isLoggedIn: ogs.isLoggedIn,
                     messagesBadgeCount: messagesBadgeCount,
                     content: hostedTabContent,
@@ -268,34 +264,34 @@ struct MainView: View {
                 // UIKit owns the window and keyboard avoidance.
                 .ignoresSafeArea()
             } else {
-                swiftUITabs(selection: navigationCurrentView)
+                swiftUITabs(selection: nav.tabSelection)
             }
             #else
-            swiftUITabs(selection: navigationCurrentView)
+            swiftUITabs(selection: nav.tabSelection)
             #endif
         }
         #else
-        swiftUITabs(selection: navigationCurrentView)
+        swiftUITabs(selection: nav.tabSelection)
         #endif
     }
 
     private func swiftUITabs(selection: Binding<RootView>) -> some View {
         TabView(selection: selection) {
             Tab(value: RootView.home) {
-                RootView.home.navigationView
+                RootView.home.navigationView(in: nav)
             } label: {
                 RootView.home.label
             }
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.navigationHome)
             Tab(value: RootView.publicGames) {
-                RootView.publicGames.navigationView
+                RootView.publicGames.navigationView(in: nav)
             } label: {
                 RootView.publicGames.label
             }
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.navigationPublicGames)
             if ogs.isLoggedIn {
                 Tab(value: RootView.privateMessages) {
-                    RootView.privateMessages.navigationView.id(ogs.user?.id)
+                    RootView.privateMessages.navigationView(in: nav).id(ogs.user?.id)
                 } label: {
                     RootView.privateMessages.label
                 }
@@ -305,14 +301,14 @@ struct MainView: View {
                 )
             }
             Tab(value: RootView.profile) {
-                RootView.profile.navigationView
+                RootView.profile.navigationView(in: nav)
             } label: {
                 RootView.profile.label
             }
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.navigationProfile)
             .tabPlacement(.sidebarOnly)
             .hidden(
-                nav.main.rootView != .profile
+                nav.rootView != .profile
                     && (!ogs.isLoggedIn || horizontalSizeClass == .compact)
             )
             // Compact iPhone tab bars ignore sidebar-only placement.
@@ -320,7 +316,7 @@ struct MainView: View {
             // fold; hide it only after another destination is selected.
             TabSection("Surround") {
                 Tab(value: RootView.settings) {
-                    RootView.settings.navigationView
+                    RootView.settings.navigationView(in: nav)
                 } label: {
                     RootView.settings.label
                 }
@@ -328,10 +324,10 @@ struct MainView: View {
                 .tabPlacement(.sidebarOnly)
                 .hidden(
                     horizontalSizeClass == .compact
-                        && nav.main.rootView != .settings
+                        && nav.rootView != .settings
                 )
                 Tab(value: RootView.about) {
-                    RootView.about.navigationView
+                    RootView.about.navigationView(in: nav)
                 } label: {
                     RootView.about.label
                 }
@@ -339,12 +335,12 @@ struct MainView: View {
                 .tabPlacement(.sidebarOnly)
                 .hidden(
                     horizontalSizeClass == .compact
-                        && nav.main.rootView != .about
+                        && nav.rootView != .about
                 )
             }
             TabSection("OGS") {
                 Tab(value: RootView.browser) {
-                    RootView.browser.navigationView
+                    RootView.browser.navigationView(in: nav)
                 } label: {
                     RootView.browser.label
                 }
@@ -367,12 +363,12 @@ struct MainView: View {
         }
         #else
         .modifier(ActivityBottomAccessoryHost(bar: nav.activityBar, places: nav.activityPlaces,
-                                              root: nav.main.rootView))
+                                              root: nav.rootView))
         // Each tab's stack asks this tab bar for its screens, and only the
         // selected tab's screens count
         // (`StackRouter.hidesTabBar(tabIsSelected:selectedTabHidesTabBar:)`).
         .environment(\.usesSwiftUITabBar, true)
-        .modifier(SwiftUITabBarEarlyHideHost(selectedTab: nav.main.rootView))
+        .modifier(SwiftUITabBarEarlyHideHost(selectedTab: nav.rootView))
         #endif
     }
 
@@ -408,7 +404,7 @@ struct MainView: View {
         .onChange(of: ogs.isLoggedIn, initial: true) { _, _ in
             redirectSignedOutAccountDestination()
         }
-        .onChange(of: nav.main.rootView) { _, _ in
+        .onChange(of: nav.rootView) { _, _ in
             redirectSignedOutAccountDestination()
         }
         .onReceive(ogs.$user.map { $0?.id }.removeDuplicates()) { accountID in

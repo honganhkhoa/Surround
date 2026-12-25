@@ -342,7 +342,7 @@ struct AboutView: View {
 #if DEBUG
 #Preview("Acknowledgements") {
     let nav = NavigationService()
-    nav.main.rootView = .about
+    nav.select(.about)
     return NavigationStack {
         ThanksView()
     }
@@ -357,7 +357,7 @@ struct AboutView: View {
 
 #Preview("About") {
     let nav = NavigationService()
-    nav.main.rootView = .about
+    nav.select(.about)
     return NavigationStack {
         AboutView()
             .modifier(RootViewSwitchingMenu())

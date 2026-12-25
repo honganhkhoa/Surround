@@ -745,7 +745,7 @@ extension ActivityModel.Input {
             firstSeen: ActivitySession.firstSeen, sessionStart: 0, now: now,
             openChallenges: nav.activityLastKnown.openChallenges(live: ogs)
         )
-        input.isMessagesTabSelected = nav.main.rootView == .privateMessages
+        input.isMessagesTabSelected = nav.rootView == .privateMessages
         return input.hiding(nav.activityResults.hiddenIDs)
     }
 

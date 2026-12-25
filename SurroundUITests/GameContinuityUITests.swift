@@ -1578,4 +1578,56 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
             "value", equals: preferredChild, of: element(ID.gameBoard, in: app)
         )
     }
+
+    /// A link that opens a game in one tab closes its page in another. The two
+    /// pages share the game's chat, and the one that is left can say goodbye
+    /// last, as on iOS 18.6 and 26.5. That once ended the chat of the page on
+    /// screen: the field there showed what was typed but kept none of it, a
+    /// tap outside left the keyboard up, and Send did nothing.
+    func testALinkToTheSameGameInAnotherTabKeepsItsChat() {
+        let gameID = SurroundUITestContract.liveBannerCorrespondenceGameIDs[0]
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.liveGameBannerNavigationLaunchArgument,
+        ])
+        element(ID.screenHome, in: app)
+        XCUIDevice.shared.system.open(URL(string: "surround://publicGames/\(gameID)")!)
+        element(ID.gameDetail(gameID), in: app)
+        typeDraft("1", in: app)
+
+        // The first page is popped before Home's is pushed, and both have the
+        // same identifiers. In the regular layout, as on an iPad or a large
+        // phone on its side, Home's opens with its chat, as the first one's
+        // was open, and a tap on Chat would close it. In the compact layout
+        // it opens without.
+        let isRegularLayout = app.descendants(matching: .any)
+            .matching(identifier: ID.gameAnalyzeToggle).firstMatch.exists
+        XCUIDevice.shared.system.open(URL(string: "surround://home/\(gameID)")!)
+        if isRegularLayout {
+            XCTAssertTrue(pollUntil(timeout: 10) { !chatInputHasKeyboardFocus(in: app) },
+                          "The first page's keyboard goes as the link is followed.")
+        } else {
+            XCTAssertTrue(pollUntil(timeout: 10) { !app.scrollViews[ID.gameChatLog].exists },
+                          "The first page's chat goes as the link is followed.")
+            openGameChat(in: app)
+        }
+        let input = element(ID.gameChatInput, in: app, matching: .textField)
+        assertProperty("value", equals: "1", of: input)
+        tap(input, description: "Go on with the draft on Home's page", in: app)
+        input.typeText("2")
+        assertProperty("value", equals: "12", of: input)
+        dismissSoftwareKeyboardIfNeeded(in: app)
+        tap(ID.gameChatSend, in: app, matching: .button)
+        XCTAssertTrue(pollUntil(timeout: 10) {
+            let text = input.value as? String ?? ""
+            return text.isEmpty || text == input.placeholderValue
+        }, "Send takes the draft.")
+
+        // Only from Home's page does Back lead to Home.
+        guard let back = visibleBack(NSPredicate(
+            format: "identifier IN %@ OR (identifier != %@ AND (label == %@ OR label == %@))",
+            ["BackButton", ID.gameBack], ID.gameActiveGamesButton, "Active games", "Back"
+        ), in: app, description: "the game's Back") else { return }
+        tap(back, description: "Back to Home", in: app)
+        element(ID.screenHome, in: app)
+    }
 }

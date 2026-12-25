@@ -284,7 +284,7 @@ struct GameplaySettings: View {
 #if DEBUG
 #Preview("Settings — Signed out, Dark") {
     let nav = NavigationService()
-    nav.main.rootView = .settings
+    nav.select(.settings)
     return AppNavigationStack {
         SettingsView()
             .modifier(RootViewSwitchingMenu())
@@ -297,7 +297,7 @@ struct GameplaySettings: View {
 
 #Preview("Settings — Signed in") {
     let nav = NavigationService()
-    nav.main.rootView = .settings
+    nav.select(.settings)
     return AppNavigationStack {
         SettingsView()
             .modifier(RootViewSwitchingMenu())

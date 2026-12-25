@@ -186,7 +186,7 @@ final class ConversationDraftStoreTests: XCTestCase {
         }
         router.returnTo(.messagesConversation(firstPlayer.id))
         XCTAssertEqual(router.path, [.messagesConversation(firstPlayer.id)])
-        router.path.removeLast()
+        router.back()
         router.reset(preserving: nil)
         XCTAssertTrue(router.path.isEmpty)
         XCTAssertTrue(router.users.isEmpty)
@@ -233,7 +233,7 @@ final class ConversationDraftStoreTests: XCTestCase {
             XCTAssertTrue(current === bookmark)
             XCTAssertEqual(current.messageKey, "older-history-message")
             XCTAssertFalse(current.isAtEndOfChat)
-            router.path.removeLast()
+            router.back()
         }
         XCTAssertTrue(router.path.isEmpty)
         XCTAssertTrue(router.users.isEmpty)

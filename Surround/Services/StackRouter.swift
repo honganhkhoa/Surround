@@ -31,9 +31,20 @@ extension StackRoute {
         }
     }
 
+    /// A route of the window's own lists: Home's game, Game history and its
+    /// game, and Public games' game.
+    var isAListsOwn: Bool {
+        switch self {
+        case .homeGame, .gameHistory, .historyGame, .publicGame: true
+        default: false
+        }
+    }
+
     /// Whether the screen draws Activity's custom bar where its window hosts
     /// one: every pushed screen but Game Detail's routes, a linked game's
-    /// loading and error screens included, and conversations.
+    /// loading and error screens included, and conversations. Before iPadOS 26
+    /// it also tells the iPad container from when on the tab bar can come back
+    /// (`IPadTabBarRequests`).
     var drawsActivityBar: Bool {
         switch self {
         case .homeGame, .historyGame, .publicGame, .game, .messagesConversation, .conversation: false
@@ -74,9 +85,16 @@ final class RootOpponentSelection {
 }
 
 /// One instance belongs to one navigation stack, including each presented sheet.
+/// A tab's own stack belongs to the window (`NavigationService.stack(for:)`);
+/// a presented stack's belongs to its view.
 /// Conversation drafts belong to the window (ConversationDraftStore), so no
 /// route change here can drop one.
 final class StackRouter: ObservableObject {
+    /// A tab's own stack, or with nil a sheet's, a cover's or a popover's.
+    init(tab: RootView? = nil) {
+        tabRoot = tab
+    }
+
     /// Compact presentation of Messages' selected root peer. Generic Profile
     /// conversations keep their own route, including when they share this peer.
     func presentMessagesConversation(_ user: OGSUser) {
@@ -97,43 +115,56 @@ final class StackRouter: ObservableObject {
         }
     }
 
-    @Published var path: [StackRoute] = [] {
+    /// The routes over the stack's root. A screen pushed as a view
+    /// (`AppNavigationLink`, `appNavigationDestination`) is not among them.
+    ///
+    /// Only this file writes it: the stack's own actions, and SwiftUI's
+    /// `NavigationStack` (`StackHost`). SwiftUI writes what is on screen
+    /// already, after Back, a swipe back, UIKit's own pop of a tab that is
+    /// chosen again, or a value link's push, so the path takes whatever it
+    /// writes. Were a write refused, the screen would stay as SwiftUI has it,
+    /// and the path would say something else (iOS 18 to 27).
+    @Published fileprivate(set) var path: [StackRoute] = [] {
         didSet {
             discardInactiveState()
-            reportTopRouteShowsGame()
+            if path.last != oldValue.last { topRouteReport?(path.last) }
             notePoppedScreens(after: oldValue)
             updateScreensHideTabBar()
         }
     }
 
-    /// The top route shows Game Detail: a game's route, a linked game's
-    /// loading and error screens included.
-    var topRouteShowsGame: Bool { path.last?.showsGameDetail == true }
-
-    /// Told as the top route starts or stops showing Game Detail, from the
-    /// path's own change: as soon as a game is asked for, before the game's
-    /// first layout. A tab's stack in the iPad container installs it, so the
-    /// container takes the Activity bar away before a game lays out beside it.
-    private var topRouteShowsGameReport: ((Bool) -> Void)?
-    private var reportedTopRouteShowsGame = false
-
-    /// Installs `report` and tells it at once whether the top route shows a
-    /// game now; later, each time that changes. Nil stops the reports.
-    func reportTopRouteShowsGame(to report: ((Bool) -> Void)?) {
-        topRouteShowsGameReport = report
-        reportedTopRouteShowsGame = topRouteShowsGame
-        report?(reportedTopRouteShowsGame)
+    #if TESTING
+    /// SwiftUI's part in the unit tests, which draw no stack.
+    func swiftUIWrites(_ path: [StackRoute]) {
+        self.path = path
     }
+    #endif
 
-    private func reportTopRouteShowsGame() {
-        let shows = topRouteShowsGame
-        guard shows != reportedTopRouteShowsGame else { return }
-        reportedTopRouteShowsGame = shows
-        topRouteShowsGameReport?(shows)
+    /// Told the top route, nil for the root, as it changes, from the path's
+    /// own change: as soon as a game is asked for, before the game's first
+    /// layout, and as soon as it is left. A tab's stack in the iPad container
+    /// installs it, so the container takes the Activity bar away before a
+    /// game lays out beside it. On iPadOS 18, in a window with a sidebar, it
+    /// also brings the tab bar back as the slide away from a game starts
+    /// (`IPadTabBarRequests`).
+    private var topRouteReport: ((StackRoute?) -> Void)?
+
+    /// Installs `report` and tells it the top route at once; later, each time
+    /// that changes. Nil stops the reports.
+    func reportTopRoute(to report: ((StackRoute?) -> Void)?) {
+        topRouteReport = report
+        report?(path.last)
     }
 
     private(set) var users: [Int: OGSUser] = [:]
-    @Published private(set) var games: [Int: Game] = [:]
+    /// What each of the stack's game routes shows (`GamePage`). A page comes
+    /// with its route and goes with it (`discardInactiveState()`).
+    @Published private(set) var pages: [StackRoute: GamePage] = [:]
+    /// The loads of the pages that show loading, by their tickets. A load
+    /// ends as its page is replaced or goes, whatever the page's views do.
+    private var pageLoads: [LoadTicket: AnyCancellable] = [:]
+    /// The number of the stack's latest ticket.
+    private var lastTicket: UInt64 = 0
     private(set) var activeGamesByPlayer: [Int: ProfileActiveGames] = [:]
     private(set) var aboutProfilesByPlayer: [Int: OGSPlayerProfile] = [:]
     private(set) var drafts: [UUID: ChallengeDraft] = [:]
@@ -143,6 +174,71 @@ final class StackRouter: ObservableObject {
     func setActive(_ active: Bool) {
         guard isActive != active else { return }
         isActive = active
+    }
+
+    /// The views on screen that draw this stack, each with whether its tab
+    /// is the selected one; the stack is active while any such view's is. A
+    /// tab's stack outlives its views: while SwiftUI builds a tab again, as
+    /// for a new account, the new view appears before the old one goes.
+    private var hosts: [UUID: Bool] = [:] {
+        didSet { setActive(hosts.values.contains(true)) }
+    }
+
+    /// The view `host`, which draws this stack, came on screen. A view says
+    /// it through its window (`NavigationService.hostAppeared`).
+    func hostAppeared(_ host: UUID, inSelectedTab isSelected: Bool) {
+        hosts[host] = isSelected
+    }
+
+    /// The view `host` left the screen.
+    func hostDisappeared(_ host: UUID) {
+        hosts[host] = nil
+    }
+
+    /// The window selected another tab. A view that is not on screen has no
+    /// say, nor has one that has outlived its window.
+    func tabChanged(for host: UUID, isSelected: Bool) {
+        guard hosts[host] != nil else { return }
+        hosts[host] = isSelected
+    }
+
+    /// Says that this stack's window closes. What followed the stack for a
+    /// view of that window, which can outlive it, lets go for good, as a Game
+    /// Detail's connection does (`GameDetailConnectionCoordinator`).
+    let windowCloses = PassthroughSubject<Void, Never>()
+
+    /// This stack's window has closed, or the system took it away until the
+    /// person comes back to it (`NavigationService.windowClosed()`). The
+    /// stack forgets the window's views, which may never say that they left
+    /// the screen, and starts over, as when each view owned its stack: a
+    /// window that comes back shows each tab's root, or the game or Game
+    /// history its list showed. A sheet that it shows again has a new stack.
+    func windowClosed() {
+        windowCloses.send()
+        hosts = [:]
+        startOver()
+    }
+
+    /// What a new stack has: no screen over its root, and nothing asked of
+    /// the tab bar or reported to the tab's container. A tab's lists keep
+    /// their games, and Home its Game history, with the pages they show:
+    /// those were the window's to keep when each view owned its stack, and
+    /// came back with the tab's views. SwiftUI then builds a list under its
+    /// game too, and it takes up a link that came meanwhile (seen on iOS
+    /// 18.6, 26.5 and 27.2). The game's new screen asks for the tab bar to
+    /// hide as it appears; the old one's request would last as long as its
+    /// state, which can outlive the window, and hide the tab bar at the
+    /// tab's root.
+    private func startOver() {
+        topRouteReport = nil
+        tabBarRequests = [:]
+        poppedTabBarOwners = []
+        let kept = path.filter(\.isAListsOwn)
+        if path != kept { path = kept }
+        updateScreensHideTabBar()
+        hidTabBarWhileSelected = false
+        followsSelectedTab = false
+        openThatClearedTab = nil
     }
 
     /// Whether the screen for `route` is on top: nothing is pushed above it and
@@ -260,15 +356,17 @@ final class StackRouter: ObservableObject {
         return followsSelectedTab ? selectedTabHidesTabBar : hidTabBarWhileSelected
     }
 
+    /// Pushes the screen for `route`, unless the path holds it already. A
+    /// game's route comes only with its page, from the window
+    /// (`put(_:showsCarousel:at:_:by:)`), so this refuses one. Game history
+    /// takes the place of whatever the stack shows, in one change of the
+    /// path: Home's game and Game history are siblings, and neither lies over
+    /// the other.
     func present(_ route: StackRoute) {
-        guard !path.contains(route) else { return }
-        switch route {
-        case .homeGame, .gameHistory, .publicGame:
-            // A list's own routes take the place of whatever its stack shows,
-            // in one change of the path (`reset(in:using:)` says why). Home's
-            // game and Game history are siblings: neither lies over the other.
+        guard !route.showsGameDetail, !path.contains(route) else { return }
+        if route == .gameHistory {
             path = [route]
-        default:
+        } else {
             path.append(route)
         }
     }
@@ -278,35 +376,64 @@ final class StackRouter: ObservableObject {
         path.removeSubrange(index...)
     }
 
+    /// The screens over `route` go. With none over it, or with no such
+    /// route, the path stays as it is, unwritten.
     func returnTo(_ route: StackRoute) {
-        guard let index = path.firstIndex(of: route) else { return }
+        guard let index = path.firstIndex(of: route), index < path.count - 1 else { return }
         path = Array(path.prefix(through: index))
     }
 
+    /// Back to `route`, or else to the root. A stack already there is left
+    /// unwritten.
     func reset(preserving route: StackRoute?) {
         if let route, path.contains(route) { returnTo(route) }
-        else { path = [] }
+        else if !path.isEmpty { path = [] }
     }
 
-    /// Every tab's stack goes back to its root, or to the game that stays
-    /// open in it. A game that opens in this tab takes the place of its
-    /// screens itself, in one change of the path (`present(_:)`).
+    /// Where `put(_:showsCarousel:at:_:by:)` puts a game's route.
+    enum Placement {
+        /// In place of every screen of the stack: the path becomes the route
+        /// alone, in one change, or stays as it is when it is that already.
+        ///
+        /// Were the screens to go first and the game to be pushed a moment
+        /// later, as it used to be, SwiftUI on iOS 18 and 26 can write the
+        /// path back as empty after the push: the app lets go of the game,
+        /// and its page stays on screen with nothing in it. It happens when
+        /// the push is asked for before the tab's list is back, some 50 ms
+        /// after the pop. A link's game that has to be fetched still comes
+        /// in a second change (`clearTab(for:)`), but only once OGS has
+        /// answered, which takes some 300 ms.
+        case alone
+        /// Over the stack's screens: pushed, or, where the path holds the
+        /// route already, the screens over it go.
+        case onTop
+        /// Only the page of the route on top changes; the path never does.
+        case inPlace
+    }
+
+    /// Puts a page that shows `content` at `route`, a game's route, with a
+    /// new ticket, and the route where `placement` says, in one change of
+    /// the path at most. The load of the page it replaces ends. Where
+    /// `.inPlace` finds the route not on top, or `route` shows no game, it
+    /// changes nothing.
     ///
-    /// Were they to go first and the game to be pushed a moment later, as it
-    /// used to be, SwiftUI on iOS 18 and 26 can write the path back as empty
-    /// after the push: the app lets go of the game, and its page stays on
-    /// screen with nothing in it. It happens when the push is asked for before
-    /// the tab's list is back, some 50 ms after the pop. A game that has to be
-    /// fetched still comes in a second change (`clearTab(for:using:)`), but
-    /// only once OGS has answered, which takes some 300 ms.
-    func reset(in rootView: RootView?, using navigation: NavigationService) {
-        let route: StackRoute? = switch navigation.preservingActiveGameOnReset {
-        case .home: .homeGame
-        case .publicGames: .publicGame
-        default: nil
+    /// Only the window puts a game on a stack, and only it answers a page's
+    /// load (`PageWriter`). A view asks the window for a pick or an open.
+    func put(_ content: GamePage.Content, showsCarousel: Bool = false, at route: StackRoute,
+             _ placement: Placement, by _: PageWriter) {
+        guard route.showsGameDetail else { return }
+        if placement == .inPlace, !isOnTop(route) { return }
+        // The page first: the path's change keeps only the pages of its
+        // routes.
+        setPage(content, showsCarousel: showsCarousel, at: route)
+        switch placement {
+        case .alone:
+            if path != [route] { path = [route] }
+        case .onTop:
+            if path.contains(route) { returnTo(route) } else { path.append(route) }
+        case .inPlace:
+            break
         }
-        if let route, !path.contains(route), navigation.opensGame(in: rootView) { return }
-        reset(preserving: route)
     }
 
     /// The open that cleared this tab last.
@@ -316,23 +443,15 @@ final class StackRouter: ObservableObject {
     /// and the list can say so. The tab's own game stays, while there is one.
     /// An open does this once: one that failed starts over as the list
     /// reappears, which can be in the middle of a swipe back.
-    func clearTab(for open: PendingGameOpen, using navigation: NavigationService) {
+    func clearTab(for open: PendingGameOpen) {
         guard open.clearsItsTab, open.id != openThatClearedTab else { return }
         openThatClearedTab = open.id
         let route: StackRoute? = switch open.rootView {
-        case .home where navigation.home.activeGame != nil: .homeGame
-        case .publicGames where navigation.publicGames.activeGame != nil: .publicGame
+        case .home: .homeGame
+        case .publicGames: .publicGame
         default: nil
         }
         reset(preserving: route)
-    }
-
-    /// The list at the root of a tab's stack shows one of its own routes, or
-    /// closes it. A game that opens in this tab takes the route's place
-    /// itself, as it does in `reset(in:using:)`.
-    func follow(_ isPresented: Bool, of route: StackRoute, in rootView: RootView?, using navigation: NavigationService) {
-        if isPresented { present(route) }
-        else if !navigation.opensGame(in: rootView) { remove(route) }
     }
 
     func openProfile(_ user: OGSUser, selectionID: UUID? = nil) {
@@ -374,11 +493,10 @@ final class StackRouter: ObservableObject {
     /// does: a game opened from a profile there closes the list and opens
     /// in the window instead of being pushed.
     var gameOpenOverride: ((Int) -> Void)?
-    /// The tab whose own stack this is, which that stack sets as it appears;
-    /// nil in a sheet, a cover or a popover. A game picked on a tab's stack
-    /// takes the place of the opens that would replace it
-    /// (`NavigationService.gameIsPicked(on:)`).
-    var tabRoot: RootView?
+    /// The tab whose own stack this is; nil in a sheet, a cover or a
+    /// popover. A game picked on a tab's stack takes the place of the opens
+    /// that would replace it (`NavigationService.gameIsPicked(on:)`).
+    let tabRoot: RootView?
     /// The connection status of the Activity list in this stack, while the
     /// list is in it. The cards the list pushes dim their actions by it, as
     /// its rows do, and a conversation pushed above it is Activity's.
@@ -395,61 +513,108 @@ final class StackRouter: ObservableObject {
         activityListRoute = route
     }
 
-    /// Opening a game already below the profile returns to that same screen,
-    /// retaining its analysis, chat draft and connection owner. On a tab's
-    /// own stack the game is a pick on that tab.
+    /// The person picked a game on a profile or in a history on this stack.
     func openGame(_ game: Game, using navigation: NavigationService) {
         guard let gameID = game.ogsID, gameID > 0 else { return }
-        if let gameOpenOverride {
-            gameOpenOverride(gameID)
-            return
-        }
-        if let tabRoot { navigation.gameIsPicked(on: tabRoot) }
-        if returnToExistingGame(gameID: gameID, using: navigation) { return }
-        games[gameID] = game
-        present(.game(gameID))
+        openGame(gameID, using: navigation) { game }
     }
 
     /// A biography's game link stays in its originating stack, where it is a
-    /// pick like any other. Cached models retain their connection owner; an
-    /// uncached destination loads REST detail.
+    /// pick like any other. Cached models retain their connection owner; for
+    /// any other game the window loads its REST detail into the route's page
+    /// (`NavigationService.loadPage(at:in:)`).
     func openGame(gameID: Int, using navigation: NavigationService, service: OGSService) {
         guard gameID > 0 else { return }
-        if let gameOpenOverride {
-            gameOpenOverride(gameID)
-            return
+        openGame(gameID, using: navigation) {
+            service.knownProfileGame(gameID: gameID) ?? service.cachedOverviewGame(gameID: gameID)
         }
-        if let tabRoot { navigation.gameIsPicked(on: tabRoot) }
-        if returnToExistingGame(gameID: gameID, using: navigation) { return }
-        if let game = service.knownProfileGame(gameID: gameID)
-            ?? service.cachedOverviewGame(gameID: gameID) {
-            games[gameID] = game
-        }
-        present(.game(gameID))
     }
 
-    private func returnToExistingGame(gameID: Int, using navigation: NavigationService) -> Bool {
-        let existingGames: [(StackRoute, Game?)] = [
-            (.homeGame, navigation.home.activeGame),
-            (.historyGame, navigation.gameHistory.activeGame),
-            (.publicGame, navigation.publicGames.activeGame),
-        ]
-        if let route = existingGames.first(where: { path.contains($0.0) && $0.1?.ogsID == gameID })?.0 {
+    /// Opening a game already below the profile returns to that same screen,
+    /// retaining its analysis, chat draft and connection owner. The window
+    /// puts any other over the stack's screens, with the app's own copy if
+    /// `atHand` finds one. On a tab's own stack either is a pick on that tab.
+    private func openGame(_ gameID: Int, using navigation: NavigationService, atHand: () -> Game?) {
+        if let gameOpenOverride { return gameOpenOverride(gameID) }
+        if let route = routeShowing(gameID: gameID) {
+            if let tabRoot { navigation.gameIsPicked(on: tabRoot) }
             returnTo(route)
-            return true
+        } else {
+            navigation.showProfileGame(gameID, atHand: atHand(), in: self)
         }
+    }
+
+    /// The route of this stack that shows the game `gameID` already: a
+    /// list's, or else a profile's.
+    private func routeShowing(gameID: Int) -> StackRoute? {
+        let listRoutes: [StackRoute] = [.homeGame, .historyGame, .publicGame]
+        if let route = listRoutes.first(where: { path.contains($0) && pages[$0]?.gameID == gameID }) { return route }
         let route = StackRoute.game(gameID)
-        if path.contains(route) {
-            returnTo(route)
-            return true
-        }
-        return false
+        return path.contains(route) ? route : nil
     }
 
-    func updateGame(_ game: Game?, for gameID: Int) {
-        guard path.contains(.game(gameID)), let game, game.ogsID == gameID else { return }
-        guard games[gameID] !== game else { return }
-        games[gameID] = game
+    /// Game Detail's own copy of the game that the page at `route` shows,
+    /// as the game's connection gives it one. A page still loading, or
+    /// another game, changes nothing.
+    func updateShownGame(_ game: Game?, at route: StackRoute) {
+        guard let game, let shown = pages[route]?.game,
+              shown.ogsID == game.ogsID, shown !== game else { return }
+        pages[route]?.content = .shown(game)
+    }
+
+    /// Puts a page that shows `content` at `route`, with a new ticket, and
+    /// ends the load of the page it replaces. Pushes nothing: the route
+    /// comes on the stack in the same turn.
+    private func setPage(_ content: GamePage.Content, showsCarousel: Bool, at route: StackRoute) {
+        lastTicket += 1
+        let ticket = LoadTicket(route: route, number: lastTicket)
+        if let replaced = pages[route] { pageLoads[replaced.ticket] = nil }
+        pages[route] = GamePage(content: content, showsCarousel: showsCarousel, ticket: ticket)
+    }
+
+    /// Holds `load` for the page `ticket` names, while that page stays and
+    /// still shows loading. Otherwise the load ends here.
+    func keep(_ load: AnyCancellable, for ticket: LoadTicket, by _: PageWriter) {
+        guard let page = pages[ticket.route], page.ticket == ticket, page.isLoading else { return }
+        pageLoads[ticket] = load
+    }
+
+    /// Whether the page `ticket` names has its load already: one under way,
+    /// or one whose answer waits to reach the page.
+    func hasLoad(for ticket: LoadTicket) -> Bool { pageLoads[ticket] != nil }
+
+    /// The game that the page `ticket` names was loading comes. A page that
+    /// has gone, holds another ticket or no longer loads changes nothing,
+    /// and neither does another game. Says whether the page shows it.
+    @discardableResult
+    func fill(_ ticket: LoadTicket, with game: Game, by _: PageWriter) -> Bool {
+        guard let page = pages[ticket.route], page.ticket == ticket,
+              case .loading(let gameID) = page.content, game.ogsID == gameID else { return false }
+        pageLoads[ticket] = nil
+        pages[ticket.route]?.content = .shown(game)
+        return true
+    }
+
+    /// The game that the page `ticket` names was loading could not be
+    /// loaded, and the page says so. Like `fill(_:with:by:)`, it changes only
+    /// that page while it loads. Says whether it did.
+    @discardableResult
+    func fail(_ ticket: LoadTicket, by _: PageWriter) -> Bool {
+        guard let page = pages[ticket.route], page.ticket == ticket,
+              case .loading(let gameID) = page.content else { return false }
+        pageLoads[ticket] = nil
+        pages[ticket.route]?.content = .failed(gameID: gameID)
+        return true
+    }
+
+    /// The page at `route`, a game's route on the stack whose game has not
+    /// come, shows loading again with a new ticket, for the window to load
+    /// (`NavigationService.retryPage(at:in:)`). A page that shows its game
+    /// stays. Says whether it starts again.
+    func startPageAgain(at route: StackRoute, by _: PageWriter) -> Bool {
+        guard case .game(let gameID) = route, path.contains(route), pages[route]?.game == nil else { return false }
+        setPage(.loading(gameID: gameID), showsCarousel: pages[route]?.showsCarousel ?? false, at: route)
+        return true
     }
 
     func openHistory(for user: OGSUser, opponentID: Int? = nil) {
@@ -576,10 +741,11 @@ final class StackRouter: ObservableObject {
             }
         })
         users = users.filter { playerIDs.contains($0.key) }
-        let gameIDs = Set(path.compactMap { route -> Int? in
-            if case .game(let id) = route { return id }; return nil
-        })
-        games = games.filter { gameIDs.contains($0.key) }
+        // A page goes with its route, and its load with it.
+        if pages.keys.contains(where: { !path.contains($0) }) {
+            for (route, page) in pages where !path.contains(route) { pageLoads[page.ticket] = nil }
+            pages = pages.filter { path.contains($0.key) }
+        }
         let activeListIDs = Set(path.compactMap { route -> Int? in
             if case .playerActiveGames(let id) = route { return id }; return nil
         })
@@ -605,6 +771,52 @@ final class StackRouter: ObservableObject {
     }
 }
 
+/// What a game's route shows: its game, or a screen of its own while the
+/// window loads the game, or after the load failed. The page is the
+/// stack's (`StackRouter.pages`), and so is its load, never a view's.
+struct GamePage {
+    enum Content {
+        case loading(gameID: Int)
+        case failed(gameID: Int)
+        case shown(Game)
+    }
+
+    fileprivate(set) var content: Content
+    /// Whether Game Detail may offer the picker of the user's games: on
+    /// Home's game where Home says so, and never on a history or a profile
+    /// game. Public games' game keeps Game Detail's default, true, though
+    /// only Home's route has the picker (`GameControlSwitch`).
+    let showsCarousel: Bool
+    /// This page among all its stack has had: a load answers only the page
+    /// it was started for.
+    let ticket: LoadTicket
+
+    /// The game the page shows, once it has come.
+    var game: Game? {
+        if case .shown(let game) = content { game } else { nil }
+    }
+
+    var isLoading: Bool {
+        if case .loading = content { true } else { false }
+    }
+
+    /// The game the page is for, shown or not.
+    var gameID: Int? {
+        switch content {
+        case .loading(let gameID), .failed(let gameID): gameID
+        case .shown(let game): game.ogsID
+        }
+    }
+}
+
+/// One page of one stack, and with it the load started for that page: the
+/// load's answer fills or fails that page alone, never a later one at the
+/// same route (`StackRouter.fill(_:with:by:)`).
+struct LoadTicket: Hashable {
+    let route: StackRoute
+    fileprivate let number: UInt64
+}
+
 /// The stacks of one window's tabs in SwiftUI's `TabView`, so that a tab
 /// that isn't selected can ask the tab bar for what the selected tab asks
 /// (`StackRouter.hidesTabBar(tabIsSelected:selectedTabHidesTabBar:)`).
@@ -626,8 +838,10 @@ final class SwiftUITabStacks: ObservableObject {
         router.tabStacks = self
     }
 
-    /// Whether `tab`'s screens ask for the tab bar to hide. A tab that has
-    /// not been shown yet has no stack, and asks for nothing.
+    /// Whether `tab`'s screens ask for the tab bar to hide. A tab whose
+    /// stack has not been drawn yet is not registered here, and its screens
+    /// have asked for nothing; the window's stack for it may already hold
+    /// screens.
     func screensHideTabBar(in tab: RootView) -> Bool {
         stacks[tab]?.router?.screensHideTabBar ?? false
     }
@@ -664,6 +878,50 @@ struct AppSidebarInsets: Equatable {
         guard let closed else { return false }
         return current.top > max(physicalTop, closed.top) + 0.5
             || current.bottom > max(physicalBottom, closed.bottom) + 0.5
+    }
+}
+
+/// What one tab's screens ask of the tab bar in the iPad container
+/// (`appTabBarHidden(_:)`), and for how long.
+///
+/// A screen asks from when it appears until it has gone, which is after its
+/// slide. On iPadOS 18 that is late in a window with a sidebar, shown or
+/// hidden: a list takes no tap during the slide, and few or none while UIKit
+/// then brings the bars back. So there they come back as the slide starts, and
+/// what the screens that were left ask counts no more.
+///
+/// From iPadOS 26 on a list and Back can take taps during the slide, and beside
+/// an open sidebar they lose most of them if the bars move meanwhile. In a
+/// narrow window the tab bar lies at the bottom, as on an iPhone. In both cases
+/// it comes back once the screen has gone.
+struct IPadTabBarRequests {
+    /// The screens that ask for no tab bar and have not gone.
+    private var screens = Set<UUID>()
+    /// The tab's top route; nil is the root.
+    private var topRoute: StackRoute?
+    private var count = true
+
+    var hideTabBar: Bool { count && !screens.isEmpty }
+
+    /// A screen that comes on screen counts at once. As a swipe back brings a
+    /// game up, the path still ends with the screen above it.
+    mutating func setTabBarHidden(_ hidden: Bool, by screen: UUID) {
+        if !hidden { screens.remove(screen) }
+        else if screens.insert(screen).inserted { count = true }
+    }
+
+    /// The tab's top route changed; nil is the root. It counts from
+    /// `applyTopRoute(hasSidebar:)` on. From iPadOS 26 on the container calls
+    /// neither.
+    mutating func setTopRoute(_ route: StackRoute?) { topRoute = route }
+
+    /// The update that changed the top route is over. With a game or a
+    /// conversation on top, what the screens ask counts. A screen with a tab
+    /// bar ends that for the screens that were left, if the window has a
+    /// sidebar, shown or hidden.
+    mutating func applyTopRoute(hasSidebar: Bool) {
+        if topRoute?.drawsActivityBar == false { count = true }
+        else if hasSidebar { count = false }
     }
 }
 
@@ -1016,7 +1274,7 @@ extension View {
 /// hosts and a cancelled back swipe all send disappear and appear while the
 /// screen stays on top of its own stack. Appearing and disappearing only
 /// refresh from the path. The registration ends when SwiftUI drops the
-/// screen's state, including in a scene the system disconnects.
+/// screen's state, which can be some time after its window has closed.
 private struct ActivityPlaceRegistration: ViewModifier {
     @EnvironmentObject private var nav: NavigationService
     @EnvironmentObject private var stackRouter: StackRouter
@@ -1061,8 +1319,8 @@ private struct ActivityPlaceRegistration: ViewModifier {
 extension View {
     /// Hides Activity's bar while this screen is on top of its tab's stack:
     /// Game Detail and conversations. Pass nil while the screen shows
-    /// nothing that hides it. Apply inside an AppNavigationStack, which
-    /// supplies the StackRouter and the tab.
+    /// nothing that hides it. Apply inside a stack (`TabStack` or
+    /// `AppNavigationStack`), which supplies the StackRouter and the tab.
     func activityPlace(_ place: ActivityModel.Place?) -> some View {
         modifier(ActivityPlaceRegistration(place: place))
     }
@@ -1138,6 +1396,9 @@ struct AppVerticalToolbarGroup<Content: View>: ToolbarContent {
 
 /// Direct-view pushes need the same content layout as the stack's routed pushes.
 /// Use a value-based NavigationLink for StackRoute, or this wrapper for views.
+/// Never link to a game's route by its value: SwiftUI would push it with no
+/// page. A game comes with its page, through `StackRouter.openGame(_:using:)`
+/// or the window.
 struct AppNavigationLink<Label: View, Destination: View>: View {
     private let destination: () -> Destination
     private let label: Label
@@ -1169,7 +1430,7 @@ struct AppNavigationLink<Label: View, Destination: View>: View {
 
 extension View {
     /// Boolean destinations have their own navigation content host, independent
-    /// of the root and StackRoute destination builder in AppNavigationStack.
+    /// of the root and StackRoute destination builder of a stack (`StackHost`).
     func appNavigationDestination<Destination: View>(
         isPresented: Binding<Bool>,
         @ViewBuilder destination: @escaping () -> Destination
@@ -1213,24 +1474,73 @@ private struct OwningTabRootKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// The tab whose stack shows this view. AppNavigationStack sets it from
-    /// its rootView, so it is nil in presented stacks (sheets, popovers) and
-    /// in roots without tabs (compatibility scenes, previews).
+    /// The tab whose stack shows this view. Every stack sets it
+    /// (`StackHost`): a tab's stack to its tab, and a presented stack
+    /// (sheets, covers, popovers) or a root without tabs (compatibility
+    /// scenes, previews) to nil, so presented content never takes its
+    /// presenter's tab.
     var owningTabRoot: RootView? {
         get { self[OwningTabRootKey.self] }
         set { self[OwningTabRootKey.self] = newValue }
     }
 }
 
-/// Owns the root and StackRoute destination layout. Direct-view and Boolean
-/// pushes use AppNavigationLink/appNavigationDestination for the same policy.
+/// A tab's own stack. Its router is the window's
+/// (`NavigationService.stack(for:)`), made with the window and kept for its
+/// life: SwiftUI may build this view again, as it does Messages' for a new
+/// account, and Profile's in the UIKit containers; the window has emptied
+/// those two stacks itself by then (`NavigationService.attach(_:)`). As the
+/// window closes, the stack starts over: back to its root, or to the game or
+/// Game history its list showed, with their pages
+/// (`StackRouter.windowClosed()`).
+struct TabStack<Content: View>: View {
+    private let navigation: StackRouter
+    private let content: () -> Content
+
+    /// `tab`'s stack in `window`.
+    init(_ tab: RootView, in window: NavigationService,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.init(window.stack(for: tab), content: content)
+    }
+
+    /// A tab's stack, the one its window made (`NavigationService.stack(for:)`).
+    init(_ stack: StackRouter, @ViewBuilder content: @escaping () -> Content) {
+        assert(stack.tabRoot != nil, "A tab's stack is the window's, which knows its tab")
+        navigation = stack
+        self.content = content
+    }
+
+    var body: some View {
+        StackHost(navigation: navigation, content: content)
+    }
+}
+
+/// The stack of a sheet's, a cover's or a popover's content, or of a root
+/// without tabs (compatibility scenes, previews). It owns its router.
 ///
 /// As the root of a sheet's, a cover's or a popover's content it takes the
 /// window's navigation from its presenter, not from the environment it
 /// inherits: `takesNavigation(of:)` hands it over. On the Mac the content's
-/// first build can come before that environment, and this body reads the
-/// navigation.
+/// first build can come before that environment, and the stack's body reads
+/// the navigation.
 struct AppNavigationStack<Content: View>: View {
+    @StateObject private var navigation = StackRouter()
+    private let content: () -> Content
+
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
+
+    var body: some View {
+        StackHost(navigation: navigation, content: content)
+    }
+}
+
+/// Owns the root and StackRoute destination layout of a tab's stack
+/// (`TabStack`) or a presented one (`AppNavigationStack`). Direct-view and
+/// Boolean pushes use AppNavigationLink/appNavigationDestination for the
+/// same policy.
+private struct StackHost<Content: View>: View {
     @EnvironmentObject private var nav: NavigationService
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
     private var gameThemeID = SurroundTheme.standard.rawValue
@@ -1239,17 +1549,17 @@ struct AppNavigationStack<Content: View>: View {
     @Environment(\.duoTabContext) private var duoTabContext
     #endif
     @Environment(\.usesSwiftUITabBar) private var usesSwiftUITabBar
-    @StateObject private var navigation = StackRouter()
-    @State private var isVisible = false
-    var rootView: RootView? = nil
-    init(rootView: RootView? = nil, router: StackRouter? = nil,
-         @ViewBuilder content: @escaping () -> Content) {
-        self.rootView = rootView
-        _navigation = StateObject(wrappedValue: router ?? StackRouter())
+    /// The tab whose own stack this is; nil for a presented stack.
+    private var rootView: RootView? { navigation.tabRoot }
+    @ObservedObject private var navigation: StackRouter
+    private let content: () -> Content
+    /// This view among those that draw its stack.
+    @State private var host = UUID()
+
+    init(navigation: StackRouter, content: @escaping () -> Content) {
+        self.navigation = navigation
         self.content = content
     }
-
-    @ViewBuilder var content: () -> Content
 
     /// The native Back button belongs to this host, outside the destination's
     /// tint scope. Illustrated garden and keepsake scenes need matching ink.
@@ -1257,14 +1567,7 @@ struct AppNavigationStack<Content: View>: View {
         let theme = SurroundTheme.current(storedID: gameThemeID)
         guard theme == .nightGarden || theme == .christmasKeepsakes || theme == .paperBlossoms || theme == .sakuraStream || theme == .whittledWoodland || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb || theme == .summitMist || theme == .dahliaNursery,
               let route = navigation.path.last else { return nil }
-        let hasLoadedGame: Bool = switch route {
-        case .homeGame: nav.home.activeGame != nil
-        case .historyGame: nav.gameHistory.activeGame != nil
-        case .publicGame: nav.publicGames.activeGame != nil
-        case .game(let gameID): navigation.games[gameID] != nil
-        default: false
-        }
-        return hasLoadedGame ? theme.foreground : nil
+        return navigation.pages[route]?.game != nil ? theme.foreground : nil
     }
 
     /// Whether this is a tab's own stack in SwiftUI's `TabView`. A presented
@@ -1280,8 +1583,9 @@ struct AppNavigationStack<Content: View>: View {
                 // window says it there; none in a presented stack.
                 .rootConnectionLine(rootView)
                 // Each screen draws its own custom bar, so it slides with
-                // each push and pop; a route that shows a game or a
-                // conversation draws none.
+                // each push and pop between screens that keep the tab bar. A
+                // route that shows a game or a conversation draws none, and
+                // under one the bar goes and comes in place, with the tab bar.
                 .activityCustomBar(.root)
                 .modifier(AppNavigationContentLayout())
                 .environment(\.owningStackRoute, nil)
@@ -1304,7 +1608,7 @@ struct AppNavigationStack<Content: View>: View {
         #endif
         #if os(iOS) && !targetEnvironment(macCatalyst)
         .modifier(SwiftUITabStackTabBar(
-            tab: isSwiftUITabStack ? rootView : nil, selectedTab: nav.main.rootView,
+            tab: isSwiftUITabStack ? rootView : nil, selectedTab: nav.rootView,
             router: navigation, tabStacks: nav.swiftUITabStacks
         ))
         #endif
@@ -1312,69 +1616,38 @@ struct AppNavigationStack<Content: View>: View {
         .environment(\.openPlayerProfile) { navigation.openProfile($0) }
         .environment(\.openPlayerConversation) { navigation.openConversation($0) }
         .onAppear {
-            navigation.tabRoot = rootView
-            isVisible = true
-            updateActivity()
-            reportGameRoutes()
-            reportHomesGame()
+            nav.hostAppeared(host, of: navigation, inSelectedTab: isInSelectedTab)
+            reportTopRoute()
         }
-        .onDisappear {
-            isVisible = false
-            updateActivity()
-        }
-        .onChange(of: nav.main.rootView) { _, _ in updateActivity() }
-        .onChange(of: nav.navigationResetID) { _, _ in navigation.reset(in: rootView, using: nav) }
-        .onChange(of: nav.pendingGameOpen?.id) { _, _ in
-            switch nav.pendingGameOpen?.rootView {
-            case .home: navigation.returnTo(.homeGame)
-            case .publicGames: navigation.returnTo(.publicGame)
-            default: break
-            }
+        .onDisappear { navigation.hostDisappeared(host) }
+        .onChange(of: nav.rootView) { _, _ in
+            navigation.tabChanged(for: host, isSelected: isInSelectedTab)
         }
     }
 
-    private func updateActivity() {
-        navigation.setActive(isVisible && (rootView == nil || rootView == nav.main.rootView))
-    }
+    private var isInSelectedTab: Bool { rootView == nil || rootView == nav.rootView }
 
-    /// A tab's own stack in the iPad container tells its tab's context
-    /// whether its top route shows a game, from the path itself, which every
-    /// way a game opens in a tab goes through. The container then takes its
-    /// bar away before the game's first layout. Presented stacks inherit
-    /// their presenter's context but never report for its tab.
-    private func reportGameRoutes() {
+    /// A tab's own stack in the iPad container tells its tab's context its
+    /// top route, from the path itself, which every way a game opens in a
+    /// tab, and every way it is left, goes through. The container then takes
+    /// the Activity bar away before the game's first layout. On iPadOS 18, in
+    /// a window with a sidebar, it also brings the tab bar back as the slide
+    /// away from the game starts. Presented stacks inherit their presenter's
+    /// context but never report for its tab.
+    private func reportTopRoute() {
         guard rootView != nil, let iPadTabContext else { return }
-        navigation.reportTopRouteShowsGame { [weak iPadTabContext] shows in
-            iPadTabContext?.setGameAskedFor(shows)
-        }
-    }
-
-    /// Home's own stack tells the window's navigation whether Home's game is
-    /// the screen on top. Only then does an open of another Home game
-    /// change the game in place: with a profile pushed over the game it
-    /// pops that screen (`NavigationService.homesGameIsOnTop`).
-    private func reportHomesGame() {
-        guard rootView == .home else { return }
-        nav.homesGameIsOnTop = { [weak navigation] in navigation?.isOnTop(.homeGame) == true }
+        navigation.reportTopRoute { [weak iPadTabContext] route in iPadTabContext?.setTopRoute(route) }
     }
 
     @ViewBuilder
     private func destination(for route: StackRoute) -> some View {
         switch route {
-        case .homeGame:
-            GameDetailView(currentGame: $nav.home.activeGame,
-                           allowsActiveGamesCarousel: nav.home.activeGameShowsCarousel)
+        case .homeGame, .historyGame, .publicGame, .game:
+            GameRouteScreen(route: route)
         case .gameHistory:
             GameHistoryView()
-        case .historyGame:
-            GameDetailView(currentGame: $nav.gameHistory.activeGame,
-                           allowsActiveGamesCarousel: false)
-        case .publicGame:
-            GameDetailView(currentGame: $nav.publicGames.activeGame)
         case .waitingGames:
             ActivityRouteList()
-        case .game(let gameID):
-            StackGameDestination(gameID: gameID)
         case .playerHistory(let playerID, let opponentID):
             if let player = navigation.users[playerID] {
                 GameHistoryView(player: player, opponentID: opponentID,
@@ -1417,45 +1690,86 @@ struct AppNavigationStack<Content: View>: View {
     }
 }
 
-/// Keeps a linked game's fetch and retry local to the game destination. The
-/// router owns the loaded model so covering it with Profile retains its state.
-private struct StackGameDestination: View {
-    @EnvironmentObject private var ogs: OGSService
+/// What a game's route shows, from its page (`StackRouter.pages`): Game
+/// Detail once the game has come, and until then a screen that says it
+/// loads, or that it could not. A profile's game loads through the window
+/// (`NavigationService.loadPage(at:in:)`), so the load carries on while
+/// another screen or tab hides this one; appearing again starts nothing,
+/// and only Try again or a new account loads once more. A list's game has
+/// no load of its own: its route on the stack without its page says it
+/// failed, with no Try again. As the route leaves, its page goes at once,
+/// and the screen keeps what the page showed until it has gone, or until
+/// the next game comes to the same route, which it then shows too.
+private struct GameRouteScreen: View {
+    @EnvironmentObject private var nav: NavigationService
     @EnvironmentObject private var navigation: StackRouter
-    let gameID: Int
-    @State private var attempt = 0
-    @State private var failed = false
+    let route: StackRoute
+    /// What the route's page showed last.
+    @State private var shownLast: Shown?
 
-    private struct LoadIdentity: Equatable {
-        let gameID: Int
-        let accountID: Int?
-        let attempt: Int
+    private enum Form { case game, loading, failed }
+
+    /// What a page shows, as this screen draws it.
+    private struct Shown: Equatable {
+        var form: Form
+        var gameID: Int?
+        var showsCarousel: Bool
     }
 
-    private var loadIdentity: LoadIdentity {
-        LoadIdentity(gameID: gameID, accountID: ogs.user?.id, attempt: attempt)
+    /// What the route's page shows, while it has one.
+    private var pageShows: Shown? {
+        guard let page = navigation.pages[route] else { return nil }
+        let form: Form = switch page.content {
+        case .shown: .game
+        case .loading: .loading
+        case .failed: .failed
+        }
+        return Shown(form: form, gameID: page.gameID, showsCarousel: page.showsCarousel)
+    }
+
+    private var shown: Shown {
+        if let pageShows { return pageShows }
+        // A route still on the stack has lost its page, and says so. One
+        // that is leaving keeps what its page showed, and Game Detail then
+        // draws the game it showed (`LastShownGame`).
+        if navigation.path.contains(route) {
+            return Shown(form: .failed, gameID: shownLast?.gameID ?? routesGameID, showsCarousel: false)
+        }
+        return shownLast ?? Shown(form: .loading, gameID: routesGameID, showsCarousel: false)
+    }
+
+    /// The game a profile's route is for; a list's routes say only through
+    /// their pages.
+    private var routesGameID: Int? {
+        if case .game(let gameID) = route { gameID } else { nil }
     }
 
     var body: some View {
+        let shown = shown
         Group {
-            if navigation.games[gameID] != nil {
+            switch shown.form {
+            case .game:
                 GameDetailView(currentGame: Binding(
-                    get: { navigation.games[gameID] },
-                    set: { navigation.updateGame($0, for: gameID) }
-                ), allowsActiveGamesCarousel: false)
-            } else if failed {
+                    get: { navigation.pages[route]?.game },
+                    set: { navigation.updateShownGame($0, at: route) }
+                ), allowsActiveGamesCarousel: shown.showsCarousel)
+            case .failed:
                 ContentUnavailableView {
                     Label("Unable to load game", systemImage: "squareshape.split.3x3")
                         .accessibilityIdentifier("profile.linkedGame.error")
                 } description: {
                     Text("Check your connection and try again. The game may no longer be available.")
                 } actions: {
-                    Button("Try again") { attempt += 1 }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("profile.linkedGame.retry")
+                    // Only a profile's game loads again: a list's page that
+                    // went has no game to load.
+                    if routesGameID != nil {
+                        Button("Try again") { nav.retryPage(at: route, in: navigation) }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("profile.linkedGame.retry")
+                    }
                 }
                 .navigationTitle("Game")
-            } else {
+            case .loading:
                 ProgressView("Loading game…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .navigationTitle("Game")
@@ -1466,57 +1780,14 @@ private struct StackGameDestination: View {
         // Activity's bar never shows on a game's route: the loading and error
         // screens hide it until the game loads, and then the loaded Game
         // Detail registers its own place.
-        .activityPlace(navigation.games[gameID] == nil
-            ? .game(id: gameID, isOwnGame: false, isLive: false, isOver: false) : nil)
-        .task(id: loadIdentity) { await loadGame(for: loadIdentity) }
-    }
-
-    private func loadGame(for identity: LoadIdentity) async {
-        guard navigation.games[gameID] == nil else { return }
-        failed = false
-        do {
-            for try await game in ogs.getGameDetail(gameID: gameID).values {
-                try Task.checkCancellation()
-                guard identity == loadIdentity else { return }
-                navigation.updateGame(game, for: gameID)
-                return
-            }
-            if !Task.isCancelled { failed = true }
-        } catch {
-            if !Task.isCancelled { failed = true }
+        .activityPlace(shown.form == .game
+            ? nil : .game(id: shown.gameID ?? 0, isOwnGame: false, isLive: false, isOver: false))
+        .onChange(of: pageShows, initial: true) { _, pageShows in
+            if let pageShows { shownLast = pageShows }
         }
-    }
-}
-
-/// Bridges existing external game requests to the stack's explicit routes.
-/// Profile/Challenge use the same path, so adding them cannot discard a game ancestor.
-private struct StackDestinationBinding: ViewModifier {
-    @EnvironmentObject private var nav: NavigationService
-    @EnvironmentObject private var navigation: StackRouter
-    @Environment(\.owningTabRoot) private var owningTabRoot
-    @Binding var isPresented: Bool
-    let route: StackRoute
-
-    func body(content: Content) -> some View {
-        content
-            // Acts on the binding's value, not the one the change carries.
-            // The initial action runs again whenever this view reappears, as
-            // on Back, and on iOS 18 it can carry the value from before
-            // Back cleared the binding, which would push the route again.
-            .onChange(of: isPresented, initial: true) {
-                navigation.follow(isPresented, of: route, in: owningTabRoot, using: nav)
-            }
-            .onChange(of: navigation.path) { oldPath, newPath in
-                if oldPath.contains(route), !newPath.contains(route) {
-                    isPresented = false
-                }
-            }
-    }
-}
-
-extension View {
-    func stackDestination(isPresented: Binding<Bool>, route: StackRoute) -> some View {
-        modifier(StackDestinationBinding(isPresented: isPresented, route: route))
+        #if DEBUG
+        .modifier(GameControlCycleScreen())
+        #endif
     }
 }
 #endif

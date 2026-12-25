@@ -714,6 +714,10 @@ struct ActivityBarHostState: Equatable {
     /// The iPad: the selected tab's stack has a route that shows Game Detail
     /// on top, from the stack's own signal before the game's first layout.
     var isGameAskedFor = false
+    /// The custom bar: a screen keeps the tab bar away. It is the one on top;
+    /// on an iPhone also one that was popped, and in a narrow window on
+    /// iPadOS 18 one that was popped or covered, until it has gone.
+    var isTabBarAway = false
     /// A docked software keyboard shows over the window: the keyboard
     /// notification's end frame against the window's bounds.
     var isKeyboardOverWindow = false
@@ -726,8 +730,13 @@ struct ActivityBarHostState: Equatable {
 
     /// The floating bar the window shows now; nil for none.
     /// - The custom bar: on a screen the registry doesn't hide, while no
-    ///   docked keyboard shows. The iPadOS 18 sidebar's copy takes it away
-    ///   through the policy.
+    ///   docked keyboard shows. After a game or a conversation it waits for
+    ///   the tab bar. That comes back as the slide starts in an iPadOS 18
+    ///   window with a sidebar, shown or hidden, and when that screen has gone
+    ///   on an iPhone and in a narrow iPad window. Any sooner, the bar would
+    ///   stand at the window's edge and jump as a bottom tab bar comes, or
+    ///   flash on an iPad until the sidebar comes. The iPadOS 18 sidebar's
+    ///   copy takes it away through the policy.
     /// - SwiftUI's accessory: on a screen the registry doesn't hide. A docked
     ///   keyboard hides it with the tab bar.
     /// - UIKit's accessory: also while the requested tab bar is shown and the
@@ -741,7 +750,7 @@ struct ActivityBarHostState: Equatable {
               let bar = ActivityHostPolicy.hosts(for: facts, overrides: overrides).bar else { return nil }
         switch bar {
         case .customBar:
-            return isKeyboardOverWindow ? nil : bar
+            return isKeyboardOverWindow || isTabBarAway ? nil : bar
         case .swiftUIAccessory:
             return bar
         case .uiKitAccessory:

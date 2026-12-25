@@ -50,7 +50,13 @@ final class GameDetailConnectionCoordinator {
         observedRouter = router
         owningRoute = route
         lifetimeObservation = Publishers.CombineLatest(router.$isActive, router.$path)
-            .sink { [weak self] isActive, path in
+            // A window that comes back shows its games on the same stacks, in
+            // screens of its own. This one can outlive the window that closed,
+            // and would connect its game again beside theirs.
+            .prefix(untilOutputFrom: router.windowCloses)
+            .sink { [weak self] _ in
+                self?.release()
+            } receiveValue: { [weak self] isActive, path in
                 guard let self else { return }
                 if let route, !path.contains(route) {
                     self.release()
@@ -127,5 +133,22 @@ final class GameDetailConnectionCoordinator {
             gameID: connectedGameID,
             owner: .detail(ownerID)
         )
+    }
+}
+
+/// The game a screen last drew. Back lets the game go while its page still
+/// slides away, and one pass without a game would take the whole Game Detail
+/// away: the next builds it again, and the tab bar comes back too early, or
+/// comes and goes. `onChange` notes a game a pass too late for that, so the
+/// screen notes it as it draws, by reference, which redraws nothing, as
+/// `ActivityBarLastDrawn` does.
+final class LastShownGame {
+    private var game: Game?
+
+    /// What to draw: `game`, or while there is none, the one drawn last.
+    /// There is none at all only until the first.
+    func keep(_ game: Game?) -> Game? {
+        if let game { self.game = game }
+        return self.game
     }
 }
