@@ -615,6 +615,16 @@ struct HomeView: View {
                                 .widgetRoutingRESTDelayNanoseconds
                         )
                     }
+                    // A link's finished game comes half a second after
+                    // another tab was chosen, while UIKit still takes Home
+                    // away. A test can't time that: its tap returns only once
+                    // the app rests.
+                    if SurroundUITestContract.simulatesWidgetDeepLinkRouting,
+                       let game = ogs.offlineUITestFinishedGames.first(where: { $0.ogsID == gameID }) {
+                        while nav.rootView == .home { try await Task.sleep(nanoseconds: 10_000_000) }
+                        try await Task.sleep(nanoseconds: 500_000_000)
+                        return game
+                    }
                     #endif
                     for try await game in ogs.getGameDetail(
                         gameID: gameID

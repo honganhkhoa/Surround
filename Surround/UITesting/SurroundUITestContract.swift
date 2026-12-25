@@ -165,6 +165,9 @@ enum SurroundUITestContract {
     /// `ConnectionCommand.passUnreachableDelay` passes the wait at once. The
     /// 2 s rules keep real time. The iOS journeys launch with it.
     static let connectionOutageHeldLaunchArgument = "--surround-connection-outage-held"
+    /// DEBUG: for links to games that have to be fetched. The missing game's
+    /// fails after a second. A finished game's comes half a second after
+    /// another tab was chosen, and not while Home stays (`HomeView`).
     static let widgetDeepLinkRoutingLaunchArgument =
         "--surround-widget-deep-link-routing"
     static let liveGameBannerNavigationLaunchArgument =

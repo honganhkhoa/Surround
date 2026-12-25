@@ -897,8 +897,20 @@ class NavigationService: ObservableObject {
     /// something took its place meanwhile. Unlike a pick it leaves an open
     /// that waits, such as one held under a superchat's cover: that one came
     /// later, and runs in its turn.
-    func finishGameOpen(_ request: PendingGameOpen, with game: Game) {
+    ///
+    /// A tab that is being left takes no game until its screens have gone. As
+    /// a page that is pushed there comes into the window, UIKit lays out its
+    /// bar, and SwiftUI can update the page for that without the stack's
+    /// environment: the app then ends at the first `@EnvironmentObject` that
+    /// the page reads (`EnvironmentObject.error()`). Seen on iOS 18.6 and
+    /// 26.5; why the environment is gone isn't known. The wait also ends once
+    /// the person chooses the tab again, and after ten seconds.
+    func finishGameOpen(_ request: PendingGameOpen, with game: Game, look: Int = 1) {
         guard pendingGameOpen?.id == request.id else { return }
+        let isLeaving = rootView != request.rootView && stack(for: request.rootView).isOnScreen
+        if isLeaving, look < Self.longestClearing {
+            return looksAgain { [weak self] in self?.finishGameOpen(request, with: game, look: look + 1) }
+        }
         pendingGameOpen = nil
         guard let route = Self.gameRoute(of: request.rootView) else { return }
         // Home offers the picker of the user's games for a game still on.

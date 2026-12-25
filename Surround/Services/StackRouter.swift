@@ -184,6 +184,10 @@ final class StackRouter: ObservableObject {
         didSet { setActive(hosts.values.contains(true)) }
     }
 
+    /// Whether any view on screen draws this stack. A tab that is left stays
+    /// on screen until UIKit has taken it away, about a second later.
+    var isOnScreen: Bool { !hosts.isEmpty }
+
     /// The view `host`, which draws this stack, came on screen. A view says
     /// it through its window (`NavigationService.hostAppeared`).
     func hostAppeared(_ host: UUID, inSelectedTab isSelected: Bool) {

@@ -320,6 +320,85 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(navigation.homesGameShowsCarousel, false, "A finished game shows none")
     }
 
+    /// A tab that is left stays on screen for about a second. An open's game
+    /// that comes meanwhile waits until it has gone, or until the person is
+    /// back in it, and the window stays in the tab that the person chose.
+    @MainActor
+    func testAGameThatArrivesAsItsTabIsLeftWaitsUntilTheTabHasGone() throws {
+        for comesBack in [false, true] {
+            let context = comesBack ? "Back in the tab" : "Once the tab has gone"
+            let navigation = NavigationService()
+            var looks: [() -> Void] = []
+            navigation.looksAgain = { looks.append($0) }
+            func look() {
+                let next = looks
+                looks = []
+                next.forEach { $0() }
+            }
+            let home = navigation.stack(for: .home)
+            let host = UUID()
+            home.hostAppeared(host, inSelectedTab: true)
+            navigation.requestGameOpen(try route(.home, game: 40))
+            let request = try XCTUnwrap(navigation.pendingGameOpen)
+            navigation.select(.publicGames)
+            home.tabChanged(for: host, isSelected: false)
+
+            navigation.finishGameOpen(request, with: makeGame(40))
+            look()
+            XCTAssertNil(navigation.homesGame, "Home is still on screen, on its way out")
+            XCTAssertEqual(navigation.pendingGameOpen?.id, request.id, "The open is still on its way")
+
+            if comesBack { navigation.select(.home) } else { home.hostDisappeared(host) }
+            look()
+            XCTAssertEqual(navigation.homesGame?.ogsID, 40, context)
+            XCTAssertNil(navigation.pendingGameOpen, context)
+            XCTAssertEqual(navigation.rootView, comesBack ? .home : .publicGames, context)
+            XCTAssertTrue(looks.isEmpty, "\(context): it looks no more")
+        }
+    }
+
+    /// While it waits another open can take its place, as before it came. It
+    /// waits for ten seconds of looks at most, and not at all for a tab that
+    /// is not on screen.
+    @MainActor
+    func testAGameWaitsForItsTabToGoOnlyWhileItsOpenIsTheLatestAndNotForEver() throws {
+        let navigation = NavigationService()
+        let home = navigation.stack(for: .home)
+        let host = UUID()
+        var next: (() -> Void)?
+        var looks = 0
+        navigation.looksAgain = { next = $0; looks += 1 }
+        func leaveHome() throws -> PendingGameOpen {
+            home.hostAppeared(host, inSelectedTab: true)
+            navigation.requestGameOpen(try route(.home, game: 40))
+            navigation.select(.publicGames)
+            home.tabChanged(for: host, isSelected: false)
+            return try XCTUnwrap(navigation.pendingGameOpen)
+        }
+
+        navigation.finishGameOpen(try leaveHome(), with: makeGame(40))
+        navigation.requestGameOpen(try route(.publicGames, game: 98))
+        next?()
+        XCTAssertNil(navigation.homesGame, "Another open took its place")
+        XCTAssertEqual(looks, 1)
+
+        looks = 0
+        navigation.finishGameOpen(try leaveHome(), with: makeGame(40))
+        for _ in 2..<NavigationService.longestClearing { next?() }
+        XCTAssertNil(navigation.homesGame, "It waits until the last look")
+        next?()
+        XCTAssertEqual(navigation.homesGame?.ogsID, 40, "The tab never goes")
+        XCTAssertEqual(looks, NavigationService.longestClearing - 1)
+
+        looks = 0
+        home.reset(preserving: nil)
+        let request = try leaveHome()
+        home.hostDisappeared(host)
+        navigation.finishGameOpen(request, with: makeGame(40))
+        XCTAssertEqual(navigation.homesGame?.ogsID, 40, "Home has gone already")
+        XCTAssertEqual(looks, 0)
+    }
+
     /// An open's game that comes while the window's account is covered by a
     /// superchat shows, and an open held under the cover, which came later,
     /// still runs once the cover lowers: an arrival ends no open but its own.

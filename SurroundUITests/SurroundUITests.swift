@@ -6150,4 +6150,40 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertFalse(history.exists, "Back leads to Home.")
         #endif
     }
+
+    /// A link's game that has to be fetched can come just after another tab
+    /// was chosen, while UIKit still takes Home away. Pushed there at once,
+    /// it ended the app in most runs of this test on iOS 18.6 and 26.5 and
+    /// in none on 27.2; a run can also pass without the wait, by chance.
+    /// The app itself times the game (`HomeView`).
+    func testAGameThatComesAsHomeIsLeftShowsThereLater() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("iOS only: it hands a link over through the iOS system; on the Mac, links are checked by hand.")
+        #else
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.liveGameBannerNavigationLaunchArgument,
+            SurroundUITestContract.widgetDeepLinkRoutingLaunchArgument,
+        ], orientation: UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .landscapeLeft)
+        let id = SurroundUITestContract.AccessibilityID.self
+        let gameID = SurroundUITestContract.liveBannerHistoryGameID
+        element(id.screenHome, in: app)
+        XCUIDevice.shared.system.open(URL(string: "surround://home/\(gameID)")!)
+        let openingGame = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Opening game")).firstMatch
+        XCTAssertTrue(openingGame.exists(within: 10), "Home waits for the link's game")
+
+        selectMainNavigation(id.navigationPublicGames, in: app)
+        element(id.screenPublicGames, in: app)
+        // The game has come by then.
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertEqual(app.state, .runningForeground, "The game that came as Home was left ended the app")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: id.screenPublicGames).firstMatch.exists,
+                      "The window stays in the tab that the person chose")
+
+        selectMainNavigation(id.navigationHome, in: app)
+        element(id.gameDetail(gameID), in: app)
+        tapBackFromGame(to: "Active games", in: app)
+        element(id.screenHome, in: app)
+        #endif
+    }
 }
