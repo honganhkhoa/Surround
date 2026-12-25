@@ -678,7 +678,9 @@ struct IPadTabContainer: UIViewControllerRepresentable {
             let hostInsets = host.view.safeAreaInsets
             let available = isSidebarAvailable
             let visible = available && !controller.sidebar.isHidden
-            if visible && !controller.isTabBarHidden && !sidebarTransitionInProgress {
+            // In a turn the view has its new size a moment before UIKit closes or
+            // opens the sidebar for it, so a size counts once the turn is over.
+            if visible && !controller.isTabBarHidden && !sidebarTransitionInProgress && !controller.isTransitioningSize {
                 // Beside content, the host's leading inset makes room for it;
                 // an overlay leaves only the window's own edge.
                 let leading = rightToLeft ? hostInsets.right - physicalRight : hostInsets.left - physicalLeft
@@ -881,8 +883,12 @@ struct IPadTabContainer: UIViewControllerRepresentable {
         }
 
         /// After each turn or resize, a main-queue turn after its completion:
-        /// the sidebar has settled, and the window may be shorter or taller.
+        /// UIKit has closed or opened the sidebar for the window's new size,
+        /// so that size counts now, and the window may be shorter or taller.
+        /// The sidebar's own change ends while the window still turns, when no
+        /// size is noted, so `measureLayout()` looks here.
         private func sizeTransitionCompleted() {
+            measureLayout()
             seedSidebarRecord(reason: "transition", recomputes: false)
             scheduleSidebarCopy()
             readWindowForNowSection()

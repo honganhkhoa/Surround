@@ -1260,7 +1260,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "The iPad tab sidebar only.")
         let id = SurroundUITestContract.AccessibilityID.self
         let gameID = SurroundUITestContract.fixtureGameID
-        let app = launchApp()
+        // Upright at first: the sidebar's place beside the list is then new to
+        // the app when the iPad turns.
+        let app = launchApp(orientation: .portrait)
         element(id.screenHome, in: app)
         let settingsRow = app.cells.matching(identifier: id.navigationSettings).firstMatch
         func visitGame(tapsOnBack: Int = 1) {
@@ -1282,13 +1284,25 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             // Let the sidebar finish any change before checking it.
             Thread.sleep(forTimeInterval: 1)
         }
-        func rotateToPortraitAndBack() {
-            XCUIDevice.shared.orientation = .portrait
-            Thread.sleep(forTimeInterval: 2)
-            XCUIDevice.shared.orientation = .landscapeLeft
-            Thread.sleep(forTimeInterval: 2)
+        func turn(to orientation: UIDeviceOrientation) {
+            turnWindow(to: orientation, in: app)
+            // An iPad keeps a window's size for each orientation.
+            restoreFullSizeWindow(in: app)
+            // Let the sidebar finish its change.
+            Thread.sleep(forTimeInterval: 1)
         }
-        XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Landscape opens with the sidebar shown")
+        // The sidebar can come a moment after the list: look for three seconds.
+        func sidebarStaysClosed() -> Bool { !pollUntil(timeout: 3) { iPadSidebarIsShown(in: app) } }
+        func rotateToPortraitAndBack() {
+            turn(to: .portrait)
+            // Upright the sidebar could only lie over Home. The first Back
+            // after a turn with the sidebar open once brought it there.
+            visitGame()
+            XCTAssertTrue(sidebarStaysClosed(), "Upright, leaving a game doesn't bring the sidebar over Home")
+            turn(to: .landscapeLeft)
+        }
+        turn(to: .landscapeLeft)
+        XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Sideways the sidebar shows beside the list")
         visitGame()
         XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Leaving a game brings the sidebar back")
         if #unavailable(iOS 26) {
@@ -1311,9 +1325,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let folded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: settingsRow)
         XCTAssertEqual(waitWithFinalCheck(for: [folded], timeout: 10), .completed)
         visitGame()
-        XCTAssertFalse(settingsRow.isHittable, "Leaving a game keeps the top tab bar the person chose")
+        XCTAssertTrue(sidebarStaysClosed(), "Leaving a game keeps the top tab bar the person chose")
         rotateToPortraitAndBack()
-        XCTAssertFalse(settingsRow.isHittable, "Rotating back to landscape keeps the top tab bar the person chose")
+        XCTAssertTrue(sidebarStaysClosed(), "Rotating back to landscape keeps the top tab bar the person chose")
         #endif
     }
 
