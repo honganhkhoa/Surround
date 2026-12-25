@@ -50,11 +50,15 @@ class SurroundService: NSObject, ObservableObject {
 
     /// The companion service only supports accounts from the production OGS site.
     private static var isAvailableForCurrentOGSEnvironment: Bool {
-        OGSEnvironment.current == .production
+        OGSEnvironment.current.hasCompanionService
     }
     
 //    static let sgsRoot = "http://192.168.1.118:8000"
+    #if DEBUG && targetEnvironment(simulator)
+    static let sgsRoot = LocalPushTestServers.companion?.absoluteString ?? "https://surround.honganhkhoa.com"
+    #else
     static let sgsRoot = "https://surround.honganhkhoa.com"
+    #endif
     
     private var sgsRoot = SurroundService.sgsRoot
     private var transactionUpdatesTask: Task<Void, Never>?

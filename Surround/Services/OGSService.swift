@@ -246,9 +246,24 @@ struct OGSEnvironment: Equatable {
     /// The environment selected by the active app build configuration.
     #if OGS_BETA
     static let current = beta
+    #elseif DEBUG && targetEnvironment(simulator)
+    static let current = LocalPushTestServers.ogs.map { OGSEnvironment(rootURL: $0) } ?? production
     #else
     static let current = production
     #endif
+
+    /// Whether the Surround companion service (device registration, cached
+    /// overviews, pushes) serves this environment's accounts: OGS itself, and
+    /// the stand-in that the push notification test runs beside its own
+    /// companion server.
+    var hasCompanionService: Bool {
+        #if DEBUG && targetEnvironment(simulator) && !OGS_BETA
+        if let local = LocalPushTestServers.ogs, LocalPushTestServers.companion != nil {
+            return rootURL == local
+        }
+        #endif
+        return self == .production
+    }
 
     /// Creates an endpoint pair without validating that either URL is trusted.
     /// Callers are responsible for supplying credential-free, expected origins.
@@ -263,6 +278,30 @@ struct OGSEnvironment: Equatable {
         }
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+/// The servers on this Mac that stand in for OGS and the companion service
+/// while `PushNotificationUITests` runs. The test's runner saves their
+/// addresses in the app group, so that the notification service extension and
+/// a launch from a tapped notification use them too. Debug simulator builds
+/// only, and only addresses on this Mac.
+enum LocalPushTestServers {
+    static let ogsKey = "com.honganhkhoa.Surround.pushTest.ogs"
+    static let companionKey = "com.honganhkhoa.Surround.pushTest.companion"
+
+    static let ogs = address(userDefaults.string(forKey: ogsKey))
+    static let companion = address(userDefaults.string(forKey: companionKey))
+
+    /// `http://127.0.0.1:<port>` and nothing else: a saved session must not
+    /// be sent anywhere but this Mac.
+    static func address(_ string: String?) -> URL? {
+        guard let string, let components = URLComponents(string: string),
+              components.scheme == "http", components.host == "127.0.0.1",
+              let port = components.port, components.string == "http://127.0.0.1:\(port)" else { return nil }
+        return components.url
+    }
+}
+#endif
 
 /// Supplies the Alamofire session and cookie jar used by an `OGSService`.
 ///
@@ -1655,7 +1694,7 @@ class OGSService: ObservableObject {
                 websocketURL: OGSEnvironment.current.websocketURL
             ),
             connectsAutomatically: true,
-            usesSurroundOverviewService: OGSEnvironment.current == .production,
+            usesSurroundOverviewService: OGSEnvironment.current.hasCompanionService,
             enablesAppSideEffects: true,
             startsTimers: true,
             installsObservers: true,

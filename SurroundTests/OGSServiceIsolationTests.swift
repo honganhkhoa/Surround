@@ -278,6 +278,21 @@ final class OGSServiceIsolationTests: XCTestCase {
     func testASimulatorRegistersForTheSandboxPushService() {
         XCTAssertFalse(SurroundService.isProductionEnvironment())
     }
+
+    /// The push notification test's servers are on this Mac or not used.
+    func testThePushTestServersAreOnThisMacOnly() {
+        XCTAssertEqual(LocalPushTestServers.address("http://127.0.0.1:8123")?.port, 8123)
+        for other in [nil, "", "http://127.0.0.1", "https://127.0.0.1:8123", "http://127.0.0.1:8123/", "http://127.0.0.1:8123/path",
+                      "http://name@127.0.0.1:8123", "http://127.0.0.1.example.com:8123", "http://example.com:8123", "https://online-go.com"] {
+            XCTAssertNil(LocalPushTestServers.address(other), other ?? "nil")
+        }
+        // Without saved addresses every build talks to the real services.
+        XCTAssertNil(LocalPushTestServers.ogs)
+        XCTAssertEqual(OGSEnvironment.current, .production)
+        XCTAssertTrue(OGSEnvironment.production.hasCompanionService)
+        XCTAssertFalse(OGSEnvironment.beta.hasCompanionService)
+        XCTAssertEqual(SurroundService.sgsRoot, "https://surround.honganhkhoa.com")
+    }
     #endif
 
     func testEnvironmentDerivesMatchingWebSocketOrigins() {
