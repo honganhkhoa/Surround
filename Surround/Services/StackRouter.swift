@@ -1539,7 +1539,8 @@ struct AppNavigationStack<Content: View>: View {
 /// Owns the root and StackRoute destination layout of a tab's stack
 /// (`TabStack`) or a presented one (`AppNavigationStack`). Direct-view and
 /// Boolean pushes use AppNavigationLink/appNavigationDestination for the
-/// same policy.
+/// same policy, but don't get a presented stack's size class: none of them
+/// changes its bar by it.
 private struct StackHost<Content: View>: View {
     @EnvironmentObject private var nav: NavigationService
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
@@ -1549,6 +1550,7 @@ private struct StackHost<Content: View>: View {
     @Environment(\.duoTabContext) private var duoTabContext
     #endif
     @Environment(\.usesSwiftUITabBar) private var usesSwiftUITabBar
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// The tab whose own stack this is; nil for a presented stack.
     private var rootView: RootView? { navigation.tabRoot }
     @ObservedObject private var navigation: StackRouter
@@ -1594,6 +1596,19 @@ private struct StackHost<Content: View>: View {
                         .activityCustomBar(route.drawsActivityBar ? .pushed : nil)
                         .modifier(AppNavigationContentLayout(overlaysIPadSidebar: route.showsGameDetail))
                         .environment(\.owningStackRoute, route)
+                        // A screen that is pushed in an iPad's narrow sheet
+                        // first gets the window's size class, regular, and a
+                        // moment later the sheet's own. So a game's page began
+                        // with a wide window's buttons and changed them once it
+                        // knew its width, just as UIKit laid out the bar for
+                        // the push. On iPadOS 18 that ended the app: UIKit
+                        // dropped its wrapper around a button's view and went
+                        // on using a constraint to it. So a presented stack
+                        // gives its routes' screens its own class, which is
+                        // right by then.
+                        .transformEnvironment(\.horizontalSizeClass) {
+                            if rootView == nil { $0 = horizontalSizeClass }
+                        }
                 }
         }
         .modifier(GameDetailLegacyTint(color: legacyGameDetailTint))

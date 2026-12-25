@@ -108,8 +108,15 @@ struct ChatLine: View {
     private var sender: some View {
         if chatLine.user.id > 0, let openProfile {
             Button(action: openProfile) {
+                // The name is drawn 13 points high. iOS 18 weighs all that
+                // lies under the finger, the free space around the name too,
+                // which has a tap of its own (ChatLog). Where the two came out
+                // about even, nobody got the tap. So the name takes taps 5
+                // points further. That leaves half of the list's margin free,
+                // and reaches 3 points into the line above, not to its text.
+                // Below, its own message lies in front and keeps its taps.
                 username
-                    .contentShape(Rectangle())
+                    .contentShape(Rectangle().inset(by: -5))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(
