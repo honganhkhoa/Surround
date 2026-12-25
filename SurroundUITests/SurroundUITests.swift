@@ -1285,9 +1285,21 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             Thread.sleep(forTimeInterval: 1)
         }
         func turn(to orientation: UIDeviceOrientation) {
-            turnWindow(to: orientation, in: app)
-            // An iPad keeps a window's size for each orientation.
+            // As the iPad turns, iPadOS can give a window the narrow size back
+            // that an earlier journey left it with (see `growWindowBack`). So
+            // the window settles first and fills the screen, and only then are
+            // its proportions checked. Its size tells that it has turned: for
+            // a moment the window from before can stand on the turned screen.
+            let before = windowFrame(in: app).size
+            var last: CGRect?
+            XCUIDevice.shared.orientation = orientation
+            _ = pollUntil(timeout: 10) {
+                let window = windowFrame(in: app)
+                defer { last = window }
+                return window.size != before && window == last
+            }
             restoreFullSizeWindow(in: app)
+            turnWindow(to: orientation, in: app)
             // Let the sidebar finish its change.
             Thread.sleep(forTimeInterval: 1)
         }
