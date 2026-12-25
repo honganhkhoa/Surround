@@ -27,10 +27,24 @@ final class OpponentSearchTests: XCTestCase {
     /// nobody for the name that was typed.
     func testANameTypedFasterThanTheScreenIsDrawnIsStillSearched() throws {
         let ogs = WaitingService(previewState: .init())
-        let searchBar = try pickerSearchBar(searching: ogs)
+        let window = try pickerWindow(searching: ogs)
+        let bar = searchBar(in: window)
+        let typingFinished = XCTestExpectation(description: "The picker's typing transaction finished")
+        addTeardownBlock { @MainActor [foundBar = bar != nil] in
+            window.isHidden = true
+            window.rootViewController = nil
+            // Removing the picker stops its animations. Let their transaction
+            // finish here, before the next test runs the main run loop.
+            if foundBar {
+                let result = XCTWaiter.wait(for: [typingFinished], timeout: 5)
+                XCTAssertEqual(result, .completed, "The picker's typing transaction must finish during teardown.")
+            }
+        }
+        let searchBar = try XCTUnwrap(bar, "The picker shows its search bar.")
         let typed = ["B", "Ba", "Bam", "Bamb", "Bambo", "Bamboo"]
         // While this transaction is open, nothing is drawn, as on a busy device.
         CATransaction.begin()
+        CATransaction.setCompletionBlock { typingFinished.fulfill() }
         for text in typed {
             searchBar.text = text
             searchBar.delegate?.searchBar?(searchBar, textDidChange: text)
@@ -40,9 +54,8 @@ final class OpponentSearchTests: XCTestCase {
         XCTAssertEqual(ogs.searches, typed)
     }
 
-    /// The search bar of a picker that SwiftUI has drawn. The test host has no
-    /// scene, so the picker gets a window of its own.
-    private func pickerSearchBar(searching ogs: OGSService) throws -> UISearchBar {
+    /// The test host has no scene, so the picker gets a window of its own.
+    private func pickerWindow(searching ogs: OGSService) throws -> UIWindow {
         // UIKit deprecates such a window from iOS 26, which the Mac build
         // already targets, so there the test needs the app's scene.
         #if targetEnvironment(macCatalyst)
@@ -57,11 +70,7 @@ final class OpponentSearchTests: XCTestCase {
             rootView: UserSelectionView().environmentObject(ogs).environmentObject(StackRouter())
         )
         window.isHidden = false
-        addTeardownBlock { @MainActor in
-            window.isHidden = true
-            window.rootViewController = nil
-        }
-        return try XCTUnwrap(searchBar(in: window), "The picker shows its search bar.")
+        return window
     }
 
     private func searchBar(in window: UIWindow) -> UISearchBar? {
