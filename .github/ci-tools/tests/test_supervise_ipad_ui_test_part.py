@@ -569,6 +569,8 @@ FAKE_XCRUN = textwrap.dedent("""\
             source = "STEP_LOG"
         elif arguments[-1] == 'process == "SpringBoard"':
             source = "SPRINGBOARD_LOG"
+        elif "_UISystemGestureWindow" in arguments[-1]:
+            source = "DISMISSAL_LOG"
         elif {idle!r} in arguments[-1]:
             source = "IDLE_LOG"
         else:
@@ -660,6 +662,45 @@ def alive(pid):
         return False
     except PermissionError:
         return True
+
+
+# The first dismissal of the Settings link in run 493.
+DEMO_TEST = "DemoGameUITests/testGameTakesTouchesAfterLinkOverLockedThemeDemo"
+DEMO_SELECTOR = "SurroundUITests/" + DEMO_TEST
+DEMO_CASE = "'-[SurroundUITests." + DEMO_TEST.replace("/", " ") + "]'"
+DEMO_FAILURE = "XCTAssertTrue failed - A tap outside closes the popover"
+DEMO_SUMMARY = {"result": "Failed", "failedTests": 1, "testFailures": [{
+    "targetName": "SurroundUITests", "testIdentifierString": DEMO_TEST + "()", "failureText": DEMO_FAILURE}]}
+DEMO_CONSOLE = [
+    "Test Case " + DEMO_CASE + " started.",
+    "    t =     0.00s Start Test at 2026-12-24 14:06:42.375",
+    '    t =    65.12s Tap "PopoverDismissRegion" Other',
+    "    t =    65.12s     Wait for com.honganhkhoa.Surround to idle",
+    '    t =    65.12s     Find the "PopoverDismissRegion" Other',
+    '    t =    65.15s     Check for interrupting elements affecting "PopoverDismissRegion" Other',
+    "    t =    65.27s     Synthesize event",
+    "    t =    65.59s     Wait for com.honganhkhoa.Surround to idle",
+    "    t =    65.60s Checking existence of `Popover (First Match)`",
+    "    t =    70.74s Checking existence of `Popover (First Match)`",
+    "DemoGameUITests.swift:294: error: " + DEMO_CASE.strip("'") + " : " + DEMO_FAILURE,
+    "    t =    70.95s Tear Down",
+    "Test Case " + DEMO_CASE + " failed (72.518 seconds).",
+]
+
+
+def dismissal_lines(start, system=(.047, .463), **changes):
+    """Times in seconds from Synthesize event. The tap lifts after 113 ms."""
+    touch = dict(down=start + .045, lifted=start + .113, cancelled=start + .221, latent=True)
+    touch.update(changes)
+    rows = touch_lines("123AB", start + .043, **touch)
+    rows.append(dict(rows[0], timestamp=ndjson_time(start + .220),
+                     eventMessage="digitizer detached (sender 123AB) builtIn:1"))
+    send = "Sending UIEvent type: 0; subtype: 0; to window: <{}: 0x1>; contextId: {}"
+    for offset in system:
+        rows.append(springboard_line(start + offset, send.format("_UISystemGestureWindow", "0xAB"), "EventDispatch"))
+    for offset in (.049, .130):
+        rows.append(xctest_line(start + offset, send.format("UIWindow", "0x2EC418ED")))
+    return sorted(rows, key=lambda row: row["timestamp"])
 
 
 class CommandTests(unittest.TestCase):
@@ -1042,6 +1083,107 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(supervise.rerun_decision(
             crashed, CRASH_SUMMARY, None, [{"process": "SimRenderServer", "bundleID": None}, captured(10)],
             False, 1200, 300)[1], self.NOT_ON_A_QUERY)
+
+
+class DemoDismissalTests(unittest.TestCase):
+    def test_only_the_final_tap_before_the_matching_assertion_counts(self):
+        # An earlier opening and a later poll are both normal.
+        earlier = [line.replace("65.", "55.") for line in DEMO_CONSOLE[2:9]]
+        lines = DEMO_CONSOLE[:2] + earlier + DEMO_CONSOLE[2:]
+        start = supervise.local_seconds("2026-12-24 14:06:42.375")
+        self.assertEqual(supervise.dismissal_window(lines, DEMO_SELECTOR),
+                         (start + 65.27, start + 65.59, start + 70.74))
+        for old, new in [('Tap "PopoverDismissRegion" Other', "Tap Window"),
+                         ("Synthesize event", "Find the Window"),
+                         ("70.74s Checking existence", "70s Tap"),
+                         ("65.59s", "65.26s"),
+                         ("Start Test at", "Missing time"),
+                         (DEMO_FAILURE, "Another failure"),
+                         ("failed (72", "passed (72")]:
+            with self.subTest(change=new):
+                self.assertIsNone(supervise.dismissal_window([line.replace(old, new) for line in lines], DEMO_SELECTOR))
+        self.assertIsNone(supervise.dismissal_window(lines, DEMO_SELECTOR + "Other"))
+        self.assertIsNone(supervise.dismissal_window(lines[:-1], DEMO_SELECTOR))
+        self.assertIsNone(supervise.dismissal_window(lines[:-1] + lines[-3:], DEMO_SELECTOR))
+
+    @staticmethod
+    def dispatch(**options):
+        lines = supervise.touch_log_entries(touch_log(*dismissal_lines(10, **options)).splitlines())
+        return supervise.dismissal_dispatch(lines, 10, 10.32, 16)
+
+    def test_either_one_or_both_system_dispatches_may_come_after_detachment(self):
+        self.assertEqual(self.dispatch()["springBoardUpAfterLiftMS"], 350)
+        self.assertEqual(self.dispatch(system=(3.834, 3.839))["springBoardUpAfterLiftMS"], 3726)
+        for change in [dict(system=(.047, .130)), dict(system=(.047,)), dict(latent=False),
+                       dict(lifted=None), dict(touching=True), dict(drops=[10.1]), dict(cancelled=None)]:
+            with self.subTest(change=change):
+                self.assertIsNone(self.dispatch(**change))
+
+    def test_the_tap_needs_one_complete_contact_and_the_same_app_window(self):
+        log = touch_log(*dismissal_lines(10))
+        for old, new in [("contextID: 0x2EC418ED", "contextID: 0x1"),
+                         ("contextId: 0x2EC418ED", "contextId: 0x1"),
+                         ("contact 2 presence: none", "contact 3 presence: none"),
+                         ("detached (sender 123AB)", "detached (sender 123AC)")]:
+            with self.subTest(change=new):
+                events = supervise.touch_log_entries(log.replace(old, new, 1).splitlines())
+                self.assertIsNone(supervise.dismissal_dispatch(events, 10, 10.32, 16))
+        events = supervise.touch_log_entries(log.splitlines())
+        for i in range(len(events)):
+            self.assertIsNone(supervise.dismissal_dispatch(events[:i] + events[i + 1:], 10, 10.32, 16))
+        self.assertIsNone(supervise.dismissal_dispatch(events, 10, 10.19, 16))
+        self.assertIsNone(supervise.dismissal_dispatch(events, 10, 10.32, 10.46))
+        self.assertIsNone(supervise.dismissal_dispatch(events + [(10.3, "systemGestureStateChange: 1")], 10, 10.32, 16))
+        # read_window includes both whole seconds at the boundaries.
+        self.assertIsNotNone(supervise.dismissal_dispatch(events + [(16.2, "digitizer attached (sender 1)")],
+                                                          10, 10.32, 16))
+
+    def test_unrelated_failures_and_incomplete_reads_leave_the_tap_unclassified(self):
+        attempt = {"failures": supervise.summarize_failures(DEMO_SUMMARY)}
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(supervise, "collect") as collect:
+            output = Path(directory)
+            (output / "console.log").write_text("\n".join(DEMO_CONSOLE))
+
+            def report(first, left=100, stopped=False):
+                return supervise.demo_dismissal_logs(UDID, [first], output, lambda: left, lambda: stopped)
+
+            failure, = attempt["failures"]
+            for other in [dict(failure, test="Other/test()"), dict(failure, failure="different"),
+                          dict(failure, target="Other")]:
+                self.assertEqual(report({"failures": [other]}), {})
+            self.assertEqual(report({"failures": [failure, failure]}), {})
+            self.assertIn("notRead", report(attempt, left=2)[DEMO_SELECTOR])
+            self.assertIn("notRead", report(attempt, stopped=True)[DEMO_SELECTOR])
+            collect.assert_not_called()
+            begin = supervise.local_seconds("2026-12-24 14:06:42.375") + 65.27
+
+            def truncated(command, path, limit, stopped):
+                path.write_text(touch_log(*dismissal_lines(begin)).replace(TOUCH_LOG_END, '{"count":10,"finished":1}'))
+                return {"exitCode": 0}
+
+            collect.side_effect = truncated
+            record = report(attempt)[DEMO_SELECTOR]
+            self.assertIn("notRead", record)
+            self.assertNotIn("lateRelease", record)
+
+    def test_an_on_time_release_on_a_failed_rerun_keeps_its_trace_without_a_warning(self):
+        begin = supervise.local_seconds("2026-12-24 14:06:42.375") + 65.27
+        log = pace_log(*dismissal_lines(begin, system=(.047, .130), latent=False))
+
+        def read(command, path, limit, stopped):
+            path.write_text(log)
+            return {"exitCode": 0}
+
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(supervise, "collect", read), \
+                mock.patch.object(supervise, "annotate") as warning:
+            output = Path(directory)
+            (output / "rerun-console.log").write_text("\n".join(DEMO_CONSOLE))
+            attempts = [{}, {"failures": supervise.summarize_failures(DEMO_SUMMARY)}]
+            records = supervise.demo_dismissal_logs(UDID, attempts, output, lambda: 100, lambda: False)
+            record = records["rerun " + DEMO_SELECTOR]
+            self.assertEqual((output / record["log"]).read_text(), log)
+            self.assertNotIn("lateRelease", record)
+            warning.assert_not_called()
 
 
 class EvidenceTests(unittest.TestCase):
@@ -2053,6 +2195,7 @@ class SupervisorProcessTests(unittest.TestCase):
                         FAKE_TOUCH_LOG=str(self.root / "touch-log.ndjson"),
                         FAKE_STEP_LOG=str(self.root / "step-log.ndjson"),
                         FAKE_SPRINGBOARD_LOG=str(self.root / "springboard-log.ndjson"),
+                        FAKE_DISMISSAL_LOG=str(self.root / "dismissal-log.ndjson"),
                         FAKE_IDLE_LOG=str(self.root / "idle-log.ndjson"),
                         FAKE_LAUNCHCTL=str(self.root / "launchctl.txt"),
                         FAKE_STREAM=str(self.root / "stream.ndjson"), FAKE_STREAM_CALLS=str(self.root / "stream.jsonl"),
@@ -4013,6 +4156,26 @@ class SupervisorProcessTests(unittest.TestCase):
         self.assertEqual(step_log["springBoardSilences"], {})  # No touch went down in the failed test.
         self.assertEqual((self.diagnostics / "simulator-step-log.ndjson").read_text(),
                          (self.root / "step-log.ndjson").read_text())
+
+    def test_late_demo_release_is_reported_only_after_failure_and_never_retried(self):
+        self.env["TZ"] = "UTC"
+        begin = datetime(2026, 12, 24, 14, 7, 47, 645000, tzinfo=timezone.utc).timestamp()
+        log = pace_log(*dismissal_lines(begin))
+        (self.root / "dismissal-log.ndjson").write_text(log)
+        result = self.run_supervisor({"first": {"exit": 65, "summary": DEMO_SUMMARY, "console": DEMO_CONSOLE}})
+        self.assertEqual(result.returncode, 65, result.stdout)
+        self.assertEqual(len(self.calls()), 1)
+        status = self.status()
+        self.assertIsNone(status["rerun"]["tests"])
+        self.assertIn(b"::warning title=Late popover release::", result.stdout)
+        record = status["stepLog"]["demoDismissals"][DEMO_SELECTOR]
+        self.assertEqual(record["lateRelease"]["springBoardUpAfterLiftMS"], 350)
+        self.assertEqual(record["lateRelease"]["appUpAtUTC"], "2026-12-24T14:07:47.775Z")
+        self.assertEqual((self.diagnostics / record["log"]).read_text(), log)
+        self.assertEqual([call for call in self.calls("xcrun.jsonl") if "_UISystemGestureWindow" in call[-1]], [[
+            "simctl", "spawn", UDID, "log", "show", "--start", "@{}".format(int(begin)),
+            "--end", "@{}".format(int(begin + 5.47) + 1), "--style", "ndjson",
+            "--predicate", supervise.DISMISSAL_LOG_PREDICATE]])
 
     def test_a_failed_step_reads_springboard_inside_its_failed_tests_touches(self):
         self.env["TZ"] = "UTC"

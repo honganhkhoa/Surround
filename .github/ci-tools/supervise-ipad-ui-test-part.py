@@ -1084,6 +1084,27 @@ SPRINGBOARD_LOG_SECONDS = 600
 SPRINGBOARD_SILENCE_KEPT_SECONDS = 1.0
 SPRINGBOARD_READS = 5
 TOUCH_SILENCES_LISTED = 5
+# The three demo links exercise a single outside tap. In runs 455 and
+# 493 the app's window got the release, but SpringBoard dispatched it
+# after the virtual touchscreen detached. Read just the final tap and
+# its polls, after the step has failed. Keep this out of the rerun rules.
+DEMO_LINKS = {"SurroundUITests/DemoGameUITests/testGameTakesTouchesAfterLinkOver" + route
+              for route in ("HomeAllThemesDemo", "HomeAppearanceDemo", "LockedThemeDemo")}
+DISMISSAL_FAILURE = "XCTAssertTrue failed - A tap outside closes the popover"
+TIMED_ACTIVITY = re.compile(r"^\s*t\s*=\s*(\d+(?:\.\d+)?)s\s+(.+?)\s*$")
+DISMISSAL_TARGET = '"PopoverDismissRegion" Other'
+DISMISSAL_TAP = ("Tap " + DISMISSAL_TARGET, APP_IDLE_WAIT, "Find the " + DISMISSAL_TARGET,
+                 "Check for interrupting elements affecting " + DISMISSAL_TARGET, SYNTHESIZE_EVENT, APP_IDLE_WAIT)
+DISMISSAL_LOG_PREDICATE = (
+    '(' + TOUCH_LOG_PREDICATE + ') OR '
+    '(process == "backboardd" AND category == "TouchEvents" AND eventMessage BEGINSWITH "digitizer detached") OR '
+    '(category == "EventDispatch" AND ('
+    '(process == "SpringBoard" AND eventMessage CONTAINS "to window: <_UISystemGestureWindow:") OR '
+    '(process == "Surround" AND (eventMessage CONTAINS "to window: <UIWindow:" '
+    'OR eventMessage CONTAINS "systemGestureStateChange: 1"))))')
+WINDOW_DISPATCH = re.compile(r"^Sending UIEvent type: 0; subtype: 0; to window: <(_UISystemGestureWindow|UIWindow): "
+                             r"[^>]+>; contextId: (0x[0-9A-Fa-f]+)")
+TOUCH_DETACHED = re.compile(r"^digitizer detached \(sender ([0-9A-Fa-f]+)\)")
 # XCTest's own lines in the app over each idle wait that stayed quiet, read
 # at the step's end, pass or fail. In a hosted continuity hang (November 28,
 # 2026) XCTest asked the app about once a minute to say when its animations
@@ -2309,7 +2330,7 @@ def last_entry_time(path, tail=1024 * 1024):
     return None
 
 
-def read_window(simulator, begin, until, predicate, path, left, stopped):
+def read_window(simulator, begin, until, predicate, path, left, stopped, *, require_complete=False):
     """One bounded read of the simulator's log from `begin` to `until`, epoch
     seconds, into `path`: (its entries, the query's record, and why it gave
     none, or None); never raises."""
@@ -2321,8 +2342,15 @@ def read_window(simulator, begin, until, predicate, path, left, stopped):
     try:
         query["bytes"] = path.stat().st_size
         with open(path, errors="replace") as stream:
+            if require_complete:
+                # A missing line could hide a dropped event or a gesture update.
+                lines = stream.readlines()
+                entries = touch_log_entries(lines)
+                if not lines or json.loads(lines[-1]) != {"count": len(entries), "finished": 1}:
+                    return [], query, "incomplete simulator log"
+                return entries, query, None
             return touch_log_entries(stream), query, None
-    except OSError as error:
+    except (OSError, ValueError) as error:
         return [], query, str(error)
 
 
@@ -2507,12 +2535,145 @@ def read_step_log(simulator, since, windows, output, limit, stopped):
     return record, sessions
 
 
+def dismissal_window(lines, test):
+    """Read the final outside tap's times from XCTest, independent of console buffering."""
+    current = start = window = None
+    activities = []
+    for line in lines:
+        started = STARTED_TEST_CASE.search(line)
+        if started:
+            current = "/".join(started.group(1, 2, 3))
+            start = window = None
+            activities.clear()
+        elif current != test:
+            continue
+        elif ENDED_TEST_CASE.search(line):
+            failed = FAILED_TEST_CASE.search(line)
+            if (failed and "/".join(failed.group(1, 2, 3)) == test
+                    and window and window[-1] <= start + float(failed[4])):
+                return window
+            return None
+        elif ": error:" in line:
+            error = TEST_ERROR.fullmatch(line.rstrip())
+            if (window or not error or "/".join(error.group(1, 2, 3)) != test
+                    or error[4] != DISMISSAL_FAILURE or start is None):
+                return None
+            # A second opening supersedes the first. Only polls may follow the tap.
+            n = len(DISMISSAL_TAP)
+            if (len(activities) <= n or tuple(name for _, name in activities[:n]) != DISMISSAL_TAP
+                    or any(name != "Checking existence of `Popover (First Match)`" for _, name in activities[n:])):
+                return None
+            begin, idle, end = (start + activities[i][0] for i in (n - 2, n - 1, -1))
+            if not begin < idle <= end:
+                return None
+            window = begin, idle, end
+        elif not window:
+            clock = START_TEST_AT.search(line)
+            if clock:
+                start = local_seconds(clock[1])
+            activity = TIMED_ACTIVITY.match(line)
+            if activity:
+                if activity[2] == DISMISSAL_TAP[0]:
+                    activities.clear()
+                activities.append((float(activity[1]), activity[2]))
+    return None
+
+
+def dismissal_dispatch(entries, begin, idle, end):
+    """Identify a lifted tap whose app window remained a gesture destination at detach."""
+    # read_window rounds out to whole seconds. Exclude gestures beyond the tap and polls.
+    events = [(when, message) for when, message in entries if begin <= when <= end]
+    # One attach, two contact changes, one detach, one cancellation and two
+    # dispatches per window. Reject extra input, drops and gesture state changes.
+    if len(events) != 9:
+        return None
+    sessions = touch_sessions(events)
+    contacts = {message.split()[1] for _, message in events if CONTACT_PRESENCE.match(message)}
+    if len(sessions) != 1 or len(contacts) != 1:
+        return None
+    touch = sessions[0]
+    down, lift, cancel = touch["down"], touch["lifted"], touch["cancelled"]
+    if None in (down, lift, cancel) or touch["stillTouching"] or touch["drops"]:
+        return None
+    app, springboard = [], []
+    detach = None
+    for when, message in events:
+        detached = TOUCH_DETACHED.match(message)
+        if detached and "0x" + detached[1].lower() == touch["sender"]:
+            detach = when
+        dispatch = WINDOW_DISPATCH.match(message)
+        if dispatch:
+            sends = app if dispatch[1] == "UIWindow" else springboard
+            sends.append((when, dispatch[2]))
+    if detach is None or len(app) != 2 or len(springboard) != 2:
+        return None
+    (app_down, context), (app_up, released) = app
+    (sb_down, system), (sb_up, system_released) = springboard
+    if context != released or touch["latentContexts"] != [context] or system != system_released:
+        return None
+    # In 455 even SpringBoard's first dispatch came after detach.
+    if not (touch["attached"] <= down <= app_down < lift <= app_up < detach <= cancel <= idle
+            and down <= sb_down < sb_up and detach < sb_up):
+        return None
+    return dict(session_record(touch), detachedAtUTC=utc_stamp(detach),
+                appDownAtUTC=utc_stamp(app_down), appUpAtUTC=utc_stamp(app_up),
+                springBoardDownAtUTC=utc_stamp(sb_down), springBoardUpAtUTC=utc_stamp(sb_up),
+                springBoardUpAfterLiftMS=round((sb_up - lift) * 1000))
+
+
+def demo_dismissal_logs(simulator, attempts, output, budget, stopped):
+    """One short simulator log read per matching failed demo route and attempt."""
+    found = {}
+    for attempt, prefix in zip(attempts, ("", "rerun-")):
+        failures = {}
+        for failure in attempt.get("failures", []):
+            test = (failure.get("target") or "") + "/" + (failure.get("test") or "").removesuffix("()")
+            if test in DEMO_LINKS:
+                failures.setdefault(test, []).append(failure.get("failure"))
+        for test, messages in failures.items():
+            if messages != [DISMISSAL_FAILURE]:
+                continue
+            name = ("rerun " if prefix else "") + test
+            try:
+                with (output / (prefix + "console.log")).open(errors="replace") as lines:
+                    window = dismissal_window(lines, test)
+            except OSError as error:
+                found[name] = {"notRead": str(error)}
+                continue
+            if not window:
+                continue
+            begin, idle, end = window
+            record = {"synthesisAtUTC": utc_stamp(begin), "idleWaitAtUTC": utc_stamp(idle),
+                      "lastPollAtUTC": utc_stamp(end)}
+            found[name] = record
+            left = budget()
+            if stopped() or left < REPORT_MINIMUM_SECONDS:
+                record["notRead"] = "stopped or too little time left in the step's margin"
+                continue
+            path = output / "demo-dismissal-{}.ndjson".format(len(found))
+            entries, record["query"], error = read_window(
+                simulator, begin, end, DISMISSAL_LOG_PREDICATE, path, left, stopped, require_complete=True)
+            if error:
+                record["notRead"] = error
+                discard(path)
+                continue
+            record["log"] = path.name
+            late = dismissal_dispatch(entries, *window)
+            if late:
+                record["lateRelease"] = late
+                annotate("warning", "Late popover release",
+                         "In {} SpringBoard dispatched the release {} ms after lift. The virtual touchscreen had "
+                         "already detached with Surround still a gesture destination. See {}.".format(
+                             name, late["springBoardUpAfterLiftMS"], path.name))
+    return found
+
+
 def step_reports(supervisor, args, status, output, failed, idle_waits=()):
     """Read what the simulator's log says of the step once its outcome is
     final: the app's pace, SpringBoard's minute ticks and the step's touches,
     XCTest's idle requests and replies over its long idle waits, and, when the
-    step failed, SpringBoard's silences inside its failed tests' touches. It
-    decides nothing and never raises. Each read may take report_limit(), and
+    step failed, SpringBoard's silences and the dispatches of failed demo
+    dismissals. It decides nothing. Each read may take report_limit(), and
     all end by REPORT_MARGIN_SECONDS past the deadline and stop at a signal;
     the simulator is not booted for them. A failed step keeps its lines.
     A keyboard attempt with prolonged waits keeps its trace even on success."""
@@ -2539,6 +2700,10 @@ def step_reports(supervisor, args, status, output, failed, idle_waits=()):
         if not failed:
             discard(path)
     status["idleWaits"] = idle_wait_logs(args.simulator, idle_waits, output, budget, stopped, keep=failed)
+    if failed:
+        dismissals = demo_dismissal_logs(args.simulator, attempts, output, budget, stopped)
+        if dismissals:
+            status["stepLog"]["demoDismissals"] = dismissals
 
 
 
