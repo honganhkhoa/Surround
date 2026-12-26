@@ -32,6 +32,32 @@ extension FocusedValues {
     @Entry var macGameLayout: MacGameLayoutTarget?
 }
 
+/// A freshly constructed Binding has a different identity on each SwiftUI
+/// pass. Publishing it can invalidate the window that just built the menu
+/// and loop while a game is being pushed. Keep the same binding until the
+/// game, one of its menu values or its eligibility changes.
+struct MacGameLayoutFocus: ViewModifier {
+    let game: Game
+    let target: MacGameLayoutTarget?
+    @State private var published: MacGameLayoutTarget?
+
+    private struct Selection: Equatable {
+        let game: ObjectIdentifier
+        let panels: MacGamePanels
+        let playback: Bool
+    }
+
+    func body(content: Content) -> some View {
+        let selection = target.map {
+            Selection(game: ObjectIdentifier(game), panels: $0.panels.wrappedValue, playback: $0.playback)
+        }
+        return content
+            .focusedSceneValue(\.macGameLayout, published)
+            .onChange(of: selection, initial: true) { _, _ in published = target }
+            .onDisappear { published = nil }
+    }
+}
+
 struct MacGameLayoutCommands: Commands {
     @FocusedValue(\.macGameLayout) private var target
 

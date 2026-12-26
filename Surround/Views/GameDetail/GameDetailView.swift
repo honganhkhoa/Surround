@@ -2303,8 +2303,10 @@ private struct GameToolbarLayout: ViewModifier {
         let control = gameControlBarState()
         return content
             #if targetEnvironment(macCatalyst)
-            .focusedSceneValue(\.macGameLayout, gameControl.isOnScreen && !zenMode && !showSettings
-                               && ogs.superchatCover == nil ? gameLayout : nil)
+            .modifier(MacGameLayoutFocus(
+                game: game, target: gameControl.isOnScreen && !zenMode && !showSettings
+                    && ogs.superchatCover == nil ? gameLayout : nil
+            ))
             #endif
             // SwiftUI also places custom principal content in its title
             // slot. Remove only an unused slot, preserving clocks, the
