@@ -274,6 +274,42 @@ Connect, then run the rest with the same plan and journal.
 The public wrapper described below is the supported user-facing entry point. These core
 commands document and test its exact contract.
 
+## Offline Mac screenshot review
+
+Use `review-mac-screenshots` for a native Mac capture set. The input is the
+existing release mapping. Each screenshot configuration gets its own
+`<root>/<screenshotConfiguration>/mac/` folder with opaque, upright PNGs
+named `01-home.png`, `02-game.png`, and so on. Keep the same one to ten
+ordered filenames and the same pixel dimensions in every folder. The tool
+accepts [Apple’s Mac sizes](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/)
+of 1280 × 800, 1440 × 900, 2560 × 1600 and 2880 × 1800. It reads the original
+captures and leaves them unchanged.
+
+From the app repository, review one language first. Choose the App Store
+locale, for example `ja` for the `ja-JP` capture folder.
+
+```sh
+swift run --package-path .github/ci-tools/AppStoreConnectTool app-store-connect-tool \
+  review-mac-screenshots \
+  --locales-config .github/ci-tools/app-store-release-locales.json \
+  --screenshots-root /path/to/captures --locale ja \
+  --output /path/to/new-pilot-directory
+```
+
+This writes only `pilot.json`. To check all mapped languages, omit
+`--locale` and choose a new output directory. The complete review yields
+`mac-locales.json` for `--locales-config` and `capture-metadata.json` for
+`--capture-metadata`. Use the Mac configuration throughout normalization and
+manifest building. The manifest checks the Mac platform, desktop display
+type, scene order, dimensions and hashes against the review. Run the review
+again after any image changes. Inspect the actual screenshots for clipping,
+wrong languages, personal data and unrelated windows.
+
+The command works without credentials and makes no network requests. It
+neither captures screenshots nor creates a Mac listing. It leaves the
+existing iOS release wrapper and Duo placement workflow separate. A first
+Mac listing still needs its own App Store Connect setup and review.
+
 ## Locale configuration
 
 The preferred configuration shape is:

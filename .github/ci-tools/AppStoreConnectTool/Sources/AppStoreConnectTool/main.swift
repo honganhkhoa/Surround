@@ -44,6 +44,7 @@ private struct Arguments {
     app-store-connect-tool commands:
 
       init --version V --output DIR --locales-config FILE
+      review-mac-screenshots --locales-config FILE --screenshots-root DIR --output NEW_DIR [--locale APP_STORE_LOCALE]
       validate-release --release FILE --locales-config FILE --output FILE
       snapshot --release NORMALIZED_JSON --output FILE
       inspect-duo-placement --bundle-id ID --version V --output FILE
@@ -109,6 +110,14 @@ do {
             configurationURL: fileURL(values[2])
         )
         print("Created release package: \(releaseURL.path)")
+
+    case "review-mac-screenshots":
+        let values = try arguments.require("--locales-config", "--screenshots-root", "--output", optional: ["--locale"])
+        let count = try MacScreenshotReview.prepare(
+            configurationURL: fileURL(values[0]), screenshotsRoot: fileURL(values[1]),
+            locale: arguments.options["--locale"], output: fileURL(values[2])
+        )
+        print("Reviewed \(count) Mac screenshots offline in \(values[2])")
 
     case "validate-release":
         let values = try arguments.require("--release", "--locales-config", "--output")

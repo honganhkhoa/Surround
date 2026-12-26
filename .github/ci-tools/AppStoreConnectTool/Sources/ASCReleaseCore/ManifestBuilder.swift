@@ -17,6 +17,7 @@ public enum ManifestBuilder {
         try validateCaptureMetadata(captureMetadata, configuration: configuration)
         try SnapshotPreflight.validate(release: release, snapshot: snapshot)
         guard release.bundleId == configuration.bundleId,
+              release.platform == configuration.platform,
               snapshot.bundleId == release.bundleId,
               snapshot.requestedVersion == release.version else {
             throw ReleaseToolError.validation("Release, locale config, and remote snapshot do not agree")
@@ -134,9 +135,21 @@ public enum ManifestBuilder {
             localizations: locales,
             manifestDigest: digest
         )
+        try validatePlatform(manifest)
         try FileIO.writeJSON(manifest, to: outputURL)
         try FileIO.write(data: Data(reviewHTML(manifest: manifest).utf8), to: reviewHTMLURL)
         return manifest
+    }
+
+    private static func validatePlatform(_ manifest: PublishManifest) throws {
+        if manifest.release.platform == MacScreenshotReview.platform {
+            try MacScreenshotReview.verify(manifest)
+        } else if manifest.captureMetadata["platform"] == .string(MacScreenshotReview.platform) ||
+                    manifest.localizations.contains(where: { locale in
+                        locale.screenshotSets.contains { $0.displayType == MacScreenshotReview.displayType }
+                    }) {
+            throw ReleaseToolError.validation("Mac captures belong to a MAC_OS release")
+        }
     }
 
     private static func validateCaptureMetadata(
@@ -190,6 +203,7 @@ public enum ManifestBuilder {
         guard manifest.schemaVersion == 1 else {
             throw ReleaseToolError.validation("Unsupported manifest schemaVersion")
         }
+        try validatePlatform(manifest)
         guard manifest.remoteFingerprint == manifest.remoteSnapshot.fingerprint,
               try SnapshotService.fingerprint(snapshot: manifest.remoteSnapshot)
                 == manifest.remoteFingerprint else {
@@ -357,7 +371,7 @@ public enum ManifestBuilder {
         figure{margin:0}img{width:100%;height:260px;object-fit:contain;background:#eee}
         figcaption{font-size:12px;overflow-wrap:anywhere}.metadata{font-family:ui-monospace,monospace}
         </style></head><body>
-        <h1>App Store release \(escape(manifest.release.version))</h1>
+        <h1>App Store release \(escape(manifest.release.version)) · \(escape(manifest.release.platform))</h1>
         <p>Bundle: <code>\(escape(manifest.release.bundleId))</code><br>
         Remote fingerprint: <code>\(escape(manifest.remoteFingerprint))</code><br>
         Manifest digest: <code>\(escape(manifest.manifestDigest))</code></p>
