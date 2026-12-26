@@ -101,9 +101,8 @@ final class StonePlacementSoundPlayer: ObservableObject {
         }
     }
 
-    /// A request waiting for OGS. Windows can each send a move for one
-    /// turn, even the same stone, so several can wait at once, and each is
-    /// settled on its own.
+    /// Independent services can each have a request waiting for OGS.
+    /// Every window on the same service now follows the same request.
     private struct PendingStone {
         let id: UUID
         let stone: CommittedStone
@@ -268,7 +267,11 @@ final class StonePlacementSoundPlayer: ObservableObject {
         }
         // The echo of a stone already played: neither its placement nor its
         // capture plays again.
-        guard !echo else { return }
+        guard !echo else {
+            // A new subscriber may have appeared after the original click.
+            _ = move.claimSound()
+            return
+        }
         startSounds(for: move, theme: theme, enabled: true)
     }
 
@@ -290,7 +293,8 @@ final class StonePlacementSoundPlayer: ObservableObject {
         prepare(theme: theme, enabled: enabled)
         // Earlier voices keep playing: a pass or a quick reply must not cut
         // the capture it follows, or the capturing stone's own click.
-        guard enabled, let color = Self.placedStoneColor(after: move.before, in: move.after) else { return [] }
+        guard enabled, let color = Self.placedStoneColor(after: move.before, in: move.after),
+              move.claimSound() else { return [] }
 
         // Prepare any newly needed capture bank before starting the sequence,
         // so decoding does not stretch the gap after the placement transient.

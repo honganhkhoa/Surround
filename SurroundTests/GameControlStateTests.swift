@@ -1270,6 +1270,9 @@ final class GameControlStateTests: XCTestCase {
     func testTwoWindowsShareOneSubmissionUntilTheMoveArrives() throws {
         let (game, service, socket) = try liveMoveFixture()
         let gameID = try XCTUnwrap(game.ogsID)
+        let sounds = SoundCounter()
+        let observations = observeStoneSounds(of: game, counter: sounds) + observeStoneSounds(of: game, counter: sounds)
+        defer { observations.forEach { $0.cancel() } }
         let haptics = HapticsRecorder()
         let first = GameControlState(haptics: haptics)
         let second = GameControlState(haptics: haptics)
@@ -1291,6 +1294,9 @@ final class GameControlStateTests: XCTestCase {
         XCTAssertFalse(GameControlConfirmation.Kind.pass.applies(to: game), "The clock still says Black")
         XCTAssertFalse(second.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
         XCTAssertEqual(socket.moves.count, 1)
+        XCTAssertEqual(sounds.plays, 1, "Both windows heard one placement and its silent echo")
+        socket.deliver("game/\(gameID)/move", ["move_number": 2, "move": [3, 4, 1_100]] as [String: Any])
+        XCTAssertEqual(sounds.plays, 2, "The opponent's reply also plays once")
     }
 
     @MainActor

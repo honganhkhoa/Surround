@@ -14,9 +14,25 @@ enum GameID: Hashable {
 }
 
 class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equatable {
-    struct AppliedMove {
+    /// Every subscriber receives the same event. Two visible boards of
+    /// one game reconcile it independently, but only one plays its sounds.
+    final class AppliedMove {
         let before: BoardPosition
         let after: BoardPosition
+
+        init(before: BoardPosition, after: BoardPosition) {
+            self.before = before
+            self.after = after
+        }
+
+        private var soundClaimed = false
+
+        // Game events are delivered synchronously on the main queue.
+        func claimSound() -> Bool {
+            guard !soundClaimed else { return false }
+            soundClaimed = true
+            return true
+        }
     }
 
     /// Successful incremental main-line moves only. Snapshot reconstruction,

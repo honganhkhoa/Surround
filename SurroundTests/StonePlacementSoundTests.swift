@@ -288,6 +288,30 @@ final class StonePlacementSoundTests: XCTestCase {
         XCTAssertEqual(player.liveVoiceCount, 0)
     }
 
+    func testTwoBoardsPlayASharedPlacementAndItsCaptureOnlyOnce() throws {
+        let audio = AudioRecorder()
+        let front = soundPlayer(audio)
+        let other = soundPlayer(audio)
+        let move = try captureMove(count: 2)
+        let id = UUID()
+        let commit = Game.MoveCommit.committed(move, id: id)
+        front.play(commit: commit, theme: .standard, enabled: true)
+        other.play(commit: commit, theme: .standard, enabled: true)
+        XCTAssertEqual(audio.actions.filter { $0.hasPrefix("play:") }.count, 1)
+        XCTAssertEqual(audio.actions.filter { $0.hasPrefix("schedule:") }.count, 1)
+        let echo = try captureMove(count: 2)
+        other.play(move: echo, theme: .standard, enabled: true)
+        front.play(move: echo, theme: .standard, enabled: true)
+        XCTAssertEqual(audio.actions.filter { $0.hasPrefix("play:") }.count, 1)
+        XCTAssertEqual(audio.actions.filter { $0.hasPrefix("schedule:") }.count, 1)
+
+        let next = try captureMove(count: 1)
+        front.play(move: next, theme: .standard, enabled: false)
+        other.play(move: next, theme: .standard, enabled: true)
+        XCTAssertEqual(audio.actions.filter { $0.hasPrefix("play:") }.count, 2, "A hidden board can't claim the sound")
+        XCTAssertEqual(audio.actions.filter { $0.hasPrefix("schedule:") }.count, 2)
+    }
+
     func testCommittedStonePlaysAtOnceAndItsEchoPlaysNothing() throws {
         let audio = AudioRecorder()
         let player = soundPlayer(audio)
