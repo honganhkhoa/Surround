@@ -302,7 +302,14 @@ struct HomeViewParameters {
 }
 
 class NavigationService: ObservableObject {
-    static var shared = NavigationService()
+    #if MAIN_APP || TESTING
+    /// A dedicated window never replaces its game with an unrelated route.
+    let gameWindow: GameWindowID?
+
+    init(gameWindow: GameWindowID? = nil) {
+        self.gameWindow = gameWindow
+    }
+    #endif
     /// Withdraws this scene's foreground claim on UIKit disconnect.
     var accountWindowClosed: (() -> Void)?
     /// This window in the app-wide announcer (AppAnnouncer.swift), which
@@ -799,14 +806,6 @@ class NavigationService: ObservableObject {
         pendingGameOpen = nil
     }
 
-    #if MAIN_APP
-    func navigateTo(rootView: RootView, game: Game? = nil, ogsGameId: Int? = nil) {
-        if let url = NavigationService.appURL(rootView: rootView, game: game, ogsGameId: ogsGameId) {
-            SystemPlatformServices.shared.open(url)
-        }
-    }
-    #endif
-
     #if MAIN_APP || TESTING
     // MARK: Opens
 
@@ -815,12 +814,17 @@ class NavigationService: ObservableObject {
     @discardableResult
     func handle(appURL: URL) -> Bool {
         guard let route = AppRoute(url: appURL) else { return false }
+        handleExternal(route)
+        return true
+    }
+
+    /// Notifications and incoming links share the same cover and replay rules.
+    func handleExternal(_ route: AppRoute) {
         if let hold = navigationHold, hold.isCovered {
             heldTap = (hold.nextTicket(), route)
-            return true
+            return
         }
         handle(route: route)
-        return true
     }
 
     /// A link's, a notification's or a widget's route. Every tab goes back
@@ -1616,8 +1620,12 @@ private struct WindowReader: UIViewRepresentable {
             super.didMoveToWindow()
             guard let window, let navigation,
                   (navigation.windowPresentations as? UIKitWindowPresentations)?.window !== window else { return }
-            navigation.windowPresentations = UIKitWindowPresentations(window: window) { [weak navigation] in
-                navigation?.windowClosed()
+            let owner = UUID()
+            let id = navigation.announcerWindow
+            let coordinator = AppWindowCoordinator.shared
+            coordinator.connect(navigation, owner: owner, window: window)
+            navigation.windowPresentations = UIKitWindowPresentations(window: window) {
+                coordinator.disconnect(id, owner: owner)
             }
         }
     }

@@ -466,13 +466,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
             return
         }
         
-        let userInfo = response.notification.request.content.userInfo
-        if let rootViewString = userInfo["rootView"] as? String,
-           let rootView = RootView(rawValue: rootViewString),
-           let ogsGameId = userInfo["ogsGameId"] as? Int {
-            NavigationService.shared.navigateTo(rootView: rootView, ogsGameId: ogsGameId)
+        guard let route = AppRoute(notification: response.notification.request.content.userInfo) else {
+            completionHandler()
+            return
         }
-        
-        completionHandler()
+        DispatchQueue.main.async {
+            AppWindowCoordinator.shared.open(route)
+            completionHandler()
+        }
     }
 }

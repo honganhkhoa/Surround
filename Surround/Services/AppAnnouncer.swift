@@ -232,6 +232,19 @@ struct AppAnnouncerWindows {
         latestFocused(.active) ?? latestFocused(.inactive)
     }
 
+    /// A notification can arrive while all scenes are backgrounded or
+    /// while a dedicated game has focus. Prefer a visible candidate, then
+    /// the most recently focused one, even during a cold return.
+    func preferredWindow(among candidates: Set<UUID>) -> UUID? {
+        for activation in [Activation.active, .inactive, .background] {
+            if let id = entries.filter({ candidates.contains($0.key) && $0.value.activation == activation })
+                .max(by: { ($0.value.focus, $0.key.uuidString) < ($1.value.focus, $1.key.uuidString) })?.key {
+                return id
+            }
+        }
+        return nil
+    }
+
     private func latestFocused(_ activation: Activation) -> UUID? {
         entries
             .filter { $0.value.activation == activation }

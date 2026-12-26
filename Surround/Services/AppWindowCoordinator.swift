@@ -1,0 +1,128 @@
+//
+//  AppWindowCoordinator.swift
+//  Surround
+//
+
+import Foundation
+#if MAIN_APP
+import UIKit
+#endif
+
+/// Stable identity for a game scene. A demo has no server ID.
+enum GameWindowID: Codable, Hashable {
+    case game(Int)
+    case demo(UUID)
+}
+
+extension AppRoute {
+    /// The notification service and APNs sender both carry a numeric OGS ID.
+    init?(notification: [AnyHashable: Any]) {
+        guard let name = notification["rootView"] as? String,
+              let root = RootView(rawValue: name),
+              let number = notification["ogsGameId"] as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID(),
+              let id = number as? Int else { return nil }
+        self.init(rootView: root, ogsGameID: id)
+    }
+}
+
+/// The application routes once. Each scene owns the navigation that carries
+/// out a route, including its presentation dismissal and superchat hold.
+@MainActor
+final class AppWindowCoordinator {
+    private struct Entry {
+        let owner: UUID
+        weak var navigation: NavigationService?
+        let activate: () -> Void
+    }
+
+    private let focus: AppAnnouncerWindowRegistry
+    private let requestMain: () -> Void
+    private var entries: [UUID: Entry] = [:]
+    private(set) var waiting: AppRoute?
+
+    init(focus: AppAnnouncerWindowRegistry, requestMain: @escaping () -> Void = {}) {
+        self.focus = focus
+        self.requestMain = requestMain
+    }
+
+    func connect(_ navigation: NavigationService, owner: UUID, activate: @escaping () -> Void) {
+        entries = entries.filter { $0.value.navigation != nil }
+        entries[navigation.announcerWindow] = Entry(owner: owner, navigation: navigation, activate: activate)
+        // Attachment runs in a UIKit layout pass. Defer the cold launch
+        // until SwiftUI can publish navigation. A newer tap can replace it.
+        if waiting != nil {
+            DispatchQueue.main.async { [weak self] in self?.deliverWaitingRoute() }
+        }
+    }
+
+    func disconnect(_ window: UUID, owner: UUID) {
+        guard let entry = entries[window], entry.owner == owner else { return }
+        entries[window] = nil
+        entry.navigation?.windowClosed()
+    }
+
+    private func preferred(_ matches: (NavigationService) -> Bool) -> Entry? {
+        let candidates = entries.filter { $0.value.navigation.map(matches) ?? false }
+        if let id = focus.windows.preferredWindow(among: Set(candidates.keys)) {
+            return candidates[id]
+        }
+        // On first attachment the focus anchor can come a pass later.
+        return candidates.min { $0.key.uuidString < $1.key.uuidString }?.value
+    }
+
+    @discardableResult
+    func focusGame(_ id: GameWindowID) -> Bool {
+        guard let existing = preferred({ $0.gameWindow == id }) else { return false }
+        existing.activate()
+        return true
+    }
+
+    @discardableResult
+    func handle(url: URL, from source: NavigationService) -> Bool {
+        guard let route = AppRoute(url: url) else { return false }
+        open(route, from: source)
+        return true
+    }
+
+    func open(_ route: AppRoute, from source: NavigationService? = nil) {
+        let alreadyWaiting = waiting != nil
+        waiting = nil
+        if let id = route.ogsGameID, focusGame(.game(id)) { return }
+        if let source, source.gameWindow == nil {
+            // The system can deliver a URL before the first window reader
+            // registers. Its actual receiving scene is already known.
+            source.handleExternal(route)
+        } else if let main = preferred({ $0.gameWindow == nil }), let navigation = main.navigation {
+            main.activate()
+            navigation.handleExternal(route)
+        } else {
+            waiting = route
+            if !alreadyWaiting { requestMain() }
+        }
+    }
+
+    func deliverWaitingRoute() {
+        if let waiting { open(waiting) }
+    }
+}
+
+#if MAIN_APP
+extension AppWindowCoordinator {
+    static let shared = AppWindowCoordinator(focus: AppAnnouncer.windows) {
+        let application = UIApplication.shared
+        // A cold launch already has its first main window on the way.
+        // If only a game or Settings remains, ask for a new main scene.
+        guard application.supportsMultipleScenes, !application.connectedScenes.isEmpty else { return }
+        application.activateSceneSession(for: UISceneSessionActivationRequest())
+    }
+
+    func connect(_ navigation: NavigationService, owner: UUID, window: UIWindow) {
+        connect(navigation, owner: owner) { [weak window] in
+            guard let window, let scene = window.windowScene, scene.activationState != .unattached,
+                  !window.isKeyWindow || scene.activationState != .foregroundActive else { return }
+            UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(session: scene.session))
+        }
+    }
+}
+#endif
