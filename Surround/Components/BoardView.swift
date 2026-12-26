@@ -145,6 +145,69 @@ private struct FeltBoardRim: View, Equatable {
     }
 }
 
+#if MAIN_APP
+/// The pointer owns a candidate intersection only. In particular it has
+/// no binding to the pending position that can trigger automatic submission.
+private struct BoardPointerPreview: ViewModifier {
+    let grid: BoardHitGrid
+    let board: BoardPosition?
+    let allowsSelfCapture: Bool
+    let suppressed: Bool
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.boardAppearance) private var appearance
+    @State private var candidate: BoardPoint?
+    @State private var legal = false
+
+    private struct Context: Equatable {
+        let position: ObjectIdentifier
+        let grid: BoardHitGrid
+        let allowsSelfCapture: Bool
+        let active: Bool
+    }
+
+    func body(content: Content) -> some View {
+        if let board, WindowCommandHost.isSupported {
+            let active = !suppressed && scenePhase == .active
+            let context = Context(position: ObjectIdentifier(board), grid: grid,
+                                  allowsSelfCapture: allowsSelfCapture, active: active)
+            content
+                .overlay(alignment: .topLeading) {
+                    if active, legal, let candidate {
+                        let diameter = max(0, grid.cell - 2 * appearance.stonePadding(at: grid.cell))
+                        let detailed = usesDetailedStoneRendering(at: grid.cell)
+                        Stone(color: board.nextToMove, shadowRadius: detailed ? 1 : 0)
+                            .frame(width: diameter, height: diameter)
+                            .opacity(detailed ? 0.56 : 1)
+                            .position(grid.center(of: candidate))
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                            .transition(.identity)
+                    }
+                }
+                .onContinuousHover { phase in
+                    guard active, case .active(let location) = phase,
+                          let point = grid.point(at: location) else {
+                        clear()
+                        return
+                    }
+                    guard point != candidate else { return }
+                    candidate = point
+                    legal = point.placement(on: board, allowsSelfCapture: allowsSelfCapture) != nil
+                }
+                .onChange(of: context) { _, _ in clear() }
+                .onDisappear(perform: clear)
+        } else {
+            content
+        }
+    }
+
+    private func clear() {
+        candidate = nil
+        legal = false
+    }
+}
+#endif
+
 struct Goban: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.boardAppearance) private var appearance
@@ -159,9 +222,12 @@ struct Goban: View {
     var stoneRemovable = false
     @Binding var highlightedRow: Int
     @Binding var highlightedColumn: Int
-    var hoveredPoint: Binding<[Int]?> = .constant(nil)
+    var hoveredPoint: Binding<BoardPoint?> = .constant(nil)
     var isHoveredPointValid: Bool? = nil
-    var selectPoint: ([Int]?) -> Bool = { _ in false }
+    var selectPoint: (BoardPoint?) -> Bool = { _ in false }
+    var pointerBoard: BoardPosition?
+    var allowsSelfCapture = false
+    var hasPendingStone = false
     #if MAIN_APP
     @State var selectionFeedbackGenerator: UISelectionFeedbackGenerator? = nil
     #endif
@@ -170,6 +236,7 @@ struct Goban: View {
     
     var body: some View {
         let size = stoneSize(geometry: geometry, boardSize: max(width, height), displayScale: displayScale)
+        let hitGrid = BoardHitGrid(width: width, height: height, cell: size)
         let padded = appearance.gridStyle.usesPaddedCells(at: size)
         let engraved = appearance.gridStyle.usesEngraving(at: size)
         let engravedInk = engraved ? appearance.engravedInk : nil
@@ -322,6 +389,10 @@ struct Goban: View {
         }
         .frame(width: size * CGFloat(width), height: size * CGFloat(height))
         .contentShape(Rectangle())
+        #if MAIN_APP
+        .modifier(BoardPointerPreview(grid: hitGrid, board: pointerBoard, allowsSelfCapture: allowsSelfCapture,
+                                      suppressed: hasPendingStone || hoveredPoint.wrappedValue != nil))
+        #endif
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged({ value in
@@ -333,11 +404,12 @@ struct Goban: View {
                     }
                     #endif
                     _ = selectPoint(nil)
-                    highlightedRow = Int((value.location.y / size - 0.5).rounded())
-                    highlightedColumn = Int((value.location.x / size - 0.5).rounded())
-                    if highlightedColumn >= 0 && highlightedColumn < width && highlightedRow >= 0 && highlightedRow < height {
-                        if hoveredPoint.wrappedValue != [highlightedRow, highlightedColumn] {
-                            hoveredPoint.wrappedValue = [highlightedRow, highlightedColumn]
+                    let point = hitGrid.point(at: value.location)
+                    highlightedRow = point?.row ?? -1
+                    highlightedColumn = point?.column ?? -1
+                    if let point {
+                        if hoveredPoint.wrappedValue != point {
+                            hoveredPoint.wrappedValue = point
                             #if MAIN_APP
                             self.selectionFeedbackGenerator?.selectionChanged()
                             #endif
@@ -347,10 +419,7 @@ struct Goban: View {
                     }
                 })
                 .onEnded { value in
-                    let row = Int((value.location.y / size - 0.5).rounded())
-                    let column = Int((value.location.x / size - 0.5).rounded())
-                    let point = row >= 0 && row < height && column >= 0 && column < width
-                        ? [row, column] : nil
+                    let point = hitGrid.point(at: value.location)
                     // A quick tap can end before hover validation is rendered.
                     // Commit the release point directly instead of consulting that state.
                     let didSelectPoint = selectPoint(point)
@@ -1934,7 +2003,7 @@ struct BoardView: View {
     var newMove: Binding<Move?> = .constant(nil)
     var newPosition: Binding<BoardPosition?> = .constant(nil)
     var allowsSelfCapture: Bool = false
-    @State var hoveredPoint: [Int]? = nil
+    @State var hoveredPoint: BoardPoint? = nil
     @State var isHoveredPointValid: Bool? = nil
     @State var highlightedRow = -1
     @State var highlightedColumn = -1
@@ -1964,19 +2033,16 @@ struct BoardView: View {
         #endif
     }
     
-    private func selectPoint(_ point: [Int]?) -> Bool {
+    private func selectPoint(_ point: BoardPoint?) -> Bool {
         guard let point,
-              let position = try? boardPosition.makeMove(
-                move: .placeStone(point[0], point[1]),
-                allowsSelfCapture: allowsSelfCapture
-              ) else {
+              let position = point.placement(on: boardPosition, allowsSelfCapture: allowsSelfCapture) else {
             newMove.wrappedValue = nil
             newPosition.wrappedValue = nil
             return false
         }
         // Consumers observe newMove, so publish its matching position first.
         newPosition.wrappedValue = position
-        newMove.wrappedValue = .placeStone(point[0], point[1])
+        newMove.wrappedValue = point.move
         return true
     }
 
@@ -1990,6 +2056,8 @@ struct BoardView: View {
             undoRequestCoordinates: undoRequestCoordinates,
             isLastMovePending: newMove.wrappedValue != nil, showsLastMove: !stoneRemovable,
             includesEstimate: showsEstimate)
+        let acceptsMoves = playable && boardTool.wrappedValue == .moves
+            && !(showsEstimate && displayedPosition.estimatedScores != nil)
         return withMarkerAudit(GeometryReader { boardGeometry in
             ZStack(alignment: .center) {
                 Goban(
@@ -2003,22 +2071,15 @@ struct BoardView: View {
                     highlightedColumn: $highlightedColumn,
                     hoveredPoint: $hoveredPoint,
                     isHoveredPointValid: isHoveredPointValid,
-                    selectPoint: selectPoint
+                    selectPoint: selectPoint,
+                    pointerBoard: acceptsMoves ? boardPosition : nil,
+                    allowsSelfCapture: allowsSelfCapture,
+                    hasPendingStone: newMove.wrappedValue != nil
                 )
-                .allowsHitTesting(
-                    playable
-                        && boardTool.wrappedValue == .moves
-                        && !(showsEstimate && displayedPosition.estimatedScores != nil)
-                )
+                .allowsHitTesting(acceptsMoves)
                 .onChange(of: hoveredPoint) { _, value in
-                    isHoveredPointValid = nil
-                    if let hoveredPoint = hoveredPoint {
-                        do {
-                            newPosition.wrappedValue = try boardPosition.makeMove(move: .placeStone(hoveredPoint[0], hoveredPoint[1]), allowsSelfCapture: allowsSelfCapture)
-                            isHoveredPointValid = true
-                        } catch {
-                            isHoveredPointValid = false
-                        }
+                    isHoveredPointValid = value.map {
+                        $0.placement(on: boardPosition, allowsSelfCapture: allowsSelfCapture) != nil
                     }
                 }
                 Stones(

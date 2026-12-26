@@ -10,6 +10,56 @@ import XCTest
 
 class BoardPositionTests: XCTestCase {
 
+    func testPointerAndReleaseShareTheGridAcrossWindowSizes() {
+        for (width, height) in [(9, 9), (13, 19), (19, 13), (19, 19), (25, 25)] {
+            for scale: CGFloat in [1, 2, 3] {
+                for side: CGFloat in [400, 401, 510, 763, 1220] {
+                    let cell = floor(side / CGFloat(max(width, height)) * scale) / scale
+                    let grid = BoardHitGrid(width: width, height: height, cell: cell)
+                    for row in 0..<height {
+                        for column in 0..<width {
+                            let point = BoardPoint(row: row, column: column)
+                            let center = grid.center(of: point)
+                            XCTAssertEqual(grid.point(at: center), point)
+                            for offset in [-cell * 0.499, cell * 0.499] {
+                                let edge = CGPoint(x: center.x + offset, y: center.y - offset)
+                                XCTAssertEqual(grid.point(at: edge), point)
+                            }
+                        }
+                    }
+                    XCTAssertNil(grid.point(at: CGPoint(x: -0.01, y: cell)))
+                    XCTAssertNil(grid.point(at: CGPoint(x: cell, y: -0.01)))
+                    XCTAssertNil(grid.point(at: CGPoint(x: cell * CGFloat(width), y: 0)))
+                    XCTAssertNil(grid.point(at: CGPoint(x: 0, y: cell * CGFloat(height))))
+                }
+            }
+        }
+        XCTAssertNil(BoardHitGrid(width: 9, height: 9, cell: 0).point(at: .zero))
+        XCTAssertNil(BoardHitGrid(width: 9, height: 9, cell: 8).point(at: CGPoint(x: CGFloat.nan, y: 1)))
+    }
+
+    func testPreviewChecksLegalityWithoutAlteringThePosition() throws {
+        let original = ["--wb-", "-w-wb", "--wb-"]
+        let board = Self.position(fromVisualStrings: original)
+        let point = BoardPoint(row: 1, column: 2)
+        let preview = try XCTUnwrap(point.placement(on: board, allowsSelfCapture: false))
+        XCTAssertTrue(preview.previousPosition === board)
+        XCTAssertEqual(preview.lastMove, point.move)
+        Self.assertPositionEqual(position: board, visualStrings: original)
+        XCTAssertEqual(board.nextToMove, .black)
+        XCTAssertEqual(board.lastMoveNumber, 0)
+        XCTAssertNil(BoardPoint(row: -1, column: 1).placement(on: board, allowsSelfCapture: true))
+        XCTAssertNil(BoardPoint(row: 0, column: 5).placement(on: board, allowsSelfCapture: true))
+        XCTAssertNil(BoardPoint(row: 1, column: 1).placement(on: board, allowsSelfCapture: false))
+        XCTAssertNil(BoardPoint(row: 1, column: 3).placement(on: preview, allowsSelfCapture: false),
+                     "The ko recapture is illegal even though that intersection is empty")
+        let selfCapture = Self.position(fromVisualStrings: ["----w", "---wb", "--wb-"])
+        let corner = BoardPoint(row: 2, column: 4)
+        XCTAssertNil(corner.placement(on: selfCapture, allowsSelfCapture: false))
+        XCTAssertNotNil(corner.placement(on: selfCapture, allowsSelfCapture: true))
+        Self.assertPositionEqual(position: selfCapture, visualStrings: ["----w", "---wb", "--wb-"])
+    }
+
     override func setUpWithError() throws {
         // Put setup code here. This method is called before the invocation of each test method in the class.
     }

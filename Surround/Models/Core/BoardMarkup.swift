@@ -16,6 +16,39 @@ struct BoardPoint: Hashable, Comparable {
     }
 }
 
+/// Coordinates inside the grid's own frame. The labels and the depth of
+/// the board are outside this frame. Both pointer and touch use the same
+/// half-cell edges as the grid, even when the cell was rounded to a pixel.
+struct BoardHitGrid: Equatable {
+    let width: Int
+    let height: Int
+    let cell: CGFloat
+
+    func point(at location: CGPoint) -> BoardPoint? {
+        guard cell.isFinite, cell > 0, location.x.isFinite, location.y.isFinite,
+              location.x >= 0, location.y >= 0,
+              location.x < CGFloat(width) * cell, location.y < CGFloat(height) * cell else { return nil }
+        let row = Int(location.y / cell), column = Int(location.x / cell)
+        guard row < height, column < width else { return nil }
+        return BoardPoint(row: row, column: column)
+    }
+
+    func center(of point: BoardPoint) -> CGPoint {
+        CGPoint(x: (CGFloat(point.column) + 0.5) * cell, y: (CGFloat(point.row) + 0.5) * cell)
+    }
+}
+
+extension BoardPoint {
+    var move: Move { .placeStone(row, column) }
+
+    /// Make a temporary position to check captures, suicide and ko. An
+    /// illegal intersection is never redirected to a different legal one.
+    func placement(on board: BoardPosition, allowsSelfCapture: Bool) -> BoardPosition? {
+        guard (0..<board.height).contains(row), (0..<board.width).contains(column) else { return nil }
+        return try? board.makeMove(move: move, allowsSelfCapture: allowsSelfCapture)
+    }
+}
+
 enum BoardMarkShape: String, CaseIterable, Hashable {
     case triangle
     case square
