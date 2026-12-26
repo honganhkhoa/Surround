@@ -1221,7 +1221,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         let gameID = Contract.screenshotPrimaryGameID
         let row = elementAfterScrolling(id.homeGame(gameID), in: app)
         let open = openProfileContextMenu(for: row, expecting: id.gameMenuOpen(gameID),
-                                          title: "Open", in: app)
+                                          title: "Open game", in: app)
         XCTAssertTrue(menuButton(id.gameMenuBrowser(gameID), title: "Open in browser", in: app).exists)
         XCTAssertTrue(menuButton(id.profileGameMenuEntry(gameID, Contract.profileFixtureOpponentID),
                                  title: "View Profile", in: app).exists)

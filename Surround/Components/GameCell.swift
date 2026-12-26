@@ -307,7 +307,8 @@ struct GameRowOpenActions: View {
     var body: some View {
         if WindowCommandHost.isSupported, let id = game.ogsID, id > 0 {
             Button(action: open) {
-                Label("Open", systemImage: "arrow.up.forward.app")
+                // "Open" alone is the audience of a public challenge.
+                Label("Open game", systemImage: "arrow.up.forward.app")
             }
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameMenuOpen(id))
             OpenGameWindowButton(game: game)

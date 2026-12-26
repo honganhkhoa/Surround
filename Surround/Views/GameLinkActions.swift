@@ -105,7 +105,7 @@ private struct OpenGameLink: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Open", action: open)
+                Button("Open game", action: open)
                     .keyboardShortcut(.defaultAction)
                     .disabled(OGSGameLink(text) == nil)
                     .accessibilityIdentifier("game.link.open")
@@ -222,7 +222,7 @@ struct GameLinkReceiver: ViewModifier {
             .alert("Open game in this window?", isPresented: Binding(
                 get: { replacement != nil }, set: { if !$0 { replacement = nil } }
             ), presenting: replacement) { target in
-                Button("Open") {
+                Button("Open game") {
                     guard target.1 == destination, accepts else { return }
                     nav.requestGameOpen(target.0)
                 }
