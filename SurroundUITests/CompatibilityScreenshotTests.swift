@@ -699,6 +699,72 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
     }
 
     #if targetEnvironment(macCatalyst)
+    /// An opt-in native screenshot pilot. Keep the 36-window compatibility
+    /// matrix independent of the locale, file names and store dimensions.
+    func testMacNativeListingScreenshots() throws {
+        guard let locale = ProcessInfo.processInfo.environment["SURROUND_MAC_LISTING_LOCALE"] else {
+            throw XCTSkip("Supply a screenshot configuration to capture a Mac listing.")
+        }
+        guard locale.range(of: #"^[a-z]{2}(?:-[A-Z][a-z]{3})?-[A-Z]{2}$"#,
+                           options: .regularExpression) != nil else {
+            return XCTFail("Expected a screenshot configuration such as en-US or zh-Hant-TW.")
+        }
+        let native = CGSize(width: 1280, height: 800)
+        let scenes: [(String, SurroundUITestContract.CompatibilityScene)] = [
+            ("01-home", .home), ("02-game", .activeGameBoard),
+            ("03-analysis", .gameAnalysis), ("04-public-games", .publicGames),
+            ("05-messages", .messagesInbox),
+        ]
+        var pixelWidth: Int?
+        for (name, scene) in scenes {
+            let prefix = "mac-listing-\(locale)-\(name)"
+            var size = CGSize(width: native.width, height: native.height - 52)
+            var app = launchApp(for: scene, catalystWindowSize: size, listingLocale: locale)
+            defer { app.terminate() }
+            var window = stableAppWindow(in: app, requestedSize: size, captureName: prefix)
+            // Different OS releases and toolbars need different insets.
+            // Adjust the actual content area and relaunch, never scale a PNG.
+            if window.frame.height != native.height {
+                size.height += native.height - window.frame.height
+                guard size.height >= 600, size.height <= native.height else {
+                    return XCTFail("The display cannot fit the requested Mac window.")
+                }
+                app.terminate()
+                app = launchApp(for: scene, catalystWindowSize: size, listingLocale: locale)
+                window = stableAppWindow(in: app, requestedSize: size, captureName: prefix)
+            }
+            guard window.frame.size == native else {
+                return XCTFail("Unexpected \(prefix) window size \(window.frame.size)")
+            }
+            if scene == .gameAnalysis {
+                element(SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar, in: app)
+            }
+            let image = window.screenshot().image
+            let raw = try XCTUnwrap(image.cgImage)
+            guard [1280, 2560].contains(raw.width), raw.width * 5 == raw.height * 8,
+                  pixelWidth == nil || pixelWidth == raw.width, image.imageOrientation == .up else {
+                return XCTFail("Unexpected native raster for \(prefix): \(raw.width) × \(raw.height)")
+            }
+            pixelWidth = raw.width
+            // The window server leaves transparent corners. Keep native
+            // pixels and fill just that unpainted area against white.
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            format.preferredRange = .standard
+            let bounds = CGRect(x: 0, y: 0, width: raw.width, height: raw.height)
+            let data = UIGraphicsImageRenderer(bounds: bounds, format: format).pngData { renderer in
+                UIColor.white.setFill()
+                renderer.fill(bounds)
+                image.draw(in: bounds)
+            }
+            let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
+            attachment.name = prefix
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
     private func launchMacFixture(_ arguments: [String], size: CGSize) -> XCUIApplication {
         typealias Contract = SurroundUITestContract
         let app = XCUIApplication()
@@ -771,7 +837,8 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
         widgetGameCount: Int? = nil,
         catalystWindowSize: CGSize? = nil,
         useCatalystDefaultWindowSize: Bool = false,
-        forceEnglishLocale: Bool = false
+        forceEnglishLocale: Bool = false,
+        listingLocale: String? = nil
     ) -> XCUIApplication {
         setCaptureOrientation()
 
@@ -784,7 +851,12 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
             "-AppleInterfaceStyle",
             "Light",
         ]
-        if forceEnglishLocale {
+        if let listingLocale {
+            launchArguments += [
+                "-AppleLanguages", "(\(listingLocale))",
+                "-AppleLocale", listingLocale.replacingOccurrences(of: "-", with: "_"),
+            ]
+        } else if forceEnglishLocale {
             launchArguments += [
                 "-AppleLanguages", "(en)",
                 "-AppleLocale", "en_US",
