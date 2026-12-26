@@ -1946,6 +1946,44 @@ final class OGSServiceEventTests: XCTestCase {
         service.showPublicGames(nil, for: b)
     }
 
+    func testPublicRefreshKeepsBoardsOnFailureAndDistinguishesAnEmptyResponse() throws {
+        let socket = FakeWebsocket()
+        socket.holdGameList = true
+        let service = makeService(socket: socket, cachedUsers: try makePublicGameUsers())
+        let owner = UUID(), other = UUID()
+        service.showPublicGames(.list, for: owner)
+        service.showPublicGames(.list, for: other)
+        service.refreshPublicGameList()
+        XCTAssertEqual(socket.gameListReplies.count, 1)
+        XCTAssertEqual(service.publicGameLoad, .loading)
+        let sample = makeShortGameData(id: 62, phase: "play")
+        try XCTUnwrap(socket.gameListReplies.last)(["results": [sample, sample]], nil)
+        XCTAssertEqual(service.sortedPublicGames.compactMap(\.ogsID), [62])
+        XCTAssertEqual(service.publicGameLoad, .loaded)
+        service.refreshPublicGameList()
+        let failed = try XCTUnwrap(socket.gameListReplies.last)
+        failed(nil, ["code": "timeout"])
+        XCTAssertEqual(service.publicGameLoad, .failed)
+        XCTAssertEqual(service.sortedPublicGames.compactMap(\.ogsID), [62])
+        service.showPublicGames(nil, for: owner)
+        service.refreshPublicGameList()
+        service.refreshPublicGameList()
+        XCTAssertEqual(socket.gameListReplies.count, 3)
+        failed(["results": []], nil)
+        XCTAssertEqual(service.publicGameLoad, .loading)
+        try XCTUnwrap(socket.gameListReplies.last)(["results": [["id": -1]]], nil)
+        XCTAssertEqual(service.publicGameLoad, .failed)
+        XCTAssertTrue(service.publicGames[62] != nil)
+        service.refreshPublicGameList()
+        try XCTUnwrap(socket.gameListReplies.last)(["results": []], nil)
+        XCTAssertEqual(service.publicGameLoad, .loaded)
+        XCTAssertTrue(service.sortedPublicGames.isEmpty)
+        service.showPublicGames(nil, for: other)
+        service.refreshPublicGameList()
+        XCTAssertEqual(service.publicGameLoad, .idle)
+        XCTAssertEqual(socket.gameListReplies.count, 4)
+    }
+
     func testLatePublicQueriesCannotReplaceTheListOrReconnectClosedWindows() throws {
         let socket = FakeWebsocket()
         socket.holdGameList = true

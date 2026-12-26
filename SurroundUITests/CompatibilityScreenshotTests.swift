@@ -556,6 +556,15 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
                     scene: scene,
                     captureName: captureName
                 )
+                if scene == .publicGames {
+                    let id = SurroundUITestContract.AccessibilityID.publicGame(
+                        SurroundUITestContract.screenshotPublicGameID)
+                    let card = element(id, in: app)
+                    XCTAssertTrue(card.isHittable)
+                    XCTAssertGreaterThanOrEqual(card.frame.width, 282, "A 266 pt board and two 8 pt insets")
+                    XCTAssertTrue(appWindow.frame.contains(card.frame))
+                    XCTAssertFalse(app.descendants(matching: .any)["publicGames.placeholder"].exists)
+                }
                 keepWindowScreenshot(
                     captureName,
                     appWindow: appWindow

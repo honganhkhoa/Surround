@@ -1064,6 +1064,8 @@ class OGSService: ObservableObject {
     private var publicGameConnectionIDs = Set<Int>()
     private var publicGameViewers = [UUID: PublicGameFeed]()
     private var publicGameQuery: UUID?
+    enum PublicGameLoad: Equatable { case idle, loading, loaded, failed }
+    @Published private(set) var publicGameLoad = PublicGameLoad.idle
     private var wantsGameCount = false
     private var receivesGameCount = false
     private let authenticationGenerationLock = NSLock()
@@ -1877,6 +1879,7 @@ class OGSService: ObservableObject {
         case "surround/socketClosed":
             receivesGameCount = false
             publicGameQuery = nil
+            publicGameLoad = .idle
             cancelPublicGamesCycling()
             failAllConditionalMoveSubmissions(
                 with: OGSServiceError.conditionalMovesUpdateInterrupted
@@ -4173,6 +4176,7 @@ class OGSService: ObservableObject {
         cancelAllGameResynchronizations()
         publicGameConnectionIDs.removeAll()
         publicGameQuery = nil
+        publicGameLoad = .idle
 
         for cancellable in gameDetailCancellable.values {
             cancellable.cancel()
@@ -4811,6 +4815,7 @@ class OGSService: ObservableObject {
         }
         guard publicGameFeed != previous else { return }
         publicGameQuery = nil
+        publicGameLoad = .idle
         cancelPublicGamesCycling()
         if publicGameFeed == nil {
             for id in publicGameConnectionIDs {
@@ -4835,19 +4840,27 @@ class OGSService: ObservableObject {
         }
     }
 
+    /// Refresh the visible list once, even when two windows ask together.
+    /// A stale toolbar must never restart the list after its last viewer left.
+    func refreshPublicGameList() {
+        guard publicGameFeed == .list, publicGameQuery == nil, ogsWebsocket.opened else { return }
+        fetchPublicGames()
+    }
+
     func fetchPublicGames(from: Int = 0, limit: Int = 30) {
         let query = UUID()
         publicGameQuery = query
-        ogsWebsocket.emit(command: "gamelist/query", data: ["list": "live", "sort_by": "rank", "from": from, "limit": limit]) { [weak self] data, _ in
+        if publicGameFeed == .list { publicGameLoad = .loading }
+        ogsWebsocket.emit(command: "gamelist/query", data: ["list": "live", "sort_by": "rank", "from": from, "limit": limit]) { [weak self] data, error in
             // A late sample must never replace a full list, or re-acquire
             // the public connections after the final window closed.
             guard let self, self.publicGameQuery == query else { return }
             self.publicGameQuery = nil
-            if let publicGamesData = (data as? [String: Any] ?? [:])["results"] as? [[String: Any]] {
+            if error == nil, let publicGamesData = (data as? [String: Any])?["results"] as? [[String: Any]] {
                 var newPublicGames: [Game] = []
                 var newPublicGameIds = Set<Int>()
                 for publicGameData in publicGamesData {
-                    if let gameId = publicGameData["id"] as? Int,
+                    if let gameId = publicGameData["id"] as? Int, gameId > 0, !newPublicGameIds.contains(gameId),
                        let newGame = self.createGame(fromShortGameData: publicGameData) {
                         newPublicGameIds.insert(gameId)
                         let candidate = self.desiredGameConnections[gameId]?.game
@@ -4859,6 +4872,10 @@ class OGSService: ObservableObject {
                         )
                         newPublicGames.append(canonicalGame)
                     }
+                }
+                guard publicGamesData.isEmpty || !newPublicGames.isEmpty else {
+                    if self.publicGameFeed == .list { self.publicGameLoad = .failed }
+                    return
                 }
                 self.sortedPublicGames = newPublicGames
                 self.publicGames = Dictionary(
@@ -4877,6 +4894,9 @@ class OGSService: ObservableObject {
                     self.releaseConnection(gameID: gameID, owner: .publicGames)
                 }
                 self.publicGameConnectionIDs = newPublicGameIds
+                if self.publicGameFeed == .list { self.publicGameLoad = .loaded }
+            } else if self.publicGameFeed == .list {
+                self.publicGameLoad = .failed
             }
         }
     }

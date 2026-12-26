@@ -33,6 +33,7 @@ struct PublicGameFeedHost: ViewModifier {
 
 struct PublicGamesList: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject var nav: NavigationService
     @EnvironmentObject private var stackRouter: StackRouter
@@ -101,6 +102,9 @@ struct PublicGamesList: View {
     var body: some View {
         Group {
             ScrollView {
+                #if targetEnvironment(macCatalyst)
+                macGrid
+                #else
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 300))]) {
                     ForEach(ogs.sortedPublicGames) { game in
                         let open = { nav.showPublicGame(game, in: stackRouter) }
@@ -117,10 +121,24 @@ struct PublicGamesList: View {
                     }
                 }
                 .background(theme.hasScene ? .clear : Color(colorScheme == .dark ? UIColor.systemGray5 : UIColor.white))
+                #endif
             }
             // On the scroll view itself: on the group, the identifier would
             // also mark the backdrop's empty host, and a first match finds that.
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.screenPublicGames)
+            #if targetEnvironment(macCatalyst)
+            .overlay { if ogs.sortedPublicGames.isEmpty { macPlaceholder } }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: ogs.refreshPublicGameList) {
+                        Label("Refresh public games", systemImage: "arrow.clockwise")
+                    }
+                    .help("Refresh public games")
+                    .disabled(!canRefresh)
+                    .accessibilityIdentifier("publicGames.refresh")
+                }
+            }
+            #endif
             // The scene stays put behind the scrolling games.
             .background { if theme.hasScene { ThemeSceneBackdrop() } }
             .surroundTheme(theme)
@@ -144,7 +162,95 @@ struct PublicGamesList: View {
         }
         .modifier(ThemeSceneNavigationTitle(title: Text("Public live games"), theme: theme))
     }
+
+    #if targetEnvironment(macCatalyst)
+    private var canRefresh: Bool {
+        allowsRemoteActivity && ogs.socketStatus == .connected && ogs.publicGameLoad != .loading
+    }
+
+    @ViewBuilder private var macPlaceholder: some View {
+        Group {
+            if ogs.publicGameLoad == .loading {
+                ProgressView("Loading games…")
+            } else if ogs.publicGameLoad == .failed {
+                ContentUnavailableView {
+                    Label("Couldn’t load games", systemImage: "exclamationmark.triangle")
+                } actions: {
+                    retry
+                }
+            } else if allowsRemoteActivity && ogs.socketStatus != .connected {
+                ProgressView("Reconnecting…")
+            } else {
+                ContentUnavailableView {
+                    Label("No public games", systemImage: "square.grid.2x2")
+                } actions: {
+                    if allowsRemoteActivity { retry }
+                }
+            }
+        }
+        .frame(maxWidth: 400, maxHeight: 220)
+        .modifier(HomeCardOnScene(padding: 12))
+        .accessibilityIdentifier("publicGames.placeholder")
+    }
+
+    private var retry: some View {
+        Button("Try again", action: ogs.refreshPublicGameList)
+            .disabled(!canRefresh)
+            .accessibilityIdentifier("publicGames.retry")
+    }
+
+    private var macGrid: some View {
+        let slot = GridItem(.adaptive(minimum: MacHomeLayout.minimumTileWidth),
+                            spacing: MacHomeLayout.spacing, alignment: .top)
+        return VStack(spacing: 12) {
+            if !ogs.sortedPublicGames.isEmpty && ogs.publicGameLoad == .failed {
+                HStack {
+                    Label("Couldn’t refresh games", systemImage: "exclamationmark.triangle")
+                    Spacer()
+                    retry
+                }
+                .modifier(HomeCardOnScene(padding: 10))
+            }
+            LazyVGrid(columns: [slot], spacing: MacHomeLayout.spacing) {
+                ForEach(ogs.sortedPublicGames) { game in
+                    MacPublicBoard(game: game) { nav.showPublicGame(game, in: stackRouter) }
+                        .modifier(HomeCardOnScene())
+                }
+            }
+        }
+        .padding(.horizontal, HomeLayout.bandMargin)
+        .padding(.vertical, 12)
+    }
+    #endif
 }
+
+#if targetEnvironment(macCatalyst)
+/// Home's board size and hover target, with both players and clocks in
+/// view. A spectator needs both sides of the game.
+private struct MacPublicBoard: View {
+    @ObservedObject var game: Game
+    let open: () -> Void
+
+    private var title: String {
+        let black = game.currentPlayer(with: .black)?.usernameAndRank ?? String(localized: "Black")
+        let white = game.currentPlayer(with: .white)?.usernameAndRank ?? String(localized: "White")
+        let size = ActivityRowContents.board(width: game.width, height: game.height)
+        return String(localized: "\(black) vs. \(white), \(size)")
+    }
+
+    var body: some View {
+        Button(action: open) {
+            GameCell(game: game)
+                .padding(MacHomeLayout.tilePadding)
+                .modifier(MacHomeCellSurface(showsSeparator: false, cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .modifier(GameRowMenu(game: game, open: open))
+        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.publicGame(game))
+        .help(Text(verbatim: title))
+    }
+}
+#endif
 
 #if DEBUG
 private func publicGamesPreview(games: [Game]) -> some View {
