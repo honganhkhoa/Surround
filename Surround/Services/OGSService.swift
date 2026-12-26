@@ -3438,6 +3438,9 @@ class OGSService: ObservableObject {
     /// The decode/file read happens on `queue` rather than the caller's thread,
     /// so a cache hit does not parse JSON on the main thread. Applying the
     /// decoded detail to an observable `Game` remains the caller's job.
+    ///
+    /// Cancel previews on the main thread to serialize cancellation with
+    /// request setup.
     func loadFinishedGameData(gameID: Int, on queue: DispatchQueue = .global(qos: .userInitiated)) -> AnyPublisher<FinishedGameDetail, Error> {
         let decode: (Data) -> FinishedGameDetail? = { data in
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -3521,6 +3524,10 @@ class OGSService: ObservableObject {
         }
 
         return cacheLookup
+            // A preview loader can cancel while flatMap is setting up the
+            // request, before it holds the inner subscription to cancel.
+            // Use the same queue as the loaders so setup finishes first.
+            .receive(on: DispatchQueue.main)
             .flatMap { cached -> AnyPublisher<FinishedGameDetail, Error> in
                 if let cached {
                     return Just(cached).setFailureType(to: Error.self).eraseToAnyPublisher()
