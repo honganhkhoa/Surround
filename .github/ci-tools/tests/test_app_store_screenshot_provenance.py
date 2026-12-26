@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("provenance", Path(__file__).resolve().parents[1] / "app-store-screenshot-provenance.py")
@@ -197,13 +198,22 @@ class ProvenanceTests(unittest.TestCase):
     def test_capture_rejects_derived_ancestor_or_child_before_writing(self):
         output = self.root / "new-capture"
         work = self.root / "new-capture.refresh-work"
+        # This test exercises the historical thirteen-locale refresh. Don't
+        # let a change to today's release matrix hide the path validation.
+        read = p.read
+
+        def historical(path):
+            if path.name == "app-store-release-locales.json":
+                return {"localizations": [{"screenshotConfiguration": tag} for tag in p.LOCALES]}
+            return read(path)
+
         for derived in (self.root, self.root / "base/Build", output / "Build", work / "Build"):
             with self.subTest(derived=derived):
                 args = argparse.Namespace(base_capture=str(self.root / "base"),
                     base_input_context=str(self.root / "base-input-context.json"),
                     base_input_verification=str(self.root / "base-input-verification.json"),
                     output=str(output), derived_data=str(derived), device_name=None)
-                with self.assertRaisesRegex(ValueError, "must be disjoint"):
+                with patch.object(p, "read", historical), self.assertRaisesRegex(ValueError, "must be disjoint"):
                     p.capture(args)
                 self.assertFalse(output.exists())
                 self.assertFalse(work.exists())
