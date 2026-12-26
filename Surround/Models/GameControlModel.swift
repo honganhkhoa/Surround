@@ -1507,6 +1507,13 @@ struct GameControlPopover: Equatable {
             let groupEnd = 16 + GameControlWindowClass.statusBarShareOfTopBarRow
             let inset = (groupEnd + 2.5 * 57.5).rounded()
             center = CGPoint(x: rightToLeft ? inset : bounds.width - inset, y: 48)
+        case .topBarAfterModes where form == .mac, .topBarBeforeModes where form == .mac:
+            // Game Layout, Zen and Options follow Activity on the Mac.
+            // In the 52 pt toolbar their centers are 44 pt apart, with
+            // Options 27 pt from the trailing edge. The modes and theme
+            // control precede Activity, so they do not change this inset.
+            let inset: CGFloat = 27 + 3 * 44
+            center = CGPoint(x: rightToLeft ? inset : bounds.width - inset, y: 26)
         case .topBarAfterModes, .topBarBeforeModes:
             // Leave room for the trailing utility buttons.
             center = CGPoint(x: rightToLeft ? 120 : bounds.width - 120, y: 22)

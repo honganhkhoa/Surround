@@ -912,6 +912,27 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
     #if targetEnvironment(macCatalyst)
     // MARK: The Mac's Now section and its Activity command
 
+    /// Keep the native control and the geometry used by its popover in
+    /// sync when the clocks enter the toolbar and the mode labels shrink.
+    func testTheMacsGameActivityPopoverTracksItsToolbarItem() {
+        let app = launchMac([SurroundUITestContract.homeStatesLaunchArgument],
+                            size: CGSize(width: 1180, height: 760))
+        let current = SurroundUITestContract.fixtureGameID
+        click(element(ID.homeGame(current), in: app, matching: .button), name: "Live game")
+        element(ID.gameDetail(current), in: app)
+        let activity = element(ID.gameActiveGamesButton, in: app)
+        for width in [1180, 900] {
+            if width == 900 { resizeMacWindow(toContent: CGSize(width: width, height: 600), in: app) }
+            let window = mainWindow(app).frame
+            let button = activity.frame
+            XCTAssertEqual(window.maxX - button.midX, 159, accuracy: 4)
+            XCTAssertEqual(button.midY - window.minY, 26, accuracy: 4)
+            let list = openPopover(byClicking: activity, name: "Game Activity at \(width)", in: app)
+            XCTAssertTrue((list.minX...list.maxX).contains(button.midX))
+            XCTAssertTrue(activity.exists)
+        }
+    }
+
     /// The Mac's sidebar ends in the Now section: HarborMist's game, then
     /// CedarWave's challenge with View, and All activity, below the last tab
     /// row at 900 × 600 and at the window's bottom through a live resize to

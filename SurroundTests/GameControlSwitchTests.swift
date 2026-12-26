@@ -207,11 +207,17 @@ final class GameControlPopoverTests: XCTestCase {
         XCTAssertEqual(GameControlPopover.idealHeight(below: anchor, division: nil), 620)
     }
 
-    func testMacToolbarDoesNotReserveTheDuosClockSpace() {
-        let game = CGRect(x: 0, y: 0, width: 900, height: 700)
-        let rect = GameControlPopover.anchor(at: .topBarAfterModes, form: .mac, item: nil, in: game,
-                                             railOnLeadingEdge: false, rightToLeft: false)
-        XCTAssertEqual(CGPoint(x: rect.midX, y: rect.midY), CGPoint(x: 780, y: 22))
+    func testMacPopoverPointsToActivityBeforeLayoutZenAndOptions() {
+        for (width, control) in [(900, 741), (962, 803), (1180, 1021), (1200, 1041)] {
+            let game = CGRect(x: 64, y: 30, width: width, height: 700)
+            for rtl in [false, true] {
+                let rect = GameControlPopover.anchor(at: .topBarAfterModes, form: .mac, item: nil, in: game,
+                                                     railOnLeadingEdge: false, rightToLeft: rtl)
+                XCTAssertEqual(rect.midX, CGFloat(rtl ? width - control : control))
+                XCTAssertEqual(rect.midY, 26)
+                XCTAssertTrue(CGRect(origin: .zero, size: game.size).contains(rect))
+            }
+        }
     }
 
     func testOpenDuoPointsToTheControlAboveTheOtherButtons() {
