@@ -502,6 +502,7 @@ struct SupporterView: View {
             }
         }
         #if targetEnvironment(macCatalyst)
+        .navigationBarTitleDisplayMode(.inline)
         .onAppear { storeFooter?.wrappedValue = true }
         .onDisappear { storeFooter?.wrappedValue = false }
         #endif

@@ -2,6 +2,22 @@ import SwiftUI
 import XCTest
 
 final class MessagesLayoutTests: XCTestCase {
+    func testMacToolbarReservesRoomForPeerAndGameWhileResizing() {
+        for width in stride(from: CGFloat(580), through: 1600, by: 1) {
+            let panes = MessagesColumnLayout(size: CGSize(width: width, height: 600), mac: true)
+            let detail = width - panes.inboxWidth - panes.gap
+            let bar = MacMessageToolbar(paneWidth: detail)
+            let nativeIcon: CGFloat = bar.showsGameChip ? 0 : 48
+            XCTAssertLessThanOrEqual(bar.headingWidth + bar.actionWidth + nativeIcon + 52, detail)
+            XCTAssertGreaterThanOrEqual(bar.headingWidth, bar.showsGameChip ? 320 : 120)
+            if detail >= 530 { XCTAssertTrue(bar.showsGameChip) }
+            if detail < 400 { XCTAssertFalse(bar.showsChallengeTitle) }
+        }
+        let pushed = MacMessageToolbar(paneWidth: nil)
+        XCTAssertFalse(pushed.showsGameChip)
+        XCTAssertTrue(pushed.showsChallengeTitle)
+    }
+
     func testMacSidebarAndInboxLeaveSpaceForTheConversation() {
         for width in [CGFloat(580), 581, 600, 601, 655, 680, 980, 1480] {
             let layout = MessagesColumnLayout(size: CGSize(width: width, height: 600), mac: true)

@@ -33,6 +33,31 @@ struct MessagesColumnLayout: Equatable {
     }
 }
 
+/// Keep the Mac toolbar aligned with the panes. Reserve space for Catalyst's
+/// gaps and the native game icon before deciding which labels will fit.
+struct MacMessageToolbar: Equatable {
+    let headingWidth: CGFloat
+    let actionWidth: CGFloat
+    let showsChallengeTitle: Bool
+    let showsGameChip: Bool
+
+    init(paneWidth: CGFloat?) {
+        guard let width = paneWidth else {
+            // A pushed conversation has no inbox beside it.
+            headingWidth = 254
+            actionWidth = 158
+            showsChallengeTitle = true
+            showsGameChip = false
+            return
+        }
+        showsChallengeTitle = width >= 408
+        actionWidth = showsChallengeTitle ? 158 : 76
+        showsGameChip = width >= 530
+        let clearance: CGFloat = showsGameChip ? 52 : 100
+        headingWidth = min(344, max(120, width - actionWidth - clearance))
+    }
+}
+
 extension GeometryProxy {
     var messagesDivisionFrames: [CGRect] {
         #if os(iOS) && !targetEnvironment(macCatalyst) && canImport(SwiftUI, _version: 8.0.85)

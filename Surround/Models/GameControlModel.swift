@@ -859,13 +859,16 @@ enum ConversationGameControlPlacement: Equatable {
         var isCompactWidth: Bool
         var isCompactHeight: Bool
         var isCatalyst = false
+        /// A narrow Mac pane leaves space for the same badged icon used
+        /// by a pushed conversation, alongside the player's name.
+        var macPaneFitsChip = true
     }
 
     init(_ input: Input) {
         if input.isInActivityStack {
             self = .none
         } else if input.isCatalyst {
-            self = input.isPane ? .headingChip : .macToolbarIcon
+            self = input.isPane && input.macPaneFitsChip ? .headingChip : .macToolbarIcon
         } else if input.isVerticalToolbar {
             self = input.isCompactWidth && input.isCompactHeight ? .none : .railIcon
         } else if input.isPane {

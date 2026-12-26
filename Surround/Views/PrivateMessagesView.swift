@@ -88,9 +88,9 @@ struct PrivateMessagesView: View {
             // The native host remains measurable while a destination covers the
             // root. Its bounds also exclude sidebar/toolbar layout feedback.
             let size = duoTabContext?.layoutSize ?? container.size
-            let mode: Bool? = size.width > 0 && size.height > 0
-                ? MessagesColumnLayout(size: size, divisions: container.messagesDivisionFrames,
-                                       mac: MessagesStyle.mac).usesColumns : nil
+            let columns = MessagesColumnLayout(size: size, divisions: container.messagesDivisionFrames,
+                                               mac: MessagesStyle.mac)
+            let mode: Bool? = size.width > 0 && size.height > 0 ? columns.usesColumns : nil
             TabStack(navigation) {
                 GeometryReader { geometry in
                     let layout = MessagesColumnLayout(size: geometry.size,
@@ -111,7 +111,8 @@ struct PrivateMessagesView: View {
                                 .accessibilityHidden(true)
                             Group {
                                 if let selectedPeer {
-                                    MessagesConversationView(peer: selectedPeer, isPane: true)
+                                    MessagesConversationView(peer: selectedPeer,
+                                        paneWidth: geometry.size.width - layout.inboxWidth - layout.gap)
                                 } else {
                                     ContentUnavailableView("Select a conversation", systemImage: "bubble.left.and.bubble.right",
                                         description: Text("Choose a conversation or a friend to start messaging."))
@@ -148,15 +149,40 @@ struct PrivateMessagesView: View {
                 .background(usesColumns == true ? Color(uiColor: .systemBackground) : MessagesStyle.canvas)
                 .navigationTitle("Messages")
                 .navigationBarTitleDisplayMode(usesColumns == true ? .inline : .large)
+                #if targetEnvironment(macCatalyst)
+                .toolbar(removing: .title)
+                #endif
                 .toolbar {
                     #if targetEnvironment(macCatalyst)
                     ToolbarItem(placement: .topBarLeading) {
-                        Button(action: beginPlayerSearch) {
-                            Label("New Message", systemImage: "square.and.pencil")
+                        // With a system title Catalyst sends New Message to
+                        // the far side of the bar, next to the selected peer.
+                        let width = max(160, min(300, columns.inboxWidth) - 18)
+                        MacToolbarControls {
+                            HStack(spacing: 10) {
+                                Text("Messages")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .lineLimit(1)
+                                    .accessibilityAddTraits(.isHeader)
+                                Spacer(minLength: 0)
+                                Button(action: beginPlayerSearch) {
+                                    Label("New Message", systemImage: "square.and.pencil")
+                                        .labelStyle(.iconOnly)
+                                        .font(.system(size: 15, weight: .medium))
+                                        .frame(width: 32, height: 32)
+                                        .contentShape(Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .glassEffect(.regular.interactive(), in: Circle())
+                                .help("New Message")
+                                .accessibilityIdentifier("messages.compose")
+                            }
+                            .padding(.leading, 14)
+                            .frame(width: width, height: 40)
                         }
-                        .help("New Message")
-                        .accessibilityIdentifier("messages.compose")
+                        .frame(width: width, height: 40)
                     }
+                    .sharedBackgroundVisibility(.hidden)
                     #else
                     if #available(iOS 26.0, *) {
                         ToolbarItem(placement: .topBarTrailing) {
@@ -678,7 +704,9 @@ struct MessagesConversationView: View {
     /// lead ends.
     @StateObject private var gameControlDeadlines = GameControlDeadlines()
     let peer: OGSUser
-    var isPane = false
+    var paneWidth: CGFloat?
+    private var isPane: Bool { paneWidth != nil }
+    private var macBar: MacMessageToolbar { MacMessageToolbar(paneWidth: paneWidth) }
 
     var body: some View {
         // One read of the window's state for the control, in the pass that
@@ -691,20 +719,24 @@ struct MessagesConversationView: View {
         .toolbar {
             #if targetEnvironment(macCatalyst)
             ToolbarItem(placement: .topBarLeading) {
-                // The existing live-game chip stays with the peer, even when
-                // the pane's heading moves into the native Mac toolbar.
                 MacToolbarControls {
                     HStack(spacing: 10) {
-                        MessageAvatar(user: peer, size: 30)
-                            .environment(\.surroundAllowsRemoteActivity, allowsRemoteActivity)
+                        if macBar.headingWidth >= 164 {
+                            MessageAvatar(user: peer, size: 30)
+                                .environment(\.surroundAllowsRemoteActivity, allowsRemoteActivity)
+                        }
                         peerHeading
-                        if let chip = control.item(at: .headingChip) { chip }
+                        if let chip = control.item(at: .headingChip) {
+                            Spacer(minLength: 0)
+                            chip.layoutPriority(1)
+                        }
                     }
-                    .frame(width: 254, height: 42, alignment: .leading)
+                    .padding(.leading, isPane ? 12 : 0)
+                    .frame(width: macBar.headingWidth, height: 42, alignment: .leading)
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("messages.conversation.heading")
                 }
-                .frame(width: 254, height: 42)
+                .frame(width: macBar.headingWidth, height: 42)
             }
             .sharedBackgroundVisibility(.hidden)
             if let icon = control.item(at: .macToolbarIcon) {
@@ -717,9 +749,10 @@ struct MessagesConversationView: View {
                         profileButton
                     }
                     .controlSize(.regular)
+                    .buttonStyle(.bordered)
                     .fixedSize()
                 }
-                .frame(width: 158, height: 34, alignment: .trailing)
+                .frame(width: macBar.actionWidth, height: 34, alignment: .trailing)
             }
             .sharedBackgroundVisibility(.hidden)
             #else
@@ -786,12 +819,12 @@ struct MessagesConversationView: View {
 
     /// The control from one read of the window's state
     /// (`ActivityModel.conversationControl`), where its placement shows one.
-    /// The window's traits choose the placement, never a measured width.
+    /// In a narrow Mac pane use the badged icon to leave the peer readable.
     private func gameControl() -> ConversationGameControl {
         let placement = ConversationGameControlPlacement(.init(
             isPane: isPane, isInActivityStack: activityConnection != nil, isVerticalToolbar: isVerticalToolbar,
             isCompactWidth: horizontalSizeClass == .compact, isCompactHeight: verticalSizeClass == .compact,
-            isCatalyst: Self.isCatalyst))
+            isCatalyst: Self.isCatalyst, macPaneFitsChip: macBar.showsGameChip))
         guard let form = placement.form else {
             return ConversationGameControl(placement: placement, item: nil, deadlines: .init(), now: 0)
         }
@@ -940,10 +973,15 @@ struct MessagesConversationView: View {
     private var challengeButton: some View {
         Button { navigation.openChallenge(for: peer) } label: {
             #if targetEnvironment(macCatalyst)
-            Text("Challenge…")
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: 108)
+            ViewThatFits(in: .horizontal) {
+                if macBar.showsChallengeTitle {
+                    Text("Challenge…").lineLimit(1).fixedSize()
+                }
+                Image("custom.squareshape.split.3x3.bubble.right")
+                    .font(.system(size: 16))
+                    .frame(width: 18, height: 18)
+            }
+            .frame(maxWidth: macBar.showsChallengeTitle ? 100 : 18)
             #else
             Image("custom.squareshape.split.3x3.bubble.right")
                 .frame(minWidth: 44, minHeight: 44)

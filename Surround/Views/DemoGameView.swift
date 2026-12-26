@@ -422,7 +422,11 @@ private struct DemoThemeTile: View {
                 if showsName {
                     // Two lines for every name, so the rows of the grid line up.
                     Text(verbatim: theme.title)
+                        #if targetEnvironment(macCatalyst)
+                        .font(.system(size: 12, weight: .medium))
+                        #else
                         .font(.caption2)
+                        #endif
                         .multilineTextAlignment(.center)
                         .lineLimit(2, reservesSpace: true)
                         .frame(maxWidth: .infinity)
@@ -853,6 +857,7 @@ private struct DemoGameContent: View {
             }
         }
         .disabled(!session.canUndo)
+        .help("Undo")
         .accessibilityIdentifier(ID.demoUndo)
         Button {
             session.clear()
@@ -863,6 +868,7 @@ private struct DemoGameContent: View {
                 Image(systemName: "trash")
             }
         }
+        .help("Clear the board")
         .accessibilityIdentifier(ID.demoClear)
     }
 
@@ -1106,7 +1112,6 @@ private struct DemoGameContent: View {
         HStack(spacing: 10) {
             Text("Click and drag to place a stone. Drag off the board to cancel.")
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if !autoSubmits {
@@ -1117,11 +1122,14 @@ private struct DemoGameContent: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(session.pendingMove == nil || session.isSubmitting)
+                .help("Submit")
                 .accessibilityIdentifier(ID.demoSubmit)
             }
         }
-        .padding(.horizontal, 4)
-        .frame(height: 40)
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .background(GameDetailAppearance.panel, in: RoundedRectangle(cornerRadius: 10))
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(GameDetailAppearance.panelBorder) }
     }
 
     @ViewBuilder private var macUnlockActions: some View {
@@ -1154,8 +1162,14 @@ private struct DemoGameContent: View {
                             }
                         }
                     }
-                    .onChange(of: worn.pickerTheme, initial: true) { _, selected in
-                        proxy.scrollTo(selected)
+                    .onChange(of: worn.pickerTheme, initial: true) { previous, selected in
+                        // Center a trial on entry, including its name below
+                        // the preview. Clicking a visible tile keeps its row.
+                        proxy.scrollTo(selected, anchor: previous == selected ? .center : nil)
+                    }
+                    .onChange(of: isTrying) { _, _ in
+                        // The unlock buttons change the available height.
+                        proxy.scrollTo(worn.pickerTheme)
                     }
                 }
                 VStack(alignment: .leading, spacing: 10) {
@@ -1164,7 +1178,7 @@ private struct DemoGameContent: View {
                         .accessibilityIdentifier(ID.demoCaption)
                     if isTrying {
                         ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 8) { macUnlockActions }
+                            HStack(spacing: 8) { macUnlockActions }.fixedSize()
                             VStack(alignment: .leading, spacing: 8) { macUnlockActions }
                         }
                         .controlSize(.regular)
@@ -1212,10 +1226,13 @@ private struct DemoGameContent: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Demo game", comment: "Title of the screen with a local game for trying themes and gameplay settings")
                             .font(.system(size: 15, weight: .semibold))
-                        Text("A local game for trying themes and settings · 19 × 19 · 0:20 + 5 × 0:15")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(verbatim: "19 × 19 · 0:20 + 5 × 0:15")
+                            .font(.system(size: 12))
                     }
                     .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(GameDetailAppearance.panel, in: RoundedRectangle(cornerRadius: 10))
                     .frame(width: MacGameToolbarClocks.width, alignment: .leading)
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
@@ -1226,11 +1243,12 @@ private struct DemoGameContent: View {
         .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .topBarTrailing) {
             MacToolbarControls {
-                HStack(spacing: 8) { railActions }
-                    .labelStyle(.titleAndIcon)
-                    .buttonStyle(.bordered)
-                    .font(.system(size: 13, weight: .medium))
-                    .fixedSize()
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { railActions }.labelStyle(.titleAndIcon).fixedSize()
+                    HStack(spacing: 8) { railActions }.labelStyle(.iconOnly).fixedSize()
+                }
+                .buttonStyle(.bordered)
+                .font(.system(size: 13, weight: .medium))
             }
             .frame(width: worn.isFlowingInk ? 292 : 240, height: 40)
         }
@@ -1244,7 +1262,7 @@ private struct DemoGameContent: View {
                     clocks(.full, stacked: true)
                         .frame(width: width)
                 }
-                VStack(spacing: 2) {
+                VStack(spacing: 6) {
                     board.frame(width: layout.boardSide, height: layout.boardSide)
                     macActions
                 }

@@ -143,6 +143,8 @@ final class GameControlModelTests: XCTestCase {
         // The Mac: pushed from a profile, and Messages' two columns.
         XCTAssertEqual(place(compactWidth: false, compactHeight: false, catalyst: true), .macToolbarIcon)
         XCTAssertEqual(place(pane: true, compactWidth: false, compactHeight: false, catalyst: true), .headingChip)
+        XCTAssertEqual(Placement(.init(isPane: true, isCompactWidth: false, isCompactHeight: false,
+                                       isCatalyst: true, macPaneFitsChip: false)), .macToolbarIcon)
         // Inside Activity's own stack, whatever the window.
         for pane in [false, true] {
             for vertical in [false, true] {
