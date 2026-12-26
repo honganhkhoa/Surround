@@ -2084,6 +2084,25 @@ extension OGSService {
                     profile.id: historyGames,
                     SurroundUITestContract.profileFixturePickerFriendID: [],
                 ]
+                #if targetEnvironment(macCatalyst)
+                // The replay payloads have no listing timestamps. Supply
+                // the summary a Mac profile row normally gets from /games
+                // only in the opt-in profile fixture.
+                for (index, game) in (state.finishedGamesSnapshot ?? []).enumerated() {
+                    guard let data = game.gameData, game.historySummary == nil else { continue }
+                    game.historySummary = FinishedGameSummary(
+                        gameID: data.gameId,
+                        blackPlayerID: data.players.black.id, whitePlayerID: data.players.white.id,
+                        width: data.width, height: data.height, outcome: data.outcome,
+                        blackLost: data.winner == data.players.white.id,
+                        whiteLost: data.winner == data.players.black.id,
+                        annulled: false, name: data.gameName,
+                        ended: Date(timeIntervalSince1970: 1_791_568_800 - Double(index * 86_400)),
+                        handicap: data.handicap, komi: data.komi, rules: data.rules,
+                        rengo: data.rengo, ranked: data.ranked, speed: game.resolvedSpeed
+                    )
+                }
+                #endif
             }
             if SurroundUITestContract.simulatesUnavailableProfileSections {
                 // Reuse the rejecting transport to exercise independent

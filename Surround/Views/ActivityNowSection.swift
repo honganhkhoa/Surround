@@ -1050,7 +1050,9 @@ struct ActivityMacNowSectionHost: UIViewControllerRepresentable {
         func update(_ parent: ActivityMacNowSectionHost) {
             gameWindow = parent.gameWindow
             host.rootView = parent.content(openers)
-            parent.menuTarget.connect(nav: parent.nav, openers: openers) { [weak self] in self?.anchor?.view.window }
+            parent.menuTarget.connect(nav: parent.nav, openers: openers, gameWindow: gameWindow) { [weak self] in
+                self?.anchor?.view.window
+            }
             let signInChanged = isLoggedIn.map { $0 != parent.isLoggedIn } ?? false
             isLoggedIn = parent.isLoggedIn
             if signInChanged {
@@ -1165,17 +1167,22 @@ struct ActivityMacNowSectionHost: UIViewControllerRepresentable {
 final class ActivityMenuTarget {
     private weak var nav: NavigationService?
     private weak var openers: ActivityNowOpeners?
+    private weak var gameWindow: CatalystGameWindow?
     private var window: () -> UIWindow? = { nil }
 
-    func connect(nav: NavigationService, openers: ActivityNowOpeners, window: @escaping () -> UIWindow?) {
+    func connect(nav: NavigationService, openers: ActivityNowOpeners, gameWindow: CatalystGameWindow?,
+                 window: @escaping () -> UIWindow?) {
         self.nav = nav
         self.openers = openers
+        self.gameWindow = gameWindow
         self.window = window
     }
 
     func open() {
         guard let nav else { return }
-        let allActivity = openers?.frames[ActivityNowOpeners.allActivity]
+        // A hidden sidebar can keep the last measured row frame. Resolve
+        // visibility at command time, including a manual sidebar toggle.
+        let allActivity = gameWindow?.isSidebarVisible == true ? openers?.frames[ActivityNowOpeners.allActivity] : nil
         if allActivity != nil {
             openers?.opened = ActivityNowOpeners.allActivity
             openers?.openedSource = .menuCommand

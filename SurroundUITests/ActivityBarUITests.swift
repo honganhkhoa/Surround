@@ -955,6 +955,7 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
 
         click(game, name: "HarborMist's game")
         element(ID.gameDetail(FixtureID.harborMistGameID), in: app)
+        showGameSidebar(in: app)
         XCTAssertTrue(waitForAbsence(game, timeout: stateSettleTimeout), "Over its game the section leaves it out")
         XCTAssertTrue(challenge.exists && all.exists, "The section keeps the rest over the game")
         keepWindowScreenshots("The Now section over HarborMist's game", in: app)
@@ -999,6 +1000,15 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
 
         click(query(ID.activityNowRow(harborMist), in: app), name: "HarborMist's game")
         element(ID.gameDetail(FixtureID.harborMistGameID), in: app)
+        // The last measured row frame survives a sidebar collapse. It
+        // cannot be used as the anchor for this window's Activity.
+        app.typeKey("a", modifierFlags: [.command, .shift])
+        let hiddenSidebar = assertPopover("⇧⌘A with the sidebar hidden", in: app)
+        XCTAssertEqual(hiddenSidebar.midX, mainWindow(app).frame.midX, accuracy: 12,
+                       "With the sidebar hidden the popover hangs from the middle of the title bar.")
+        XCTAssertFalse(query(ID.activityRow(harborMist), in: app).exists)
+        closeWithEscape("the popover above the board", in: app)
+        showGameSidebar(in: app)
         app.typeKey("a", modifierFlags: [.command, .shift])
         assertPopover("⇧⌘A over a game", in: app)
         XCTAssertFalse(query(ID.activityRow(harborMist), in: app).exists, "The game on screen isn't listed")
@@ -1081,6 +1091,7 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
 
         click(game, name: "HarborMist's game")
         element(ID.gameDetail(FixtureID.harborMistGameID), in: app)
+        showGameSidebar(in: app)
         XCTAssertTrue(waitForAbsence(status, timeout: stateSettleTimeout), "Over a game no status row shows")
         XCTAssertTrue(all.exists, "The section keeps its rows over the game")
         keepWindowScreenshots("No status row over HarborMist's game", in: app)
@@ -1097,6 +1108,16 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         assertNoNowSection("Nothing waiting, offline", in: app)
         assertWindowTitle("Home", in: app)
         keepWindowScreenshots("Nothing waiting, offline: the status row alone", in: app)
+    }
+
+    private func showGameSidebar(in app: XCUIApplication) {
+        let window = mainWindow(app)
+        let sidebar = macToolbarItem("Toggle sidebar", identifier: ID.gameSidebarToggle, in: window)
+        let board = element(ID.gameBoard, in: app)
+        let left = board.frame.minX
+        click(sidebar, name: "Show game sidebar")
+        XCTAssertTrue(pollUntil(timeout: 10) { board.frame.minX > left + 100 })
+        XCTAssertTrue(query(ID.activityNowAll, in: app).exists(within: 5))
     }
 
     /// The roots the desktop capture contract pins, with their window titles

@@ -188,6 +188,7 @@ final class CatalystGameWindow: ObservableObject {
     private var visibleRoute: UUID?
     private var gameWidth: CGFloat = 0
     fileprivate var hasSidebar: Bool { tabs != nil }
+    var isSidebarVisible: Bool { tabs?.sidebar.isHidden == false }
 
     func attach(to controller: UITabBarController) {
         guard tabs !== controller else { return }

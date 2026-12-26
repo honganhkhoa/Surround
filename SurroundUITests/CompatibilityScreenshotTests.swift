@@ -562,6 +562,23 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
                 )
                 app.terminate()
             }
+            let profileName = "mac-\(profile.name)-profile"
+            expectedNames.append(profileName)
+            captureMacProfile(name: profileName, size: profile.size)
+        }
+
+        // Now has its own fixture families. Mixing these launches with
+        // compatibility scenes would silently change their Home data.
+        typealias State = SurroundUITestContract.ActivityFixtureState
+        let now: [(state: State, offline: Bool)] = [
+            (.nothingWaiting, false), (.liveYourMove, false), (.lowTime, false),
+            (.challengeReceived, false), (.searching, false), (.several, false),
+            (.nothingWaiting, true), (.several, true),
+        ]
+        for sample in now {
+            let name = "mac-now-\(sample.state.rawValue)" + (sample.offline ? "-offline" : "")
+            expectedNames.append(name)
+            captureMacNow(name: name, state: sample.state, offline: sample.offline, size: defaultSize)
         }
 
         // Settings and the standard About panel have their own sizes.
@@ -671,6 +688,60 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
         )
         #endif
     }
+
+    #if targetEnvironment(macCatalyst)
+    private func launchMacFixture(_ arguments: [String], size: CGSize) -> XCUIApplication {
+        typealias Contract = SurroundUITestContract
+        let app = XCUIApplication()
+        app.launchArguments = [
+            Contract.launchArgument, Contract.catalystWindowSizeLaunchArgument,
+            "\(Int(size.width))x\(Int(size.height))",
+            "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+        ] + arguments
+        registerAppTermination(app)
+        app.launch()
+        activeApp = app
+        app.activate()
+        element(Contract.AccessibilityID.screenHome, in: app)
+        return app
+    }
+
+    private func captureMacProfile(name: String, size: CGSize) {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMacFixture([Contract.profileContentLaunchArgument], size: size)
+        defer { app.terminate() }
+        let row = element(id.navigationProfile, in: app)
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        element(id.screenPlayerProfile, in: app)
+        element(id.profileLoaded, in: app)
+        element(id.profileRatings, in: app)
+        element(id.profileHistoryGame(Contract.screenshotHistoryGameIDs[0]), in: app)
+        let window = stableAppWindow(in: app, requestedSize: size, captureName: name)
+        XCTAssertEqual(window.title, "Profile")
+        keepWindowScreenshot(name, appWindow: window)
+    }
+
+    private func captureMacNow(name: String, state: SurroundUITestContract.ActivityFixtureState,
+                               offline: Bool, size: CGSize) {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        var arguments = [Contract.activityStateLaunchArgument, state.rawValue,
+                         Contract.activityClockLaunchArgument, Contract.ActivityFixtureClock.frozen.rawValue]
+        if offline {
+            arguments += [Contract.activityConnectionLaunchArgument, Contract.ActivityFixtureConnection.offline.rawValue]
+        }
+        let app = launchMacFixture(arguments, size: size)
+        defer { app.terminate() }
+        if offline { element(id.rootConnectionStatus, in: app) }
+        if state != .nothingWaiting { element(id.activityNowAll, in: app) }
+        let window = stableAppWindow(in: app, requestedSize: size, captureName: name)
+        let all = app.descendants(matching: .any).matching(identifier: id.activityNowAll).firstMatch
+        XCTAssertEqual(all.exists, state != .nothingWaiting, name)
+        assertExpectedWindowTitle(window, in: app, scene: .home, captureName: name)
+        keepWindowScreenshot(name, appWindow: window)
+    }
+    #endif
 
     func testMacWindowSizingContract() throws {
         #if targetEnvironment(macCatalyst)
