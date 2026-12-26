@@ -6,7 +6,6 @@
 //
 
 import SwiftUI
-import WidgetKit
 import Combine
 
 private struct SurroundAllowsRemoteActivityKey: EnvironmentKey {
@@ -62,9 +61,6 @@ struct MainView: View {
 
     let allowsRemoteActivity: Bool
     
-    @State var backgroundTask: PlatformBackgroundTask?
-    @State var widgetInfos = [WidgetInfo]()
-    @State var firstLaunch = true
     /// Drafts and pending sends survive a popped game route in this window.
     /// Game Detail observes the store; the root need not redraw on each edit.
     @State private var gameChatSessions = GameChatSessionStore()
@@ -107,11 +103,6 @@ struct MainView: View {
                 SystemPlatformServices.shared.setPreventsDisplaySleep(false, for: window)
             }
         }
-    }
-
-    func endBackgroundTask() {
-        SystemPlatformServices.shared.endBackgroundTask(backgroundTask)
-        backgroundTask = nil
     }
 
     /// Connects the window's Activity stores and producers to its service,
@@ -160,40 +151,6 @@ struct MainView: View {
         if nav.rootView == .profile || nav.rootView == .privateMessages {
             nav.select(.home)
         }
-    }
-    
-    func onAppActive(newLaunch: Bool) {
-        guard allowsRemoteActivity else { return }
-        WidgetCenter.shared.getCurrentConfigurations { result in
-            if case .success(let widgetInfos) = result {
-                self.widgetInfos = widgetInfos
-            }
-        }
-        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
-        ogs.ensureConnect(thenExecute: {
-            if ogs.isLoggedIn {
-                ogs.updateUIConfig()
-                if newLaunch {
-                    if let latestOverview = userDefaults[.latestOGSOverview] {
-                        if let overviewData = try? JSONSerialization.jsonObject(with: latestOverview) as? [String: Any] {
-                            ogs.processOverview(overview: overviewData)
-                        }
-                    }
-                }
-                ogs.loadOverview(allowsCache: false, finishCallback: {
-                    ogs.subscribeToSeekGraph()
-                    DispatchQueue.main.asyncAfter(deadline: DispatchTime.now().advanced(by: .seconds(5)), execute: {
-                        // Release Home's short-lived refresh ownership. New
-                        // Game and Preferred Settings keep independent owners
-                        // while their screens remain visible.
-                        ogs.unsubscribeFromSeekGraphWhenDone()
-                    })
-                })
-            }
-            if nav.rootView == .publicGames {
-                ogs.fetchPublicGames()
-            }
-        })
     }
     
     /// The window's environment for content that UIKit hosts outside this
@@ -376,17 +333,7 @@ struct MainView: View {
     }
 
     var body: some View {
-        if firstLaunch {
-            DispatchQueue.main.async {
-                if self.firstLaunch {
-                    self.firstLaunch = false
-                    if allowsRemoteActivity {
-                        self.onAppActive(newLaunch: true)
-                    }
-                }
-            }
-        }
-        return tabNavigation
+        tabNavigation
         .modifier(nav.windowCommandHost)
         .modifier(NewGamePresenter(inWindow: true))
         .modifier(ActivitySheetPresenter())
@@ -428,25 +375,6 @@ struct MainView: View {
                 announce: { [weak nav] in nav?.announce($0) },
                 dismiss: { [weak ogs] in ogs?.dismissFriendshipNotice(id: notice.id) }
             )
-        }
-        .onChange(of: scenePhase, initial: true) { _, phase in
-            guard allowsRemoteActivity else { return }
-            if phase == .active {
-                self.onAppActive(newLaunch: false)
-            } else if phase == .background {
-                self.backgroundTask = SystemPlatformServices.shared.beginBackgroundTask {
-                    self.endBackgroundTask()
-                }
-                userDefaults[.cachedOGSGames] = [Int: Data]()
-                if self.widgetInfos.count > 0 {
-                    WidgetCenter.shared.reloadAllTimelines()
-                    self.endBackgroundTask()
-                } else {
-                    ogs.loadOverview(finishCallback: {
-                        self.endBackgroundTask()
-                    })
-                }
-            }
         }
         // Each window asks for itself; the display sleeps only once no
         // window asks, so one window leaving the foreground cannot let

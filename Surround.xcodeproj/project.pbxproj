@@ -193,9 +193,12 @@
 		AA9100032026122000000003 /* UserSelectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC92008125CE5BE400C14433 /* UserSelectionView.swift */; };
 		AA9100042026122000000004 /* URLImage in Frameworks */ = {isa = PBXBuildFile; productRef = AA9100052026122000000005 /* URLImage */; };
 		AB0A00012026110900000001 /* AppAnnouncer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0A00022026110900000002 /* AppAnnouncer.swift */; };
+		D057F0D8463C415FB8CCACE9 /* AccountSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1871331055649A39525885F /* AccountSession.swift */; };
 		AB0A00032026110900000003 /* AppAnnouncer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0A00022026110900000002 /* AppAnnouncer.swift */; };
+		9904122D46F9483484CC914A /* AccountSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1871331055649A39525885F /* AccountSession.swift */; };
 		AB0A00042026110900000004 /* AppAnnouncerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0A00052026110900000005 /* AppAnnouncerTests.swift */; };
 		AB0A00062026110900000006 /* AppAnnouncer+System.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0A00072026110900000007 /* AppAnnouncer+System.swift */; };
+		6C9B0682EC8A4CF9BFAB546E /* AccountSession+System.swift in Sources */ = {isa = PBXBuildFile; fileRef = 123AA494CAE949DB92095C8D /* AccountSession+System.swift */; };
 		AC094B751A2146E99D72BD53 /* GameDetailZenChromeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D8078A24FC940AF945A55C9 /* GameDetailZenChromeUITests.swift */; };
 		AC2611250000000000000002 /* KoiPondScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2611250000000000000001 /* KoiPondScene.swift */; };
 		AC2611250000000000000003 /* KoiPondScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2611250000000000000001 /* KoiPondScene.swift */; };
@@ -551,6 +554,7 @@
 		C0D100032026082900000003 /* CorrespondenceWidgetGridLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0D100012026082900000001 /* CorrespondenceWidgetGridLayout.swift */; };
 		C0D100052026082900000005 /* CorrespondenceWidgetGridLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0D100042026082900000004 /* CorrespondenceWidgetGridLayoutTests.swift */; };
 		C0D100072026082900000007 /* AppRouteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0D100062026082900000006 /* AppRouteTests.swift */; };
+		7B4E1A5D03564AA6B9F0C01D /* AccountSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B363E853207949768DF0EDC6 /* AccountSessionTests.swift */; };
 		C0D100082026082900000008 /* NavigationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC649426253FF940002B2200 /* NavigationService.swift */; };
 		C0D100092026082900000009 /* CorrespondenceWidgetGridLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0D100012026082900000001 /* CorrespondenceWidgetGridLayout.swift */; };
 		C1ACC76C51B9DBE9AC72CBCA /* Stone.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC5EEBE6259B33BE00675761 /* Stone.swift */; };
@@ -818,8 +822,10 @@
 		AA9000014000000000000001 /* BoardMarkup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardMarkup.swift; sourceTree = "<group>"; };
 		AA9100012026122000000001 /* OpponentSearchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpponentSearchTests.swift; sourceTree = "<group>"; };
 		AB0A00022026110900000002 /* AppAnnouncer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAnnouncer.swift; sourceTree = "<group>"; };
+		C1871331055649A39525885F /* AccountSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSession.swift; sourceTree = "<group>"; };
 		AB0A00052026110900000005 /* AppAnnouncerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAnnouncerTests.swift; sourceTree = "<group>"; };
 		AB0A00072026110900000007 /* AppAnnouncer+System.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppAnnouncer+System.swift"; sourceTree = "<group>"; };
+		123AA494CAE949DB92095C8D /* AccountSession+System.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AccountSession+System.swift"; sourceTree = "<group>"; };
 		AC2611250000000000000001 /* KoiPondScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KoiPondScene.swift; sourceTree = "<group>"; };
 		AC2611250000000000000011 /* KoiPondSwimming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KoiPondSwimming.swift; sourceTree = "<group>"; };
 		AC2611250000000000000021 /* KoiPondSwimmer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KoiPondSwimmer.swift; sourceTree = "<group>"; };
@@ -1008,6 +1014,7 @@
 		C0D100012026082900000001 /* CorrespondenceWidgetGridLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CorrespondenceWidgetGridLayout.swift; sourceTree = "<group>"; };
 		C0D100042026082900000004 /* CorrespondenceWidgetGridLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CorrespondenceWidgetGridLayoutTests.swift; sourceTree = "<group>"; };
 		C0D100062026082900000006 /* AppRouteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRouteTests.swift; sourceTree = "<group>"; };
+		B363E853207949768DF0EDC6 /* AccountSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSessionTests.swift; sourceTree = "<group>"; };
 		C5A700012026110900000001 /* ConnectionStatusModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionStatusModel.swift; sourceTree = "<group>"; };
 		C5A700042026110900000004 /* ConnectionStatusSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionStatusSource.swift; sourceTree = "<group>"; };
 		C5A700072026110900000007 /* SystemNetworkPathMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemNetworkPathMonitor.swift; sourceTree = "<group>"; };
@@ -1286,6 +1293,7 @@
 				BC042B0424AB2CFA0050B2D1 /* SurroundTests.swift */,
 				C0D100042026082900000004 /* CorrespondenceWidgetGridLayoutTests.swift */,
 				C0D100062026082900000006 /* AppRouteTests.swift */,
+				B363E853207949768DF0EDC6 /* AccountSessionTests.swift */,
 				BC042B0624AB2CFA0050B2D1 /* Info.plist */,
 				BC8CE87E2657B1B100E4BE1A /* GameTests.swift */,
 				BC463AF8265CB08300D40D3A /* BoardPositionTests.swift */,
@@ -1525,7 +1533,9 @@
 				D90700092026090700000009 /* AppReviewGameActivity.swift */,
 				AE3000023A00000000000002 /* PlatformServices.swift */,
 				AB0A00022026110900000002 /* AppAnnouncer.swift */,
+				C1871331055649A39525885F /* AccountSession.swift */,
 				AB0A00072026110900000007 /* AppAnnouncer+System.swift */,
+				123AA494CAE949DB92095C8D /* AccountSession+System.swift */,
 				517D00022026102700000002 /* StonePlacementSoundPlayer.swift */,
 				5FEB00022026111700000002 /* MoveCommitHaptics.swift */,
 				5FEB00052026111700000005 /* VoiceCountdownAnnouncer.swift */,
@@ -2095,7 +2105,9 @@
 				5C2E00072026111100000007 /* SuperchatStore+System.swift in Sources */,
 				C5A7000C202611090000000C /* ConnectionStatusProbe.swift in Sources */,
 				AB0A00012026110900000001 /* AppAnnouncer.swift in Sources */,
+				D057F0D8463C415FB8CCACE9 /* AccountSession.swift in Sources */,
 				AB0A00062026110900000006 /* AppAnnouncer+System.swift in Sources */,
+				6C9B0682EC8A4CF9BFAB546E /* AccountSession+System.swift in Sources */,
 				B10A00012026102900000001 /* BetaSimulatorLoginBridge.swift in Sources */,
 				AE3100013A00000000000001 /* SurroundUITestContract.swift in Sources */,
 				AE3100023A00000000000002 /* SurroundUITestOfflineServices.swift in Sources */,
@@ -2292,6 +2304,7 @@
 				C5A700062026110900000006 /* ConnectionStatusSource.swift in Sources */,
 				C5A7000A202611090000000A /* ConnectionStatusModelTests.swift in Sources */,
 				AB0A00032026110900000003 /* AppAnnouncer.swift in Sources */,
+				9904122D46F9483484CC914A /* AccountSession.swift in Sources */,
 				AB0A00042026110900000004 /* AppAnnouncerTests.swift in Sources */,
 				BCFA1151000000000000000B /* HomeRules.swift in Sources */,
 				BCFA1151000000000000000D /* HomeRulesTests.swift in Sources */,
@@ -2323,6 +2336,7 @@
 				C0D100032026082900000003 /* CorrespondenceWidgetGridLayout.swift in Sources */,
 				C0D100052026082900000005 /* CorrespondenceWidgetGridLayoutTests.swift in Sources */,
 				C0D100072026082900000007 /* AppRouteTests.swift in Sources */,
+				7B4E1A5D03564AA6B9F0C01D /* AccountSessionTests.swift in Sources */,
 				C0D100082026082900000008 /* NavigationService.swift in Sources */,
 				AF2000023E00000000000002 /* OGSConditionalMoves.swift in Sources */,
 				AE20000139A0000000000001 /* TimeControlTests.swift in Sources */,

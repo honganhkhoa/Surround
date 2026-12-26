@@ -9,8 +9,6 @@ import SwiftUI
 import Combine
 
 struct MainViewWrapper: View {
-    @SceneStorage("sceneID") var sceneID = UUID().uuidString
-
     #if DEBUG && MAIN_APP
     private struct PreviewDependencies {
         let ogs: OGSService
@@ -45,53 +43,11 @@ struct MainViewWrapper: View {
         } else if SurroundUITestContract.isEnabled {
             OfflineUITestRootView()
         } else {
-            productionRootView
+            LiveMainWindow()
         }
         #else
-        productionRootView
+        LiveMainWindow()
         #endif
-    }
-
-    private var productionRootView: some View {
-        let ogs = OGSService.instance(forSceneWithID: sceneID)
-        let sgs = SurroundService.shared
-        let nav = NavigationService.instance(forSceneWithID: sceneID)
-        // Links and the app's own opens wait while this window's account is
-        // covered; set before the first body returns, so a cold launch from a
-        // link is held too.
-        nav.holdNavigationWhileCovered(by: ogs, store: .shared)
-        // Ties the window to its account, once: Messages' and Profile's stacks
-        // follow it, and the window's game pages load through it.
-        nav.attach(ogs)
-        return Group {
-            #if OGS_BETA
-            MainView()
-            #else
-            AppReviewScene {
-                MainView()
-            }
-            #endif
-        }
-            .modifier(SuperchatCoverMount(ogs: ogs, nav: nav, store: .shared))
-            // The window's connection source, width class and shape, around
-            // the cover's mount so the cover shares the source.
-            .modifier(ConnectionStatusHost(ogs: ogs, path: SystemNetworkPathMonitor.shared, navigation: nav))
-            .environmentObject(ogs)
-            .environmentObject(sgs)
-            .environmentObject(nav)
-            .environment(\.demoGames, nav.demoGames)
-            #if DEBUG && OGS_BETA && MAIN_APP && targetEnvironment(simulator)
-            .onAppear { BetaSimulatorLoginBridge.startIfRequested(service: ogs) }
-            #endif
-            #if DEBUG && MAIN_APP
-            .overlay(alignment: .top) {
-                if ProcessInfo.processInfo.arguments.contains(
-                    SurroundUITestContract.connectionStatusProbeLaunchArgument
-                ) {
-                    ConnectionStatusProbe(ogs: ogs)
-                }
-            }
-            #endif
     }
 
     #if DEBUG && MAIN_APP
@@ -109,6 +65,47 @@ struct MainViewWrapper: View {
             .environment(\.surroundAllowsLocalPersistence, false)
     }
     #endif
+}
+
+private struct LiveMainWindow: View {
+    @StateObject private var window = AccountWindow()
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        let ogs = window.ogs
+        let nav = window.navigation
+        let sgs = SurroundService.shared
+        return Group {
+            #if OGS_BETA
+            MainView()
+            #else
+            AppReviewScene {
+                MainView()
+            }
+            #endif
+        }
+            .modifier(SuperchatCoverMount(ogs: ogs, nav: nav, store: .shared))
+            // The window's connection source, width class and shape, around
+            // the cover's mount so the cover shares the source.
+            .modifier(ConnectionStatusHost(ogs: ogs, path: SystemNetworkPathMonitor.shared, navigation: nav))
+            .onChange(of: scenePhase, initial: true) { _, phase in window.update(phase) }
+            .environmentObject(ogs)
+            .environmentObject(sgs)
+            .environmentObject(nav)
+            .environment(\.demoGames, nav.demoGames)
+            #if DEBUG && OGS_BETA && MAIN_APP && targetEnvironment(simulator)
+            .onAppear { BetaSimulatorLoginBridge.startIfRequested(service: ogs) }
+            #endif
+            #if DEBUG && MAIN_APP
+            .overlay(alignment: .top) {
+                if ProcessInfo.processInfo.arguments.contains(
+                    SurroundUITestContract.connectionStatusProbeLaunchArgument
+                ) {
+                    ConnectionStatusProbe(ogs: ogs)
+                }
+            }
+            #endif
+    }
 }
 
 #if DEBUG && MAIN_APP

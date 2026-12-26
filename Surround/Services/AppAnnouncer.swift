@@ -3,9 +3,8 @@
 //  Surround
 //
 //  VoiceOver announcements and haptics, once per app instead of once per
-//  window. Every window has its own OGSService, socket and views, and the
-//  services of closed windows stay in OGSService.instances, so each window
-//  would otherwise speak the same event. AppAnnouncer decides from which
+//  window. Each window observes the shared account and could otherwise
+//  speak the same event. AppAnnouncer decides from which
 //  window the user is in and what it said in the last few seconds. Its
 //  system output, the shared instance and each window's anchor live in
 //  AppAnnouncer+System.swift, outside the unit-test target.
@@ -26,7 +25,7 @@ struct AppAnnouncement: Equatable {
     }
 
     enum Audience: Equatable {
-        /// Every window learns of it through its own socket, or it is about
+        /// Every window learns of it through the account, or it is about
         /// a window's own state, such as its connection or a game's clock.
         /// Only the frontmost window's copy counts, so nothing is posted
         /// while every window is in the background.
@@ -80,7 +79,7 @@ extension AppAnnouncement.Key {
         Self("quick-match.started.\(entryIDs.sorted().joined(separator: ","))")
     }
 
-    /// OGS cancelled this search. Every window's socket hears it.
+    /// OGS cancelled this search. All windows hear it.
     static func quickMatchCancelled(_ entryID: String) -> Self {
         Self("quick-match.cancelled.\(entryID)")
     }
@@ -246,8 +245,7 @@ protocol AppAnnouncerSceneStates: AnyObject {
     /// The window the user is in, or nil while every window is in the
     /// background.
     var frontmostWindow: UUID? { get }
-    /// The window's scene is still connected. A closed window's services
-    /// stay in OGSService.instances, but it never posts.
+    /// The window's scene is still connected. A closed window never posts.
     func isOpen(_ window: UUID) -> Bool
 }
 

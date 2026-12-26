@@ -50,8 +50,8 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         weak var game: Game?
     }
 
-    /// Each window has its own OGSService, socket and Game, so one game can
-    /// have a model in every window. Main thread only.
+    /// Live subscriptions now share a canonical model. Independent models
+    /// can still exist during loading or replacement. Main thread only.
     private static var liveGames: [GameID: [WeakGame]] = [:]
     private static var liveGamesAtLastSweep = 0
 

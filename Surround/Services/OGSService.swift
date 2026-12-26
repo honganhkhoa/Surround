@@ -942,23 +942,6 @@ class OGSService: ObservableObject {
         #endif
     }
 
-    static var instances = [String: OGSService]()
-
-    static func instance(forSceneWithID sceneID: String) -> OGSService {
-        if let result = instances[sceneID] {
-            return result
-        } else {
-            let result = OGSService()
-            #if MAIN_APP
-            // Every window reports to, and is covered from, the app's one
-            // superchat store. Init already ran checkLoginStatus, so the
-            // mirror is computed at once.
-            result.superchatStore = .shared
-            #endif
-            instances[sceneID] = result
-            return result
-        }
-    }
     static let ogsRoot = OGSEnvironment.current.rootURL.absoluteString
     private let environment: OGSEnvironment
     private var ogsRoot: String { environment.rootURL.absoluteString }
@@ -1687,8 +1670,8 @@ class OGSService: ObservableObject {
     /// Creates an OGS service from explicitly scoped dependencies.
     ///
     /// This initializer is the composition point for previews, deterministic
-    /// tests, and live beta players. Production callers continue to use
-    /// `instance(forSceneWithID:)`, which supplies the app's shared services.
+    /// tests, and live beta players. LiveAccount owns the production service
+    /// for all scenes, including its socket, timers and badge updates.
     /// For a multi-player test, create a separate HTTP client, preferences
     /// suite, remote-setting store, and WebSocket instance for every player.
     /// Automatic connection and observers default to enabled, so deterministic

@@ -30,16 +30,7 @@
     },
     {
       "file": "Surround/MainViewWrapper.swift",
-      "where": "MainViewWrapper.body",
-      "class": "view",
-      "starts": "if let previewDependencies { previewRootView(using:",
-      "parts": 2,
-      "digest": "e64fc5986502",
-      "purpose": "The offline UI-test root, or a preview's root, in place of the production root."
-    },
-    {
-      "file": "Surround/MainViewWrapper.swift",
-      "where": "MainViewWrapper.productionRootView",
+      "where": "LiveMainWindow.body",
       "class": "modifier",
       "starts": ".onAppear { BetaSimulatorLoginBridge.startIfRequested(service",
       "digest": "e77c4d01ae29",
@@ -47,11 +38,20 @@
     },
     {
       "file": "Surround/MainViewWrapper.swift",
-      "where": "MainViewWrapper.productionRootView",
+      "where": "LiveMainWindow.body",
       "class": "modifier",
       "starts": ".overlay(alignment: .top)",
       "digest": "8b6f9e1b49db",
       "purpose": "The connection status probe, behind --surround-connection-status-probe."
+    },
+    {
+      "file": "Surround/MainViewWrapper.swift",
+      "where": "MainViewWrapper.body",
+      "class": "view",
+      "starts": "if let previewDependencies { previewRootView(using:",
+      "parts": 2,
+      "digest": "5f14d5ad10ce",
+      "purpose": "The offline UI-test root, or a preview's root, in place of the production root."
     },
     {
       "file": "Surround/Services/ActivityAccessoryHost.swift",

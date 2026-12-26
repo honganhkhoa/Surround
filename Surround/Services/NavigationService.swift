@@ -220,7 +220,7 @@ struct GameLoader {
     /// subscription ends the request.
     var fetch: (_ gameID: Int) -> AnyPublisher<Game, Error>
 
-    /// The window's own service, which the window does not keep alive.
+    /// The account's service. A page load does not keep it alive.
     static func service(_ ogs: OGSService) -> GameLoader {
         GameLoader { [weak ogs] gameID in
             ogs?.getGameDetail(gameID: gameID) ?? Empty().eraseToAnyPublisher()
@@ -303,7 +303,8 @@ struct HomeViewParameters {
 
 class NavigationService: ObservableObject {
     static var shared = NavigationService()
-    static var instances = [String: NavigationService]()
+    /// Withdraws this scene's foreground claim on UIKit disconnect.
+    var accountWindowClosed: (() -> Void)?
     /// This window in the app-wide announcer (AppAnnouncer.swift), which
     /// speaks and plays haptics once per app, not once per window.
     let announcerWindow = UUID()
@@ -725,6 +726,7 @@ class NavigationService: ObservableObject {
     /// outlive it, and a sheet's did each time (seen on iPadOS 18.6, 26.5
     /// and 27.2).
     func windowClosed() {
+        accountWindowClosed?()
         #if targetEnvironment(macCatalyst)
         if macStore != nil { macStore = nil }
         #endif
@@ -780,16 +782,6 @@ class NavigationService: ObservableObject {
     @Published var requestsMacSettings = false
     #endif
 
-    static func instance(forSceneWithID sceneID: String) -> NavigationService {
-        if let result = instances[sceneID] {
-            return result
-        } else {
-            let result = NavigationService()
-            instances[sceneID] = result
-            return result
-        }
-    }
-    
     static func appURL(rootView: RootView, game: Game? = nil, ogsGameId: Int? = nil) -> URL? {
         AppRoute(
             rootView: rootView,

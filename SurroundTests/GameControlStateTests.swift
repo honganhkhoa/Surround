@@ -1369,7 +1369,7 @@ final class GameControlStateTests: XCTestCase {
     func testCommitInOneWindowReachesTheOtherWindowsModel() throws {
         let payload = try liveGamePayload()
         let (game, service, socket) = try openWindow(on: payload)
-        // Each scene keeps its own service, as OGSService.instances does.
+        // Exercise reconciliation even with two independent services.
         let (otherGame, otherService, otherSocket) = try openWindow(on: payload)
         defer { withExtendedLifetime(otherService) {} }
         XCTAssertFalse(game === otherGame, "Each window has its own model")
