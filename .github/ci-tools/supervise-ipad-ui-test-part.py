@@ -9,7 +9,8 @@ SIGKILL, so xcodebuild can still finish its result bundle inside the CI step
 limit. DIR keeps every step's console, status.json, the host's `top` and
 `vm_stat` samples, and the stacks sampled while an XCTest activity stalled;
 once the outcome is final, status.json also gets what the simulator's log
-says of the step: the app's pace, SpringBoard's minute ticks and the touches.
+says of the step: the app's pace, SpringBoard's minute ticks, the touches and
+the corrections of XCTest's animation count.
 When the first run fails, DIR also keeps the crash reports and
 CoreSimulator.log lines written during it, and status.json the rerun
 decision; a failed rerun adds its own under a rerun- prefix, and a failed
@@ -1061,12 +1062,25 @@ MINUTE_TICK_PREDICATE = ('process == "SpringBoard" AND subsystem == "com.apple.S
                          'AND category == "StatusBarish" AND (eventMessage == "{}" OR eventMessage == "{}")'
                          ).format(MINUTE_CALLBACK, MINUTE_TICK_WITHOUT_CALLBACK)
 LATE_MINUTE_SECONDS = 1.0
+# The app's lines about XCTest's count of running animations
+# (XCTestAnimationCount; TESTING.md): the launches that found XCTest's counter,
+# the starts that came twice or after their end, which could have left XCTest
+# waiting at every action, and the ends that came before their animation's
+# start. An end that only finds the count at zero has no line. The lines
+# decide nothing.
+ANIMATION_COUNT_PREDICATE = 'process == "Surround" AND category == "XCTestAnimationCount"'
+ANIMATION_COUNT_LINES = (("launches", "Correcting XCTest's count of running animations"),
+                         ("startsTwice", "An animation's start came twice: "),
+                         ("startsAfterEnd", "An animation's start came after its end: "),
+                         ("endsWithoutStart", "An animation's end came without a start: "))
 # The step's log is read once at its end, pass or fail: the app's pace,
-# SpringBoard's minute ticks and every touch, so that a failure's numbers
-# have a baseline. A step with no failure keeps no lines. A read cut at its
-# limit records how much it had written and the time of its last whole entry,
-# which shows what limit would have been enough.
-STEP_LOG_PREDICATE = "({}) OR ({}) OR ({})".format(PACE_PREDICATE, MINUTE_TICK_PREDICATE, TOUCH_LOG_PREDICATE)
+# SpringBoard's minute ticks, every touch and the corrections of XCTest's
+# animation count, so that a failure's numbers have a baseline. A step with no
+# failure keeps no lines. A read cut at its limit records how much it had
+# written and the time of its last whole entry, which shows what limit would
+# have been enough.
+STEP_LOG_PREDICATE = "({}) OR ({}) OR ({}) OR ({})".format(
+    PACE_PREDICATE, MINUTE_TICK_PREDICATE, TOUCH_LOG_PREDICATE, ANIMATION_COUNT_PREDICATE)
 TOUCHES_LISTED = 20
 # SpringBoard's own lines, read once a step has failed, for each failed test
 # in which a touch went down, to find SpringBoard's longest silence inside
@@ -1111,16 +1125,17 @@ TOUCH_DETACHED = re.compile(r"^digitizer detached \(sender ([0-9A-Fa-f]+)\)")
 # were idle and got no answer, while the app answered all 14 requests to say
 # when its main run loop was idle, nine within a tenth of a second and the
 # slowest after 4.3 s, and XCTest logged stops of animations it never saw
-# start. In the first hosted run's iOS 18.6 idle waits, 60 s each that ended
-# with "App animations complete notification not received", the app's main
-# thread sat in its run loop in every sample. So the requests and replies of
-# each kind are counted over the wait, with the first request for animations
-# that got no reply. They are Default and Error lines. Only the
+# start (XCTestAnimationCount now keeps those from XCTest's counter). In the
+# first hosted run's iOS 18.6 idle waits, 60 s each that ended with "App
+# animations complete notification not received", the app's main thread sat in
+# its run loop in every sample. So the requests and replies of each kind are
+# counted over the wait, with the first request for animations that got no
+# reply. They are Default and Error lines. Only the
 # IDLE_WAIT_READS longest waits are read, reserving one read per keyboard
 # attempt with a prolonged wait when that watch is on.
 XCTEST_IDLE_PREDICATE = ('process == "Surround" AND subsystem == "com.apple.dt.xctest" AND '
                          '(eventMessage CONTAINS "idle" OR eventMessage CONTAINS "animationDidStop without")')
-KEYBOARD_PREDICATE = ('(' + XCTEST_IDLE_PREDICATE + ') OR '
+KEYBOARD_PREDICATE = ('(' + XCTEST_IDLE_PREDICATE + ') OR (' + ANIMATION_COUNT_PREDICATE + ') OR '
                       '(process == "Surround" AND category == "KeyboardInvestigation")')
 XCTEST_IDLE_LINES = (
     ("animationsIdleRequests", "Received request to notify when animations are idle"),
@@ -2499,9 +2514,10 @@ def idle_wait_logs(simulator, waits, output, budget, stopped, keep):
 
 def read_step_log(simulator, since, windows, output, limit, stopped):
     """(status.json's stepLog, the step's touches): the simulator's log since
-    `since`, read once: the app's pace, SpringBoard's minute ticks and every
-    touch; never raises. A read cut at its limit records its size and its last
-    whole entry, which shows how far it got."""
+    `since`, read once: the app's pace, SpringBoard's minute ticks, every touch
+    and the corrections of XCTest's animation count; never raises. A read cut
+    at its limit records its size and its last whole entry, which shows how far
+    it got."""
     seconds, begun = time.time() - since, utc_stamp()
     command = ["xcrun", "simctl", "spawn", simulator, "log", "show", "--start", "@{}".format(int(since)),
                "--signpost", "--style", "ndjson", "--predicate", STEP_LOG_PREDICATE]
@@ -2532,6 +2548,8 @@ def read_step_log(simulator, since, windows, output, limit, stopped):
     record["pace"] = pace_report(stalls, renderbox, windows, host_ticks_per_second() or FALLBACK_TICKS_PER_SECOND)
     record["springBoardMinuteTicks"] = minute_ticks(entries, windows)
     record["touches"] = step_touches(sessions, windows)
+    record["animationCount"] = {name: sum(message.startswith(line) for _, message in entries)
+                                for name, line in ANIMATION_COUNT_LINES}
     return record, sessions
 
 
@@ -2670,13 +2688,14 @@ def demo_dismissal_logs(simulator, attempts, output, budget, stopped):
 
 def step_reports(supervisor, args, status, output, failed, idle_waits=()):
     """Read what the simulator's log says of the step once its outcome is
-    final: the app's pace, SpringBoard's minute ticks and the step's touches,
-    XCTest's idle requests and replies over its long idle waits, and, when the
-    step failed, SpringBoard's silences and the dispatches of failed demo
-    dismissals. It decides nothing. Each read may take report_limit(), and
-    all end by REPORT_MARGIN_SECONDS past the deadline and stop at a signal;
-    the simulator is not booted for them. A failed step keeps its lines.
-    A keyboard attempt with prolonged waits keeps its trace even on success."""
+    final: the app's pace, SpringBoard's minute ticks, the step's touches and
+    the corrections of XCTest's animation count, XCTest's idle requests and
+    replies over its long idle waits, and, when the step failed, SpringBoard's
+    silences and the dispatches of failed demo dismissals. It decides nothing.
+    Each read may take report_limit(), and all end by REPORT_MARGIN_SECONDS
+    past the deadline and stop at a signal; the simulator is not booted for
+    them. A failed step keeps its lines. A keyboard attempt with prolonged
+    waits keeps its trace even on success."""
     attempts = status["attempts"]
     stopped = lambda: bool(supervisor.external_signals)
     budget = lambda: supervisor.remaining() + REPORT_MARGIN_SECONDS

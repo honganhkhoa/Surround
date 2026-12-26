@@ -255,6 +255,11 @@ def xctest_line(end, message, level="Default"):
             "processID": 4555, "eventMessage": message}
 
 
+def animation_count_line(end, message):
+    """One of the app's lines about XCTest's count of running animations."""
+    return dict(xctest_line(end, message), subsystem="com.honganhkhoa.Surround", category="XCTestAnimationCount")
+
+
 def touch_lines(sender, attached, down=None, lifted=None, cancelled=None, drops=(), latent=False, touching=False):
     """backboardd's lines for one synthesized touch, at epoch times; no `down` is a typing touch.
     `touching` cancels it with its contact still touching."""
@@ -4117,6 +4122,13 @@ class SupervisorProcessTests(unittest.TestCase):
         (self.root / "step-log.ndjson").write_text(pace_log(
             stall("commit", start + 6, 4.0), stall("updateSequence", start + 10, 0.3),
             stall("commit", start + 11, 0.1), springboard_line(start - 4.686 + 15.5),
+            animation_count_line(start + 5, "Correcting XCTest's count of running animations"),
+            *(animation_count_line(start + 6, "An animation's start came twice: " + name)
+              for name in ("opacity", "no key path")),
+            *(animation_count_line(start + 7, "An animation's start came after its end: " + name)
+              for name in ("position", "bounds.size", "contentsTransform")),
+            *(animation_count_line(start + 8, "An animation's end came without a start: " + name)
+              for name in ("position", "bounds.size", "contentsTransform", "opacity")),
             *touch_lines("105F690000050", start + 12, start + 12.01, start + 12.2, start + 12.3)))
         result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY, "console": PASSING_CONSOLE}})
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -4127,8 +4139,10 @@ class SupervisorProcessTests(unittest.TestCase):
             "simctl", "spawn", UDID, "log", "show", "--start", "@{}".format(int(status["attempts"][0]["startedAt"] - 2)),
             "--signpost", "--style", "ndjson", "--predicate", supervise.STEP_LOG_PREDICATE]])
         self.assertEqual((step_log["query"]["exitCode"], step_log["counts"]),
-                         (0, {"lines": 10, "notes": 2, "unparsed": 0, "noBeginTime": 0}))
+                         (0, {"lines": 20, "notes": 2, "unparsed": 0, "noBeginTime": 0}))
         self.assertEqual(step_log["query"]["limitSeconds"], supervise.REPORT_QUERY_LIMIT_SECONDS)
+        self.assertEqual(step_log["animationCount"],
+                         {"launches": 1, "startsTwice": 2, "startsAfterEnd": 3, "endsWithoutStart": 4})
         timed, skipped = step_log["pace"]["tests"]
         self.assertEqual((timed["test"], timed["outcome"], timed["launchCommits"]), (CANCELLED_SELECTOR, "passed", [4.0]))
         self.assertEqual((timed["updateSequence"]["n"], timed["commit"]["n"], timed["commit"]["max"]), (1, 1, 0.1))
