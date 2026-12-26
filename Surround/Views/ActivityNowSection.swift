@@ -412,8 +412,11 @@ private struct ActivityNowWaitingFace: View {
         var isSearch = false
         switch target {
         case .search:
-            lineOne = ActivityBarWords.searching
-            lineTwo = [content.title] + content.details
+            // Alongside Withdraw, the sidebar has room for the match
+            // type, speed and board size. Activity and VoiceOver retain
+            // the full status and the elapsed time.
+            lineOne = plainNowRows ? content.title : ActivityBarWords.searching
+            lineTwo = plainNowRows ? steady : [content.title] + content.details
             subject = .search
             isSearch = true
         case .openChallenge:
@@ -948,6 +951,11 @@ private final class MacSidebarAppearance: NSObject, UITabBarController.Sidebar.D
         guard sidebar.delegate !== self else { return }
         original = sidebar.delegate
         sidebar.delegate = self
+        refreshSelection(in: controller)
+    }
+
+    func refreshSelection(in controller: UITabBarController) {
+        let sidebar = controller.sidebar
         for tab in controller.tabs {
             if let group = tab as? UITabGroup {
                 for child in group.children { sidebar.reconfigureItem(for: child) }
@@ -985,13 +993,13 @@ private final class MacSidebarAppearance: NSObject, UITabBarController.Sidebar.D
         row.directionalLayoutMargins = .init(top: 5, leading: 9, bottom: 5, trailing: 9)
         item.contentConfiguration = row
 
-        let state = item.configurationState
-        var background = item.defaultBackgroundConfiguration()
-        if state.isSelected {
-            background.backgroundColorTransformer = nil
-            background.backgroundColor = state.isHighlighted ? .secondarySystemFill : .tertiarySystemFill
-            background.cornerRadius = 6
-        }
+        // Catalyst can reuse the last selection fill in its default
+        // configuration when a tab's badge changes. Set the background
+        // in every state, including the one a tab returns to on deselection.
+        var background = UIBackgroundConfiguration.clear()
+        background.backgroundColor = controller.selectedTab === tab ? .tertiarySystemFill
+            : item.configurationState.isHighlighted ? .quaternarySystemFill : .clear
+        background.cornerRadius = 6
         item.backgroundConfiguration = background
     }
 }
@@ -1037,6 +1045,8 @@ struct ActivityMacNowSectionHost: UIViewControllerRepresentable {
         private let host = UIHostingController(rootView: AnyView(EmptyView()))
         private let openers = ActivityNowOpeners()
         private let sidebarAppearance = MacSidebarAppearance()
+        private weak var tabs: UITabBarController?
+        private var selectedRoot: RootView?
         weak var anchor: AnchorController?
         private weak var gameWindow: CatalystGameWindow?
         private var isLoggedIn: Bool?
@@ -1049,6 +1059,15 @@ struct ActivityMacNowSectionHost: UIViewControllerRepresentable {
 
         func update(_ parent: ActivityMacNowSectionHost) {
             gameWindow = parent.gameWindow
+            // TabView updates selection after this representable, and
+            // Catalyst doesn't always reconfigure either affected row.
+            if selectedRoot != parent.nav.rootView {
+                selectedRoot = parent.nav.rootView
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let tabs, tabs.sidebar.delegate === sidebarAppearance else { return }
+                    sidebarAppearance.refreshSelection(in: tabs)
+                }
+            }
             host.rootView = parent.content(openers)
             parent.menuTarget.connect(nav: parent.nav, openers: openers, gameWindow: gameWindow) { [weak self] in
                 self?.anchor?.view.window
@@ -1088,6 +1107,7 @@ struct ActivityMacNowSectionHost: UIViewControllerRepresentable {
                 return
             }
             isInstalled = true
+            self.tabs = tabs
             gameWindow?.attach(to: tabs)
             sidebarAppearance.install(on: tabs)
             guard tabs.sidebar.bottomBarView !== host.view else {
