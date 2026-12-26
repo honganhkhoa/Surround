@@ -39,7 +39,9 @@ final class AppWindowCoordinator: ObservableObject {
     }
 
     private let focus: AppAnnouncerWindowRegistry
-    private let requestMain: () -> Void
+    private let requestMain: (@escaping () -> Void) -> Void
+    private var hasAttachedWindow = false
+    private var mainRequest: UUID?
     private var entries: [UUID: Entry] = [:]
     private var openings: [GameWindowID: GameWindowRequest] = [:]
     private(set) var waiting: AppRoute?
@@ -61,12 +63,14 @@ final class AppWindowCoordinator: ObservableObject {
         return entries[id]?.navigation
     }
 
-    init(focus: AppAnnouncerWindowRegistry, requestMain: @escaping () -> Void = {}) {
+    init(focus: AppAnnouncerWindowRegistry, requestMain: @escaping (@escaping () -> Void) -> Void = { _ in }) {
         self.focus = focus
         self.requestMain = requestMain
     }
 
     func connect(_ navigation: NavigationService, owner: UUID, activate: @escaping () -> Void) {
+        hasAttachedWindow = true
+        if navigation.gameWindow == nil { mainRequest = nil }
         entries = entries.filter { $0.value.navigation != nil }
         entries[navigation.announcerWindow] = Entry(owner: owner, navigation: navigation, activate: activate)
         updateGameWindows()
@@ -144,7 +148,6 @@ final class AppWindowCoordinator: ObservableObject {
     }
 
     func open(_ route: AppRoute, from source: NavigationService? = nil) {
-        let alreadyWaiting = waiting != nil
         waiting = nil
         if let id = route.ogsGameID, focusGame(.game(id)) { return }
         if let source, source.gameWindow == nil {
@@ -156,8 +159,25 @@ final class AppWindowCoordinator: ObservableObject {
             navigation.handleExternal(route)
         } else {
             waiting = route
-            if !alreadyWaiting { requestMain() }
+            requestMainIfNeeded()
         }
+    }
+
+    /// On cold launch wait for the system's first scene. That scene can
+    /// restore a different game, in which case a main window is still
+    /// needed. Later on the Mac every scene may have been closed.
+    private func requestMainIfNeeded() {
+        guard hasAttachedWindow, mainRequest == nil else { return }
+        let ticket = UUID()
+        mainRequest = ticket
+        let release = { [weak self] in
+            guard self?.mainRequest == ticket else { return }
+            self?.mainRequest = nil
+        }
+        requestMain(release)
+        // UIKit can coalesce a request without delivering an error.
+        // Let another tap retry it without expiring the pending route.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: release)
     }
 
     func deliverWaitingRoute() {
@@ -167,12 +187,10 @@ final class AppWindowCoordinator: ObservableObject {
 
 #if MAIN_APP
 extension AppWindowCoordinator {
-    static let shared = AppWindowCoordinator(focus: AppAnnouncer.windows) {
+    static let shared = AppWindowCoordinator(focus: AppAnnouncer.windows) { failed in
         let application = UIApplication.shared
-        // A cold launch already has its first main window on the way.
-        // If only a game or Settings remains, ask for a new main scene.
-        guard application.supportsMultipleScenes, !application.connectedScenes.isEmpty else { return }
-        application.activateSceneSession(for: UISceneSessionActivationRequest())
+        guard application.supportsMultipleScenes else { failed(); return }
+        application.activateSceneSession(for: UISceneSessionActivationRequest()) { _ in failed() }
     }
 
     func connect(_ navigation: NavigationService, owner: UUID, window: UIWindow) {

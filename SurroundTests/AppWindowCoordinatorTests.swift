@@ -21,10 +21,10 @@ final class AppWindowCoordinatorTests: XCTestCase {
     @MainActor
     func testOnlyTheLatestColdTapReachesTheFirstMainWindow() throws {
         var requests = 0
-        let windows = AppWindowCoordinator(focus: .init()) { requests += 1 }
+        let windows = AppWindowCoordinator(focus: .init()) { _ in requests += 1 }
         windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 21)))
         windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 22)))
-        XCTAssertEqual(requests, 1)
+        XCTAssertEqual(requests, 0, "The first system window may already be the intended destination.")
         let unrelated = NavigationService(gameWindow: .game(55))
         windows.connect(unrelated, owner: UUID()) { XCTFail("Wrong game") }
         windows.deliverWaitingRoute()
@@ -41,6 +41,47 @@ final class AppWindowCoordinatorTests: XCTestCase {
         XCTAssertEqual(activations, 1)
         XCTAssertEqual(main.pendingGameOpen?.id, ticket)
         XCTAssertNil(unrelated.pendingGameOpen)
+    }
+
+    @MainActor
+    func testColdTapCanGoStraightToTheRestoredGameWithoutOpeningAMainWindow() throws {
+        let windows = AppWindowCoordinator(focus: .init()) { _ in XCTFail("No main needed") }
+        let route = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 31))
+        windows.open(route)
+        let restored = NavigationService(gameWindow: .game(31))
+        var activations = 0
+        windows.connect(restored, owner: UUID()) { activations += 1 }
+        windows.deliverWaitingRoute()
+        XCTAssertEqual(activations, 1)
+        XCTAssertNil(windows.waiting)
+        XCTAssertNil(restored.pendingGameOpen)
+    }
+
+    @MainActor
+    func testAfterClosingTheLastWindowATapCanRetryAFailedActivationWithoutLosingItsRoute() throws {
+        var failures = [() -> Void]()
+        let windows = AppWindowCoordinator(focus: .init()) { failures.append($0) }
+        let original = NavigationService(), owner = UUID()
+        windows.connect(original, owner: owner) { XCTFail("Closed") }
+        windows.disconnect(original.announcerWindow, owner: owner)
+        let first = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 31))
+        let latest = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 32))
+        windows.open(first)
+        windows.open(latest)
+        XCTAssertEqual(failures.count, 1)
+        let failure = try XCTUnwrap(failures.first)
+        failure()
+        XCTAssertEqual(windows.waiting, latest)
+        windows.open(latest)
+        failure()
+        windows.deliverWaitingRoute()
+        XCTAssertEqual(failures.count, 2, "A stale callback cannot cancel a newer window request.")
+        let replacement = NavigationService()
+        windows.connect(replacement, owner: UUID()) {}
+        windows.deliverWaitingRoute()
+        XCTAssertNil(windows.waiting)
+        XCTAssertEqual(replacement.pendingGameOpen?.ogsGameID, 32)
+        XCTAssertNil(original.pendingGameOpen)
     }
 
     @MainActor
