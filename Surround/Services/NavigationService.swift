@@ -1012,6 +1012,21 @@ class NavigationService: ObservableObject {
         }
     }
 
+    /// A menu can remain open while a link selects another tab or pushes a
+    /// new screen. Back belongs only to the destination that offered it.
+    func goBack(from route: StackRoute, in tab: RootView) {
+        guard rootView == tab else { return }
+        let stack = stack(for: tab)
+        guard stack.isOnTop(route) else { return }
+        stack.remove(route)
+    }
+
+    #if MAIN_APP
+    @MainActor var windowCommandHost: some ViewModifier {
+        WindowCommandHost(stack: stack(for: rootView))
+    }
+    #endif
+
     /// The selected tab, for the tab bar, the sidebar and the menu, which
     /// show it and choose it (`select(_:)`).
     var tabSelection: Binding<RootView> {

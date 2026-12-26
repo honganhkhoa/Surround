@@ -387,7 +387,7 @@ struct MainView: View {
             }
         }
         return tabNavigation
-        .modifier(WindowCommandHost(stack: nav.stack(for: nav.rootView)))
+        .modifier(nav.windowCommandHost)
         .modifier(NewGamePresenter(inWindow: true))
         .modifier(ActivitySheetPresenter())
         // The popover's anchor, above everything it may be opened from.

@@ -102,9 +102,8 @@ private struct WindowCommandTarget {
     }
 
     func pop() {
-        let stack = nav.stack(for: state.root)
-        guard isCurrent, let top = state.top, stack.isOnTop(top) else { return }
-        stack.remove(top)
+        guard isCurrent, let top = state.top else { return }
+        nav.goBack(from: top, in: state.root)
     }
 }
 

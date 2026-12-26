@@ -30,6 +30,27 @@ final class StackRouterTests: XCTestCase {
     }
 
     @MainActor
+    func testBackCommandCannotPopAnotherTabOrAnotherDestination() {
+        let nav = NavigationService()
+        let home = nav.stack(for: .home)
+        let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(41))
+        nav.visitTurn(game)
+        nav.chooseWindowDestination(.publicGames)
+        nav.goBack(from: .homeGame, in: .home)
+        XCTAssertEqual(home.path, [.homeGame])
+        nav.chooseWindowDestination(.home)
+        home.openProfile(playerID: 101)
+        let path = home.path
+        XCTAssertEqual(path.count, 2)
+        nav.goBack(from: .homeGame, in: .home)
+        XCTAssertEqual(home.path, path)
+        if let profile = path.last { nav.goBack(from: profile, in: .home) }
+        XCTAssertEqual(home.path, [.homeGame])
+        nav.goBack(from: .homeGame, in: .home)
+        XCTAssertTrue(home.path.isEmpty)
+    }
+
+    @MainActor
     func testNextTurnReusesHomeGameAndPreservesOtherTabsAndWindows() {
         let nav = NavigationService()
         let other = NavigationService()
