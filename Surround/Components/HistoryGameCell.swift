@@ -532,10 +532,12 @@ struct HistoryGameCell: View {
             Button(action: action) { macTableRow(tableWidth) }
                 .buttonStyle(.plain)
                 .contextMenu { historyMenu }
+                .modifier(GameLinkDrag(url: game.ogsURL))
         } else if macHome {
             Button(action: action) { macHomeRow }
                 .buttonStyle(.plain)
                 .contextMenu { historyMenu }
+                .modifier(GameLinkDrag(url: game.ogsURL))
         } else {
             boardRow
         }
@@ -584,6 +586,7 @@ struct HistoryGameCell: View {
         }
         .buttonStyle(.plain)
         .contextMenu { historyMenu }
+        .modifier(GameLinkDrag(url: game.ogsURL))
     }
 }
 

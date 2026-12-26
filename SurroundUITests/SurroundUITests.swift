@@ -1348,7 +1348,187 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    #if !targetEnvironment(macCatalyst)
+    func testIPadKeyboardOpensAGameLinkAndReturnsToTheSameBoard() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [Contract.homeStatesLaunchArgument])
+        element(id.screenHome, in: app)
+        app.typeKey("o", modifierFlags: [.command])
+        let field = app.textFields["game.link.input"].firstMatch
+        XCTAssertTrue(field.exists(within: 5))
+        let button = app.buttons["game.link.open"].firstMatch
+        XCTAssertFalse(button.isEnabled)
+        field.typeText("https://online-go.com/game/\(Contract.fixtureGameID)")
+        XCTAssertTrue(pollUntil(timeout: 5) { button.isEnabled })
+        tap(button, description: "Open a validated game from the keyboard", in: app)
+        element(id.gameDetail(Contract.fixtureGameID), in: app)
+        let board = element(id.gameBoard, in: app)
+        let original = try XCTUnwrap(board.value as? String)
+        app.typeKey("2", modifierFlags: [.command])
+        element(id.screenPublicGames, in: app)
+        app.typeKey("1", modifierFlags: [.command])
+        element(id.gameDetail(Contract.fixtureGameID), in: app)
+        XCTAssertEqual(board.value as? String, original)
+        keepScreenshot("iPad keyboard returns to the game", in: app)
+        app.typeKey("[", modifierFlags: [.command])
+        element(id.screenHome, in: app)
+    }
+
+    func testIPadGameRowOffersShareAndOpensADedicatedGame() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad window actions")
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [Contract.homeStatesLaunchArgument])
+        let game = Contract.fixtureGameID
+        let row = element(id.homeGame(game), in: app)
+        let open = openProfileContextMenu(for: row, expecting: id.gameMenuWindow(game),
+                                          title: "Open in New Window", in: app)
+        XCTAssertTrue(menuButton("game.menu.copyLink", title: "Copy Game Link", in: app).exists)
+        XCTAssertTrue(menuButton("game.menu.share", title: "Share…", in: app).exists)
+        keepScreenshot("iPad game row menu", in: app)
+        tap(open, description: "Open a dedicated game", in: app)
+        element(id.gameDetail(game), in: app)
+        let board = element(id.gameBoard, in: app)
+        let original = try XCTUnwrap(board.value as? String)
+        keepScreenshot("iPad dedicated game window", in: app)
+        app.typeKey(.tab, modifierFlags: [.control])
+        XCTAssertEqual(board.value as? String, original)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: id.gameDetail(game)).firstMatch.exists)
+    }
+    #endif
+
     #if targetEnvironment(macCatalyst)
+    private func macCommand(_ menu: String, _ title: String, in app: XCUIApplication,
+                            file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let item = app.menuBars.menuBarItems[menu].firstMatch
+        XCTAssertTrue(item.exists(within: 5), "Expected \(menu)", file: file, line: line)
+        item.click()
+        let command = item.menuItems[title].firstMatch
+        XCTAssertTrue(command.exists(within: 5), "Expected \(menu) > \(title)", file: file, line: line)
+        return command
+    }
+
+    func testMacMovesAnalysisOnlyWhenNoPendingStoneOrDraftWouldBeLost() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let home = id.homeGame(Contract.fixtureGameID)
+        click(element(home, in: app), name: "Live game")
+        let board = element(id.gameBoard, in: app)
+        let live = try XCTUnwrap(board.value as? String)
+        let move = "Move Game to New Window"
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025)).click()
+        XCTAssertTrue(app.buttons["Submit move"].firstMatch.exists(within: 5))
+        XCTAssertFalse(macCommand("Window", move, in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.buttons["Pass"].firstMatch.exists(within: 5))
+        app.typeKey("l", modifierFlags: [.command, .option])
+        XCTAssertTrue(app.textFields[id.gameChatInput].firstMatch.exists(within: 5))
+        app.typeText("Keep this")
+        XCTAssertFalse(macCommand("Window", move, in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey("a", modifierFlags: [.command])
+        app.typeKey(.delete, modifierFlags: [])
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        // A panel change need not dismiss a text field. Closing Chat
+        // explicitly returns the arrows to the board.
+        setGameChatVisible(false, in: app)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String != live })
+        let previous = try XCTUnwrap(board.value as? String)
+        let action = macCommand("Window", move, in: app)
+        XCTAssertTrue(action.isEnabled)
+        action.click()
+        let detached = scenes.containing(.any, identifier: id.gameBoard).firstMatch
+        let source = scenes.containing(.any, identifier: home).firstMatch
+        let moved = detached.descendants(matching: .any).matching(identifier: id.gameBoard).firstMatch
+        XCTAssertTrue(pollUntil(timeout: 12) {
+            scenes.count == 2 && source.exists && moved.exists && moved.value as? String == previous
+        })
+        let items = detached.descendants(matching: .any)
+        XCTAssertTrue(items.matching(identifier: id.gameAnalyzeControlBar).firstMatch.exists)
+        XCTAssertFalse(items.matching(identifier: id.gameSidebarToggle).firstMatch.exists)
+        XCTAssertFalse(items.matching(identifier: id.gameNext).firstMatch.exists)
+        XCTAssertFalse(macCommand("Go", "Next Game That Needs You", in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { moved.value as? String == live })
+        keepWindowScreenshots("Moved game and the original list", in: app)
+        app.typeKey("l", modifierFlags: [.command, .option])
+        let input = detached.textFields[id.gameChatInput].firstMatch
+        XCTAssertTrue(input.exists(within: 5))
+        app.typeText("ac")
+        app.typeKey(.leftArrow, modifierFlags: [])
+        app.typeText("b")
+        XCTAssertTrue(pollUntil(timeout: 5) { input.value as? String == "abc" })
+        XCTAssertEqual(moved.value as? String, live)
+        app.typeKey("a", modifierFlags: [.command])
+        app.typeKey(.delete, modifierFlags: [])
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && source.exists && !moved.exists })
+    }
+
+    func testMacMovesTheLiveDemoWithItsTrialAndUnsubmittedStone() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.demoGameLaunchArgument, "frostPine",
+            Contract.themeAccessLaunchArgument, "free",
+        ], size: CGSize(width: 1200, height: 760), screen: id.screenDemoGame)
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let board = element(id.demoBoard, in: app)
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        let submit = element(id.demoSubmit, in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { submit.isEnabled })
+        let action = macCommand("Window", "Move Game to New Window", in: app)
+        XCTAssertTrue(action.isEnabled)
+        action.click()
+        let source = scenes.containing(.any, identifier: id.screenHome).firstMatch
+        let demo = scenes.containing(.any, identifier: id.demoBoard).firstMatch
+        XCTAssertTrue(pollUntil(timeout: 12) {
+            scenes.count == 2 && source.exists && demo.exists && submit.exists && submit.isEnabled
+        })
+        XCTAssertTrue(element(id.demoCaption, in: app).label.contains("Your theme stays Classic"))
+        XCTAssertEqual(board.value as? String, "move 10, black to play")
+        click(submit, name: "Play the waiting stone in the local demo")
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == "move 11, white to play" })
+        keepWindowScreenshots("Demo in a dedicated window", in: app)
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && source.exists && !demo.exists })
+    }
+
+    func testMacOpenGameLinkValidatesTheHostBeforeNavigating() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        let idNumber = Contract.fixtureGameID
+        app.typeKey("o", modifierFlags: [.command])
+        let field = app.textFields["game.link.input"].firstMatch
+        let open = app.buttons["game.link.open"].firstMatch
+        XCTAssertTrue(field.exists(within: 5))
+        XCTAssertFalse(open.isEnabled)
+        field.typeText("https://beta.online-go.com/game/\(idNumber)")
+        element("game.link.invalid", in: app)
+        XCTAssertFalse(open.isEnabled)
+        app.typeKey("a", modifierFlags: [.command])
+        field.typeText("https://online-go.com/game/\(idNumber)")
+        XCTAssertTrue(pollUntil(timeout: 5) { open.isEnabled })
+        click(open, name: "Open the local test game")
+        element(id.gameDetail(idNumber), in: app)
+        XCTAssertTrue(macCommand("File", "Copy Game Link", in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        let actions = element(id.gameActionsMenu, in: app)
+        click(actions, name: "More")
+        XCTAssertTrue(app.menuItems["Copy Game Link"].firstMatch.exists(within: 5))
+        XCTAssertTrue(app.menuItems["Share…"].firstMatch.exists)
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
     func testMacWindowShortcutsPreserveTheSelectedTabsAndCycleThroughTurns() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

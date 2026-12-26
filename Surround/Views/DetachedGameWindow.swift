@@ -56,7 +56,7 @@ struct DetachedGameWindow: View {
             #endif
             .onChange(of: awake, initial: true) { _, value in keepAwake(value) }
             .onDisappear { keepAwake(false) }
-            .onOpenURL { url in AppWindowCoordinator.shared.handle(url: url, from: nav) }
+            .onOpenURL { url in AppWindowCoordinator.shared.handle(url: url, from: nav, ownGames: ogs.activeGames) }
     }
 }
 

@@ -10,6 +10,7 @@ import SwiftUI
 @MainActor
 final class CommandWindow {
     weak var window: UIWindow?
+    let gameLinks = GameLinkPresenter()
 
     /// The board's arrows and Escape must leave text selection, IME
     /// composition and completion to the field in this window.
@@ -237,7 +238,7 @@ struct WindowCommandHost: ViewModifier {
         let signedInMain = nav.gameWindow == nil && ogs.isLoggedIn
         let turns = GameTurnCycle(waiting: signedInMain ? ogs.gamesNeedingAction.compactMap(\.ogsID) : [],
                                   current: current)
-        return WindowCommandState(root: nav.rootView, signedIn: signedInMain, top: stack.path.last,
+        return WindowCommandState(root: nav.rootView, signedIn: ogs.isLoggedIn, top: stack.path.last,
                                   turns: turns, accountID: ogs.user?.id)
     }
 
@@ -245,6 +246,7 @@ struct WindowCommandHost: ViewModifier {
         if Self.isSupported {
             content
                 .modifier(MainWindowRestoration(stack: stack))
+                .modifier(GameLinkReceiver(window: window, presenter: window.gameLinks, stack: stack))
                 .background { CommandWindowReader(target: window).frame(width: 0, height: 0) }
                 .focusedSceneValue(\.windowNavigation, published)
                 .onChange(of: state, initial: true) { _, new in
@@ -263,20 +265,26 @@ struct WindowNavigationCommands: Commands {
     @FocusedValue(\.windowDismiss) private var dismiss
     @FocusedBinding(\.homeLayout) private var layout
 
-    private var signedIn: Bool { target?.state.signedIn == true }
     private var onMainWindow: Bool { target != nil && target?.nav.gameWindow == nil }
-    private var onHome: Bool { target?.state.root == .home && target?.state.top == nil && signedIn && layout != nil }
+    private var signedInMain: Bool { onMainWindow && target?.state.signedIn == true }
+    private var onHome: Bool { target?.state.root == .home && target?.state.top == nil && signedInMain && layout != nil }
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Game…") { target?.newGame() }
                 .keyboardShortcut("n")
-                .disabled(!signedIn)
+                .disabled(!signedInMain)
             Button("New Window") {
                 UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest())
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
             .disabled(!UIApplication.shared.supportsMultipleScenes)
+            Button("Open Game Link…") {
+                guard let target, target.isCurrent else { return }
+                target.window.gameLinks.showsField = true
+            }
+            .keyboardShortcut("o")
+            .disabled(target == nil)
         }
         CommandGroup(after: .sidebar) {
             Divider()
@@ -298,9 +306,9 @@ struct WindowNavigationCommands: Commands {
             Button("Public Games") { target?.select(.publicGames) }.keyboardShortcut("2")
                 .disabled(!onMainWindow)
             Button("Messages") { target?.select(.privateMessages) }.keyboardShortcut("3")
-                .disabled(!signedIn)
+                .disabled(!signedInMain)
             Button("Profile") { target?.select(.profile) }.keyboardShortcut("4")
-                .disabled(!signedIn)
+                .disabled(!signedInMain)
             Button("Web Version") { target?.select(.browser) }.keyboardShortcut("5")
                 .disabled(!onMainWindow)
             Divider()

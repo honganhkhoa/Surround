@@ -405,7 +405,7 @@ struct MainView: View {
         }
         #endif
         .onOpenURL { url in
-            AppWindowCoordinator.shared.handle(url: url, from: nav)
+            AppWindowCoordinator.shared.handle(url: url, from: nav, ownGames: ogs.activeGames)
         }
         .handlesExternalEvents(
             preferring: scenePhase == .active

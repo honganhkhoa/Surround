@@ -138,6 +138,17 @@ struct GameCommands: Commands {
     }
 
     private var usingBoard: Bool { selection?.editing == false }
+    private var gameURL: URL? {
+        guard selection != nil else { return nil }
+        return game?.target.controls.game.ogsURL
+    }
+
+    private func link(_ action: (URL) -> Void) {
+        guard let url = gameURL else { return }
+        run { target in
+            if target.controls.game.ogsURL == url { action(url) }
+        }
+    }
     private var showsTools: Bool { selection?.zen == false }
 
     private func run(needsBoardFocus: Bool = false, _ action: (GameCommandTarget) -> Void) {
@@ -174,6 +185,13 @@ struct GameCommands: Commands {
         CommandGroup(after: .newItem) {
             Button("Open Game in New Window") { run { $0.windowActions?.open(false) } }
                 .disabled(selection?.canOpenWindow != true)
+            Divider()
+            Button("Copy Game Link") { link(GameLinkActions.copy) }
+                .disabled(gameURL == nil)
+            Button("Share…") { link { scene?.window.share($0) } }
+                .disabled(gameURL == nil)
+            Button("Open in Browser") { link { SystemPlatformServices.shared.open($0) } }
+                .disabled(gameURL == nil)
         }
         CommandGroup(after: .windowArrangement) {
             Button("Move Game to New Window") {

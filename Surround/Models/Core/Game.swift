@@ -260,7 +260,7 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     var initialPosition: BoardPosition
     var ID: GameID
     var ogsURL: URL? {
-        if case .OGS(let id) = self.ID {
+        if case .OGS(let id) = self.ID, id > 0 {
             return URL(string: "\(OGSService.ogsRoot)/game/\(id)")
         }
         return nil

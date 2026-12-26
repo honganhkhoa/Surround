@@ -1,0 +1,106 @@
+import XCTest
+
+final class OGSGameLinkTests: XCTestCase {
+    func testOnlyTheCurrentServiceCanReceiveItsOwnGameURLs() throws {
+        for environment in [OGSEnvironment.production, .beta] {
+            let origin = environment.rootURL.absoluteString
+            let other = environment == .production ? OGSEnvironment.beta : OGSEnvironment.production
+            for text in ["\(origin)/game/42", "  \(origin.uppercased())/game/42/\n", "\(origin)/game/00042"] {
+                let link = try XCTUnwrap(OGSGameLink(text, environment: environment))
+                XCTAssertEqual(link.gameID, 42)
+                XCTAssertEqual(link.route(ownGame: true), AppRoute(rootView: .home, ogsGameID: 42))
+                XCTAssertEqual(link.route(ownGame: false), AppRoute(rootView: .publicGames, ogsGameID: 42))
+                XCTAssertNil(OGSGameLink(text, environment: other))
+            }
+        }
+    }
+
+    @MainActor
+    func testLinksDoNotReplaceGamesDraftsOrOutstandingOpens() throws {
+        let main = NavigationService()
+        let own = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 48))
+        let other = try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 49))
+        XCTAssertEqual(main.placement(forGameLink: own), .inTab)
+        main.showHomeGame(NavigationProbe.game(48))
+        XCTAssertEqual(main.placement(forGameLink: own), .current)
+        XCTAssertEqual(main.placement(forGameLink: other), .separate)
+        main.select(.publicGames)
+        XCTAssertEqual(main.placement(forGameLink: own), .separate)
+        XCTAssertEqual(main.placement(forGameLink: other), .inTab)
+        main.requestGameOpen(other)
+        XCTAssertEqual(main.placement(forGameLink: other), .separate)
+        let game = NavigationService(gameWindow: .game(48))
+        XCTAssertEqual(game.placement(forGameLink: own), .current)
+        XCTAssertEqual(game.placement(forGameLink: other), .separate)
+        let demo = NavigationService(gameWindow: .demo(UUID()))
+        XCTAssertEqual(demo.placement(forGameLink: own), .separate)
+    }
+
+    func testPasteAndDropRejectAnythingExceptOneAbsoluteHTTPSGameLink() throws {
+        let origin = OGSEnvironment.current.rootURL.absoluteString
+        let host = try XCTUnwrap(OGSEnvironment.current.rootURL.host)
+        let valid = "\(origin)/game/19"
+        for text in [
+            "", "19", "/game/19", "//\(host)/game/19", "http://\(host)/game/19",
+            "https://user@\(host)/game/19", "https://\(host)@example.org/game/19",
+            "https://\(host):443/game/19", "https://\(host).example.org/game/19",
+            "\(origin)/game/-19", "\(origin)/game/+19", "\(origin)/game/0",
+            "\(origin)/game/9223372036854775808", "\(origin)/game/１９",
+            "\(origin)//game/19", "\(origin)/game/%31%39", "\(origin)/game/19//",
+            "\(origin)/game/19/4", "\(origin)/game/19?foo=bar", "\(origin)/game/19#move=123",
+            "\(origin)/game/19?","\(origin)/game/19#", "\(origin)/game/19%00", "\(origin)/player/19",
+            "\(origin)/game/1\n9", "\(origin)\\game\\19", "file:///game/19", "file:///Users/test.webloc",
+            "javascript:noop()", "\(valid)\n\(valid)", "Open \(valid)", "surround://home/19",
+        ] {
+            XCTAssertNil(OGSGameLink(text), text)
+        }
+    }
+
+    @MainActor
+    func testOnlyValidServerBoardsCanBeSharedAndADroppedLinkFocusesTheirWindow() throws {
+        let board = NavigationProbe.game(12)
+        XCTAssertNil(NavigationProbe.game(-1).ogsURL)
+        XCTAssertNil(NavigationProbe.game(0).ogsURL)
+        let url = try XCTUnwrap(board.ogsURL)
+        XCTAssertEqual(OGSGameLink(url.absoluteString)?.gameID, 12)
+        let hub = AppWindowCoordinator(focus: AppAnnouncerWindowRegistry())
+        let main = NavigationService(), dedicated = NavigationService(gameWindow: .game(12))
+        var focused = 0
+        hub.connect(main, owner: UUID()) {}
+        hub.connect(dedicated, owner: UUID()) { focused += 1 }
+        XCTAssertTrue(hub.handle(url: url, from: main))
+        XCTAssertEqual(focused, 1)
+        XCTAssertNil(main.pendingGameOpen)
+        let other = try XCTUnwrap(NavigationProbe.game(14).ogsURL)
+        XCTAssertTrue(hub.handle(url: other, from: main, ownGames: [14: NavigationProbe.game(14)]))
+        XCTAssertEqual(main.rootView, .home)
+        XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 14)
+        XCTAssertTrue(hub.handle(url: other, from: main))
+        XCTAssertEqual(main.rootView, .publicGames)
+        let pending = main.pendingGameOpen?.id
+        XCTAssertFalse(hub.handle(url: URL(fileURLWithPath: "/game/5"), from: main))
+        XCTAssertEqual(main.pendingGameOpen?.id, pending)
+    }
+
+    func testDropResultsAreConsumedOnceAndCannotOutliveTheReceivingPage() {
+        let window = UUID()
+        func target(_ id: UUID, account: Int = 71, game: Int? = 19) -> GameLinkDrop.Destination {
+            .init(window: id, accountID: account, root: .home, path: [.homeGame], gameID: game, pendingOpen: nil)
+        }
+        var drop = GameLinkDrop()
+        let original = target(window)
+        let older = drop.begin(in: original)
+        let newer = drop.begin(in: original)
+        XCTAssertFalse(drop.finish(older, in: original))
+        XCTAssertTrue(drop.finish(newer, in: original))
+        XCTAssertFalse(drop.finish(newer, in: original))
+        for next in [target(UUID()), target(window, account: 13), target(window, game: 20)] {
+            let ticket = drop.begin(in: original)
+            XCTAssertFalse(drop.finish(ticket, in: next))
+            XCTAssertFalse(drop.finish(ticket, in: original))
+        }
+        let late = drop.begin(in: original)
+        drop.cancel()
+        XCTAssertFalse(drop.finish(late, in: original))
+    }
+}

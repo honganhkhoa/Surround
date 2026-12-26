@@ -43,6 +43,11 @@ final class AppWindowCoordinator {
     private var openings: [GameWindowID: GameWindowRequest] = [:]
     private(set) var waiting: AppRoute?
 
+    var frontmostNavigation: NavigationService? {
+        guard let id = focus.frontmostWindow else { return nil }
+        return entries[id]?.navigation
+    }
+
     init(focus: AppAnnouncerWindowRegistry, requestMain: @escaping () -> Void = {}) {
         self.focus = focus
         self.requestMain = requestMain
@@ -115,8 +120,11 @@ final class AppWindowCoordinator {
     }
 
     @discardableResult
-    func handle(url: URL, from source: NavigationService) -> Bool {
-        guard let route = AppRoute(url: url) else { return false }
+    func handle(url: URL, from source: NavigationService, ownGames: [Int: Game] = [:]) -> Bool {
+        let link = OGSGameLink(url.absoluteString)
+        guard let route = AppRoute(url: url) ?? link.flatMap({ $0.route(ownGame: ownGames[$0.gameID] != nil) }) else {
+            return false
+        }
         open(route, from: source)
         return true
     }

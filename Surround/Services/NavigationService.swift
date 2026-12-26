@@ -818,6 +818,23 @@ class NavigationService: ObservableObject {
         return true
     }
 
+    /// A drop or a pasted link is a local action. It must not reset every
+    /// tab like a cold launch, or replace a board under a draft or study.
+    enum GameLinkPlacement: Equatable { case current, inTab, separate }
+
+    @MainActor
+    func placement(forGameLink route: AppRoute) -> GameLinkPlacement {
+        guard let id = route.ogsGameID else { return .inTab }
+        if let gameWindow { return gameWindow == .game(id) ? .current : .separate }
+        let selected = stack(for: rootView)
+        if let top = selected.path.last, selected.pages[top]?.gameID == id { return .current }
+        if pendingGameOpen != nil || demoGames.presentation != nil ||
+            !selected.path.isEmpty || !stack(for: route.rootView).path.isEmpty {
+            return .separate
+        }
+        return .inTab
+    }
+
     /// Notifications and incoming links share the same cover and replay rules.
     func handleExternal(_ route: AppRoute) {
         hasReceivedExternalRoute = true

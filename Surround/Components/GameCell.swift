@@ -312,6 +312,7 @@ struct GameRowOpenActions: View {
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameMenuOpen(id))
             OpenGameWindowButton(game: game)
             if let url = game.ogsURL {
+                GameLinkActions(url: url)
                 Button { SystemPlatformServices.shared.open(url) } label: {
                     Label("Open in browser", systemImage: "safari")
                 }
@@ -369,6 +370,7 @@ struct GameRowMenu: ViewModifier {
                     }
                 }
             }
+            .modifier(GameLinkDrag(url: game.ogsURL))
         } else {
             content
         }

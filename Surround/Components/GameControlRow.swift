@@ -578,6 +578,7 @@ struct GameControlRow: View {
                         .disabled(!windowActions.canMove)
                         .accessibilityIdentifier("game.menu.moveWindow")
                     }
+                    if WindowCommandHost.isSupported { GameLinkActions(url: url) }
                     Button(action: { SystemPlatformServices.shared.open(url) }) {
                         Label("Open in browser", systemImage: "safari")
                     }
