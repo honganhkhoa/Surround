@@ -1044,6 +1044,38 @@ The plan also runs a focused sizing contract without adding an attachment. It re
 
 Every launch uses the Debug-only offline fixture root, rejecting HTTP transport, and a no-op WebSocket, so the captures never contact OGS. The browser capture is intentionally the offline placeholder rather than live `WKWebView` content; verify the production browser separately during manual review. A passing run proves capture completeness, stable requested geometry and restoration, the fresh-window and minimum-size contracts, and the expected scene-specific window titles. It does not certify visual quality: review the exported images for clipping, excessive whitespace, weak hierarchy, and poor adaptive layout. Keep the result bundle and exported screenshot attachments together under the timestamped gitignored `.build/DesktopLayoutScreenshots-*` directory.
 
+### Native Mac listing pilot
+
+An opt-in test captures five offline windows for the listing. Each window
+is 1280 × 800 pt including its toolbar. The exported PNG keeps the native
+1× or 2× resolution and uses white behind the rounded window corners. Keep
+the app on one display with room for the full window for the entire test.
+
+Run one screenshot configuration at a time. For example, the App Store
+locale `ja` uses `ja-JP` from
+[`app-store-release-locales.json`](.github/ci-tools/app-store-release-locales.json).
+
+```sh
+pilot=".build/MacListing-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$pilot"
+TEST_RUNNER_SURROUND_MAC_LISTING_LOCALE=ja-JP xcodebuild test \
+  -project Surround.xcodeproj -scheme Surround -configuration Debug \
+  -destination 'platform=macOS,variant=Mac Catalyst,name=My Mac' \
+  -parallel-testing-enabled NO \
+  -only-testing:SurroundUITests/CompatibilityScreenshotTests/testMacNativeListingScreenshots \
+  -resultBundlePath "$pilot/ja-JP.xcresult"
+python3 .github/ci-tools/export-mac-screenshots.py \
+  --result-bundle "$pilot/ja-JP.xcresult" --locale ja \
+  --screenshots-root "$pilot/screenshots"
+```
+
+Review Home, the active game, Analysis, Public Games and Messages for
+clipping, language, fixture data and unwanted popovers. The exporter
+keeps the original attachments and records their hashes in `source.json`.
+Each language needs a new result bundle and a fresh locale folder. Use
+the [offline Mac screenshot review](.github/ci-tools/AppStoreConnectTool/README.md#offline-mac-screenshot-review)
+with the same screenshots root before using these files for a release.
+
 ## Signed local Mac Catalyst UI tests
 
 Mac Catalyst UI automation needs a signed build, an administrator account, an unlocked Mac UI session, and local authentication when macOS asks to **Enable UI Automation**. The authorization is cached for eight hours. Select the **Surround** scheme and **My Mac (Mac Catalyst)** in Xcode, then run `SurroundUITests`, or use:
@@ -1059,7 +1091,10 @@ xcodebuild test \
 
 `-only-testing` selects which tests run, not which targets build, so this command also compiles `SurroundTests`; both test targets therefore need the Catalyst deployment-target override described under [Deployment target validation](#deployment-target-validation).
 
-Hosted CI remains compile-only for Catalyst. The deterministic Catalyst UI journeys are run locally on an unlocked Mac.
+Hosted CI builds the Catalyst app and widget and runs the unit tests.
+Run the deterministic Catalyst UI journeys locally on an unlocked Mac.
+Quit any personal session of the same bundle before using Xcode UI
+automation. XCTest may terminate and relaunch that bundle.
 
 For a focused check of the Mac Home toolbar, replace the last argument above with these selectors.
 
@@ -1074,15 +1109,16 @@ The layout journey checks that visiting All Themes clears the badge, switches to
 
 The theme trial starts at `900x600`, selects Surround Studio and Classic by clicking their previews, then scrolls between the tiles to reach Frost & Pine. It tries the locked theme in a demo game, returns to Home and reopens the browser to check the saved selection. The remaining journeys exercise both halves of New Game, including a saved setup’s opponent picker and the Preferred Settings editor.
 
-For a focused check of Mac menus and Settings, use these three selectors.
+For a focused check of Mac menus and Settings, use these selectors.
 
 ```sh
 -only-testing:SurroundUITests/SurroundUITests/testMacSettingsWindow \
 -only-testing:SurroundUITests/SurroundUITests/testMacSettingsThemeTrialAndReopen \
+-only-testing:SurroundUITests/SurroundUITests/testMacReopeningSettingsReturnsTheDemoToTheRequestingWindow \
 -only-testing:SurroundUITests/SurroundUITests/testTopLevelNavigation
 ```
 
-The first journey opens Settings twice with ⌘, and checks that a single window keeps its selected tab. It visits all five tabs, opens and dismisses All Themes, and starts a demo game in the main window from Gameplay. The result bundle includes window screenshots of Appearance and Gameplay. The second journey tries a locked theme in the demo, closes and reopens Settings, and verifies the saved theme is unchanged. The third checks the sidebar, app, File, View and Help menus and opens the local credits without following external links.
+The first journey opens Settings twice with ⌘, and checks that a single window keeps its selected tab. It visits all five tabs, opens and dismisses All Themes, and starts a demo game in the main window from Gameplay. The result bundle includes window screenshots of Appearance and Gameplay. The second journey tries a locked theme in the demo, closes and reopens Settings, and verifies the saved theme is unchanged. The third opens Settings from two main windows and checks that the demo goes back to the second one. The last checks the sidebar, app, File, View and Help menus and opens the local credits and shortcut guide without following external links.
 
 The Mac game and form checks also run offline.
 
@@ -1097,11 +1133,193 @@ The Mac game and form checks also run offline.
 
 The store journey visits Themes and Support in both directions and checks the controls in the footer. It never starts a purchase or restore. The demo journey resizes a window with a stone waiting for Submit, then plays, undoes and clears the local board. In the game layout journey, opening Analysis along the bottom and swapping the panels must survive a resize. Reopening a game should remember the chosen panel positions.
 
+## Mac and iPad window checks
+
+For an offline check of commands, pointer input and handoff, use these
+selectors with the signed Mac command above.
+
+```sh
+-only-testing:SurroundUITests/SurroundUITests/testMacWindowShortcutsPreserveTheSelectedTabsAndCycleThroughTurns \
+-only-testing:SurroundUITests/SurroundUITests/testMacToolbarShowsTheNextTurnWithoutTakingClockSpace \
+-only-testing:SurroundUITests/SurroundUITests/testMacGameKeysRespectThePendingStoneAndChatFocus \
+-only-testing:SurroundUITests/SurroundUITests/testMacCoordinateEntryCanOnlyStageALegalStone \
+-only-testing:SurroundUITests/SurroundUITests/testMacBoardReadingDescribesThePendingStoneAndReturnsToTheLivePoint \
+-only-testing:SurroundUITests/SurroundUITests/testMacHoverShowsAndClearsTheGhostAtTheSamePointAfterResize \
+-only-testing:SurroundUITests/SurroundUITests/testMacChatPointerReturnsToThePinnedPreview \
+-only-testing:SurroundUITests/SurroundUITests/testMacMovesAnalysisOnlyWhenNoPendingStoneOrDraftWouldBeLost \
+-only-testing:SurroundUITests/SurroundUITests/testMacNarrowGameWindowPreservesTheBoardAndLeavesHomeAlone \
+-only-testing:SurroundUITests/SurroundUITests/testMacMovesTheLiveDemoWithItsTrialAndUnsubmittedStone \
+-only-testing:SurroundUITests/SurroundUITests/testMacDeniedNotificationPermissionLeavesTheSwitchOff \
+-only-testing:SurroundUITests/SurroundUITests/testMacNewWindowStartsAtHomeAndLeavesTheOtherGameAlone \
+-only-testing:SurroundUITests/SurroundUITests/testMacReplayingTheMainBookmarkRestoresPanelsButKeepsChatDraftsPrivate \
+-only-testing:SurroundUITests/SurroundUITests/testMacDroppingAGameOpensTheSourceAndFileCanKeepACopy \
+-only-testing:SurroundUITests/SurroundUITests/testMacGameLinksFocusAnExistingStudyAndReleaseClosedWindows \
+-only-testing:SurroundUITests/ActivityBarUITests/testTheMacsGameActivityPopoverTracksItsToolbarItem \
+-only-testing:SurroundUITests/ActivityConversationUITests/testMacMessageToolsStayInTheToolbarAndSearchKeepsTheDraft \
+-only-testing:SurroundUITests/SurroundUITests/testMacOpenGameLinkValidatesTheHostBeforeNavigating
+```
+
+The replay journey keeps a copy of the first window's encoded bookmark
+in memory for the second to read through the normal restoration code.
+It tests the destination and panels without writing to the user's saved
+window. The regular New Window journey starts the second window at Home.
+
+On a multiwindow iPad simulator, use the normal iPad destination and these
+selectors. Repeat in a resizable window. The multiwindow journey needs a
+device and multitasking mode that can create a second scene.
+
+```sh
+-only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardOpensAGameLinkAndReturnsToTheSameBoard \
+-only-testing:SurroundUITests/SurroundUITests/testIPadGameRowOffersShareAndOpensADedicatedGame
+```
+
+The second journey relaunches after opening a dedicated game. A new
+offline test starts on its own requested main screen even if iPadOS hands
+it a game window from the previous test. The fixture marks its own game
+scenes so it can dismiss a restored one after the main screen appears.
+Signed-in app sessions use the normal restoration path.
+
+Check the following behaviors when reviewing a change to game windows.
+
+| Exercise | Expected result |
+| --- | --- |
+| Open two games, then open the first again | One window per game. Its title identifies the game. Go commands that change games are disabled there. |
+| Open the same game in a main and a dedicated window | During submission, both wait for that game. A refusal permits another try. If a reply is lost, the app refreshes the board without replaying the move. A second game stays usable. |
+| Move a game with a selected analysis branch | The main stack goes back after the new board receives the selection, branch choices and annotations. Editing the study during the handoff keeps the original open. An existing game window keeps its own work. |
+| Enter an invalid point, an occupied point and a legal point | Only a legal coordinate stages a stone. Return leaves it pending even with automatic submission enabled. Escape clears it. A position change invalidates the sheet. |
+| Hover a point, then a chat variation and leave each | A preview never submits a play or pins a variation. Any pinned preview returns after hover ends. |
+| Type in Chat, then use the arrow keys | The insertion point moves and the board stays put. Pass, resignation, cancellation and score acceptance require confirmation. |
+| Drag or paste a second game while one is open | The new game opens separately when supported. Otherwise ask before replacing the board. Ignore late drops after a change of selection or account. |
+| Reopen the app with window restoration enabled | Restore the main destination for the matching account and each game’s panel mode. A pending notification takes priority. No online move is submitted or replayed. |
+
+### Mac accessibility reports
+
+To compare Home, Game, Analysis, Public Games and Messages at the minimum
+window size, run the local Catalyst UI command with
+`TEST_RUNNER_SURROUND_MAC_ACCESSIBILITY_REVIEW=report` and this selector.
+
+```sh
+-only-testing:SurroundUITests/CompatibilityScreenshotTests/testMacAccessibilityReview
+```
+
+Each scene gets two native window captures and a JSON audit per capture.
+Compare light appearance with dark appearance at increased contrast and
+Accessibility 3 text size. The fixture overrides traits on its own window
+and checks that UIKit applied them. System preferences stay unchanged.
+The board exposes its spoken value during this review. Other offline journeys
+keep their machine-readable board values unless they explicitly request
+`--surround-ui-read-board`. Review the issue descriptions, frames and
+identifiers in the test result.
+The audit can include system controls. A passing report run means the
+captures and audits completed. Use `strict` to fail on any reported issue.
+Check VoiceOver speech, keyboard traversal and reduced effects separately.
+
+### System integration and release checks
+
+The offline fixtures never request push access, buy a product or contact
+OGS. They reset their preferences at launch. Unit tests cover restoration
+records and routing. Check system-managed restoration with a signed
+installation that retains its data.
+
+- Use VoiceOver to read the board, adjust through rows, enter a point and
+  review the pending stone. Repeat with Full Keyboard Access, Increase
+  Contrast, Reduce Motion, Reduce Transparency and larger text. At minimum
+  width verify both clocks, the turn indicator and each action. Compare
+  portrait, landscape, full screen and an external display on iPad.
+- With Reduce Motion, switch games, enter and leave Zen, and open a
+  variation. Check that the app adds no movement to these changes.
+  With Reduce Transparency, Themes has a solid background. Increase
+  Contrast strengthens its edge and the controls beside the clocks.
+  Differentiate Without Color adds a mark under each selected panel button.
+- With two windows on the same account, close one and check the other
+  still receives updates. Put all windows in the background, then bring
+  both back. Expect one reconnect and one overview refresh. Only the
+  focused game should speak a countdown. A visible live game must retain
+  its own sleep prevention claim.
+- The Mac shows pending activity through Now and Activity. Foreground
+  delivery stays quiet on a main window or the matching game. A different
+  game or a local demo in front permits a banner without sound. Only
+  clicking it should navigate. A tap focuses the dedicated game window
+  first. On a multiwindow system, it next looks for a main window already
+  showing that game, leaving the front window's unrelated board alone.
+  A board underneath a different tab or a sheet does not qualify. In
+  the remaining cases the last focused main window receives the route.
+- Check signed development and distribution push environments, cold
+  and warm opens, denied permission, Dock correspondence counts and the
+  macOS widget after a move, logout and account switch. Mac uses plain
+  notifications. Rich content and service extensions are iOS-only.
+- Open Notifications in Mac Settings from a production build. A new
+  opt-in takes effect after permission is granted. Denial offers a path
+  back to System Settings. Return to Surround after granting access,
+  then verify the event switches. OGS Beta has no companion push service.
+  The offline denial journey uses a fixture Supporter and
+  `--surround-ui-deny-mac-notifications` without accessing macOS settings.
+- On clean install and upgrade, verify the production and Beta containers
+  remain independent. Check sign-in, logout, network recovery, browser
+  links, the system share sheet, clipboard and Finder drag and drop.
+  Use an authorized sandbox account for purchase, restore and lapse checks.
+- Review the privacy disclosures, support links, release notes, signing
+  and [desktop screenshot set](.github/ci-tools/AppStoreConnectTool/README.md)
+  against the exact build. The offline screenshot review writes no store data.
+
+## Mac Catalyst unit tests in CI
+
+The `catalyst-build` job runs the hostless unit bundle with local ad hoc
+signing. This also compiles the app, widget and UI tests. No developer
+identity, Apple service entitlement or GUI session is needed. Use these
+overrides only for the unit run and keep its build products separate from
+signed local UI tests.
+
+```sh
+mkdir -p TestResults
+xcodebuild test \
+  -scheme Surround \
+  -project Surround.xcodeproj \
+  -configuration Debug \
+  -destination 'platform=macOS,variant=Mac Catalyst,name=My Mac' \
+  -derivedDataPath .build/catalyst-unit-tests \
+  -parallel-testing-enabled NO \
+  -enableCodeCoverage NO \
+  -resultBundlePath "TestResults/Catalyst-$(date +%Y%m%d-%H%M%S).xcresult" \
+  -only-testing:SurroundTests \
+  CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
+  CODE_SIGN_ENTITLEMENTS= SWIFT_EMIT_LOC_STRINGS=NO
+```
+
+CI retains the result bundle for 14 days, including failures.
+
+### Inspecting a built Mac product
+
+Use the bundle checker against the app inside a build or export. Pass
+`production` or `beta` for the server, then `build`, `development` or
+`distribution` for the expected signing environment.
+
+```sh
+xcrun swift .github/ci-tools/validate-catalyst-bundle.swift production development \
+  "$derivedData/Build/Products/Debug-maccatalyst/Surround.app"
+```
+
+CI uses `build` to inspect the app and its sole WidgetKit extension, the
+channel identifiers, URL scheme, versions, minimum OS, multiple-window
+support and privacy resources. Signed checks also validate both code
+signatures, common team, app group, sandbox and outgoing network access,
+and the app's push environment. Use `distribution` on the exported app
+to catch development push signing or an enabled debugger entitlement.
+Verify delivery and purchases separately on the signed installation.
+
+The app, widget and both iOS notification extensions compile the shared
+service. Each target copies [PrivacyInfo.xcprivacy](Surround/PrivacyInfo.xcprivacy)
+with the [API reasons](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api)
+for local and app group preferences, elapsed-time calculations and
+pruning the app's own finished-game cache by modification date. Review
+the archive's privacy report, data collection and store disclosures
+separately whenever the account, notification or storage flows change.
+
 ## Unsigned Mac Catalyst builds
 
 The main app and widget support the Mac-optimized Catalyst interface. The notification content and notification service extensions remain iOS-only, so the Catalyst app intentionally excludes them.
 
-Build the production configuration with the same unsigned compile-only check as CI:
+To check compilation alone, build the production app without signing.
 
 ```sh
 xcodebuild build \

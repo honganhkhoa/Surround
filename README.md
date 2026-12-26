@@ -28,9 +28,70 @@ Surround now builds for Mac Catalyst using the Mac-optimized interface. The app
 and widget build for macOS, while the notification content and notification
 service extensions remain iOS-only for now.
 
-This is the platform foundation rather than the finished desktop experience.
-The current adaptive navigation and game UI are shared with iPadOS, and further
-work will add more Mac-specific interaction and window behavior.
+The Mac version is in development. Choose **My Mac (Mac Catalyst)** in
+Xcode and use the **Surround** or **Surround Beta** scheme. For a local
+tour without an OGS account, choose **Help ▸ Demo Game**.
+
+#### Playing from the keyboard
+
+The commands follow the front window. On a Mac, choose **Help ▸ Keyboard
+Shortcuts** to look these up while playing. The following shortcuts also
+work on an iPad with a hardware keyboard.
+
+| Action | Shortcut |
+| --- | --- |
+| New game · New main window · Open game link | ⌘N · ⇧⌘N · ⌘O |
+| Home · Public Games · Messages · Profile · Web Version | ⌘1 through ⌘5 |
+| Back · Next or previous game that needs you | ⌘[ · ⌃Tab or ⇧⌃Tab |
+| Analysis or Playback · Chat · Focus chat input | ⌥⌘A · ⌥⌘C · ⌥⌘L |
+| Previous or next move · Previous or next branch | ← or → · ↑ or ↓ |
+| First move · Back to live | ⌘← · ⌘→ |
+| Zen mode · Board coordinates | ⌃⌘Z · ⌥⌘B |
+| Submit the pending stone · Clear it | ⌘Return · Escape |
+
+Hover over a legal point to preview a stone. Click the point or choose
+**Game ▸ Enter Coordinate…** and enter a point such as D4. A1 is at the
+bottom left and the letters skip I. Typing a coordinate always leaves a
+stone for you to review, even if you enabled automatic submission for
+clicks and taps. Escape clears it first, then exits Zen mode. Text fields keep
+their normal editing keys. Pass, resignation, cancellation and accepting
+removed stones each require confirmation.
+
+VoiceOver reads the board as one element. Adjust its value to hear the
+stones on each row. The board also offers coordinate entry on your turn.
+
+#### Working with several games
+
+On the Mac, the avatar beside Analysis takes you to the same waiting game
+as ⌃Tab. A wider window shows the time and opponent's name. Open Activity
+for the full list. With a stone on the board awaiting submission, clear
+it with Escape or submit it before cycling through games. Chat keeps a
+draft for each game in that window. Dedicated game windows stay on their
+own board.
+
+Right-click a board or a game in the history table and choose **Open in
+New Window**. If that game already has a window, Surround brings it
+forward. To take your current analysis with you and return the main
+window to its previous screen, choose **Window ▸ Move Game to New Window**.
+Finish any chat draft and submit or clear a pending stone first. A local
+demo can move with its trial theme and its unsubmitted stone.
+
+If you have two views of a game, sending a move in either one pauses
+play in both until the server answers and the board catches up. If the
+connection drops, Surround checks the position before allowing a retry.
+
+Use **File ▸ Copy Game Link**, **Share…**, or drag a game row to share
+its web address. Drop a game link into Surround or paste it in **File ▸
+Open Game Link…**. Only HTTPS game addresses for the selected server
+are accepted. Production links and Beta links stay separate.
+
+The system can restore window destinations and panel choices on relaunch.
+Keep any important analysis elsewhere before quitting. Unsent messages,
+unplayed online moves and local analysis branches are not saved with
+the window.
+
+See [Mac and iPad verification](TESTING.md#mac-and-ipad-window-checks)
+for the offline journeys, system integration checks and release limits.
 
 # Contact
 - Send me a message on either [OGS](https://online-go.com/player/314459/) or the [OGS Forums](https://forums.online-go.com/u/honganhkhoa/summary).
