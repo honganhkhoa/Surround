@@ -2184,7 +2184,19 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 5) { !find.isEnabled })
         click(rapid, name: "Select Rapid")
         XCTAssertTrue(pollUntil(timeout: 5) { find.isEnabled && recap.label.contains("Rapid") })
+        let thirteen = element(id.quickMatchBoardSize(13), in: app)
+        let nineteen = element(id.quickMatchBoardSize(19), in: app)
+        click(thirteen, name: "Also play 13 by 13")
+        click(nineteen, name: "Compare all three board sizes")
+        let clocks = element(id.quickMatchClockValues("rapid"), in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            ["9×9", "13×13", "19×19", "Fischer", "Byo-Yomi"].allSatisfy { clocks.label.contains($0) }
+        })
+        XCTAssertLessThan(rapid.frame.maxX, clocks.frame.minX)
+        XCTAssertLessThan(clocks.frame.maxY, find.frame.minY)
         keepWindowScreenshots("New Game at minimum window size", in: app)
+        click(nineteen, name: "Remove 19 by 19")
+        click(thirteen, name: "Return to 9 by 9")
 
         app.typeKey(.return, modifierFlags: [])
         let searching = element(id.quickMatchSearching, in: app)

@@ -1315,35 +1315,85 @@ private extension QuickMatchForm {
             }
         } else {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Speeds you would play")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
+                HStack(spacing: 10) {
+                    Text("Speeds you would play")
+                    Spacer(minLength: 4)
+                    if activityBoardSizes.count > 1 {
+                        ForEach(activityBoardSizes, id: \.self) { size in
+                            Text(verbatim: "\(size)×\(size)")
+                                .frame(width: macClockWidth, alignment: .trailing)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
                 MacFormGroup {
                     ForEach(OGSQuickMatchDraft.quickMatchSpeeds.filter(\.isRealtime), id: \.self) { speed in
                         if speed != .blitz { Divider() }
                         let selected = displayedDraft.quickMatchSelectedSpeeds.contains(speed)
                         let status = speedActivity(speed)
-                        HStack(spacing: 6) {
-                            MacCheckbox(title: speed.quickMatchTitle, isOn: Binding(
-                                get: { selected },
-                                set: { value in
-                                    guard value != selected else { return }
-                                    draft.toggleQuickMatchSpeed(speed, clockPreference: realtimeClockPreference)
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    MacCheckbox(title: speed.quickMatchTitle, isOn: Binding(
+                                        get: { selected },
+                                        set: { value in
+                                            guard value != selected else { return }
+                                            draft.toggleQuickMatchSpeed(speed, clockPreference: realtimeClockPreference)
+                                        }
+                                    ))
+                                    .accessibilityHint([speedEstimate(speed), status.quickMatchDescription]
+                                        .compactMap { $0 }.joined(separator: ", "))
+                                    .accessibilityIdentifier(ID.quickMatchSpeed(speed.rawValue))
+                                    QuickMatchActivityBadge(status: status, size: 10)
                                 }
-                            ))
-                            .accessibilityHint([speedEstimate(speed), status.quickMatchDescription]
-                                .compactMap { $0 }.joined(separator: ", "))
-                            .accessibilityIdentifier(ID.quickMatchSpeed(speed.rawValue))
-                            QuickMatchActivityBadge(status: status, size: 10)
-                            Spacer(minLength: 8)
-                            macClockValues(speed)
+                                Text(speedEstimate(speed))
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.leading, 20)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityHidden(true)
+                            }
+                            Spacer(minLength: 0)
+                            macRealtimeClocks(speed)
                         }
+                        .padding(.vertical, 7)
                         .macFormRow()
                     }
                 }
             }
         }
+    }
+
+    // Keep the columns aligned across speeds. Identical times (Blitz)
+    // deliberately repeat under each board heading in this table.
+    var macClockWidth: CGFloat { 104 }
+
+    func macRealtimeClocks(_ speed: TimeControlSpeed) -> some View {
+        let rows = displayedDraft.quickMatchClockRows(for: speed, fallbackPreference: displayedClockPreference)
+        let spoken = displayedDraft.quickMatchClockDetailLines(for: speed, fallbackPreference: displayedClockPreference)
+        return VStack(alignment: .trailing, spacing: 3) {
+            ForEach(rows, id: \.system) { row in
+                HStack(spacing: 10) {
+                    Text(row.system.quickMatchTitle)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ForEach(row.presets, id: \.boardSize) { preset in
+                        Text(preset.quickMatchShortDescription)
+                            .monospacedDigit()
+                            .multilineTextAlignment(.trailing)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(width: macClockWidth, alignment: .trailing)
+                    }
+                }
+            }
+        }
+        .font(.callout)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: spoken.joined(separator: ", ")))
+        .accessibilityIdentifier(ID.quickMatchClockValues(speed.rawValue))
     }
 
     func macClockValues(_ speed: TimeControlSpeed) -> some View {

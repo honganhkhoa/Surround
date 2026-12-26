@@ -1221,6 +1221,12 @@ final class OGSQuickMatchContractTests: XCTestCase {
             ]
         )
 
+        let rows = draft.quickMatchClockRows(for: .rapid, fallbackPreference: .fischer)
+        XCTAssertEqual(rows.map(\.system), [.fischer, .byoyomi])
+        XCTAssertEqual(rows.map { $0.presets.map(\.boardSize) }, [[9, 19], [9, 19]])
+        XCTAssertEqual(rows.map { $0.presets.map(\.quickMatchShortDescription) }, [
+            ["2m + 7s", "5m + 7s"], ["2m + 5×30s", "5m + 5×30s"],
+        ])
         XCTAssertEqual(
             draft.quickMatchClockDetailLines(for: .rapid, fallbackPreference: .fischer),
             [
@@ -1242,6 +1248,8 @@ final class OGSQuickMatchContractTests: XCTestCase {
             ]
         )
 
+        let rows = draft.quickMatchClockRows(for: .blitz, fallbackPreference: .fischer)
+        XCTAssertEqual(rows.map { $0.presets.map(\.boardSize) }, [[9, 13, 19], [9, 13, 19]])
         XCTAssertEqual(
             draft.quickMatchClockDetailLines(for: .blitz, fallbackPreference: .fischer),
             ["Fischer: 30s + 5s", "Byo-Yomi: 30s + 5×10s"]
