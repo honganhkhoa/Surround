@@ -70,6 +70,7 @@ struct SingleGameView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.appReviewCoordinator) private var appReviewCoordinator
     @Environment(\.gameToolbarActions) private var toolbarActions
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.initialWindowStudy) private var initialWindowStudy
     @Environment(\.attachedGameWindows) private var attachedGameWindows
     @Environment(\.openWindow) private var openWindow
@@ -522,7 +523,7 @@ struct SingleGameView: View {
     ) {
         clearChatPreview()
         analyticsPosition = branch.position
-        withAnimation {
+        withAnimation(reduceMotion ? nil : .default) {
             zenMode = false
             displayedPanel = .analyze
         }
@@ -607,7 +608,7 @@ struct SingleGameView: View {
             focusRequestID: variationShareDraft.wrappedValue?.focusRequestID
         )
         #endif
-        withAnimation {
+        withAnimation(reduceMotion ? nil : .default) {
             showsCompactChatBoard.wrappedValue = false
             interaction.beginChatInteraction()
         }

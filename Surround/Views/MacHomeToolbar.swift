@@ -115,6 +115,8 @@ struct MacHomeToolbar<PreferredSettings: View>: ToolbarContent {
 
 private struct MacHomeActions<PreferredSettings: View>: View {
     private typealias ID = SurroundUITestContract.AccessibilityID
+    @Environment(\.surroundTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
     let count: Int
     let showThemes: () -> Void
     let newGame: () -> Void
@@ -140,7 +142,7 @@ private struct MacHomeActions<PreferredSettings: View>: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 4)
                         .frame(minWidth: 18, minHeight: 18)
-                        .background(Color.accentColor, in: Capsule())
+                        .background(theme.homeActionFill, in: Capsule())
                         .accessibilityIdentifier(ID.themeNewCount)
                 }
             }
@@ -149,7 +151,8 @@ private struct MacHomeActions<PreferredSettings: View>: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive())
+        .modifier(MacThemesSurface())
+        .help("Themes")
         .accessibilityLabel("Themes")
         .accessibilityValue(count > 0 ? Text("\(count) new") : Text(""))
         .accessibilityIdentifier(ID.homeThemes)
@@ -170,7 +173,7 @@ private struct MacHomeActions<PreferredSettings: View>: View {
             .help("New Game (⌘N)")
             .accessibilityIdentifier(ID.homeNewGame)
 
-            Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 24)
+            Rectangle().fill(.white.opacity(contrast == .increased ? 1 : 0.25)).frame(width: 1, height: 24)
             Menu(content: preferredSettings) {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .bold))
@@ -185,6 +188,24 @@ private struct MacHomeActions<PreferredSettings: View>: View {
         }
         .buttonStyle(.plain)
         .modifier(HomeActionSurface())
+    }
+}
+
+private struct MacThemesSurface: ViewModifier {
+    @Environment(\.surroundTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if reduceTransparency || contrast == .increased {
+            content
+                .foregroundStyle(theme.foreground)
+                .background(theme.panel, in: Capsule())
+                .overlay { Capsule().strokeBorder(theme.foreground, lineWidth: contrast == .increased ? 2 : 1) }
+        } else {
+            content.glassEffect(reduceMotion ? .regular : .regular.interactive())
+        }
     }
 }
 #endif

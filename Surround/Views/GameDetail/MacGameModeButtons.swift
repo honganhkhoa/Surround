@@ -176,21 +176,32 @@ struct MacGameModeButtonStyle: ButtonStyle {
     let width: CGFloat
     var selected = false
     @Environment(\.surroundTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
+        let strong = contrast == .increased || (reduceMotion && configuration.isPressed)
+        let ink = selected ? Color.white : theme.foreground
         // Use the same opaque, contrast-tested color pairs as Home. The
         // artwork behind the title bar can be bright even in dark mode.
-        configuration.label
+        return configuration.label
             .font(.system(size: 13, weight: .semibold))
             .lineLimit(1)
             .frame(width: width, height: MacGameModeLayout.height)
-            .foregroundStyle(selected ? Color.white : theme.foreground)
+            .foregroundStyle(ink)
             .background(selected ? theme.homeActionFill : theme.panel, in: Capsule())
             .overlay {
-                Capsule().strokeBorder(selected ? .white.opacity(0.3) : .primary.opacity(0.2), lineWidth: 1)
+                Capsule().strokeBorder(ink.opacity(strong ? 1 : (selected ? 0.3 : 0.2)),
+                                       lineWidth: strong ? 2 : 1)
+            }
+            .overlay(alignment: .bottom) {
+                if selected && differentiate {
+                    Capsule().fill(ink).frame(width: 14, height: 2).padding(.bottom, 5)
+                }
             }
             .contentShape(Capsule())
-            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1)
             .hoverEffect(.highlight)
     }
 }

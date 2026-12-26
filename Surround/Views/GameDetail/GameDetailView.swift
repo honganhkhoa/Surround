@@ -146,7 +146,9 @@ struct GameDetailView: View {
     private func showGame(_ game: Game) {
         guard nav.gameWindow == nil else { return }
         gameControlSwitch.perform(game, on: owningStackRoute, in: stackRouter, navigation: nav,
-                                  animation: { change in withAnimation { change() } }) { next in
+                                  animation: { change in
+            withAnimation(reduceMotion ? nil : .default) { change() }
+        }) { next in
             currentGame = next
         }
     }
@@ -835,13 +837,13 @@ struct GameDetailView: View {
     
     func enterZenMode() {
         closeGameControlPopover()
-        withAnimation {
+        withAnimation(reduceMotion ? nil : .default) {
             zenMode = true
         }
     }
     
     func exitZenMode() {
-        withAnimation {
+        withAnimation(reduceMotion ? nil : .default) {
             zenMode = false
         }
     }
@@ -1528,6 +1530,7 @@ extension EnvironmentValues {
 /// Navigation owns these items, including their Liquid Glass, safe-area insets,
 /// native vertical placement, and overflow. Game content never imitates a bar.
 private struct GameToolbarLayout: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if targetEnvironment(macCatalyst)
     @FocusedValue(\.gameCommands) private var focusedGame
     @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
@@ -1698,7 +1701,7 @@ private struct GameToolbarLayout: ViewModifier {
         // Avoid a competing layout animation while its toolbar is moving.
         change()
         #else
-        withAnimation { change() }
+        withAnimation(reduceMotion ? nil : .default) { change() }
         #endif
     }
 
@@ -1771,7 +1774,7 @@ private struct GameToolbarLayout: ViewModifier {
     @ViewBuilder private var utilityModeButton: some View {
         if compact && interaction.panel == .chat {
             Button {
-                withAnimation { showsCompactChatBoard.toggle() }
+                withAnimation(reduceMotion ? nil : .default) { showsCompactChatBoard.toggle() }
             } label: {
                 if showsCompactChatBoard {
                     Label("Hide main board", image: "custom.squareshape.split.3x3.slash")

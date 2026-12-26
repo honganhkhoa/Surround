@@ -905,12 +905,16 @@ struct HomeActionText: ViewModifier {
 /// The main action: white on the theme's action color, as New game is.
 struct HomeActionSurface: ViewModifier {
     @Environment(\.surroundTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
         content
             .foregroundStyle(.white)
             .background(theme.homeActionFill, in: Capsule())
-            .overlay { Capsule().strokeBorder(.white.opacity(0.3), lineWidth: 1) }
+            .overlay {
+                Capsule().strokeBorder(.white.opacity(contrast == .increased ? 1 : 0.3),
+                                       lineWidth: contrast == .increased ? 2 : 1)
+            }
     }
 }
 
