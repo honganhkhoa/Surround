@@ -367,6 +367,7 @@ struct PrivateMessagesView: View {
                 Button("Cancel", action: cancelPlayerSearch)
                     .font(.subheadline).accessibilityIdentifier("messages.cancelPlayerSearch")
                     #if targetEnvironment(macCatalyst)
+                    .keyboardShortcut(.cancelAction)
                     .fixedSize()
                     #endif
                     .transition(.opacity)
@@ -689,7 +690,7 @@ struct MessagesConversationView: View {
         .modifier(MessagesConversationNavigation(isPane: isPane, title: peer.username))
         .toolbar {
             #if targetEnvironment(macCatalyst)
-            ToolbarItem(placement: .principal) {
+            ToolbarItem(placement: .topBarLeading) {
                 // The existing live-game chip stays with the peer, even when
                 // the pane's heading moves into the native Mac toolbar.
                 MacToolbarControls {
@@ -699,11 +700,11 @@ struct MessagesConversationView: View {
                         peerHeading
                         if let chip = control.item(at: .headingChip) { chip }
                     }
-                    .frame(width: 284, height: 42)
+                    .frame(width: 254, height: 42, alignment: .leading)
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("messages.conversation.heading")
                 }
-                .frame(width: 284, height: 42)
+                .frame(width: 254, height: 42)
             }
             .sharedBackgroundVisibility(.hidden)
             if let icon = control.item(at: .macToolbarIcon) {

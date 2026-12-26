@@ -1374,7 +1374,16 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         openProfileFromSettings(in: app)
         assertLoadedProfile(named: "JuniperStone", isOwnProfile: true, in: app)
         element(SurroundUITestContract.AccessibilityID.profileEdit, in: app)
+        #if targetEnvironment(macCatalyst)
+        // Catalyst bridges ShareLink to a native toolbar button by title.
+        let share = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR title == 'Share profile' OR label == 'Share profile'",
+            SurroundUITestContract.AccessibilityID.profileShare
+        )).firstMatch
+        XCTAssertTrue(share.exists(within: 10))
+        #else
         element(SurroundUITestContract.AccessibilityID.profileShare, in: app)
+        #endif
         XCTAssertFalse(app.buttons[SurroundUITestContract.AccessibilityID.profileChallenge].exists)
         XCTAssertFalse(app.buttons[SurroundUITestContract.AccessibilityID.profileMessage].exists)
 

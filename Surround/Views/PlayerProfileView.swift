@@ -188,13 +188,26 @@ struct PlayerProfileView: View {
                 }
                 if isOwnProfile {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button(action: editProfile) {
-                            Label("Edit on OGS", systemImage: "arrow.up.right.square")
-                                .labelStyle(.titleAndIcon)
+                        MacToolbarControls {
+                            Button(action: editProfile) {
+                                HStack(spacing: 6) {
+                                    Text("Edit on OGS")
+                                    Image(systemName: "arrow.up.right.square")
+                                }
+                                .font(.system(size: 13, weight: .medium))
+                                .padding(.horizontal, 10)
+                                .frame(height: 32)
+                                .contentShape(Capsule())
+                            }
+                            .fixedSize()
+                            .buttonStyle(.plain)
+                            .glassEffect(.regular.interactive())
+                            .help("Edit on OGS")
+                            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileEdit)
                         }
-                        .help("Edit on OGS")
-                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileEdit)
+                        .frame(width: editButtonWidth, height: 34)
                     }
+                    .sharedBackgroundVisibility(.hidden)
                 }
             }
         }
@@ -228,6 +241,14 @@ struct PlayerProfileView: View {
             // The friendship control exposes an explicit retry if it is unknown.
         }
     }
+
+    #if targetEnvironment(macCatalyst)
+    private var editButtonWidth: CGFloat {
+        let title = String(localized: "Edit on OGS") as NSString
+        let font = UIFont.systemFont(ofSize: 13, weight: .medium)
+        return ceil(title.size(withAttributes: [.font: font]).width) + 44
+    }
+    #endif
 
     private var showsInlineAccountActions: Bool {
         #if targetEnvironment(macCatalyst)
