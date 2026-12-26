@@ -9,6 +9,9 @@ enum StackRoute: Hashable {
     case historyGame
     case publicGame
     case waitingGames
+    #if targetEnvironment(macCatalyst)
+    case macDemo
+    #endif
     case game(Int)
     case playerHistory(playerID: Int, opponentID: Int?)
     case playerActiveGames(Int)
@@ -47,6 +50,9 @@ extension StackRoute {
     /// (`IPadTabBarRequests`).
     var drawsActivityBar: Bool {
         switch self {
+        #if targetEnvironment(macCatalyst)
+        case .macDemo: false
+        #endif
         case .homeGame, .historyGame, .publicGame, .game, .messagesConversation, .conversation: false
         case .gameHistory, .waitingGames, .playerHistory, .playerActiveGames, .playerAbout, .profile, .challenge,
              .opponentPicker, .activityItem: true
@@ -367,6 +373,9 @@ final class StackRouter: ObservableObject {
     /// path: Home's game and Game history are siblings, and neither lies over
     /// the other.
     func present(_ route: StackRoute) {
+        #if targetEnvironment(macCatalyst)
+        guard route != .macDemo else { return }  // Requires the window's local session.
+        #endif
         guard !route.showsGameDetail, !path.contains(route) else { return }
         if route == .gameHistory {
             path = [route]
@@ -374,6 +383,18 @@ final class StackRouter: ObservableObject {
             path.append(route)
         }
     }
+
+    #if targetEnvironment(macCatalyst)
+    private var demoDidClose: (() -> Void)?
+
+    /// The demo belongs to a tab, like a game, but never has a remote game
+    /// page, a player to look up, or a WebSocket subscription.
+    func presentMacDemo(onRemoval: @escaping () -> Void) {
+        guard tabRoot != nil, !path.contains(.macDemo) else { return }
+        demoDidClose = onRemoval
+        path.append(.macDemo)
+    }
+    #endif
 
     func remove(_ route: StackRoute) {
         guard let index = path.firstIndex(of: route) else { return }
@@ -737,6 +758,12 @@ final class StackRouter: ObservableObject {
     }
 
     private func discardInactiveState() {
+        #if targetEnvironment(macCatalyst)
+        if let close = demoDidClose, !path.contains(.macDemo) {
+            demoDidClose = nil
+            close()
+        }
+        #endif
         let playerIDs = Set(path.compactMap { route -> Int? in
             switch route {
             case .profile(let id, _), .conversation(let id), .messagesConversation(let id),
@@ -1667,6 +1694,12 @@ private struct StackHost<Content: View>: View {
             GameHistoryView()
         case .waitingGames:
             ActivityRouteList()
+        #if targetEnvironment(macCatalyst)
+        case .macDemo:
+            if let demo = nav.demoGames.presentation {
+                DemoGameView(presentation: demo) { navigation.remove(.macDemo) }
+            }
+        #endif
         case .playerHistory(let playerID, let opponentID):
             if let player = navigation.users[playerID] {
                 GameHistoryView(player: player, opponentID: opponentID,

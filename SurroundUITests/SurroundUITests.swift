@@ -1814,7 +1814,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(searching.exists, "Return must not withdraw the search.")
         app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(waitForAbsence(recap, timeout: stateSettleTimeout))
+        XCTAssertTrue(pollUntil(timeout: stateSettleTimeout) { !recap.exists })
         element(id.screenHome, in: app)
     }
 
@@ -1855,12 +1855,46 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     }
 
     private func closeMacDemo(in app: XCUIApplication) {
-        // The native Mac toolbar can keep just the label of the SwiftUI button.
-        let close = app.toolbars.buttons.matching(NSPredicate(
-            format: "identifier == %@ OR title == 'Close' OR label == 'Close'",
-            SurroundUITestContract.AccessibilityID.demoClose
-        )).firstMatch
-        click(close, name: "Close the demo")
+        goBack(in: app)
+    }
+
+    func testMacDemoTravelsWithItsBoardAndReturnsToHome() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.themeAccessLaunchArgument, "free",
+            Contract.demoGameLaunchArgument, "frostPine",
+        ], size: CGSize(width: 1200, height: 760), screen: id.screenDemoGame)
+        let window = mainWindow(app)
+        let board = element(id.demoBoard, in: app)
+        let picker = element(id.demoTray, in: app)
+        let caption = element(id.demoCaption, in: app)
+        let submit = element(id.demoSubmit, in: app)
+        let clock = element("game.clock.black", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            clock.frame.maxX <= board.frame.minX && board.frame.maxX <= picker.frame.minX
+        })
+        XCTAssertTrue(caption.label.contains("Your theme stays Classic"))
+        XCTAssertEqual(board.value as? String, "move 10, black to play")
+        XCTAssertFalse(submit.isEnabled)
+        keepWindowScreenshots("Demo – Trial theme", in: app)
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        XCTAssertTrue(pollUntil(timeout: 5) { submit.isEnabled })
+        resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
+        element("game.mac.toolbarClocks", in: app)
+        XCTAssertGreaterThanOrEqual(board.frame.width, 399)
+        XCTAssertLessThanOrEqual(board.frame.maxX, picker.frame.minX)
+        XCTAssertTrue(submit.isEnabled)
+        keepWindowScreenshots("Demo – A pending stone at minimum size", in: app)
+        click(submit, name: "Submit")
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == "move 11, white to play" })
+        click(macToolbarItem("Undo", identifier: id.demoUndo, in: window), name: "Undo")
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == "move 10, black to play" })
+        click(macToolbarItem("Clear the board", identifier: id.demoClear, in: window), name: "Clear local board")
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == "move 0, black to play" })
+        closeMacDemo(in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { !board.exists })
+        element(id.screenHome, in: app)
     }
 
     func testMacSettingsWindow() {
@@ -1914,6 +1948,46 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         closeMacDemo(in: app)
         XCTAssertTrue(pollUntil(timeout: 10) { !board.exists })
         element(id.screenHome, in: app)
+    }
+
+    func testMacStoreMenuKeepsOneFooterAcrossPages() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.themeAccessLaunchArgument, "free"],
+                            size: CGSize(width: 1200, height: 760))
+        let surround = app.menuBars.menuBarItems["Surround"].firstMatch
+        surround.click()
+        XCTAssertTrue(surround.menuItems["Restore Purchases"].firstMatch.exists(within: 5))
+        let support = surround.menuItems["Support Surround…"].firstMatch
+        XCTAssertTrue(support.isEnabled)
+        support.click()
+        let page = element(id.screenSupporter, in: app)
+        let done = element(id.themeSheetDone, in: app)
+        let restore = element(id.themeRestore, in: app)
+        let manage = element(id.supporterManage, in: app)
+        XCTAssertEqual(restore.frame.midY, done.frame.midY, accuracy: 2)
+        XCTAssertEqual(manage.frame.midY, done.frame.midY, accuracy: 2)
+        let buttonPosition = done.frame
+        for tier in 1...4 { element(id.supporterTier(String(tier)), in: app) }
+        keepWindowScreenshots("Support – Included benefits and tiers", in: app)
+        click(element(id.supporterAllThemes, in: app), name: "Single themes")
+        element(id.screenAllThemes, in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { !manage.exists })
+        XCTAssertEqual(done.frame.minY, buttonPosition.minY, accuracy: 1)
+        XCTAssertEqual(restore.frame.midY, done.frame.midY, accuracy: 2)
+        keepWindowScreenshots("Support – Themes one level in", in: app)
+        click(done, name: "Done")
+        XCTAssertTrue(pollUntil(timeout: 5) { !done.exists && !page.exists })
+        surround.click()
+        let themes = surround.menuItems["Themes…"].firstMatch
+        XCTAssertTrue(themes.exists(within: 5))
+        themes.click()
+        element(id.screenAllThemes, in: app)
+        click(element(id.themeBecomeSupporter, in: app), name: "See tiers")
+        XCTAssertTrue(manage.exists(within: 5))
+        XCTAssertFalse(app.buttons[id.supporterAllThemes].exists)
+        click(done, name: "Done")
+        XCTAssertTrue(pollUntil(timeout: 5) { !done.exists })
     }
 
     func testMacHomeThemeTrialReturnsToHome() {

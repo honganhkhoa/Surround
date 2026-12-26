@@ -73,6 +73,7 @@ struct SurroundApp: App {
             ActivityMenuCommands()
             MacGameLayoutCommands()
             MacWindowCommands()
+            MacStoreCommands()
         }
         #endif
         #if DEBUG && MAIN_APP

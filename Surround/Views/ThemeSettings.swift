@@ -78,6 +78,7 @@ struct ThemeLivePreview: View {
 /// A theme's preview tile, following Light and Dark as the theme does.
 struct ThemePreviewTile: View {
     let theme: SurroundTheme
+    var aspect: CGFloat = 1
     @Environment(\.colorScheme) private var colorScheme
 
     /// Themes with an exported thumbnail; looked up once.
@@ -86,9 +87,9 @@ struct ThemePreviewTile: View {
     })
 
     var body: some View {
-        // The square takes its size from the column; the thumbnail fills it.
+        // The tile takes its size from the column. The thumbnail fills it.
         Color.clear
-            .aspectRatio(1, contentMode: .fit)
+            .aspectRatio(aspect, contentMode: .fit)
             .overlay {
                 if Self.thumbnailThemes.contains(theme) {
                     Image(theme.previewImageName)
@@ -128,6 +129,7 @@ struct ThemePicker: View {
     @Binding var selection: SurroundTheme
     var themes = SurroundTheme.pickerThemes
     var columns = 4
+    var landscape = false
     /// Themes that are sold and not unlocked. Tapping one calls `onLocked`.
     var locked: Set<SurroundTheme> = []
     /// A line under a theme's name: a price, or that it was purchased.
@@ -153,7 +155,7 @@ struct ThemePicker: View {
     var body: some View {
         VStack(spacing: 14) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: landscape ? 4 : 12) {
                     ForEach(row) { theme in
                         tile(theme).frame(maxWidth: .infinity)
                     }
@@ -175,7 +177,8 @@ struct ThemePicker: View {
     private func tile(_ theme: SurroundTheme) -> some View {
         let isLocked = locked.contains(theme)
         let selected = !isLocked && theme == selection.pickerTheme
-        return ThemeTileButton(theme: theme, selected: selected, locked: isLocked, note: notes[theme]) {
+        return ThemeTileButton(theme: theme, selected: selected, locked: isLocked, note: notes[theme],
+                               landscape: landscape) {
             if isLocked {
                 onLocked(theme)
             } else if !selected {

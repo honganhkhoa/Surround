@@ -256,6 +256,16 @@ struct MainViewParameters {
     var accountSheet: AccountSheet?
 }
 
+#if targetEnvironment(macCatalyst) && (MAIN_APP || TESTING)
+enum MacStorePage: Hashable, Identifiable {
+    case themes
+    case theme(SurroundTheme)
+    case support
+
+    var id: Self { self }
+}
+#endif
+
 enum AccountSheet: String, Identifiable {
     case profile
     case settings
@@ -353,6 +363,50 @@ class NavigationService: ObservableObject {
         guard let stack = tabStacks[tab] else { preconditionFailure("Every tab has a stack") }
         return stack
     }
+
+    #if targetEnvironment(macCatalyst)
+    @Published var macStore: MacStorePage?
+
+    var canPresentMacSheet: Bool {
+        macStore == nil && main.activity == nil && main.accountSheet == nil
+            && !home.showingNewGameView && !home.showingPreferredSettings && !home.showingSettings
+    }
+
+    func showMacStore(_ page: MacStorePage) {
+        guard canPresentMacSheet else { return }
+        // In the same turn as the click, bring the sidebar and the
+        // navigation bar under the sheet at its final size.
+        withTransaction(\.disablesAnimations, true) { macStore = page }
+    }
+
+    /// A Mac demo goes on the tab in front. The window still owns its
+    /// session, so switching tabs and returning keeps the same board.
+    @MainActor
+    func updateMacDemoRoute() {
+        guard let opening = demoGames.presentation else {
+            for stack in tabStacks.values where stack.path.contains(.macDemo) {
+                stack.remove(.macDemo)
+            }
+            return
+        }
+        guard !returnToMacDemo() else { return }
+        stack(for: rootView).presentMacDemo { [weak demoGames, weak opening] in
+            MainActor.assumeIsolated { demoGames?.close(opening) }
+        }
+    }
+
+    /// Settings and Help bring an already-open demo forward without
+    /// replacing its trial theme or unsubmitted move.
+    @discardableResult
+    func returnToMacDemo() -> Bool {
+        guard let (tab, stack) = tabStacks.first(where: { $0.value.path.contains(.macDemo) }) else {
+            return false
+        }
+        select(tab)
+        stack.returnTo(.macDemo)
+        return true
+    }
+    #endif
 
     /// The stacks that this window's sheets, covers and popovers brought on
     /// screen, while they live. Their views own them.
@@ -651,6 +705,9 @@ class NavigationService: ObservableObject {
     /// outlive it, and a sheet's did each time (seen on iPadOS 18.6, 26.5
     /// and 27.2).
     func windowClosed() {
+        #if targetEnvironment(macCatalyst)
+        macStore = nil
+        #endif
         heldTap = nil
         heldInternalNavigation = nil
         clearing = nil
@@ -845,6 +902,14 @@ class NavigationService: ObservableObject {
         for (tab, keepsGame) in tabsAnOpenResets(open) {
             stack(for: tab).reset(preserving: keepsGame ? Self.gameRoute(of: tab) : nil)
         }
+        #if targetEnvironment(macCatalyst)
+        if macStore != nil { macStore = nil }
+        // A direct game open need not reset other stacks. Remove a demo
+        // left there after applying all the normal one-write path changes.
+        MainActor.assumeIsolated {
+            if demoGames.presentation == nil { updateMacDemoRoute() }
+        }
+        #endif
     }
 
     /// An open's game is on its way to `tab`: the tab is selected, its stack

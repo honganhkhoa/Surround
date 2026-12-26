@@ -430,8 +430,45 @@ struct SupporterSheet: View {
 struct SupporterThemesOffer: View {
     let message: Text
     @ObservedObject var store: SurroundService
+    var across = false
     let becomeSupporter: () -> Void
 
+    #if targetEnvironment(macCatalyst)
+    var body: some View {
+        let layout = across
+            ? AnyLayout(HStackLayout(spacing: 16))
+            : AnyLayout(VStackLayout(spacing: 12))
+        layout {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Every theme with Supporter", comment: "Heading of the offer to unlock all themes with a Supporter tier")
+                    .font(.system(size: 14, weight: .semibold))
+                message.font(.system(size: 12)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(spacing: 5) {
+                Button(action: becomeSupporter) {
+                    Text("Become a Supporter")
+                        .font(.system(size: 13, weight: .medium))
+                        .frame(maxWidth: across ? nil : .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.themeBecomeSupporter)
+                if let lowest = store.supporterProducts.first {
+                    Text("From \(lowest.displayPrice) a month", comment: "The lowest Supporter tier's price; %@ is a price such as $0.49")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+            }
+            .fixedSize(horizontal: across, vertical: true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor.opacity(0.2), lineWidth: 0.5)
+        }
+    }
+    #else
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Every theme with Supporter", comment: "Heading of the offer to unlock all themes with a Supporter tier")
@@ -456,6 +493,7 @@ struct SupporterThemesOffer: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.accentColor.opacity(0.12)))
     }
+    #endif
 }
 
 /// Restore Purchases, with a spinner while it works. Finding something simply
@@ -465,9 +503,25 @@ struct SupporterThemesOffer: View {
 /// purchase.
 struct RestoreThemePurchases: View {
     @ObservedObject var store: SurroundService
+    var inFooter = false
     @State private var foundNothing = false
+    #if targetEnvironment(macCatalyst)
+    @Environment(\.macStoreShowsSupport) private var showsSupport
+    #endif
 
     var body: some View {
+        #if targetEnvironment(macCatalyst)
+        if inFooter {
+            restore.buttonStyle(.bordered)
+        } else if showsSupport == nil {
+            restore
+        }
+        #else
+        restore
+        #endif
+    }
+
+    private var restore: some View {
         Group {
             if store.processingTransaction {
                 ProgressView()
@@ -484,7 +538,7 @@ struct RestoreThemePurchases: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 44)
+        .frame(maxWidth: inFooter ? nil : .infinity, minHeight: inFooter ? 28 : 44)
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.themeRestore)
         .alert(
             Text("Nothing to restore", comment: "Title of the alert after Restore Purchases found nothing"),
@@ -544,7 +598,13 @@ struct AllThemesView: View {
 
     private func browser(width: CGFloat) -> some View {
         let isWide = width >= 900
+        #if targetEnvironment(macCatalyst)
+        let landscape = width >= 500
+        let columns = landscape ? 5 : 3
+        #else
+        let landscape = false
         let columns = isWide ? 6 : width >= 520 ? 4 : 3
+        #endif
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if !locked.isEmpty {
@@ -560,16 +620,16 @@ struct AllThemesView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.fill.tertiary))
                 }
-                ThemePicker(selection: $selection, themes: mine, columns: columns, notes: notes)
+                ThemePicker(selection: $selection, themes: mine, columns: columns, landscape: landscape, notes: notes)
                 if !locked.isEmpty {
                     if store.canMakePayments {
                         SupporterThemesOffer(
                             message: Text("Any Supporter tier unlocks every theme here, along with push notifications for correspondence games.", comment: "Offer on All themes"),
-                            store: store
+                            store: store, across: landscape
                         ) {
                             showingSupporter = true
                         }
-                        .padding(.vertical, 10)
+                        .padding(.vertical, landscape ? 2 : 10)
                     }
                     heading(Text("More themes", comment: "Heading of the themes that are sold"))
                     if store.canMakePayments {
@@ -578,8 +638,8 @@ struct AllThemesView: View {
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    ThemePicker(selection: $selection, themes: locked, columns: columns,
-                                locked: Set(locked), notes: notes) { theme in
+                    ThemePicker(selection: $selection, themes: locked, columns: landscape ? 3 : columns,
+                                landscape: landscape, locked: Set(locked), notes: notes) { theme in
                         page = theme
                     }
                 }
@@ -653,13 +713,13 @@ struct ThemePageView: View {
 
     private func preview(_ scheme: ColorScheme, caption: Text) -> some View {
         VStack(spacing: 6) {
-            ThemePreviewTile(theme: theme)
+            ThemePreviewTile(theme: theme, aspect: previewAspect)
                 .environment(\.colorScheme, scheme)
             caption
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
-        .frame(maxWidth: 200)
+        .frame(maxWidth: previewAspect == 1 ? 200 : 236)
     }
 
     private var purchased: some View {
@@ -711,7 +771,7 @@ struct ThemePageView: View {
                 .frame(maxWidth: .infinity, minHeight: 34)
         }
         .buttonStyle(.bordered)
-        .disabled(product == nil || state == .buying || state == .waitingForApproval)
+        .disabled(product == nil || state == .buying || state == .waitingForApproval || store.processingTransaction)
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.themeBuy)
 
         Group {
@@ -749,110 +809,143 @@ struct ThemePageView: View {
             .opacity(buying ? 0.45 : 1)
     }
 
+    #if targetEnvironment(macCatalyst)
+    private let previewAspect: CGFloat = 1.76
+    private var previewLayout: AnyLayout { AnyLayout(VStackLayout(spacing: 14)) }
+    #else
+    private let previewAspect: CGFloat = 1
+    private var previewLayout: AnyLayout { AnyLayout(HStackLayout(alignment: .top, spacing: 12)) }
+    #endif
+
+    private var previews: some View {
+        previewLayout {
+            if theme.colorScheme == .dark {
+                preview(.dark, caption: Text("Always dark", comment: "Accessibility value of a theme that stays dark in Light Mode"))
+            } else {
+                preview(.light, caption: Text("Light", comment: "Caption of a theme's preview in Light Mode"))
+                preview(.dark, caption: Text("Dark", comment: "Caption of a theme's preview in Dark Mode"))
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            theme.colorScheme == .dark
+                ? Text(verbatim: theme.title)
+                : Text("\(theme.title) in Light and Dark", comment: "Accessibility label of a theme's two previews; %@ is a theme name")
+        )
+        .accessibilityValue(
+            theme.colorScheme == .dark
+                ? Text("Always dark", comment: "Accessibility value of a theme that stays dark in Light Mode")
+                : Text(verbatim: "")
+        )
+    }
+
+    @ViewBuilder private var details: some View {
+        HStack(spacing: 10) {
+            Text(verbatim: theme.title)
+                .font(.title.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+            if owned { purchased }
+        }
+        if let description = theme.storeDescription {
+            Text(verbatim: description)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if offersDemo {
+            Button {
+                #if targetEnvironment(macCatalyst)
+                if let openMacDemo {
+                    openMacDemo(DemoGamePresentation(initialTheme: theme, tab: .theme, store: store))
+                    return
+                }
+                #endif
+                demoGames?.open(on: theme, store: store)
+            } label: {
+                #if targetEnvironment(macCatalyst)
+                Label("Try it in a demo game", systemImage: "square.grid.3x3")
+                #else
+                Text("Try it in a demo game", comment: "Link on a theme's page that opens the demo game wearing the theme")
+                    .foregroundStyle(.tint)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                #endif
+            }
+            #if targetEnvironment(macCatalyst)
+            .buttonStyle(.bordered)
+            #else
+            .buttonStyle(.plain)
+            #endif
+            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.themeTryDemo)
+        }
+
+        if unlocked {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    // A theme that only comes with a tier locks again
+                    // when the tier ends, so it is not called theirs.
+                    Group {
+                        if store.themeEntitlements.comesOnlyWithTier(theme) {
+                            Text("\(theme.title) comes with your Supporter tier", comment: "Heading on a theme's page for a Supporter who has not bought the theme itself; %@ is a theme name")
+                        } else {
+                            Text("\(theme.title) is yours", comment: "Heading on a theme's page once the person has bought it, or a family member shares it; %@ is a theme name")
+                        }
+                    }
+                    .font(.headline)
+                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.themeHolding)
+                    Text("Change your theme any time in Appearance.", comment: "Under the heading that a theme is the person's")
+                        .font(.subheadline)
+                }
+            } icon: {
+                Image(systemName: "checkmark.circle").foregroundStyle(Color.accentColor)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.accentColor.opacity(0.12)))
+            if !store.themeEntitlements.hasSupporterTier, store.canMakePayments {
+                Button {
+                    showingSupporter = true
+                } label: {
+                    HStack {
+                        Text("Every other theme with Supporter", comment: "Link on a bought theme's page to the Supporter tiers")
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
+                    }
+                    .frame(minHeight: 34)
+                }
+                .buttonStyle(.bordered)
+            }
+        } else if !store.canMakePayments {
+            Text("Purchases are not allowed on this device, so \(theme.title) cannot be bought here. You can still try it in a demo game. If it is already yours, restore your purchases.", comment: "On a locked theme's page when purchases are turned off on the device, above Restore Purchases; %@ is a theme name")
+                .font(.subheadline)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.fill.tertiary))
+            RestoreThemePurchases(store: store)
+        } else {
+            offers
+        }
+    }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: 12) {
-                    if theme.colorScheme == .dark {
-                        preview(.dark, caption: Text("Always dark", comment: "Accessibility value of a theme that stays dark in Light Mode"))
-                    } else {
-                        preview(.light, caption: Text("Light", comment: "Caption of a theme's preview in Light Mode"))
-                        preview(.dark, caption: Text("Dark", comment: "Caption of a theme's preview in Dark Mode"))
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(
-                    theme.colorScheme == .dark
-                        ? Text(verbatim: theme.title)
-                        : Text("\(theme.title) in Light and Dark", comment: "Accessibility label of a theme's two previews; %@ is a theme name")
-                )
-                .accessibilityValue(
-                    theme.colorScheme == .dark
-                        ? Text("Always dark", comment: "Accessibility value of a theme that stays dark in Light Mode")
-                        : Text(verbatim: "")
-                )
-
-                HStack(spacing: 10) {
-                    Text(verbatim: theme.title)
-                        .font(.title.weight(.bold))
-                        .accessibilityAddTraits(.isHeader)
-                    if owned { purchased }
-                }
-                if let description = theme.storeDescription {
-                    Text(verbatim: description)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if offersDemo {
-                    Button {
-                        #if targetEnvironment(macCatalyst)
-                        if let openMacDemo {
-                            openMacDemo(DemoGamePresentation(initialTheme: theme, tab: .theme, store: store))
-                            return
-                        }
-                        #endif
-                        demoGames?.open(on: theme, store: store)
-                    } label: {
-                        Text("Try it in a demo game", comment: "Link on a theme's page that opens the demo game wearing the theme")
-                            .foregroundStyle(.tint)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.themeTryDemo)
-                }
-
-                if unlocked {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            // A theme that only comes with a tier locks again
-                            // when the tier ends, so it is not called theirs.
-                            Group {
-                                if store.themeEntitlements.comesOnlyWithTier(theme) {
-                                    Text("\(theme.title) comes with your Supporter tier", comment: "Heading on a theme's page for a Supporter who has not bought the theme itself; %@ is a theme name")
-                                } else {
-                                    Text("\(theme.title) is yours", comment: "Heading on a theme's page once the person has bought it, or a family member shares it; %@ is a theme name")
-                                }
-                            }
-                            .font(.headline)
-                            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.themeHolding)
-                            Text("Change your theme any time in Appearance.", comment: "Under the heading that a theme is the person's")
-                                .font(.subheadline)
-                        }
-                    } icon: {
-                        Image(systemName: "checkmark.circle").foregroundStyle(Color.accentColor)
-                    }
-                    .padding(16)
+            #if targetEnvironment(macCatalyst)
+            HStack(alignment: .top, spacing: 22) {
+                previews.frame(width: 236)
+                VStack(alignment: .leading, spacing: 12) { details }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.accentColor.opacity(0.12)))
-                    if !store.themeEntitlements.hasSupporterTier, store.canMakePayments {
-                        Button {
-                            showingSupporter = true
-                        } label: {
-                            HStack {
-                                Text("Every other theme with Supporter", comment: "Link on a bought theme's page to the Supporter tiers")
-                                Spacer(minLength: 8)
-                                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
-                            }
-                            .frame(minHeight: 34)
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                } else if !store.canMakePayments {
-                    Text("Purchases are not allowed on this device, so \(theme.title) cannot be bought here. You can still try it in a demo game. If it is already yours, restore your purchases.", comment: "On a locked theme's page when purchases are turned off on the device, above Restore Purchases; %@ is a theme name")
-                        .font(.subheadline)
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.fill.tertiary))
-                    RestoreThemePurchases(store: store)
-                } else {
-                    offers
-                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
+            #else
+            VStack(alignment: .leading, spacing: 14) {
+                previews
+                details
             }
             .padding()
             .frame(maxWidth: 600)
             .frame(maxWidth: .infinity)
+            #endif
         }
         .navigationTitle(Text(verbatim: theme.title))
         .navigationBarTitleDisplayMode(.inline)
@@ -916,7 +1009,11 @@ struct ThemePageDebugOpener: ViewModifier {
                         in: ProcessInfo.processInfo.arguments
                       ) else { return }
                 Self.hasOpened = true
+                #if targetEnvironment(macCatalyst)
+                nav.showMacStore(.theme(theme.pickerTheme))
+                #else
                 page = theme.pickerTheme
+                #endif
             }
             .sheet(item: $page) { theme in
                 ThemePageSheet(theme: theme, store: store) {

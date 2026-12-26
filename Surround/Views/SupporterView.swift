@@ -139,6 +139,12 @@ struct SupporterView: View {
     private var themeID = SurroundTheme.standard.rawValue
     @State private var width: CGFloat = 0
     @State private var restoreFoundNothing = false
+    #if targetEnvironment(macCatalyst)
+    @Environment(\.macStoreShowsSupport) private var storeFooter
+    private var hasFooter: Bool { storeFooter != nil }
+    #else
+    private var hasFooter: Bool { false }
+    #endif
 
     private typealias ID = SurroundUITestContract.AccessibilityID
 
@@ -200,7 +206,7 @@ struct SupporterView: View {
                     note(isSupporter
                         ? Text("All of them are unlocked.", comment: "Under Every theme, for a Supporter")
                         : Text("Including the ones that are otherwise bought one at a time.", comment: "Under Every theme, on Support Surround"))
-                    PaidThemeThumbnails(side: 40)
+                    PaidThemeThumbnails(side: hasFooter ? 34 : 40)
                         .padding(.top, 8)
                 }
                 Divider()
@@ -257,7 +263,9 @@ struct SupporterView: View {
             : AnyLayout(HStackLayout(spacing: 12))
         return layout {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Supporter Tier \(number)", comment: "Name of a Supporter tier; %@ is its number, 1 to 4")
+                (hasFooter
+                    ? Text("Tier \(number)", comment: "Short name of a Supporter tier on the Mac")
+                    : Text("Supporter Tier \(number)", comment: "Name of a Supporter tier; %@ is its number, 1 to 4"))
                     .foregroundStyle(Color(.label))
                     .fixedSize(horizontal: false, vertical: true)
                 if isWaiting {
@@ -281,6 +289,11 @@ struct SupporterView: View {
                 }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.tint)
+            } else if hasFooter {
+                Text("\(product.displayPrice) a month", comment: "A Supporter tier's price on its button; %@ is a price such as $0.49")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("\(product.displayPrice) a month", comment: "A Supporter tier's price on its button; %@ is a price such as $0.49")
                     .font(.subheadline.weight(.semibold))
@@ -297,8 +310,8 @@ struct SupporterView: View {
             }
         }
         // Room above and below, so wrapped text never meets the dividers.
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+        .padding(.vertical, hasFooter ? 5 : 8)
+        .frame(maxWidth: .infinity, minHeight: hasFooter ? 40 : 52, alignment: .leading)
         .contentShape(Rectangle())
     }
 
@@ -379,7 +392,7 @@ struct SupporterView: View {
     }
 
     @ViewBuilder private var manage: some View {
-        if isSupporter {
+        if isSupporter, !hasFooter {
             Link(destination: URL(string: "https://apps.apple.com/account/subscriptions")!) {
                 HStack(spacing: 12) {
                     Text("Manage subscription", comment: "Link from Support Surround to the App Store's subscriptions page, where a Supporter changes or ends their tier")
@@ -431,7 +444,21 @@ struct SupporterView: View {
     var body: some View {
         ScrollView {
             Group {
-                if isWide {
+                if hasFooter {
+                    VStack(alignment: .leading, spacing: 12) {
+                        opening.font(.system(size: 14, weight: .medium))
+                        HStack(alignment: .top, spacing: 16) {
+                            includes.frame(maxWidth: .infinity)
+                            VStack(alignment: .leading, spacing: 10) {
+                                tiers
+                                singleThemes
+                            }
+                            .frame(width: 244, alignment: .leading)
+                        }
+                        legal
+                    }
+                    .padding(.horizontal, 6)
+                } else if isWide {
                     HStack(alignment: .top, spacing: 24) {
                         VStack(alignment: .leading, spacing: 14) {
                             opening
@@ -474,22 +501,13 @@ struct SupporterView: View {
                 sgs.fetchProducts()
             }
         }
+        #if targetEnvironment(macCatalyst)
+        .onAppear { storeFooter?.wrappedValue = true }
+        .onDisappear { storeFooter?.wrappedValue = false }
+        #endif
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                if sgs.processingTransaction {
-                    ProgressView()
-                } else {
-                    Button {
-                        Task {
-                            if await sgs.restorePurchases() == .foundNothing {
-                                restoreFoundNothing = true
-                            }
-                        }
-                    } label: {
-                        Text("Restore")
-                    }
-                    .accessibilityIdentifier(ID.supporterRestore)
-                }
+            if !hasFooter {
+                restoreToolbar
             }
         }
         .alert(
@@ -499,6 +517,25 @@ struct SupporterView: View {
             Button(role: .cancel) {} label: { Text("OK") }
         } message: {
             Text("No Supporter tier or theme purchase was found for this Apple Account.", comment: "Message of the alert after Restore Purchases found nothing")
+        }
+    }
+
+    private var restoreToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            if sgs.processingTransaction {
+                ProgressView()
+            } else {
+                Button {
+                    Task {
+                        if await sgs.restorePurchases() == .foundNothing {
+                            restoreFoundNothing = true
+                        }
+                    }
+                } label: {
+                    Text("Restore")
+                }
+                .accessibilityIdentifier(ID.supporterRestore)
+            }
         }
     }
 }

@@ -11,6 +11,92 @@ final class StackRouterTests: XCTestCase {
     private var firstPlayer: User { User(username: "First player", id: 101) }
     private var secondPlayer: User { User(username: "Second player", id: 102) }
 
+    #if targetEnvironment(macCatalyst)
+    @MainActor
+    func testMacStoreBelongsToTheWindowAndYieldsToADeepLink() throws {
+        let nav = NavigationService()
+        let other = NavigationService()
+        nav.home.showingNewGameView = true
+        nav.showMacStore(.support)
+        XCTAssertNil(nav.macStore)
+        nav.home.showingNewGameView = false
+        nav.showMacStore(.themes)
+        other.showMacStore(.support)
+        nav.showMacStore(.theme(.frostPine))
+        XCTAssertEqual(nav.macStore, .themes)
+        nav.handle(route: try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 42)))
+        XCTAssertNil(nav.macStore)
+        XCTAssertEqual(nav.pendingGameOpen?.ogsGameID, 42)
+        XCTAssertEqual(other.macStore, .support)
+        other.windowClosed()
+        XCTAssertNil(other.macStore)
+    }
+
+    @MainActor
+    func testMacDemoReturnsToItsOpeningTabWithoutReplacingTheSession() {
+        let nav = NavigationService()
+        let home = nav.stack(for: .home)
+        home.openProfile(firstPlayer)
+        let original = home.path
+        let session = NSObject()
+        nav.demoGames.open(session)
+        nav.updateMacDemoRoute()
+        nav.updateMacDemoRoute()
+        XCTAssertEqual(home.path, original + [.macDemo])
+        XCTAssertTrue(home.pages.isEmpty)
+        XCTAssertFalse(StackRoute.macDemo.drawsActivityBar)
+        nav.select(.privateMessages)
+        XCTAssertTrue(nav.returnToMacDemo())
+        XCTAssertEqual(nav.rootView, .home)
+        XCTAssertTrue(nav.demoGames.presentation === session)
+        home.swiftUIWrites(original)
+        XCTAssertEqual(home.path, original)
+        XCTAssertNil(nav.demoGames.presentation)
+        XCTAssertFalse(nav.returnToMacDemo())
+        XCTAssertEqual(home.users[firstPlayer.id]?.username, firstPlayer.username)
+    }
+
+    @MainActor
+    func testMacLinkAndActivityOpenBothRetireAnOffscreenDemo() throws {
+        for isLink in [true, false] {
+            let nav = NavigationService()
+            nav.select(.profile)
+            let stack = nav.stack(for: .profile)
+            nav.demoGames.open(NSObject())
+            nav.updateMacDemoRoute()
+            XCTAssertEqual(stack.path, [.macDemo])
+            nav.select(.home)
+            let route = try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 42))
+            if isLink { nav.handle(route: route) } else { nav.requestGameOpen(route) }
+            XCTAssertEqual(nav.rootView, .publicGames)
+            XCTAssertEqual(nav.pendingGameOpen?.ogsGameID, 42)
+            XCTAssertNil(nav.demoGames.presentation)
+            XCTAssertTrue(stack.path.isEmpty)
+            XCTAssertFalse(nav.returnToMacDemo())
+        }
+    }
+
+    @MainActor
+    func testMacDemoIsLocalToItsWindowAndEndsWithIt() {
+        let window = NavigationService()
+        let second = NavigationService()
+        let other = NSObject()
+        window.demoGames.open(NSObject())
+        second.demoGames.open(other)
+        window.updateMacDemoRoute()
+        second.updateMacDemoRoute()
+        window.windowClosed()
+        XCTAssertNil(window.demoGames.presentation)
+        XCTAssertTrue(window.stack(for: .home).path.isEmpty)
+        XCTAssertTrue(second.demoGames.presentation === other)
+        XCTAssertEqual(second.stack(for: .home).path, [.macDemo])
+        let sheet = Router()
+        sheet.present(.macDemo)
+        sheet.presentMacDemo { XCTFail("A sheet may not own the demo") }
+        XCTAssertTrue(sheet.path.isEmpty)
+    }
+    #endif
+
     /// A tab's stack outlives its views. While SwiftUI builds a tab again,
     /// as for a new account, the new view appears before the old one goes,
     /// and the stack stays active throughout: a game in it keeps its

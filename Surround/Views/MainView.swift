@@ -464,8 +464,9 @@ struct MainView: View {
         .focusedSceneValue(\.activityMenuTarget,
                            ogs.superchatCover == nil && ogs.isLoggedIn ? activityMenuTarget : nil)
         .modifier(MacHelpPresentation())
+        .modifier(MacStorePresentation())
         .background(MacMainWindowAnchor(ogs: ogs, sgs: sgs, nav: nav))
-        .focusedSceneValue(\.macHelpDemo, ogs.superchatCover == nil ? nav.demoGames : nil)
+        .focusedSceneValue(\.macHelpDemo, ogs.superchatCover == nil ? nav : nil)
         .onChange(of: nav.requestsMacSettings, initial: true) { _, requested in
             guard requested else { return }
             nav.requestsMacSettings = false

@@ -186,17 +186,4 @@ private struct MacHomeActions<PreferredSettings: View>: View {
         .modifier(HomeActionSurface())
     }
 }
-
-struct MacHomeThemes: View {
-    @EnvironmentObject private var store: SurroundService
-    @Binding var selection: SurroundTheme
-    let close: () -> Void
-
-    var body: some View {
-        MacBrowserSheet(doneID: SurroundUITestContract.AccessibilityID.themeSheetDone, close: close) {
-            AllThemesView(selection: $selection, store: store)
-        }
-        .environment(\.demoGames, nil)
-    }
-}
 #endif

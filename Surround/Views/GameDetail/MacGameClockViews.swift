@@ -12,13 +12,15 @@ struct MacGameToolbarClocks: View {
     let topLeftPlayerColor: StoneColor
     let blocksGameActions: Bool
     let connection: GameDetailClockConnection
+    var alwaysConnected = false
     @Environment(\.surroundTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         GameDetailClockPair(game: game, topLeftPlayerColor: topLeftPlayerColor,
                             style: .inline, isInToolbar: true,
-                            blocksGameActions: blocksGameActions, connection: connection)
+                            blocksGameActions: blocksGameActions, connection: connection,
+                            alwaysConnected: alwaysConnected)
             .frame(width: Self.width, height: Self.height, alignment: .leading)
             .environment(\.boardAppearance, theme.board(for: theme.colorScheme ?? colorScheme))
             .environment(\.colorScheme, theme.colorScheme ?? colorScheme)

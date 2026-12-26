@@ -291,6 +291,7 @@
 		BC08721825E791A9006CA8B9 /* OGSAutomatchEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC08721425E7919F006CA8B9 /* OGSAutomatchEntry.swift */; };
 		BC0F1C40252451B300E3E66B /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0F1C3F252451B300E3E66B /* SettingsView.swift */; };
 		24B011AB21ED4973A6CA7C02 /* MacHomeToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61014D89257742A3B8E6972B /* MacHomeToolbar.swift */; };
+		32A9E04B0937420D91D4FAAC /* MacStoreSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54C2F47BDC804059A7052304 /* MacStoreSheet.swift */; };
 		C03B20C7E8504C0B9638820F /* MacSheetControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = D89FA47FDBD347F397D32075 /* MacSheetControls.swift */; };
 		FBF8218A63B048FC8F8259D0 /* MacSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAF3F5440C304A12B6775FA6 /* MacSettingsView.swift */; };
 		87643174A644461D93169A57 /* MacSettingsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C67FF70AE504BB4AB34E0AA /* MacSettingsWindow.swift */; };
@@ -898,6 +899,7 @@
 		BC08721425E7919F006CA8B9 /* OGSAutomatchEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OGSAutomatchEntry.swift; sourceTree = "<group>"; };
 		BC0F1C3F252451B300E3E66B /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		61014D89257742A3B8E6972B /* MacHomeToolbar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacHomeToolbar.swift; sourceTree = "<group>"; };
+		54C2F47BDC804059A7052304 /* MacStoreSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacStoreSheet.swift; sourceTree = "<group>"; };
 		D89FA47FDBD347F397D32075 /* MacSheetControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSheetControls.swift; sourceTree = "<group>"; };
 		BAF3F5440C304A12B6775FA6 /* MacSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSettingsView.swift; sourceTree = "<group>"; };
 		0C67FF70AE504BB4AB34E0AA /* MacSettingsWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSettingsWindow.swift; sourceTree = "<group>"; };
@@ -1365,6 +1367,7 @@
 				BCA4904124E3FCC1002F4336 /* ThirdPartyLoginView.swift */,
 				BC0F1C3F252451B300E3E66B /* SettingsView.swift */,
 				61014D89257742A3B8E6972B /* MacHomeToolbar.swift */,
+				54C2F47BDC804059A7052304 /* MacStoreSheet.swift */,
 				D89FA47FDBD347F397D32075 /* MacSheetControls.swift */,
 				BAF3F5440C304A12B6775FA6 /* MacSettingsView.swift */,
 				0C67FF70AE504BB4AB34E0AA /* MacSettingsWindow.swift */,
@@ -2149,6 +2152,7 @@
 				BC4F7D4D25CEA69D0075C080 /* RulesPickerView.swift in Sources */,
 				BC0F1C40252451B300E3E66B /* SettingsView.swift in Sources */,
 				24B011AB21ED4973A6CA7C02 /* MacHomeToolbar.swift in Sources */,
+				32A9E04B0937420D91D4FAAC /* MacStoreSheet.swift in Sources */,
 				C03B20C7E8504C0B9638820F /* MacSheetControls.swift in Sources */,
 				FBF8218A63B048FC8F8259D0 /* MacSettingsView.swift in Sources */,
 				87643174A644461D93169A57 /* MacSettingsWindow.swift in Sources */,

@@ -19,7 +19,7 @@ extension EnvironmentValues {
 }
 
 extension FocusedValues {
-    @Entry var macHelpDemo: DemoGameCoordinator?
+    @Entry var macHelpDemo: NavigationService?
 }
 
 struct MacWindowCommands: Commands {
@@ -31,8 +31,10 @@ struct MacWindowCommands: Commands {
             Button("Settings…") { MacSettingsWindow.shared.show(using: openWindow) }
                 .keyboardShortcut(",", modifiers: .command)
         }
-        MacHelpCommands(openDemo: demo.map { coordinator in
+        MacHelpCommands(openDemo: demo.map { navigation in
             {
+                let coordinator = navigation.demoGames
+                guard !navigation.returnToMacDemo() else { return }
                 guard coordinator.presentation == nil else { return }
                 let theme = SurroundTheme.current(storedID: userDefaults[.gameTheme] ?? SurroundTheme.standard.rawValue)
                 coordinator.open(on: theme)
@@ -164,7 +166,9 @@ final class MacSettingsWindow {
             switch destination {
             case .demo(let demo):
                 // Never replace a demo the user is already playing.
-                if source.nav.demoGames.presentation == nil { source.nav.demoGames.open(demo) }
+                if !source.nav.returnToMacDemo(), source.nav.demoGames.presentation == nil {
+                    source.nav.demoGames.open(demo)
+                }
             case .game(let id):
                 source.nav.openGame(id, closesNewGame: true)
             }

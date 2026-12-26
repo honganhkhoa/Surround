@@ -14,8 +14,7 @@ enum MacSettingsDestination {
     case game(Int)
 }
 
-/// Home and Settings open the same fixed-size browser. Done stays put
-/// while the navigation stack pushes a theme or the Supporter page.
+/// Account pages share the store browser's outer dimensions.
 struct MacBrowserSheet<Content: View>: View {
     let doneID: String
     let close: () -> Void
@@ -70,7 +69,7 @@ struct MacSettingsView: View {
     @AppStorage(.notiticationOnGameEnd) private var notifyEnd: Bool
 
     private enum Sheet: Hashable, Identifiable {
-        case themes, theme(SurroundTheme), support, profile, signIn
+        case store(MacStorePage), profile, signIn
         var id: Self { self }
         var isAccount: Bool { self == .profile || self == .signIn }
     }
@@ -154,9 +153,14 @@ struct MacSettingsView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(ID.screenSettings)
         .sheet(item: $sheet, onDismiss: openPendingDestination) { page in
-            MacBrowserSheet(doneID: page.isAccount ? "settings.mac.done" : ID.themeSheetDone,
-                            close: { sheet = nil }) {
-                destination(page)
+            Group {
+                if case .store(let route) = page {
+                    MacStoreSheet(page: route, store: sgs) { sheet = nil }
+                } else {
+                    MacBrowserSheet(doneID: "settings.mac.done", close: { sheet = nil }) {
+                        accountDestination(page)
+                    }
+                }
             }
             .environmentObject(ogs)
             .environmentObject(sgs)
@@ -179,14 +183,10 @@ struct MacSettingsView: View {
         openInMain(pendingDestination)
     }
 
-    @ViewBuilder private func destination(_ page: Sheet) -> some View {
+    @ViewBuilder private func accountDestination(_ page: Sheet) -> some View {
         switch page {
-        case .themes:
-            AllThemesView(selection: SurroundTheme.storedBinding($themeID), store: sgs)
-        case .theme(let theme):
-            ThemePageView(theme: theme, store: sgs)
-        case .support:
-            SupporterView()
+        case .store:
+            EmptyView()
         case .profile:
             MacSettingsProfile { dismissAndOpen(.game($0)) }
         case .signIn:
@@ -245,7 +245,7 @@ struct MacSettingsView: View {
                             .background(.tint, in: Capsule())
                             .accessibilityIdentifier(ID.themeNewCount)
                     }
-                    Button("All Themes…") { sheet = .themes }
+                    Button("All Themes…") { sheet = .store(.themes) }
                         .accessibilityIdentifier(ID.themeAllThemes)
                 }
                 MacSettingsGroup {
@@ -267,7 +267,7 @@ struct MacSettingsView: View {
                     if let lost = preferences[.lostTheme], let locked = lost.theme,
                        !sgs.themeEntitlements.unlocks(locked) {
                         ThemeLapseLine(theme: locked, reason: lost.reason, offersTiers: sgs.canMakePayments) {
-                            sheet = .support
+                            sheet = .store(.support)
                         }
                     }
                     if theme.colorScheme == .dark {
@@ -311,7 +311,7 @@ struct MacSettingsView: View {
                 let selected = !locked && theme.pickerTheme == option
                 ThemeTileButton(theme: option, selected: selected, locked: locked, landscape: true) {
                     if locked {
-                        sheet = .theme(option)
+                        sheet = .store(.theme(option))
                     } else if !selected {
                         // A click on Flowing Ink in use keeps its chosen look.
                         themeID = option.rawValue
@@ -361,7 +361,7 @@ struct MacSettingsView: View {
             } footer: {
                 if !allowed {
                     Text("Push notifications for correspondence games are available to Supporters.")
-                    Button("Support Surround…") { sheet = .support }
+                    Button("Support Surround…") { sheet = .store(.support) }
                 }
             }
             MacSettingsGroup("Send a notification on...") {
@@ -400,7 +400,7 @@ struct MacSettingsView: View {
                     SupporterThanks(store: sgs)
                     Divider()
                 }
-                Button("Support Surround…") { sheet = .support }
+                Button("Support Surround…") { sheet = .store(.support) }
             }
         }
     }

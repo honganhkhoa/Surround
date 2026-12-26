@@ -61,7 +61,9 @@ struct HomeView: View {
     @AppStorage(SettingKey<Bool>.themeAppliesToWholeApp.name, store: userDefaults)
     private var themeAppliesToWholeApp = true
     @State private var showingAppearance = false
+    #if !targetEnvironment(macCatalyst)
     @State private var showingSupporterTiers = false
+    #endif
 
     @State var displayMode: GameCell.CellDisplayMode
     #if targetEnvironment(macCatalyst)
@@ -70,8 +72,6 @@ struct HomeView: View {
     @State private var didActivateToolbar = false
     @AppStorage(SettingKey<String>.seenThemes.name, store: userDefaults)
     private var seenThemes = ""
-    @State private var showingThemes = false
-    @State private var pendingDemo: DemoGamePresentation?
     // The Settings window can change Home's layout while this view stays mounted.
     @AppStorage(SettingKey<String>.homeViewDisplayMode.name, store: userDefaults)
     private var storedDisplayMode = GameCell.CellDisplayMode.full
@@ -636,7 +636,11 @@ struct HomeView: View {
                 // The card brings its own space above, so none is left when
                 // there is no card.
                 ThemeLapseCard {
+                    #if targetEnvironment(macCatalyst)
+                    nav.showMacStore(.support)
+                    #else
                     showingSupporterTiers = true
+                    #endif
                 }
                 .frame(maxWidth: usesBands ? HomeLayout.newGameMaximumWidth : .infinity, alignment: .leading)
                 #if !targetEnvironment(macCatalyst)
@@ -1065,10 +1069,7 @@ struct HomeView: View {
                 if isVisible && didActivateToolbar {
                     MacHomeToolbar(moveCount: gamesOnMyMove, theme: theme, displayMode: $displayMode,
                                    newsCount: ThemeNews.unseen(seenThemes).count,
-                                   showThemes: {
-                                       // Open at full size, with the sidebar already dimmed.
-                                       withTransaction(\.disablesAnimations, true) { showingThemes = true }
-                                   },
+                                   showThemes: { nav.showMacStore(.themes) },
                                    newGame: { nav.home.showingNewGameView = true }) {
                         preferredSettingsMenu
                     }
@@ -1140,23 +1141,18 @@ struct HomeView: View {
             // A route can push a game (a match found, a notification) while
             // Appearance is open; it should not reappear on Back.
             showingAppearance = false
-            #if targetEnvironment(macCatalyst)
-            showingThemes = false
-            #endif
             historyPreviewLoader.cancel()
         }
         .onChange(of: ogs.isLoggedIn) { _, _ in
             // An automatic logout must not leave Appearance to reopen later.
             showingAppearance = false
-            #if targetEnvironment(macCatalyst)
-            showingThemes = false
-            pendingDemo = nil
-            #endif
         }
+        #if !targetEnvironment(macCatalyst)
         .sheet(isPresented: $showingSupporterTiers) {
             SupporterSheet(isPresented: $showingSupporterTiers, store: .active)
                 .takesNavigation(of: nav)
         }
+        #endif
         .onChange(of: ogs.user?.id) { _, _ in
             resetRecentFinishedGames()
         }
@@ -1195,18 +1191,6 @@ struct HomeView: View {
             await Task.yield()
             guard !Task.isCancelled else { return }
             didActivateToolbar = true
-        }
-        .sheet(isPresented: $showingThemes, onDismiss: {
-            guard let pendingDemo else { return }
-            self.pendingDemo = nil
-            if nav.demoGames.presentation == nil { nav.demoGames.open(pendingDemo) }
-        }) {
-            MacHomeThemes(selection: SurroundTheme.storedBinding($gameThemeID), close: { showingThemes = false })
-                .environment(\.openMacDemo, { demo in
-                    pendingDemo = demo
-                    showingThemes = false
-                })
-                .takesNavigation(of: nav)
         }
         #else
         .modifier(ThemeSceneNavigationTitle(
