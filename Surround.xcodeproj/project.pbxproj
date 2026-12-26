@@ -246,6 +246,7 @@
 		AE4500013C00000000000001 /* SurroundJourneyUITestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE4500023C00000000000002 /* SurroundJourneyUITestCase.swift */; };
 		AE4600013C00000000000001 /* ProfileUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE4600023C00000000000002 /* ProfileUITests.swift */; };
 		AE535B9E2AE22AD700B98D58 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AE535B9D2AE22AD700B98D58 /* Localizable.xcstrings */; };
+		974ECAD84AF942BFA68BC68C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1FF14144ED04B1A9DA08F30 /* PrivacyInfo.xcprivacy */; };
 		AE6000013B00000000000001 /* GameDetailConnectionCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE6000053B00000000000005 /* GameDetailConnectionCoordinator.swift */; };
 		AE6000013B00000000000101 /* GameDetailDisplayReset.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE6000053B00000000000105 /* GameDetailDisplayReset.swift */; };
 		AE6000023B00000000000002 /* GameDetailConnectionCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE6000053B00000000000005 /* GameDetailConnectionCoordinator.swift */; };
@@ -521,8 +522,11 @@
 		BCC3276327BB69B2005EB2E3 /* OGSChatMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCC3275F27B66475005EB2E3 /* OGSChatMessage.swift */; };
 		BCC8203324BDA6CC005D6A5E /* InlineTimerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCC8203224BDA6CC005D6A5E /* InlineTimerView.swift */; };
 		BCD0849C2B6B96E4000B15D6 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AE535B9D2AE22AD700B98D58 /* Localizable.xcstrings */; };
+		3608A47A1A5B4877BB6A6744 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1FF14144ED04B1A9DA08F30 /* PrivacyInfo.xcprivacy */; };
 		BCD0849D2B6B96E5000B15D6 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AE535B9D2AE22AD700B98D58 /* Localizable.xcstrings */; };
+		629E3385D8664CF799FBFB79 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1FF14144ED04B1A9DA08F30 /* PrivacyInfo.xcprivacy */; };
 		BCD0849E2B6B96E6000B15D6 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AE535B9D2AE22AD700B98D58 /* Localizable.xcstrings */; };
+		9201B39A611A42FCBF5FD365 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1FF14144ED04B1A9DA08F30 /* PrivacyInfo.xcprivacy */; };
 		BCD214D9255A946D00F78E2A /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCD214D8255A946D00F78E2A /* NotificationService.swift */; };
 		BCD214DD255A946D00F78E2A /* SurroundNotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BCD214D6255A946D00F78E2A /* SurroundNotificationService.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		BCD214ED255A948E00F78E2A /* TimeControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC042B3B24AB2DD00050B2D1 /* TimeControl.swift */; };
@@ -876,6 +880,7 @@
 		AE4600023C00000000000002 /* ProfileUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileUITests.swift; sourceTree = "<group>"; };
 		AE535B9B2AE2274000B98D58 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/MainInterface.strings; sourceTree = "<group>"; };
 		AE535B9D2AE22AD700B98D58 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		A1FF14144ED04B1A9DA08F30 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		AE6000053B00000000000005 /* GameDetailConnectionCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameDetailConnectionCoordinator.swift; sourceTree = "<group>"; };
 		AE6000053B00000000000105 /* GameDetailDisplayReset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameDetailDisplayReset.swift; sourceTree = "<group>"; };
 		AE6000063B00000000000006 /* GameHistoryPaginationState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameHistoryPaginationState.swift; sourceTree = "<group>"; };
@@ -1237,6 +1242,7 @@
 				BC042AFB24AB2CFA0050B2D1 /* Info.plist */,
 				BC042AF824AB2CFA0050B2D1 /* Preview Content */,
 				AE535B9D2AE22AD700B98D58 /* Localizable.xcstrings */,
+				A1FF14144ED04B1A9DA08F30 /* PrivacyInfo.xcprivacy */,
 			);
 			path = Surround;
 			sourceTree = "<group>";
@@ -1947,6 +1953,7 @@
 				BCDD9B4A27797CB20072229C /* game-beta-11289.json in Resources */,
 				BC042AFA24AB2CFA0050B2D1 /* Preview Assets.xcassets in Resources */,
 				AE535B9E2AE22AD700B98D58 /* Localizable.xcstrings in Resources */,
+				974ECAD84AF942BFA68BC68C /* PrivacyInfo.xcprivacy in Resources */,
 				BC042AF724AB2CFA0050B2D1 /* Assets.xcassets in Resources */,
 				DB7E00022026102700000001 /* DebugThemes.xcassets in Resources */,
 				496E83BB7FBC43CCBA7CBF4C /* SurroundIcon.icon in Resources */,
@@ -1997,6 +2004,7 @@
 				BCB98CD2256D15B500B1F8FD /* game-23871959.json in Resources */,
 				BC285B352557FAEB005378F9 /* MainInterface.storyboard in Resources */,
 				BCD0849D2B6B96E5000B15D6 /* Localizable.xcstrings in Resources */,
+				629E3385D8664CF799FBFB79 /* PrivacyInfo.xcprivacy in Resources */,
 				BCB98CF3256D168200B1F8FD /* game-26268404.json in Resources */,
 				BCB98D09256D16F600B1F8FD /* game-27053412.json in Resources */,
 				BCB98CB8256D130100B1F8FD /* game-18759438.json in Resources */,
@@ -2017,6 +2025,7 @@
 				BCB98CD1256D15B500B1F8FD /* game-23871959.json in Resources */,
 				BC64938125380AA1002B2200 /* Assets.xcassets in Resources */,
 				BCD0849C2B6B96E4000B15D6 /* Localizable.xcstrings in Resources */,
+				3608A47A1A5B4877BB6A6744 /* PrivacyInfo.xcprivacy in Resources */,
 				BCB98CF2256D168200B1F8FD /* game-26268404.json in Resources */,
 				BCB98D08256D16F600B1F8FD /* game-27053412.json in Resources */,
 				BCB98CB7256D130100B1F8FD /* game-18759438.json in Resources */,
@@ -2033,6 +2042,7 @@
 				BCB98CDE256D15F200B1F8FD /* game-25291907.json in Resources */,
 				BCB98D0A256D16F600B1F8FD /* game-27053412.json in Resources */,
 				BCD0849E2B6B96E6000B15D6 /* Localizable.xcstrings in Resources */,
+				9201B39A611A42FCBF5FD365 /* PrivacyInfo.xcprivacy in Resources */,
 				BCB98D2B256D18C400B1F8FD /* game-25076729.json in Resources */,
 				BCB98D15256D17D600B1F8FD /* game-25758368.json in Resources */,
 				BCB98CE9256D163600B1F8FD /* game-26268396.json in Resources */,
