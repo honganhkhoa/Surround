@@ -1347,6 +1347,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             XCTAssertGreaterThanOrEqual(chat.frame.minX, frame.maxX - 1, line: line)
             if analysis {
                 XCTAssertLessThanOrEqual(tree.frame.maxX, frame.minX + 1, line: line)
+                XCTAssertEqual(tree.frame.maxY, chat.frame.maxY, accuracy: 1,
+                               "The single-line composer and Analysis footer should align.", line: line)
             }
             for clock in clocks {
                 XCTAssertTrue(window.frame.contains(clock.frame), line: line)
@@ -1481,9 +1483,22 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let branch = id.gameConditionalVariation(Contract.conditionalMovesFixtureBranchIDs[1])
         click(element(branch, in: app, matching: .button), name: "Analyze the second conditional variation")
         element(id.gameAnalyzeControlBar, in: app)
-        assertSelected(id.gameAnalysisPosition(baseMoveNumber: Contract.conditionalMovesFixtureRootMoveNumber,
-                                               movePath: Contract.conditionalMovesFixturePaths[1]), in: app)
+        func position(_ path: [String]) -> String {
+            id.gameAnalysisPosition(baseMoveNumber: Contract.conditionalMovesFixtureRootMoveNumber,
+                                    movePath: path)
+        }
+        let selected = Contract.conditionalMovesFixturePaths[1]
+        assertSelected(position(selected), in: app)
         checkToolbar(width: 962, analysis: true)
+        let tip = element(position(selected), in: app)
+        let parent = element(position(Array(selected.dropLast())), in: app)
+        let siblingID = position(Contract.conditionalMovesFixturePaths[2])
+        let sibling = element(siblingID, in: app)
+        XCTAssertEqual(tip.frame.midY - parent.frame.midY, 28, accuracy: 1)
+        XCTAssertEqual(abs(sibling.frame.midX - tip.frame.midX), 28, accuracy: 1)
+        click(sibling, name: "Select the neighboring conditional line")
+        assertSelected(siblingID, in: app)
+        assertNotSelected(position(selected), in: app)
     }
 
     func testMacPausedToolbarClocks() {
@@ -1537,6 +1552,13 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             XCTAssertEqual(frame.width, 120, accuracy: 1, line: line)
             XCTAssertEqual(frame.height, 120, accuracy: 1, line: line)
         }
+        func checkListAlignment(line: UInt = #line) {
+            let liveName = element(id.homeGamePlayerInfo(Contract.fixtureGameID), in: app)
+            let rowName = element(id.homeGamePlayerInfo(Contract.homeStatesLowTimeGameID), in: app)
+            XCTAssertEqual(live.frame.minX, boards[0].frame.minX, accuracy: 1, line: line)
+            XCTAssertEqual(liveName.frame.minX, rowName.frame.minX, accuracy: 1, line: line)
+            XCTAssertEqual(rowName.frame.minX - boards[0].frame.maxX, 12, accuracy: 1, line: line)
+        }
         checkRowBoard(live)
         let columns = firstRowCount()
         XCTAssertGreaterThan(columns, 1)
@@ -1583,6 +1605,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 10) { abs(boards[0].frame.width - 120) < 1 })
         checkRowBoard(boards[0])
         checkRowBoard(live)
+        checkListAlignment()
         checkTitleBar()
         keepWindowScreenshots("Home – List in Dark Mode at 1200 × 760", in: app)
         // Popping a game can leave an empty toolbar even though Home has
@@ -1594,6 +1617,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         resizeToMinimum()
         checkRowBoard(boards[0])
         checkRowBoard(live)
+        checkListAlignment()
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.09, dy: 0.64)).hover()
         checkTitleBar()
         keepWindowScreenshots("Home – List at 900 × 600 after a live resize", in: app)
@@ -1608,6 +1632,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertLessThan(firstRowCount(), columns, "The grid wraps as the window narrows.")
         for board in boards {
             XCTAssertGreaterThanOrEqual(board.frame.width, 266)
+            XCTAssertEqual(board.frame.width, boards[0].frame.width, accuracy: 1,
+                           "A partial last row keeps the full row’s column width.")
             XCTAssertEqual(board.frame.width, board.frame.height, accuracy: 1)
             XCTAssertLessThanOrEqual(board.frame.maxX, window.frame.maxX)
         }

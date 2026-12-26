@@ -728,7 +728,7 @@ private struct GameDetailClockCard: View {
             NightGardenPaneSurface(color: color, role: .clock, compact: compactNightGardenPane,
                                    highlight: .init(active: state.running, warning: state.suddenDeath))
         } else if showsThemeGlass {
-            Color.clear
+            shape.fill(theme.playerGlassBacking(color))
         } else if theme == .sakuraStream && (reduceTransparency || contrast == .increased) {
             SakuraStreamSolidControlSurface(color: color, cornerRadius: clockCornerRadius,
                                            scheme: colorScheme, contrast: contrast)
@@ -1533,7 +1533,10 @@ struct GameDetailPlayerIdentity: View {
             } else if theme == .sakuraStream && (reduceTransparency || contrast == .increased) {
                 SakuraStreamSolidControlSurface(color: color, cornerRadius: chipCornerRadius,
                                                scheme: colorScheme, contrast: contrast)
-            } else if !showsThemeGlass {
+            } else if showsThemeGlass {
+                RoundedRectangle(cornerRadius: chipCornerRadius)
+                    .fill(theme.playerGlassBacking(color))
+            } else {
                 let translucentScene = theme.usesLightSceneSurfaces && !navigationHeader
                     && !reduceTransparency && contrast != .increased
                 RoundedRectangle(cornerRadius: chipCornerRadius)
@@ -1630,8 +1633,14 @@ struct GameDetailPlayerIdentity: View {
     private var nameLines: Int { (vertical && !compactColumn) || (wrapsName && !vertical) ? 2 : 1 }
 
     private var nameFont: Font {
-        accessibleRow ? .system(size: 22, weight: .semibold)
-            : (vertical ? Font.subheadline : .callout).weight(.semibold)
+        if accessibleRow { return .system(size: 22, weight: .semibold) }
+        if macPlayerChip { return .system(size: 13, weight: .semibold) }
+        return (vertical ? Font.subheadline : .callout).weight(.semibold)
+    }
+
+    private var detailFont: Font {
+        if accessibleRow { return .system(size: 20) }
+        return macPlayerChip ? .system(size: 11) : .footnote
     }
 
     @ViewBuilder private var identityContent: some View {
@@ -1725,7 +1734,7 @@ struct GameDetailPlayerIdentity: View {
     }
 
     private var stackedIdentityText: some View {
-        VStack(alignment: identityAlignment, spacing: 1) {
+        VStack(alignment: identityAlignment, spacing: macPlayerChip ? 2 : 1) {
             Text(verbatim: displayedName)
                 .font(nameFont)
                 .foregroundStyle(nameColor)
@@ -1777,7 +1786,7 @@ struct GameDetailPlayerIdentity: View {
                             .minimumScaleFactor(0.75)
                             .accessibilityIdentifier("game.mac.captures.\(color == .black ? "black" : "white")")
                     }
-                }.font(accessibleRow ? .system(size: 20) : .footnote).foregroundStyle(secondaryColor)
+                }.font(detailFont).foregroundStyle(secondaryColor)
                 #if DEBUG && MAIN_APP
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnWidths.secondLine = $0 }
                 #endif

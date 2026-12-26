@@ -37,9 +37,26 @@ struct MacHomeToolbar<PreferredSettings: View>: ToolbarContent {
     let moveCount: Int
     let theme: SurroundTheme
     @Binding var displayMode: GameCell.CellDisplayMode
+    let newsCount: Int
     let showThemes: () -> Void
     let newGame: () -> Void
     @ViewBuilder let preferredSettings: () -> PreferredSettings
+
+    // Changing the slot from a geometry callback while Catalyst is
+    // installing it can leave the title bar empty until the next push.
+    private var actionWidth: CGFloat {
+        let font = UIFont.systemFont(ofSize: 13, weight: .medium)
+        func width(_ title: String, font: UIFont) -> CGFloat {
+            ceil((title as NSString).size(withAttributes: [.font: font]).width)
+        }
+        let titles = width(String(localized: "Themes"), font: font)
+            + width(String(localized: "New Game"), font: font)
+        let badge = newsCount == 0 ? 0 : 6 + max(18, width(newsCount.formatted(),
+                                                         font: .systemFont(ofSize: 11, weight: .bold)) + 8)
+        // Two icons and their gaps, button padding, menu and separator,
+        // inter-button space and 8 pt in addition to the native item gap.
+        return titles + badge + (2 * (20 + 6) + 20 + 24 + 31 + 8 + 8)
+    }
 
     var body: some ToolbarContent {
         // Reserve the slots even while the native window is resizing.
@@ -86,11 +103,11 @@ struct MacHomeToolbar<PreferredSettings: View>: ToolbarContent {
         .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .topBarTrailing) {
             MacToolbarControls {
-                MacHomeActions(showThemes: showThemes, newGame: newGame,
+                MacHomeActions(count: newsCount, showThemes: showThemes, newGame: newGame,
                                preferredSettings: preferredSettings)
                     .environment(\.surroundTheme, theme)
             }
-            .frame(width: 300, height: 34, alignment: .trailing)
+            .frame(width: actionWidth, height: 34, alignment: .trailing)
         }
         .sharedBackgroundVisibility(.hidden)
     }
@@ -98,8 +115,7 @@ struct MacHomeToolbar<PreferredSettings: View>: ToolbarContent {
 
 private struct MacHomeActions<PreferredSettings: View>: View {
     private typealias ID = SurroundUITestContract.AccessibilityID
-    @AppStorage(SettingKey<String>.seenThemes.name, store: userDefaults)
-    private var seenThemes = ""
+    let count: Int
     let showThemes: () -> Void
     let newGame: () -> Void
     @ViewBuilder let preferredSettings: () -> PreferredSettings
@@ -114,8 +130,7 @@ private struct MacHomeActions<PreferredSettings: View>: View {
     }
 
     private var themes: some View {
-        let count = ThemeNews.unseen(seenThemes).count
-        return Button(action: showThemes) {
+        Button(action: showThemes) {
             HStack(spacing: 6) {
                 Image(systemName: "paintpalette")
                 Text("Themes")

@@ -604,9 +604,8 @@ struct MacHomeGameCard: View {
     var body: some View {
         Group {
             switch style {
-            case .live: liveCard
             case .tile: tile
-            case .row: row
+            case .live, .row: row
             }
         }
         .modifier(MacHomeCellSurface(showsSeparator: showsSeparator, cornerRadius: style == .row ? 0 : 10))
@@ -651,13 +650,14 @@ struct MacHomeGameCard: View {
 
     @ViewBuilder
     private var player: some View {
+        let nameFont = Font.system(size: style == .live ? 15 : 14, weight: .semibold)
         if let opponent = facts.opponent {
             HomePlayerName(player: opponent, surface: nil, extra: facts.opponentTeamExtra,
-                           nameFont: .system(size: style == .live ? 15 : 13, weight: .semibold),
-                           rankFont: .system(size: style == .live ? 14 : 13),
+                           nameFont: nameFont, rankFont: .system(size: style == .live ? 14 : 12),
                            accessibilityIdentifier: "\(identifier).playerInfo")
         } else {
             Text(verbatim: game.gameName ?? String(localized: "Loading game…"))
+                .font(nameFont)
                 .lineLimit(1)
                 .accessibilityIdentifier("\(identifier).playerInfo")
         }
@@ -680,46 +680,61 @@ struct MacHomeGameCard: View {
         }
     }
 
-    private var rowBoard: some View {
-        board.frame(width: HomeGameRow.boardSize, height: HomeGameRow.boardSize)
+    /// Live and Compact share the same thumbnail, name and trailing clock edges.
+    private var row: some View {
+        HStack(spacing: 12) {
+            board.frame(width: HomeGameRow.boardSize, height: HomeGameRow.boardSize)
+            if style == .live {
+                liveDetails
+                Spacer(minLength: 0)
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+                    liveClockRow(facts.topColor)
+                    liveClockRow(facts.bottomColor)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 3) {
+                    player
+                    Text(verbatim: [status, metadata].compactMap { $0 }.joined(separator: " · "))
+                        .font(.system(size: 12))
+                        .modifier(HomeSecondaryText())
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                plan
+                clock(correspondenceColor)
+            }
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 12)
+        .padding(.vertical, style == .live ? 10 : 8)
     }
 
-    private var liveCard: some View {
-        HStack(spacing: 16) {
-            rowBoard
-            VStack(alignment: .leading, spacing: 4) {
-                player
-                Text(verbatim: metadata)
-                    .font(.system(size: 12))
-                    .modifier(HomeSecondaryText())
-                    .lineLimit(2)
-                HStack(spacing: 8) {
-                    let text = status ?? facts.turnText
-                    if !text.isEmpty {
-                        let ink = facts.awaitsUser
-                            ? theme.homeChipAccent(colorScheme == .dark ? .black : .white)
-                            : theme.detailSecondaryForeground
-                        HStack(spacing: 5) {
-                            Circle().frame(width: 6, height: 6)
-                            Text(verbatim: text).font(.system(size: 12, weight: .medium)).lineLimit(2)
-                        }
-                        .foregroundStyle(ink)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(ink.opacity(0.14), in: Capsule())
+    private var liveDetails: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            player
+            Text(verbatim: metadata)
+                .font(.system(size: 12))
+                .modifier(HomeSecondaryText())
+                .lineLimit(2)
+            HStack(spacing: 8) {
+                let text = status ?? facts.turnText
+                if !text.isEmpty {
+                    let ink = facts.awaitsUser
+                        ? theme.homeChipAccent(colorScheme == .dark ? .black : .white)
+                        : theme.detailSecondaryForeground
+                    HStack(spacing: 5) {
+                        Circle().frame(width: 6, height: 6)
+                        Text(verbatim: text).font(.system(size: 12, weight: .medium)).lineLimit(2)
                     }
-                    plan
+                    .foregroundStyle(ink)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(ink.opacity(0.14), in: Capsule())
                 }
-                .padding(.top, 5)
+                plan
             }
-            Spacer(minLength: 0)
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
-                liveClockRow(facts.topColor)
-                liveClockRow(facts.bottomColor)
-            }
-            .padding(.trailing, 10)
+            .padding(.top, 5)
         }
-        .padding(10)
     }
 
     private func liveClockRow(_ color: StoneColor) -> some View {
@@ -737,47 +752,32 @@ struct MacHomeGameCard: View {
     }
 
     private var tile: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 8) {
             board.aspectRatio(1, contentMode: .fit)
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                player
-                Spacer(minLength: 0)
-                clock(correspondenceColor)
-            }
-            .padding(.top, 6)
-            HStack(spacing: 4) {
-                Text(verbatim: metadata)
-                    .font(.system(size: 11))
-                    .modifier(HomeSecondaryText())
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                plan
-            }
-            if let status {
-                Text(verbatim: status)
-                    .font(.system(size: 11))
-                    .modifier(HomeSecondaryText())
-                    .lineLimit(2)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    player
+                    Spacer(minLength: 0)
+                    clock(correspondenceColor)
+                }
+                HStack(spacing: 4) {
+                    Text(verbatim: metadata)
+                        .font(.system(size: 12))
+                        .modifier(HomeSecondaryText())
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    plan
+                }
+                if let status {
+                    Text(verbatim: status)
+                        .font(.system(size: 12))
+                        .modifier(HomeSecondaryText())
+                        .lineLimit(2)
+                }
             }
         }
         .padding(MacHomeLayout.tilePadding)
-    }
-
-    private var row: some View {
-        HStack(spacing: 12) {
-            rowBoard
-            VStack(alignment: .leading, spacing: 3) {
-                player
-                Text(verbatim: [status, metadata].compactMap { $0 }.joined(separator: " · "))
-                    .font(.system(size: 12))
-                    .modifier(HomeSecondaryText())
-                    .lineLimit(2)
-            }
-            Spacer(minLength: 0)
-            plan
-            clock(correspondenceColor)
-        }
-        .padding(8)
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     /// The one time under a correspondence board follows the side to move.
@@ -811,7 +811,7 @@ struct MacHomeGameCard: View {
                 Image(systemName: "exclamationmark.circle").font(.caption)
             }
             Text(verbatim: clockText(color))
-                .font(.system(size: style == .live ? 16 : 13, weight: .semibold))
+                .font(.system(size: style == .live ? 16 : 14, weight: .semibold))
                 .monospacedDigit()
             if let detail = facts.chipDetail(color) {
                 Text(verbatim: detail).font(.caption)

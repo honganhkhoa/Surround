@@ -86,7 +86,7 @@ struct ChatLine: View {
             result.append(AttributedString(String(body[index..<coordinateRange.lowerBound])))
             var highlighted = AttributedString(String(body[coordinateRange]))
             highlighted.foregroundColor = theme.chatCoordinateForeground
-            highlighted.font = .callout.bold()
+            highlighted.font = GameChatMetrics.messageFont.bold()
             result.append(highlighted)
             index = coordinateRange.upperBound
         }
@@ -212,7 +212,7 @@ struct ChatLine: View {
             if chatLine.user.id == 0 && chatLine.user.username == "system" {
                 Spacer()
                 renderedChatBody
-                    .font(.callout.bold())
+                    .font(GameChatMetrics.messageFont.bold())
                     .textSelection(.enabled)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -247,12 +247,12 @@ struct ChatLine: View {
                 VStack(alignment: horizontalAlignment, spacing: 2) {
                     if showUsername {
                         sender
-                            .font(.caption2).bold()
+                            .font(GameChatMetrics.captionFont).bold()
                             .foregroundColor(chatLine.user.uiColor)
                     }
                     VStack(alignment: horizontalAlignment, spacing: 2) {
                         channelBadge
-                            .font(.caption2.bold())
+                            .font(GameChatMetrics.captionFont.bold())
                             .foregroundStyle(.secondary)
                         if let variation = chatLine.variation {
                             BoardView(
@@ -264,7 +264,7 @@ struct ChatLine: View {
                                 .padding(.top, 5)
                         }
                         renderedChatBody
-                            .font(.callout)
+                            .font(GameChatMetrics.messageFont)
                             .textSelection(.enabled)
                     }
                     .padding(.horizontal, 10)

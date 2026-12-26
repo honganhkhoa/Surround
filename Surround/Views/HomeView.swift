@@ -68,6 +68,8 @@ struct HomeView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.scenePhase) private var scenePhase
     @State private var didActivateToolbar = false
+    @AppStorage(SettingKey<String>.seenThemes.name, store: userDefaults)
+    private var seenThemes = ""
     @State private var showingThemes = false
     @State private var pendingDemo: DemoGamePresentation?
     // The Settings window can change Home's layout while this view stays mounted.
@@ -270,8 +272,8 @@ struct HomeView: View {
         _ title: String, count: Int? = nil, @ViewBuilder trailing: () -> Trailing = { EmptyView() }
     ) -> some View {
         #if targetEnvironment(macCatalyst)
-        let heading = Font.system(size: 13, weight: .semibold)
-        let gap: CGFloat = 4
+        let heading = Font.system(size: 14, weight: .semibold)
+        let gap: CGFloat = 6
         #else
         let heading = Font.title3.bold()
         let gap: CGFloat = 8
@@ -300,7 +302,7 @@ struct HomeView: View {
         }
         #if targetEnvironment(macCatalyst)
         .font(.system(size: 13))
-        .padding(.top, 14)
+        .padding(.top, 16)
         #else
         .padding(.horizontal, 4)
         .padding(.top, 18)
@@ -1056,6 +1058,7 @@ struct HomeView: View {
                 // Install them again when the Home root becomes visible.
                 if isVisible && didActivateToolbar {
                     MacHomeToolbar(moveCount: gamesOnMyMove, theme: theme, displayMode: $displayMode,
+                                   newsCount: ThemeNews.unseen(seenThemes).count,
                                    showThemes: {
                                        // Open at full size, with the sidebar already dimmed.
                                        withTransaction(\.disablesAnimations, true) { showingThemes = true }

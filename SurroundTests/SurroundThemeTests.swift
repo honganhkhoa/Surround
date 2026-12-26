@@ -2809,6 +2809,28 @@ final class SurroundThemeTests: XCTestCase {
         }
     }
 
+    #if targetEnvironment(macCatalyst)
+    @MainActor
+    func testMacTintedGlassKeepsClockAndPlayerTextOnReadableFaces() {
+        let themes = SurroundTheme.allCases.filter { $0.allowsGlassOnPlayerSurfaces && $0.usesGlassControls }
+        XCTAssertTrue(themes.contains(.nebulaPearl))
+        for theme in themes {
+            for scheme: ColorScheme in [.light, .dark] {
+                let style: UIUserInterfaceStyle = scheme == .dark ? .dark : .light
+                for color: StoneColor in [.black, .white] {
+                    let face = theme.playerGlassBacking(color)
+                    let context = "\(theme) \(color) \(scheme)"
+                    XCTAssertEqual(UIColor(face).resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+                        .cgColor.alpha, 1, context)
+                    for ink in [theme.clockForeground(color, scheme: scheme), theme.identitySecondary(color)] {
+                        XCTAssertGreaterThanOrEqual(contrast(ink, face, style: style), 4.5, context)
+                    }
+                }
+            }
+        }
+    }
+    #endif
+
     @MainActor
     func testLiquidGlassClockTintedShoulderFadesBeforeTheCenter() throws {
         let themes: [SurroundTheme] = [.surroundStudio, .rakedGarden, .nebulaPearl, .sakuraStream]

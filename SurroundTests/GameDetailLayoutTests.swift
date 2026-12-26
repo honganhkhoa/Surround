@@ -2,12 +2,69 @@ import XCTest
 import SwiftUI
 
 final class GameDetailLayoutTests: XCTestCase {
+    func testMacAnalysisTreeFitsSevenColumnsBeforeScrolling() {
+        let metrics = AnalyzeTreeMetrics(mac: true)
+        let width = MacGamePanels(chat: true, analysis: true).leading
+        XCTAssertEqual(metrics.stone, 20)
+        XCTAssertEqual(metrics.cell, 28)
+        XCTAssertEqual(metrics.cell, metrics.step)
+        XCTAssertEqual(metrics.contentWidth(viewport: width, lastLevel: 6), width)
+        XCTAssertEqual(metrics.contentWidth(viewport: width, lastLevel: 7), width + metrics.step)
+        XCTAssertEqual(metrics.branchCenter(6) + metrics.cell / 2, width - metrics.margins)
+        for keylined in [true, false] {
+            XCTAssertGreaterThan(metrics.selection(keylined: keylined), metrics.keyline)
+            XCTAssertLessThan(metrics.selection(keylined: keylined), metrics.step)
+        }
+    }
+
+    func testMacAnalysisScrollKeepsMoveNumbersAndWholeColumnsVisible() {
+        let metrics = AnalyzeTreeMetrics(mac: true)
+        let width = MacGamePanels(chat: true, analysis: true).leading
+        for keylined in [false, true] {
+            let ring = metrics.selection(keylined: keylined)
+            func reveal(_ level: Int, from offset: CGFloat) -> CGFloat? {
+                let center = metrics.inset + metrics.gutter + metrics.branchCenter(level)
+                return metrics.revealOffset(selection: center - ring / 2, diameter: ring,
+                                            viewport: offset, length: width)
+            }
+            XCTAssertNil(reveal(6, from: 0))
+            XCTAssertEqual(reveal(7, from: 0), metrics.step)
+            XCTAssertNil(reveal(1, from: metrics.step))
+            XCTAssertEqual(reveal(0, from: metrics.step), 0)
+        }
+    }
+
+    func testMacAnalysisPreviewsAvoidOverlappingNearbyBranches() {
+        let metrics = AnalyzeTreeMetrics(mac: true)
+        let span = MacGamePanels(chat: true, analysis: true).leading - metrics.margins
+        XCTAssertEqual(metrics.previewReach, 2)
+        XCTAssertTrue(metrics.previewFits(in: span, highestLevel: 2))
+        XCTAssertFalse(metrics.previewFits(in: span, highestLevel: 3))
+        XCTAssertLessThan(AnalyzeTreeMetrics.previewSize, 5 * metrics.step)
+    }
+
+    func testAnalysisTreeKeepsMobileSizes() {
+        let metrics = AnalyzeTreeMetrics(mac: false)
+        XCTAssertEqual(metrics.stone, 30)
+        XCTAssertEqual(metrics.step, 40)
+        XCTAssertEqual(metrics.previewReach, 1)
+        XCTAssertTrue(metrics.previewFits(in: 180, highestLevel: 0))
+        XCTAssertFalse(metrics.previewFits(in: 219, highestLevel: 1))
+        XCTAssertEqual(metrics.contentWidth(viewport: 250, lastLevel: 5), 302)
+        XCTAssertEqual(AnalyzeTreeMetrics.layout(vertical: false).step, 40)
+        #if targetEnvironment(macCatalyst)
+        XCTAssertEqual(AnalyzeTreeMetrics.layout(vertical: true).step, 28)
+        #else
+        XCTAssertEqual(AnalyzeTreeMetrics.layout(vertical: true).step, 40)
+        #endif
+    }
+
     private func macPlan(_ width: CGFloat, _ height: CGFloat, chat: Bool = true,
                          analysis: Bool = true, zen: Bool = false) -> GameDetailLayoutPlan {
         GameDetailLayoutPlan(
             size: CGSize(width: width, height: height), compact: false, zen: zen,
             analyze: analysis, chat: chat, hidesBoard: false, keyboard: false,
-            accessibility: false, foldsClock: false, composerHeight: 50, usesMacLayout: true
+            accessibility: false, foldsClock: false, composerHeight: AnalyzeControlBarMetrics.height, usesMacLayout: true
         )
     }
 
@@ -47,7 +104,10 @@ final class GameDetailLayoutTests: XCTestCase {
                         XCTAssertGreaterThanOrEqual(board.width, 400)
                         XCTAssertEqual(board.width, board.height)
                         XCTAssertEqual(layout[.chat].width, chat ? 280 : 0)
-                        XCTAssertEqual(layout[.composer].height, chat ? 50 : 0)
+                        XCTAssertEqual(layout[.composer].height, chat ? 52 : 0)
+                        if chat && analysis {
+                            XCTAssertEqual(layout[.composer].minY, layout[.analysisControls].minY)
+                        }
                         XCTAssertEqual(layout[.analysis].width, analysis ? 250 : 0)
                         XCTAssertEqual(layout[.analysisControls].height, analysis ? 52 : 0)
                         XCTAssertEqual(layout[.opponent].minX, board.minX)
@@ -944,9 +1004,19 @@ final class GameDetailLayoutTests: XCTestCase {
         }
     }
 
+    // Catalyst doesn't enlarge the accessibility font like iOS. Supply a
+    // long action there to exercise the same overflow and footer paths.
+    private func overflowLabels(_ labels: [String]) -> [String] {
+        #if targetEnvironment(macCatalyst)
+        labels + [String(repeating: "Submit move ", count: 10)]
+        #else
+        labels
+        #endif
+    }
+
     func testAccessibilityActionWrapsAcrossFullRowAfterIdentityHides() {
         let metrics = GameControlRowMetrics(dynamicTypeSize: .accessibility5,
-                                           localizedLabels: englishActionLabels,
+                                           localizedLabels: overflowLabels(englishActionLabels),
                                            localizedChipCaptions: englishChipCaptions)
         let p = GameDetailLayoutPlan(
             size: CGSize(width: 320, height: 740), compact: true, zen: false,
@@ -1593,7 +1663,7 @@ final class GameDetailLayoutTests: XCTestCase {
     func testClosedDuoLargestTextTypingKeepsBoardFooterAndComposer() {
         let size = CGSize(width: 594, height: 466)
         let metrics = GameControlRowMetrics(dynamicTypeSize: .accessibility5,
-            phase: .play, localizedLabels: ["Pass", "Submit move", "Rematch", "Next (999+)"])
+            phase: .play, localizedLabels: overflowLabels(["Pass", "Submit move", "Rematch", "Next (999+)"]))
         func layout(keyboard: Bool, overlap: CGFloat = 0) -> GameDetailLayoutPlan {
             GameDetailLayoutPlan(size: size, compact: true, zen: false,
                 analyze: false, chat: true, hidesBoard: false, keyboard: keyboard,

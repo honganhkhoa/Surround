@@ -50,6 +50,70 @@ struct MacGamePanels {
     var minimumWidth: CGFloat { leading + trailing + Self.boardMinimum + 2 * Self.inset }
 }
 
+/// The same step separates moves down the tree and variations across it.
+/// On Mac the entire cell is clickable, including the gap around the stone.
+struct AnalyzeTreeMetrics {
+    let mac: Bool
+
+    static func layout(vertical: Bool) -> Self {
+        #if targetEnvironment(macCatalyst)
+        Self(mac: vertical)
+        #else
+        Self(mac: false)
+        #endif
+    }
+
+    var stone: CGFloat { mac ? 20 : 30 }
+    var step: CGFloat { mac ? 28 : 40 }
+    var cell: CGFloat { mac ? step : stone }
+    var gap: CGFloat { step - cell }
+    var center: CGFloat { cell / 2 }
+    var keyline: CGFloat { stone + 2 }
+    func selection(keylined: Bool) -> CGFloat {
+        stone + (mac ? 5 : 6) + (keylined ? 1 : 0)
+    }
+
+    func branchCenter(_ level: Int) -> CGFloat { center + CGFloat(level) * step }
+    func branchSpan(_ lastLevel: Int) -> CGFloat {
+        CGFloat(lastLevel) * step + max(cell, keyline)
+    }
+
+    // Seven 28 pt columns fit beside the move numbers in the 250 pt panel.
+    var inset: CGFloat { mac ? 9 : 10 }
+    var numberWidth: CGFloat { 30 }
+    var numberGap: CGFloat { mac ? 6 : 10 }
+    var gutter: CGFloat { numberWidth + numberGap }
+    var margins: CGFloat { 2 * inset + gutter }
+    func contentWidth(viewport: CGFloat, lastLevel: Int) -> CGFloat {
+        max(viewport, margins + gap + branchSpan(lastLevel))
+    }
+
+    // Keep the complete Mac cell in view beside the pinned move numbers.
+    // On touch screens the tree scrolls as a whole, with room around the ring.
+    func revealOffset(selection: CGFloat, diameter: CGFloat,
+                      viewport: CGFloat, length: CGFloat) -> CGFloat? {
+        let clearance = mac ? inset + (cell - diameter) / 2 : 4
+        let leading = clearance + (mac ? gutter : 0)
+        if selection < viewport + leading {
+            return max(0, selection - leading)
+        }
+        if selection + diameter > viewport + length - clearance {
+            return max(0, selection + diameter + clearance - length)
+        }
+        return nil
+    }
+
+    static let previewSize: CGFloat = 110
+    var previewCenterInset: CGFloat { Self.previewSize / 2 + (mac ? 0 : 5) }
+    // A preview can cover stones two rows away at the Mac spacing.
+    var previewReach: Int { Int((Self.previewSize / 2 + step / 2) / step) }
+    func previewFits(in span: CGFloat, highestLevel: Int) -> Bool {
+        let previewStart = span - previewCenterInset - Self.previewSize / 2
+        let branchEnd = CGFloat(highestLevel + 1) * step
+        return previewStart >= branchEnd + (mac ? 2 : 25)
+    }
+}
+
 /// Geometry only: neither names nor the currently visible action can move the board.
 /// All children keep the same structural slots while their frames rearrange.
 struct GameDetailLayoutPlan {
@@ -197,7 +261,7 @@ struct GameDetailLayoutPlan {
                 borderAllowance: compactClockBorderAllowance)
         }
         let inlineClock = max(GameDetailClockStyle.inline.cardHeight, GameDetailClockStyle.inline.cardHeight * clockScale)
-        let analysisControlHeight: CGFloat = 52
+        let analysisControlHeight = AnalyzeControlBarMetrics.height
         let preferredTreeHeight: CGFloat = 190
         let preferredAnalysisHeight = preferredTreeHeight + gap + analysisControlHeight
         hidesIdentity = zen || (!usesMacLayout && division == nil && ((compact && accessibility)

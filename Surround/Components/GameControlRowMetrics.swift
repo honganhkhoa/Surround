@@ -19,8 +19,9 @@ struct GameControlRowMetrics {
     private let labels: [String]
     let horizontalSize: CGSize
     let twoLineStatusHeight: CGFloat
-    /// More matches the main action's height, so large text never leaves a
-    /// small circle beside a large pill.
+    /// The pill and More share a face height. On Mac the faces can sit
+    /// inside a larger hit area, and both grow with the label.
+    let faceHeight: CGFloat
     let moreButtonDiameter: CGFloat
     /// The chip's close mark, which grows with More.
     var chipMarkDiameter: CGFloat {
@@ -48,7 +49,7 @@ struct GameControlRowMetrics {
          phase: OGSGamePhase? = .play,
          localizedLabels: [String]? = nil,
          localizedChipCaptions: [String]? = nil,
-         relabelsOffline: Bool = false) {
+         relabelsOffline: Bool = false, usesMacLayout: Bool = false) {
         let category: UIContentSizeCategory
         switch dynamicTypeSize {
         case .xSmall: category = .extraSmall
@@ -66,7 +67,7 @@ struct GameControlRowMetrics {
         @unknown default: category = .large
         }
         let font = UIFontMetrics(forTextStyle: .body).scaledFont(
-            for: .systemFont(ofSize: 17, weight: .semibold),
+            for: .systemFont(ofSize: usesMacLayout ? 14 : 17, weight: .semibold),
             compatibleWith: UITraitCollection(preferredContentSizeCategory: category)
         )
         // Unit geometry tests run without the app's localization bundle, so
@@ -114,7 +115,8 @@ struct GameControlRowMetrics {
         let labelWidth = labels.map {
             ($0 as NSString).size(withAttributes: [.font: font]).width
         }.max() ?? 0
-        let moreButtonDiameter = max(Self.moreDiameter, ceil(font.lineHeight) + Self.verticalPadding)
+        faceHeight = max(usesMacLayout ? 36 : Self.moreDiameter, ceil(font.lineHeight) + Self.verticalPadding)
+        let moreButtonDiameter = max(Self.moreDiameter, faceHeight)
         self.moreButtonDiameter = moreButtonDiameter
         let captionWidth = chipCaptions.map {
             ($0 as NSString).size(withAttributes: [.font: font]).width
@@ -411,8 +413,45 @@ enum AnalyzeChipEstimate: Equatable {
     }
 }
 
+/// Layout shared by the game chat transcript and composer.
+enum GameChatMetrics {
+    #if targetEnvironment(macCatalyst)
+    static let horizontalInset: CGFloat = 12
+    static let messageFont = Font.body
+    static let captionFont = Font.callout
+    static let moveDividerHeight: CGFloat = 32
+    // Match the Analysis footer until a draft or larger text needs more room.
+    static let minimumComposerHeight = AnalyzeControlBarMetrics.height
+    static let composerSpacing: CGFloat? = 6
+    static let sendIconSize: CGFloat = 20
+    static let sendTarget: CGFloat = 32
+
+    static func spaceBeforeMessage(_ row: ChatLogRow, firstID: OGSChatLine.ID?) -> CGFloat {
+        guard row.moveDividerNumber == nil, row.chatLine.id != firstID else { return 0 }
+        // The preceding bubble already leaves 2 pt for its selection stroke.
+        return (row.shouldMerge ? 4 : 8) - 2
+    }
+    #else
+    static let horizontalInset: CGFloat = 10
+    static let messageFont = Font.callout
+    static let captionFont = Font.caption2
+    static let moveDividerHeight: CGFloat = 44
+    static let minimumComposerHeight: CGFloat = 50
+    static let composerSpacing: CGFloat? = nil
+    static let sendIconSize: CGFloat = 30
+    static let sendTarget: CGFloat = 44
+    #endif
+}
+
 /// The Analyze bar's fixed measures, which its estimate chip must fit.
 enum AnalyzeControlBarMetrics {
+    static let height: CGFloat = 52
+    // Catalyst adds native margins and menu chevrons outside the label.
+    #if targetEnvironment(macCatalyst)
+    static let labelSize: CGFloat = 20
+    #else
+    static let labelSize = controlTarget
+    #endif
     /// The narrowest bar its rows are laid out for.
     static let minimumWidth: CGFloat = 254
     static let padding: CGFloat = 8

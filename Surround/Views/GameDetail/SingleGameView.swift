@@ -17,7 +17,7 @@ private struct MacGamePanelHeading: ViewModifier {
             Text(title)
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, GameChatMetrics.horizontalInset)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: 36)
             Divider()
@@ -74,7 +74,7 @@ struct SingleGameView: View {
     @State var stoneRemovalOption = StoneRemovalOption.toggleGroup
     var attachedKeyboardVisible = false
     var keyboardOverlap: CGFloat = 0
-    @State private var messageComposerHeight: CGFloat = 50
+    @State private var messageComposerHeight = GameChatMetrics.minimumComposerHeight
     @State private var variationComposerHeight: CGFloat = 188
     #if DEBUG && MAIN_APP
     /// Every size the conversation laid out at since it appeared, for UI tests.
@@ -814,10 +814,13 @@ struct SingleGameView: View {
         )
     }
 
+    private var usesMacLayout: Bool { Self.isCatalyst && !compact }
+
     private func actionRow(horizontal: Bool = true, columnRow: Bool = false, wrapsMainAction: Bool = false,
                            alignsControlsToBottom: Bool = false, alignsControlsToLeading: Bool = false,
                            alignsMoreToTrailing: Bool = false) -> GameControlRow {
         GameControlRow(game: game, state: gameControlState,
+                       usesMacLayout: usesMacLayout,
                        horizontal: horizontal, columnRow: columnRow, wrapsMainAction: wrapsMainAction,
                        alignsControlsToBottom: alignsControlsToBottom,
                        alignsControlsToLeading: alignsControlsToLeading,
@@ -946,10 +949,10 @@ struct SingleGameView: View {
                      onVariationShared: finishVariationSharing,
                      onCancelVariationSharing: cancelVariationSharing)
             .id(chatSession.composerPresentationID)
-            .frame(minHeight: 50)
+            .frame(minHeight: GameChatMetrics.minimumComposerHeight)
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { height in
-                let height = max(50, height)
+                let height = max(GameChatMetrics.minimumComposerHeight, height)
                 if currentGameVariationShareDraft.wrappedValue == nil {
                     if messageComposerHeight != height { messageComposerHeight = height }
                 } else if variationComposerHeight != height {
@@ -1015,7 +1018,8 @@ struct SingleGameView: View {
                             zen: Bool? = nil) -> GameDetailLayoutPlan {
         let actionMetrics = GameControlRowMetrics(dynamicTypeSize: dynamicTypeSize, locale: locale,
                                                  phase: game.gamePhase,
-                                                 relabelsOffline: connectionPlacement.action == .relabelled)
+                                                 relabelsOffline: connectionPlacement.action == .relabelled,
+                                                 usesMacLayout: usesMacLayout)
         // v149: the Duo Closed landscape column's detail lines, measured for
         // the values the cards show (the disconnect snapshot while offline).
         let connected = ogs.socketStatus == .connected
@@ -1061,7 +1065,7 @@ struct SingleGameView: View {
             columnDetail: columnDetail(fullCards: true), compactColumnDetail: columnDetail(fullCards: false),
             chromeBandTop: chromeBandTop, boardDepth: boardDepthPlacement,
             alignsPlayerChipsToGrid: theme == .reefLight,
-            usesMacLayout: Self.isCatalyst && !compact)
+            usesMacLayout: usesMacLayout)
     }
 
     /// How the board draws inside its slot. Every board this screen shows has the game's size.

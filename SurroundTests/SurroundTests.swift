@@ -61,6 +61,11 @@ final class ChatLogSnapshotTests: XCTestCase {
             rows.map(\.moveDividerNumber),
             [1, nil, nil, nil, 2, nil, nil, nil, 1]
         )
+        #if targetEnvironment(macCatalyst)
+        let padding = rows.map { GameChatMetrics.spaceBeforeMessage($0, firstID: lines.first?.id) }
+        XCTAssertEqual(padding, [0, 2, 6, 6, 0, 6, 2, 6, 0])
+        XCTAssertEqual(GameChatMetrics.spaceBeforeMessage(rows[5], firstID: rows[5].chatLine.id), 0)
+        #endif
     }
 
     private func chatLine(

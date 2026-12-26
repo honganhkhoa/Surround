@@ -2543,6 +2543,17 @@ extension SurroundTheme {
         }
     }
 
+    /// Catalyst can darken even a pale glass tint when a window loses focus.
+    /// Keep the clock and the rank on the same face as their stone, inside
+    /// the native glass edge. Mobile glass keeps its translucent center.
+    func playerGlassBacking(_ color: StoneColor) -> Color {
+        #if targetEnvironment(macCatalyst)
+        clockSolidSurface(color)
+        #else
+        .clear
+        #endif
+    }
+
     /// The clock surface under Reduce Transparency or Increase Contrast.
     func clockSolidSurface(_ color: StoneColor) -> Color {
         switch self {

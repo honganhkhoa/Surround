@@ -81,8 +81,20 @@ private struct GameControlGlass<Surface: Shape>: ViewModifier {
         disabled ? Color(uiColor: .systemGray) : (theme.actionTint ?? Color.accentColor)
     }
 
-    @ViewBuilder
     func body(content: Content) -> some View {
+        face(content)
+            // Stop the atmosphere at the painted edge, before expanding
+            // the hit area to the full size of the control.
+            .modifier(SummitMistAtmosphereExclusion(cornerRadius: 1000))
+            #if targetEnvironment(macCatalyst)
+            .frame(minWidth: GameControlRowMetrics.moreDiameter,
+                   minHeight: GameControlRowMetrics.moreDiameter)
+            .contentShape(shape)
+            #endif
+    }
+
+    @ViewBuilder
+    private func face(_ content: Content) -> some View {
         if theme.isFlowingInk || theme == .paperBlossoms || theme == .whittledWoodland {
             // Matte controls keep their pigment independent of scenery.
             content
@@ -126,6 +138,7 @@ private struct GameControlGlass<Surface: Shape>: ViewModifier {
 
 private struct GameMainActionStyle: ButtonStyle {
     var font: UIFont
+    var minimumHeight: CGFloat
     var lineLimit: Int?
     var horizontal: Bool
     var alignsToBottom: Bool
@@ -152,13 +165,10 @@ private struct GameMainActionStyle: ButtonStyle {
             .padding(.vertical, columnRow ? 4 : 6)
             .fixedSize(horizontal: false, vertical: horizontal)
             .frame(maxWidth: .infinity, maxHeight: horizontal ? nil : .infinity)
-            .frame(minHeight: horizontal ? GameControlRowMetrics.moreDiameter : nil)
+            .frame(minHeight: horizontal ? minimumHeight : nil)
             .foregroundStyle(.white)
             .contentShape(Capsule())
             .modifier(GameControlGlass(shape: Capsule(), prominent: true, disabled: !isEnabled))
-            // The large corner radius clamps to a capsule. Anchor the painted
-            // pill before the taller layout reservation below.
-            .modifier(SummitMistAtmosphereExclusion(cornerRadius: 1000))
             .opacity(configuration.isPressed ? 0.7 : 1)
             .onChange(of: configuration.isPressed) { _, isPressed in
                 if isPressed && preparesCommitHaptics {
@@ -185,7 +195,6 @@ private struct GameShowingChipStyle: ButtonStyle {
             .frame(height: height)
             .contentShape(Capsule())
             .modifier(GameControlGlass(shape: Capsule()))
-            .modifier(SummitMistAtmosphereExclusion(cornerRadius: 1000))
             .opacity(configuration.isPressed ? 0.7 : 1)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
     }
@@ -224,6 +233,7 @@ struct GameControlRow: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var game: Game
     @ObservedObject var state: GameControlState
+    var usesMacLayout = false
     var horizontal = true
     /// Duo Closed landscape: the pill and More share the 126 pt column's line.
     var columnRow = false
@@ -323,7 +333,7 @@ struct GameControlRow: View {
                                  foreground: chipForeground)
         }
         .buttonStyle(GameShowingChipStyle(
-            height: metrics.moreButtonDiameter,
+            height: metrics.faceHeight,
             alignment: row ? (alignsControlsToBottom ? .bottomTrailing : .trailing)
                 : (columnRow && alignsControlsToBottom ? .bottom : .center)
         ))
@@ -507,17 +517,32 @@ struct GameControlRow: View {
         label: {
             Label("More actions", systemImage: "ellipsis")
                 .labelStyle(.iconOnly)
-                .font(.system(size: 18 * metrics.moreButtonDiameter / GameControlRowMetrics.moreDiameter,
+                .font(.system(size: 18 * metrics.faceHeight / GameControlRowMetrics.moreDiameter,
                               weight: .semibold))
                 .foregroundStyle(moreForeground)
                 .frame(width: metrics.moreButtonDiameter, height: metrics.moreButtonDiameter)
                 .contentShape(Circle())
+                #if !targetEnvironment(macCatalyst)
                 .modifier(GameControlGlass(shape: Circle()))
-                .modifier(SummitMistAtmosphereExclusion(cornerRadius: 1000))
+                #endif
                 .accessibilityShowsLargeContentViewer()
         }
+        #if targetEnvironment(macCatalyst)
+        .menuIndicator(.hidden)
+        .menuStyle(.button)
+        #endif
         .buttonStyle(.plain)
         .frame(width: metrics.moreButtonDiameter, height: metrics.moreButtonDiameter)
+        #if targetEnvironment(macCatalyst)
+        // Catalyst stretches glass inside a Menu label to the full click
+        // target. Paint it independently, at the height of the Pass button.
+        .background {
+            Color.clear
+                .frame(width: metrics.faceHeight, height: metrics.faceHeight)
+                .modifier(GameControlGlass(shape: Circle(), interactive: false))
+                .allowsHitTesting(false)
+        }
+        #endif
         .accessibilityIdentifier(
             SurroundUITestContract.AccessibilityID.gameActionsMenu
         )
@@ -586,10 +611,9 @@ struct GameControlRow: View {
                 }
             } else {
                 ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: usesMacLayout ? metrics.faceHeight : .infinity)
                     .tint(.white)
                     .modifier(GameControlGlass(shape: Capsule(), interactive: false, prominent: true))
-                    .modifier(SummitMistAtmosphereExclusion(cornerRadius: 1000))
                     .accessibilityLabel("Sending")
             }
         }
@@ -597,7 +621,8 @@ struct GameControlRow: View {
     
     private var metrics: GameControlRowMetrics {
         GameControlRowMetrics(dynamicTypeSize: dynamicTypeSize, locale: locale,
-                              phase: game.gamePhase, relabelsOffline: connectionAction == .relabelled)
+                              phase: game.gamePhase, relabelsOffline: connectionAction == .relabelled,
+                              usesMacLayout: usesMacLayout)
     }
 
     /// The adaptive layout owns this banner's slot, so recovery cannot resize
@@ -620,6 +645,7 @@ struct GameControlRow: View {
             ZStack { mainActionButton }
                 .buttonStyle(GameMainActionStyle(
                     font: horizontal && !columnRow ? metrics.font : metrics.columnFont,
+                    minimumHeight: usesMacLayout ? metrics.faceHeight : GameControlRowMetrics.moreDiameter,
                     lineLimit: columnRow ? 2 : (horizontal ? (wrapsMainAction ? nil : 1) : 2),
                     horizontal: horizontal || columnRow,
                     alignsToBottom: alignsControlsToBottom,

@@ -178,6 +178,9 @@ struct ChatLog: View {
         // A blocked player's lines are not among them, so they take no row,
         // no move divider and no part in merging their neighbors.
         let rows = ChatLogRow.snapshot(of: game.visibleChatLog)
+        #if targetEnvironment(macCatalyst)
+        let firstID = rows.first?.chatLine.id
+        #endif
         return ForEach(rows, id: \.chatLine) { row in
             VStack(spacing: 0) {
                 let chatLine = row.chatLine
@@ -194,7 +197,7 @@ struct ChatLog: View {
                             HStack {
                                 Spacer()
                                 Text("Move \(moveNumber)")
-                                    .font(.caption2)
+                                    .font(GameChatMetrics.captionFont)
                                     .padding(.leading, 5)
                                     .background {
                                         RoundedRectangle(cornerRadius: 4)
@@ -218,7 +221,7 @@ struct ChatLog: View {
                                     }
                             }
                         }
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .frame(maxWidth: .infinity, minHeight: GameChatMetrics.moveDividerHeight)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -251,6 +254,9 @@ struct ChatLog: View {
                         { action(chatLine.user) }
                     }
                 )
+                #if targetEnvironment(macCatalyst)
+                .padding(.top, GameChatMetrics.spaceBeforeMessage(row, firstID: firstID))
+                #endif
                 Spacer().frame(height: 2)
             }
             .id(row.chatLine.id)
@@ -279,7 +285,7 @@ struct ChatLog: View {
                         Color.clear.frame(height: 8)
                     }
                     .scrollTargetLayout()
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, GameChatMetrics.horizontalInset)
                     .padding(.top, 10)
                     // Fill the viewport so blank chat space keeps the same tap
                     // behavior as row gutters, while short transcripts stay at the bottom.
@@ -510,7 +516,7 @@ struct NewChatInput: View {
     var onVariationShared: () -> Void = {}
     var onCancelVariationSharing: () -> Void = {}
     @ScaledMetric(relativeTo: .body) private var channelDividerHeight: CGFloat = 28
-    @ScaledMetric(relativeTo: .body) private var sendIconSize: CGFloat = 30
+    @ScaledMetric(relativeTo: .body) private var sendIconSize = GameChatMetrics.sendIconSize
     
     @FocusState private var isInputFocused: Bool
     @State private var composerID = UUID()
@@ -736,11 +742,11 @@ struct NewChatInput: View {
                     channel: effectiveChannel,
                     onCancel: onCancelVariationSharing
                 )
-                .padding(.horizontal, 10)
+                .padding(.horizontal, GameChatMetrics.horizontalInset)
                 .padding(.top, 10)
             }
 
-            HStack {
+            HStack(spacing: GameChatMetrics.composerSpacing) {
                 if game.isUserPlaying {
                     Menu {
                         channelMenuButton(
@@ -770,8 +776,10 @@ struct NewChatInput: View {
                                 .lineLimit(1)
                                 .allowsTightening(true)
                                 .minimumScaleFactor(0.8)
+                            #if !targetEnvironment(macCatalyst)
                             Image(systemName: "chevron.up.chevron.down")
                                 .font(.caption2.bold())
+                            #endif
                         }
                     }
                     .layoutPriority(1)
@@ -823,19 +831,28 @@ struct NewChatInput: View {
                     Button(action: send) {
                         Image(systemName: "arrow.up.circle.fill")
                             .font(.system(size: min(sendIconSize, 40)))
-                            .frame(width: 44, height: 44)
+                            .frame(width: GameChatMetrics.sendTarget, height: GameChatMetrics.sendTarget)
+                            #if targetEnvironment(macCatalyst)
+                            .contentShape(Rectangle())
+                            #endif
                     }
+                    #if targetEnvironment(macCatalyst)
+                    .buttonStyle(.borderless)
+                    #endif
                     .disabled(!canSend)
                     .accessibilityIdentifier(
                         SurroundUITestContract.AccessibilityID.gameChatSend
                     )
                 } else {
                     ProgressView()
-                        .frame(width: 44, height: 44)
+                        .frame(width: GameChatMetrics.sendTarget, height: GameChatMetrics.sendTarget)
                 }
             }
             .padding(.vertical, 4)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, GameChatMetrics.horizontalInset)
+            #if targetEnvironment(macCatalyst)
+            .frame(minHeight: GameChatMetrics.minimumComposerHeight)
+            #endif
         }
         .background { ChristmasKeepsakesSurfaceLighting() }
         .background(backgroundColor)
