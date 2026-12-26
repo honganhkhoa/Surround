@@ -9,6 +9,26 @@ import Combine
 import XCTest
 
 class BoardPositionTests: XCTestCase {
+    func testPrintedCoordinatesRoundTripEveryIntersectionAndSkipI() throws {
+        for (width, height) in [(9, 9), (13, 19), (19, 13), (19, 19), (25, 25)] {
+            for row in 0..<height {
+                for column in 0..<width {
+                    let point = BoardPoint(row: row, column: column)
+                    let name = try XCTUnwrap(point.coordinate(width: width, height: height))
+                    XCTAssertFalse(name.contains("I"))
+                    XCTAssertEqual(BoardPoint(coordinate: name.lowercased(), width: width, height: height), point)
+                }
+            }
+        }
+        XCTAssertEqual(BoardPoint(coordinate: "A1", width: 19, height: 13)?.move, .placeStone(12, 0))
+        XCTAssertEqual(BoardPoint(coordinate: " t13\n", width: 19, height: 13)?.move, .placeStone(0, 18))
+        XCTAssertEqual(BoardPoint(coordinate: "j9", width: 9, height: 9)?.move, .placeStone(0, 8))
+        for text in ["", " ", "I3", "i1", "J0", "A-1", "A+2", "1A", "K1", "A10", "A 1", "ß1",
+                     "A09", "A١", "A１", "A1x", "A1B2", "pass", "..", "9.1", "A0000000000000000001"] {
+            XCTAssertNil(BoardPoint(coordinate: text, width: 9, height: 9), text)
+        }
+    }
+
 
     func testPointerAndReleaseShareTheGridAcrossWindowSizes() {
         for (width, height) in [(9, 9), (13, 19), (19, 13), (19, 19), (25, 25)] {

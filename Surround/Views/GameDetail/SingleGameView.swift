@@ -421,28 +421,34 @@ struct SingleGameView: View {
                 Color(UIColor.systemBackground).opacity(0.65)
                 ProgressView("Loading game…")
             }
-            #if DEBUG && MAIN_APP
-            if SurroundUITestContract.isEnabled {
-                // Canvas does not otherwise expose a stable element to XCTest.
-                Color.clear
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .allowsHitTesting(false)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: "Go board"))
-                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameBoard)
-                    .accessibilityValue(
-                        Text(verbatim: boardUITestAccessibilityValue)
-                    )
-                    // The board's window frame at each size, in the hosts' log.
-                    .background {
-                        if NoticesProbeBoardMarker.logs { NoticesProbeBoardMarker() }
-                    }
-            }
-            #endif
+            boardReading
+                .background {
+                    #if DEBUG && MAIN_APP
+                    if NoticesProbeBoardMarker.logs { NoticesProbeBoardMarker() }
+                    #endif
+                }
         }
         // Only the primary board anchors board-aligned garden or summit art. A detailed
         // variation thumbnail in chat must not reposition the scene when it hides.
         .transformEnvironment(\.excludesBoardsFromSceneShadows) { $0 = $0 || theme == .summitMist || theme == .dahliaNursery }
+    }
+
+    private var boardReading: BoardReading {
+        let preview = displayedChatItem?.preview.position ?? (showsAnalysisPanel ? analyticsPosition : nil)
+        let controls = gameActions.playControls(using: ogs, review: appReviewCoordinator)
+        let acceptsEntry = WindowCommandHost.isSupported && preview == nil
+            && controls.availability.actions.contains(.enterCoordinate)
+        return BoardReading(position: preview ?? pendingPosition ?? game.currentPosition,
+                            pending: preview == nil ? pendingMove : nil, showsPreview: preview != nil,
+                            testValue: testBoardValue,
+                            enterCoordinate: acceptsEntry ? { controls.perform(.enterCoordinate) } : nil)
+    }
+
+    private var testBoardValue: String? {
+        #if DEBUG && MAIN_APP
+        if SurroundUITestContract.isEnabled { return boardUITestAccessibilityValue }
+        #endif
+        return nil
     }
 
     #if DEBUG && MAIN_APP
@@ -908,6 +914,7 @@ struct SingleGameView: View {
             && !chatSession.hasUnsentDraft && !chatSession.isSending && variationShareDraft.wrappedValue == nil
             && !gameControlState.blocksGameActions && !conditionalMoveRequest.isBusy
             && gameControlState.confirmation == nil && gameControlState.rematchPresentation == nil
+            && gameControlState.coordinateRequest == nil
     }
 
     private var windowActions: GameWindowActions? {
@@ -930,7 +937,8 @@ struct SingleGameView: View {
 
     private var commandTarget: GameCommandTarget? {
         guard let toolbarActions, isChatRouteActive, isVisibleForAppReview,
-              gameControlState.confirmation == nil, gameControlState.rematchPresentation == nil else { return nil }
+              gameControlState.confirmation == nil, gameControlState.rematchPresentation == nil,
+              gameControlState.coordinateRequest == nil else { return nil }
         let analysis = showsAnalysisPanel && !showsChatPreview ? AnalysisNavigation(
             moveTree: game.moveTree, selectedPosition: analysisPositionSelection,
             preferredNextPositionByPosition: $preferredNextPositionByPosition,
@@ -1394,7 +1402,8 @@ struct SingleGameView: View {
             state: gameControlState,
             game: game,
             pendingMove: $pendingMove,
-            pendingPosition: $pendingPosition
+            pendingPosition: $pendingPosition,
+            showsLivePosition: isChatRouteActive && !showsAnalysisPanel && !showsChatPreview
         ))
         .onChange(of: isChatRouteActive) { _, _ in tellChatWhetherItShows() }
         #if SURROUND_ANIMATION_DIAGNOSTICS

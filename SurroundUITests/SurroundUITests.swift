@@ -1554,6 +1554,93 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 5) { home.exists && home.isHittable })
     }
 
+    func testMacCoordinateEntryCanOnlyStageALegalStone() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 980, height: 660))
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Play")
+        let board = element(id.gameBoard, in: app)
+        let live = try XCTUnwrap(board.value as? String)
+        let menu = app.menuBars.menuBarItems["Game"].firstMatch
+        let enter = menu.menuItems["Enter Coordinate…"].firstMatch
+        let field = app.textFields["game.coordinate.field"].firstMatch
+        let choose = app.buttons["game.coordinate.select"].firstMatch
+        let submit = app.buttons["Submit move"].firstMatch
+        XCTAssertTrue(menu.exists(within: 5))
+        menu.click()
+        XCTAssertTrue(enter.isEnabled)
+        enter.click()
+        XCTAssertTrue(field.exists(within: 5))
+        field.typeText("I19")
+        XCTAssertTrue(choose.exists(within: 5))
+        XCTAssertFalse(choose.isEnabled)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(field.exists)
+        app.typeKey("a", modifierFlags: [.command])
+        app.typeText("a19")
+        XCTAssertTrue(pollUntil(timeout: 5) { choose.isEnabled })
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !field.exists && submit.exists })
+        XCTAssertEqual(board.value as? String, live)
+        menu.click()
+        XCTAssertFalse(enter.isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !submit.exists })
+        XCTAssertEqual(board.value as? String, live)
+    }
+
+    /// The pointer itself is absent from XCUIScreenshot. Read the actual
+    /// board under it so the check fails for an invisible ghost stone too.
+    private func cornerPixels(of board: XCUIElement) -> [UInt8]? {
+        guard let image = board.screenshot().image.cgImage else { return nil }
+        let edge = min(image.width, image.height) / 19
+        guard edge >= 8, let sample = image.cropping(to: CGRect(x: 0, y: 0, width: edge, height: edge))
+            else { return nil }
+        var pixels = [UInt8](repeating: 0, count: 16 * 16)
+        let drew = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: 16, height: 16,
+                                          bitsPerComponent: 8, bytesPerRow: 16,
+                                          space: CGColorSpaceCreateDeviceGray(),
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.draw(sample, in: CGRect(x: 0, y: 0, width: 16, height: 16))
+            return true
+        }
+        return drew ? pixels : nil
+    }
+
+    func testMacHoverShowsAndClearsTheGhostAtTheSamePointAfterResize() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Live board")
+        let board = element(id.gameBoard, in: app)
+        let live = try XCTUnwrap(board.value as? String)
+        let pass = app.buttons["Pass"].firstMatch
+        XCTAssertTrue(pass.exists(within: 5))
+        for width in [1180, 980] {
+            if width == 980 { resizeMacWindow(toContent: CGSize(width: 980, height: 620), in: app) }
+            pass.hover()
+            let empty = try XCTUnwrap(cornerPixels(of: board))
+            func changed() -> Int? {
+                guard let sample = cornerPixels(of: board) else { return nil }
+                return zip(empty, sample).filter { abs(Int($0) - Int($1)) >= 12 }.count
+            }
+            let corner = board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025))
+            corner.hover()
+            XCTAssertTrue(pollUntil(timeout: 5) { (changed() ?? 0) >= 64 },
+                          "A19 should show a ghost stone at \(width) pt")
+            XCTAssertTrue(pass.isEnabled)
+            XCTAssertEqual(board.value as? String, live)
+            keepWindowScreenshots("A19 pointer preview at \(width) pt", in: app)
+            pass.hover()
+            XCTAssertTrue(pollUntil(timeout: 5) { (changed() ?? 256) < 12 },
+                          "Leaving the board should restore the empty point")
+            XCTAssertFalse(app.buttons["Submit move"].firstMatch.exists)
+            XCTAssertEqual(board.value as? String, live)
+        }
+    }
+
     func testMacGameKeysRespectThePendingStoneAndChatFocus() throws {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

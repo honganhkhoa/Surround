@@ -255,7 +255,8 @@ struct GamePlayControls {
             canCancel: game.canBeCancelled, canUndo: game.undoable, hasUndoRequest: game.hasCurrentUndoRequest,
             needsScoreAcceptance: accepts, allowsEstimate: !(game.isUserPlaying && game.gameData?.disableAnalysis == true),
             connected: ogs.socketStatus == .connected,
-            blocked: state.blocksGameActions || state.confirmation != nil || state.rematchPresentation != nil,
+            blocked: state.blocksGameActions || state.confirmation != nil || state.rematchPresentation != nil
+                || state.coordinateRequest != nil,
             preview: analysis || hasPreview || game.currentPosition.estimatedScores != nil,
             pending: pendingMove.wrappedValue
         )
@@ -290,6 +291,13 @@ struct GamePlayControls {
     func perform(_ action: GamePlayAction) {
         guard availability.actions.contains(action) else { return }
         switch action {
+        case .enterCoordinate:
+            guard WindowCommandHost.isSupported, let account = ogs.user?.id,
+                  state.matches(gameID: game.ID, accountID: account),
+                  game.gameData != nil, game.userStoneColor == game.currentPosition.nextToMove else { return }
+            state.coordinateRequest = GameCoordinateRequest(
+                gameID: game.ID, accountID: account, position: game.currentPosition,
+                allowsSelfCapture: game.gameData?.allowSelfCapture ?? false)
         case .submit:
             guard let move = pendingMove.wrappedValue, case .placeStone = move,
                   let placed = pendingPosition.wrappedValue, placed.previousPosition === game.currentPosition,
@@ -501,6 +509,12 @@ struct GameControlRow: View {
                     )
                 }
                 if game.gamePhase == .play {
+                    if WindowCommandHost.isSupported && controls.availability.actions.contains(.enterCoordinate) {
+                        Button { controls.perform(.enterCoordinate) } label: {
+                            Label("Enter Coordinate…", systemImage: "keyboard")
+                        }
+                        .accessibilityIdentifier("game.menu.coordinate")
+                    }
                     Button(action: { controls.estimate() }) {
                         Label("Estimate score", systemImage: "dot.squareshape.split.2x2")
                     }.disabled(state.blocksGameActions || (
@@ -770,7 +784,7 @@ struct GameControlRow: View {
                     var shouldAutoSubmitMove = timeControl.speed == .correspondence && autoSubmitForCorrespondenceGames
                     shouldAutoSubmitMove = shouldAutoSubmitMove
                         || (timeControl.speed?.isRealtime == true && autoSubmitForLiveGames)
-                    if shouldAutoSubmitMove {
+                    if shouldAutoSubmitMove && state.canAutoSubmit(pendingPosition.wrappedValue) {
                         controls.submit(newPendingMove)
                     }
                 }
@@ -786,6 +800,7 @@ struct GameControlPresentation: ViewModifier {
     @ObservedObject var game: Game
     var pendingMove: Binding<Move?>
     var pendingPosition: Binding<BoardPosition?>
+    var showsLivePosition: Bool
     @EnvironmentObject private var ogs: OGSService
     /// For the rematch sheet: a presented stack takes the window's navigation
     /// from its presenter (`takesNavigation(of:)`).
@@ -802,6 +817,21 @@ struct GameControlPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .sheet(item: $state.coordinateRequest) { request in
+                BoardCoordinateEntry(request: request) { coordinate in
+                    // Return only stages the stone. The usual Submit button
+                    // and the Game menu still own the network action.
+                    guard state.coordinateRequest?.id == request.id, coordinateStillApplies,
+                          let next = request.candidate(coordinate) else { return }
+                    state.typedStone = next.position
+                    pendingPosition.wrappedValue = next.position
+                    pendingMove.wrappedValue = next.move
+                    state.coordinateRequest = nil
+                }
+            }
+            .onChange(of: coordinateStillApplies) { _, applies in
+                if !applies { state.coordinateRequest = nil }
+            }
             .sheet(item: $state.rematchPresentation) { presentation in
                 RematchChallengeSheet(challenge: presentation.challenge)
                     .takesNavigation(of: nav)
@@ -816,6 +846,14 @@ struct GameControlPresentation: ViewModifier {
             .onChange(of: ogs.user?.id) { _, _ in
                 updateContext()
             }
+    }
+
+    private var coordinateStillApplies: Bool {
+        guard let request = state.coordinateRequest else { return true }
+        return showsLivePosition && request.matches(game, account: ogs.user?.id)
+            && state.matches(gameID: game.ID, accountID: ogs.user?.id)
+            && !state.blocksGameActions && state.confirmation == nil && state.rematchPresentation == nil
+            && pendingMove.wrappedValue == nil && ogs.socketStatus == .connected && ogs.superchatCover == nil
     }
 
     private func updateContext() {

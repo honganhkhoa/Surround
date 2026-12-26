@@ -10,7 +10,7 @@ import Combine
 /// ways of ending a game always open a confirmation. Keep local actions
 /// available during a disconnect, including removing a pending stone.
 enum GamePlayAction: Hashable {
-    case submit, clear, pass, undo, cancel, resign, estimate, acceptScore
+    case enterCoordinate, submit, clear, pass, undo, cancel, resign, estimate, acceptScore
 }
 
 struct GamePlayAvailability: Equatable {
@@ -28,11 +28,35 @@ struct GamePlayAvailability: Equatable {
         guard inPlay else { return }
         if canUndo, !hasUndoRequest, pending == nil { actions.insert(.undo) }
         guard turn else { return }
+        if pending == nil, !hasUndoRequest { actions.insert(.enterCoordinate) }
         if case .placeStone = pending, !hasUndoRequest {
             actions.insert(.submit)
         } else if pending == nil, !handicapPlacement {
             actions.insert(.pass)
         }
+    }
+}
+
+/// An entry belongs to the exact position the player saw. A move or a
+/// reconnect in another window can replace that position under the sheet.
+struct GameCoordinateRequest: Identifiable {
+    let id = UUID()
+    let gameID: GameID
+    let accountID: Int
+    let position: BoardPosition
+    let allowsSelfCapture: Bool
+
+    func matches(_ game: Game, account: Int?) -> Bool {
+        gameID == game.ID && accountID == account && position === game.currentPosition
+            && game.userStoneColor == position.nextToMove && game.isUserTurn && game.gamePhase == .play
+            && !game.hasCurrentUndoRequest && position.estimatedScores == nil
+            && allowsSelfCapture == (game.gameData?.allowSelfCapture ?? false)
+    }
+
+    func candidate(_ coordinate: String) -> (move: Move, position: BoardPosition)? {
+        guard let point = BoardPoint(coordinate: coordinate, width: position.width, height: position.height),
+              let next = point.placement(on: position, allowsSelfCapture: allowsSelfCapture) else { return nil }
+        return (point.move, next)
     }
 }
 
@@ -130,6 +154,15 @@ final class GameControlState: ObservableObject {
     }
 
     @Published private(set) var isBusy = false
+    @Published var coordinateRequest: GameCoordinateRequest?
+    // Return in the coordinate field only selects a point. Even with
+    // one-click play enabled, that particular stone needs Submit.
+    weak var typedStone: BoardPosition?
+
+    func canAutoSubmit(_ position: BoardPosition?) -> Bool {
+        guard let position else { return false }
+        return position !== typedStone
+    }
     @Published var confirmation: GameControlConfirmation?
     @Published var rematchPresentation: GameRematchPresentation?
     @Published private(set) var requiresScoringRefresh = false
@@ -172,6 +205,8 @@ final class GameControlState: ObservableObject {
         guard context != newContext else { return }
         context = newContext
         confirmation = nil
+        coordinateRequest = nil
+        typedStone = nil
         rematchPresentation = nil
         clearScoringRecovery()
         requiresScoringRefresh = false

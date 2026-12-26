@@ -242,9 +242,9 @@
       "file": "Surround/Views/GameDetail/SingleGameView.swift",
       "where": "SingleGameView.boardView",
       "class": "view",
-      "starts": "if SurroundUITestContract.isEnabled { Color.clear",
-      "digest": "83769eb6edde",
-      "purpose": "UI tests: an accessibility element for the board's canvas, with the position as its value."
+      "starts": "if NoticesProbeBoardMarker.logs { NoticesProbeBoardMarker()",
+      "digest": "aa5dc64e5f13",
+      "purpose": "With --surround-activity-hidden-log only, log the board frame in window coordinates as the Activity bar changes."
     },
     {
       "file": "Surround/Views/GameDetail/SingleGameView.swift",

@@ -41,6 +41,27 @@ struct BoardHitGrid: Equatable {
 extension BoardPoint {
     var move: Move { .placeStone(row, column) }
 
+    /// A1 is the lower left in the coordinates printed on a Go board.
+    /// OGS move strings use a different origin and include the letter I.
+    private static let columns = Array("ABCDEFGHJKLMNOPQRSTUVWXYZ".utf8)
+
+    init?(coordinate input: String, width: Int, height: Int) {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (2...3).contains(text.utf8.count), let letter = text.utf8.first else { return nil }
+        let uppercase = (97...122).contains(letter) ? letter - 32 : letter
+        guard let column = Self.columns.firstIndex(of: uppercase), column < width else { return nil }
+        let digits = text.utf8.dropFirst()
+        guard digits.first != 48, digits.allSatisfy({ (48...57).contains($0) }),
+              let number = Int(text.dropFirst()), number <= height else { return nil }
+        self.init(row: height - number, column: column)
+    }
+
+    func coordinate(width: Int, height: Int) -> String? {
+        guard (0..<width).contains(column), (0..<height).contains(row),
+              Self.columns.indices.contains(column) else { return nil }
+        return "\(UnicodeScalar(Self.columns[column]))\(height - row)"
+    }
+
     /// Make a temporary position to check captures, suicide and ko. An
     /// illegal intersection is never redirected to a different legal one.
     func placement(on board: BoardPosition, allowsSelfCapture: Bool) -> BoardPosition? {

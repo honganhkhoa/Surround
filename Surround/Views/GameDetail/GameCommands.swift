@@ -80,7 +80,8 @@ struct GameCommandTarget {
     func accepts(_ snapshot: Selection, in scene: WindowCommandTarget, needsBoardFocus: Bool) -> Bool {
         guard scene.nav === nav, scene.isCurrent, isVisible(), snapshot == selection,
               controls.state.matches(gameID: controls.game.ID, accountID: snapshot.account),
-              controls.state.confirmation == nil, controls.state.rematchPresentation == nil else { return false }
+              controls.state.confirmation == nil, controls.state.rematchPresentation == nil,
+              controls.state.coordinateRequest == nil else { return false }
         return !needsBoardFocus || (!session.wantsInputFocus && !scene.window.isEditingText)
     }
 
@@ -220,6 +221,8 @@ struct GameCommands: Commands {
                 .disabled(selection == nil)
         }
         CommandMenu("Game") {
+            Button("Enter Coordinate…") { play(.enterCoordinate) }
+                .disabled(!allows(.enterCoordinate))
             Button("Submit Move") { play(.submit) }
                 .keyboardShortcut(allows(.submit) ? KeyboardShortcut(.return, modifiers: .command) : nil)
                 .disabled(!allows(.submit))

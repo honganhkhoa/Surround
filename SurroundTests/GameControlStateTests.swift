@@ -120,7 +120,11 @@ final class GameControlStateTests: XCTestCase {
                                  connected: connected, blocked: blocked, preview: preview, pending: move).actions
         }
         let stone = Move.placeStone(1, 2)
-        XCTAssertEqual(actions(), [.pass, .undo, .resign, .estimate])
+        XCTAssertEqual(actions(), [.enterCoordinate, .pass, .undo, .resign, .estimate])
+        for unavailable in [actions(undo: true), actions(preview: true), actions(connected: false),
+                            actions(blocked: true), actions(turn: false), actions(playing: false)] {
+            XCTAssertFalse(unavailable.contains(.enterCoordinate))
+        }
         XCTAssertEqual(actions(stone), [.submit, .clear, .resign, .estimate])
         XCTAssertEqual(actions(.pass), [.resign, .estimate], "Return can never submit a pass")
         XCTAssertEqual(actions(stone, connected: false), [.clear, .estimate])
@@ -129,10 +133,43 @@ final class GameControlStateTests: XCTestCase {
         XCTAssertEqual(actions(stone, preview: true), [])
         XCTAssertEqual(actions(stone, blocked: true), [])
         XCTAssertEqual(actions(playing: false), [.estimate])
-        XCTAssertEqual(actions(handicap: true, cancelledInstead: true), [.cancel, .estimate])
+        XCTAssertEqual(actions(handicap: true, cancelledInstead: true), [.enterCoordinate, .cancel, .estimate])
         XCTAssertEqual(actions(scoring: true), [.resign, .acceptScore])
         XCTAssertEqual(actions(scoring: true, connected: false), [])
         XCTAssertFalse(actions(estimate: false).contains(.estimate))
+    }
+
+    @MainActor
+    func testTypedCoordinatesOnlyPreviewForTheOpeningAccountAndPosition() throws {
+        let (game, service, socket) = try liveMoveFixture()
+        let user = try XCTUnwrap(service.user?.id)
+        let original = game.currentPosition
+        let request = GameCoordinateRequest(gameID: game.ID, accountID: user, position: original,
+                                            allowsSelfCapture: false)
+        let state = GameControlState()
+        state.updateContext(gameID: game.ID, accountID: user)
+        state.coordinateRequest = request
+        XCTAssertTrue(request.matches(game, account: user))
+        XCTAssertFalse(request.matches(game, account: user + 1))
+        let selection = try XCTUnwrap(request.candidate("D4"))
+        XCTAssertEqual(selection.move, .placeStone(5, 3))
+        XCTAssertTrue(selection.position.previousPosition === original)
+        state.typedStone = selection.position
+        XCTAssertFalse(state.canAutoSubmit(selection.position))
+        XCTAssertFalse(state.canAutoSubmit(nil))
+        let chosenByClick = try XCTUnwrap(request.candidate("D4"))
+        XCTAssertTrue(state.canAutoSubmit(chosenByClick.position))
+        XCTAssertTrue(game.currentPosition === original)
+        XCTAssertNil(request.candidate("pass"))
+        XCTAssertNil(request.candidate("I1"))
+        game.currentPosition = selection.position
+        XCTAssertFalse(request.matches(game, account: user))
+        let occupied = GameCoordinateRequest(gameID: game.ID, accountID: user, position: selection.position,
+                                             allowsSelfCapture: true)
+        XCTAssertNil(occupied.candidate("d4"))
+        state.updateContext(gameID: game.ID, accountID: nil)
+        XCTAssertNil(state.coordinateRequest)
+        XCTAssertTrue(socket.moves.isEmpty)
     }
 
     @MainActor
