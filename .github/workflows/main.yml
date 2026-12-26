@@ -800,17 +800,34 @@ jobs:
 
   catalyst-build:
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 35
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build for Mac Catalyst
+      # The unit bundle runs without an app host. Compile the Catalyst
+      # app, widget and UI tests here, but never launch them on the runner.
+      - name: Build and run Mac Catalyst unit tests
         shell: bash
         run: |
-          xcodebuild build \
+          mkdir -p TestResults
+          xcodebuild test \
             -scheme Surround \
             -project Surround.xcodeproj \
             -configuration Debug \
-            -destination 'generic/platform=macOS,variant=Mac Catalyst' \
-            CODE_SIGNING_ALLOWED=NO
+            -destination 'platform=macOS,variant=Mac Catalyst,name=My Mac' \
+            -parallel-testing-enabled NO \
+            -enableCodeCoverage NO \
+            -resultBundlePath TestResults/Catalyst.xcresult \
+            -only-testing:SurroundTests \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
+            CODE_SIGN_ENTITLEMENTS= SWIFT_EMIT_LOC_STRINGS=NO
+
+      - name: Upload Mac Catalyst unit test results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: surround-catalyst-test-results
+          path: TestResults
+          if-no-files-found: warn
+          retention-days: 14

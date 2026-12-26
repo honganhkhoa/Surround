@@ -556,7 +556,10 @@ private struct ActivityNowResultRow: View {
                     action: .retry, label: ActivityBarWords.action(.retry),
                     accessibilityLabel: ActivityBarWords.action(.retry), isEnabled: !context.isOffline,
                     tap: { results.retry(itemID: itemID, session: results.chromeSession) }
-                ) : nil
+                ) : nil,
+                // A localized failure may not fit even beside Retry's
+                // symbol. The Mac can give it the same lines as an outage.
+                isStatus: plainNowRows && result.state == .failed
             ),
             isLead: isLead, context: context
         )

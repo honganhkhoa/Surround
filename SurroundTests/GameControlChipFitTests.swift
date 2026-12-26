@@ -177,8 +177,15 @@ final class GameControlChipFitTests: XCTestCase {
         }
         let large = GameControlChipMetrics(form: .bottomBar, sizeCategory: .large)
         let cap = GameControlChipMetrics(form: .bottomBar, sizeCategory: .extraLarge)
+        #if targetEnvironment(macCatalyst)
+        // Catalyst accepts the category but keeps the standard font and
+        // symbol size. Assert they stay in step here too.
+        XCTAssertEqual(cap.textFont.pointSize, large.textFont.pointSize)
+        XCTAssertEqual(cap.symbolWidth("hourglass"), large.symbolWidth("hourglass"))
+        #else
         XCTAssertGreaterThan(cap.symbolWidth("hourglass"), large.symbolWidth("hourglass"),
                              "The symbols beside the clock grow with its text.")
+        #endif
         XCTAssertEqual(GameControlChipMetrics(form: .bottomBar, sizeCategory: .large).textFont.pointSize, 15,
                        "15 pt at the default size")
         XCTAssertEqual(GameControlChipMetrics(form: .bottomBar, sizeCategory: .unspecified).sizeCategory, .large)
