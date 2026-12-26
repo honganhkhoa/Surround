@@ -1062,6 +1062,10 @@ class OGSService: ObservableObject {
     private var gameResynchronizationTimeouts = [Int: DispatchWorkItem]()
     private var unresolvedRengoPlayersAfterSnapshot = [Int: Set<Int>]()
     private var publicGameConnectionIDs = Set<Int>()
+    private var publicGameViewers = [UUID: PublicGameFeed]()
+    private var publicGameQuery: UUID?
+    private var wantsGameCount = false
+    private var receivesGameCount = false
     private let authenticationGenerationLock = NSLock()
     private var authenticationGenerationStorage: UInt = 0
 
@@ -1871,6 +1875,9 @@ class OGSService: ObservableObject {
     private func onWebsocketServerEvent(name eventName: String, data: Any?) {
         switch eventName {
         case "surround/socketClosed":
+            receivesGameCount = false
+            publicGameQuery = nil
+            cancelPublicGamesCycling()
             failAllConditionalMoveSubmissions(
                 with: OGSServiceError.conditionalMovesUpdateInterrupted
             )
@@ -1910,6 +1917,8 @@ class OGSService: ObservableObject {
             // OGS sends them again to the next connection.
             superchatModeratorIDs.removeAll()
         case "surround/socketOpened":
+            if wantsGameCount { subscribeToGameCount() }
+            refreshVisiblePublicGames()
             hasFreshServerClockSample = false
             socketAuthenticationGeneration = UUID()
             orphanRealtimeGameStartedNotificationsByID.removeAll()
@@ -4111,6 +4120,7 @@ class OGSService: ObservableObject {
         unresolvedRengoPlayersAfterSnapshot.removeAll()
         cancelAllGameResynchronizations()
         publicGameConnectionIDs.removeAll()
+        publicGameQuery = nil
 
         for cancellable in gameDetailCancellable.values {
             cancellable.cancel()
@@ -4727,8 +4737,60 @@ class OGSService: ObservableObject {
         }
     }
     
+    enum PublicGameFeed {
+        case welcome, list
+    }
+
+    /// A visible full list takes precedence over Welcome's rotating sample.
+    /// Welcome can use the first four boards from either response.
+    private var publicGameFeed: PublicGameFeed? {
+        if publicGameViewers.values.contains(.list) { return .list }
+        return publicGameViewers.isEmpty ? nil : .welcome
+    }
+
+    func showPublicGames(_ feed: PublicGameFeed?, for owner: UUID) {
+        guard publicGameViewers[owner] != feed else { return }
+        let previous = publicGameFeed
+        let wasCounting = publicGameViewers.values.contains(.welcome)
+        publicGameViewers[owner] = feed
+        let counts = publicGameViewers.values.contains(.welcome)
+        if counts != wasCounting {
+            if counts { subscribeToGameCount() } else { unsubscribeFromGameCount() }
+        }
+        guard publicGameFeed != previous else { return }
+        publicGameQuery = nil
+        cancelPublicGamesCycling()
+        if publicGameFeed == nil {
+            for id in publicGameConnectionIDs {
+                releaseConnection(gameID: id, owner: .publicGames)
+            }
+            publicGameConnectionIDs.removeAll()
+        } else if ogsWebsocket.opened {
+            refreshVisiblePublicGames()
+        } else {
+            // socketOpened reads the current viewers, even if the original
+            // requester has gone away while the connection was in flight.
+            ogsWebsocket.reconnectIfNeeded()
+        }
+    }
+
+    func refreshVisiblePublicGames() {
+        guard ogsWebsocket.opened else { return }
+        switch publicGameFeed {
+        case .list: fetchPublicGames()
+        case .welcome: cyclePublicGames()
+        case nil: break
+        }
+    }
+
     func fetchPublicGames(from: Int = 0, limit: Int = 30) {
-        self.ogsWebsocket.emit(command: "gamelist/query", data: ["list": "live", "sort_by": "rank", "from": from, "limit": limit]) { data, _ in
+        let query = UUID()
+        publicGameQuery = query
+        ogsWebsocket.emit(command: "gamelist/query", data: ["list": "live", "sort_by": "rank", "from": from, "limit": limit]) { [weak self] data, _ in
+            // A late sample must never replace a full list, or re-acquire
+            // the public connections after the final window closed.
+            guard let self, self.publicGameQuery == query else { return }
+            self.publicGameQuery = nil
             if let publicGamesData = (data as? [String: Any] ?? [:])["results"] as? [[String: Any]] {
                 var newPublicGames: [Game] = []
                 var newPublicGameIds = Set<Int>()
@@ -4767,20 +4829,21 @@ class OGSService: ObservableObject {
         }
     }
     
-    var publicGamesCyclingCancellable: AnyCancellable?
-    var publicGamesCyclingFrom = 0
-    func cyclePublicGames() {
+    private var publicGamesCyclingCancellable: AnyCancellable?
+    private var publicGamesCyclingFrom = 0
+    private func cyclePublicGames() {
         if publicGamesCyclingCancellable == nil {
             self.fetchPublicGames(from: publicGamesCyclingFrom, limit: 10)
             publicGamesCyclingFrom = 15 - publicGamesCyclingFrom
-            publicGamesCyclingCancellable = Timer.publish(every: 20, on: .main, in: .common).autoconnect().sink { _ in
+            publicGamesCyclingCancellable = Timer.publish(every: 20, on: .main, in: .common).autoconnect().sink { [weak self] _ in
+                guard let self, self.publicGameFeed == .welcome, self.ogsWebsocket.opened else { return }
                 self.fetchPublicGames(from: self.publicGamesCyclingFrom, limit: 10)
                 self.publicGamesCyclingFrom = 15 - self.publicGamesCyclingFrom
             }
         }
     }
     
-    func cancelPublicGamesCycling() {
+    private func cancelPublicGamesCycling() {
         self.publicGamesCyclingCancellable?.cancel()
         self.publicGamesCyclingCancellable = nil
         self.publicGamesCyclingFrom = 0
@@ -7004,25 +7067,18 @@ class OGSService: ObservableObject {
     @Published private(set) public var sitewiseCorrespondenceGamesCount: Int?
     
     func subscribeToGameCount() {
-        guard ogsWebsocket.opened else {
-            ogsWebsocket.onConnectTasks.append {
-                self.subscribeToGameCount()
-            }
-            return
-        }
-        
+        wantsGameCount = true
+        guard ogsWebsocket.opened, !receivesGameCount else { return }
+        receivesGameCount = true
         ogsWebsocket.emit(command: "gamelist/count/subscribe", data: ["channel": ""])
     }
     
     func unsubscribeFromGameCount() {
-        guard ogsWebsocket.opened else {
-            return
+        wantsGameCount = false
+        if ogsWebsocket.opened, receivesGameCount {
+            ogsWebsocket.emit(command: "gamelist/count/unsubscribe", data: ["channel": ""])
         }
-        
-        ogsWebsocket.emit(
-            command: "gamelist/count/unsubscribe",
-            data: ["channel": ""]
-        )
+        receivesGameCount = false
         sitewiseLiveGamesCount = nil
         sitewiseCorrespondenceGamesCount = nil
     }

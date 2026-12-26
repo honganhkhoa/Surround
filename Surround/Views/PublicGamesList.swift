@@ -7,6 +7,30 @@
 
 import SwiftUI
 
+/// A tab's appearance and its final teardown can both release the same
+/// claim. A second scene (or a new host for this tab) has a separate ID.
+struct PublicGameFeedHost: ViewModifier {
+    let feed: OGSService.PublicGameFeed
+    @EnvironmentObject private var ogs: OGSService
+    @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
+    @State private var owner = UUID()
+    @StateObject private var lifetime = ViewLifetime()
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                guard allowsRemoteActivity else { return }
+                let owner = owner, service = ogs
+                lifetime.release = { [weak service] in service?.showPublicGames(nil, for: owner) }
+                service.showPublicGames(feed, for: owner)
+            }
+            .onDisappear {
+                lifetime.release?()
+                lifetime.release = nil
+            }
+    }
+}
+
 struct PublicGamesList: View {
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject var ogs: OGSService
@@ -101,10 +125,7 @@ struct PublicGamesList: View {
             .background { if theme.hasScene { ThemeSceneBackdrop() } }
             .surroundTheme(theme)
         }
-        .onAppear {
-//            print("Appeared \(self)")
-            ogs.fetchPublicGames()
-        }
+        .modifier(PublicGameFeedHost(feed: .list))
         // A Task, not a task(id:): a task(id:) doesn't run while a public
         // game covers the list, so a game requested then, such as a link's,
         // would wait for Back. The list's reappearance runs this again, and

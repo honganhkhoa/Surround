@@ -25,10 +25,11 @@ final class LiveAccount {
         session = AccountSession(ogs: ogs)
     }
 
-    func update(window: UUID, phase: ScenePhase?, navigation: NavigationService? = nil) {
+    func update(window: UUID, phase: ScenePhase?) {
         switch session.update(window: window, phase: phase) {
-        case .foreground:
-            enterForeground(navigation: navigation)
+        case .foreground(let firstLaunch):
+            if !firstLaunch { session.ogs.refreshVisiblePublicGames() }
+            enterForeground()
         case .background:
             enterBackground()
         case nil:
@@ -36,7 +37,7 @@ final class LiveAccount {
         }
     }
 
-    private func enterForeground(navigation: NavigationService?) {
+    private func enterForeground() {
         endBackgroundTask()
         let visit = UUID()
         foreground = visit
@@ -50,7 +51,7 @@ final class LiveAccount {
         }
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         let ogs = session.ogs
-        ogs.ensureConnect { [weak self, weak navigation] in
+        ogs.ensureConnect { [weak self] in
             guard let self, self.foreground == visit else { return }
             defer { self.needsInitialOverview = false }
             if ogs.isLoggedIn {
@@ -69,7 +70,6 @@ final class LiveAccount {
                     }
                 }
             }
-            if navigation?.rootView == .publicGames { ogs.fetchPublicGames() }
         }
     }
 
@@ -118,6 +118,6 @@ final class AccountWindow: ObservableObject {
     }
 
     func update(_ phase: ScenePhase) {
-        LiveAccount.shared.update(window: navigation.announcerWindow, phase: phase, navigation: navigation)
+        LiveAccount.shared.update(window: navigation.announcerWindow, phase: phase)
     }
 }

@@ -9,7 +9,6 @@ import SwiftUI
 import Combine
 
 struct WelcomeView: View {
-    @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     @EnvironmentObject var ogs: OGSService
     @State var publicGames = [Game]()
     private let animatesPublicGameChanges: Bool
@@ -184,23 +183,13 @@ struct WelcomeView: View {
         }
         .background { ThemeSceneBackdrop() }
         .onAppear {
-            #if DEBUG && MAIN_APP
-            if SurroundUITestContract.isEnabled {
+            // Another window can already be showing the full list, so no
+            // query or value change is needed for this window's first row.
+            if publicGames.isEmpty {
                 publicGames = Array(ogs.sortedPublicGames.prefix(4))
-                return
-            }
-            #endif
-            guard allowsRemoteActivity else { return }
-            ogs.ensureConnect {
-                ogs.subscribeToGameCount()
-                ogs.cyclePublicGames()
             }
         }
-        .onDisappear {
-            guard allowsRemoteActivity else { return }
-            ogs.unsubscribeFromGameCount()
-            ogs.cancelPublicGamesCycling()
-        }
+        .modifier(PublicGameFeedHost(feed: .welcome))
         .onChange(of: ogs.sortedPublicGames) { _, games in
             guard animatesPublicGameChanges else {
                 publicGames = Array(games.prefix(4))
@@ -212,6 +201,7 @@ struct WelcomeView: View {
                 }
             }
             DispatchQueue.main.asyncAfter(deadline: DispatchTime.now().advanced(by: .milliseconds(2500))) {
+                guard games == ogs.sortedPublicGames else { return }
                 withAnimation(.easeInOut(duration: 2)) {
                     self.publicGames = games.shuffled()
                 }

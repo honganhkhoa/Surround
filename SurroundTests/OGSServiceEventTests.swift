@@ -178,6 +178,8 @@ final class OGSServiceEventTests: XCTestCase {
         var latency = 0.0
         var emissions = [Emission]()
         var gamelistResults: [[String: Any]]?
+        var holdGameList = false
+        var gameListReplies: [OGSWebsocketResultCallback] = []
         private(set) var closeThenReconnectCount = 0
         var onCloseThenReconnect: (() -> Void)?
         private(set) var connectCount = 0
@@ -242,7 +244,9 @@ final class OGSServiceEventTests: XCTestCase {
                 data: data,
                 hasResultCallback: resultCallback != nil
             ))
-            if command == "gamelist/query", let gamelistResults {
+            if command == "gamelist/query", holdGameList, let resultCallback {
+                gameListReplies.append(resultCallback)
+            } else if command == "gamelist/query", let gamelistResults {
                 resultCallback?(["results": gamelistResults], nil)
             } else {
                 resultCallback?(nil, nil)
@@ -1898,6 +1902,75 @@ final class OGSServiceEventTests: XCTestCase {
 
         service.releaseConnection(gameID: 50, owner: .detail(detailOwnerID))
         XCTAssertEqual(socket.emissions.map(\.command), ["game/disconnect", "chat/part"])
+    }
+
+    func testWelcomeAndPublicGamesShareOneFeedAndOneCountAcrossWindows() {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        let a = UUID(), b = UUID(), c = UUID(), d = UUID()
+        service.showPublicGames(.welcome, for: a)
+        service.showPublicGames(.welcome, for: a)
+        service.showPublicGames(.welcome, for: b)
+        service.showPublicGames(.list, for: c)
+        service.showPublicGames(.list, for: d)
+        service.showPublicGames(nil, for: a)
+        service.showPublicGames(nil, for: c)
+        let queries = { socket.emissions.filter { $0.command == "gamelist/query" }.compactMap {
+            ($0.data as? [String: Any])?["limit"] as? Int
+        } }
+        XCTAssertEqual(queries(), [10, 30])
+        XCTAssertEqual(socket.emissions.filter { $0.command == "gamelist/count/subscribe" }.count, 1)
+        XCTAssertFalse(socket.emissions.contains { $0.command == "gamelist/count/unsubscribe" })
+        service.showPublicGames(nil, for: d)
+        XCTAssertEqual(queries(), [10, 30, 10])
+        service.showPublicGames(nil, for: b)
+        service.showPublicGames(nil, for: b)
+        XCTAssertEqual(socket.emissions.filter { $0.command == "gamelist/count/unsubscribe" }.count, 1)
+    }
+
+    func testPublicFeedReconcilesOnlyTheSurvivingViewersOnReconnect() {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        let a = UUID(), b = UUID()
+        socket.dropSocket()
+        service.showPublicGames(.welcome, for: a)
+        service.showPublicGames(nil, for: a)
+        socket.openSocket()
+        XCTAssertFalse(socket.emissions.contains { $0.command.hasPrefix("gamelist/") })
+        service.showPublicGames(.welcome, for: b)
+        socket.emissions.removeAll()
+        socket.dropSocket()
+        socket.openSocket()
+        XCTAssertEqual(socket.emissions.filter { $0.command == "gamelist/count/subscribe" }.count, 1)
+        XCTAssertEqual(socket.emissions.filter { $0.command == "gamelist/query" }.count, 1)
+        service.showPublicGames(nil, for: b)
+    }
+
+    func testLatePublicQueriesCannotReplaceTheListOrReconnectClosedWindows() throws {
+        let socket = FakeWebsocket()
+        socket.holdGameList = true
+        let service = makeService(socket: socket, cachedUsers: try makePublicGameUsers())
+        let a = UUID(), b = UUID()
+        service.showPublicGames(.welcome, for: a)
+        service.showPublicGames(.list, for: b)
+        XCTAssertEqual(socket.gameListReplies.count, 2)
+        let answer = try XCTUnwrap(socket.gameListReplies.last)
+        answer(["results": [makeShortGameData(id: 62, phase: "play")]], nil)
+        let delayed = try XCTUnwrap(socket.gameListReplies.first)
+        delayed(["results": [makeShortGameData(id: 61, phase: "play")]], nil)
+        XCTAssertEqual(service.sortedPublicGames.compactMap(\.ogsID), [62])
+        let owner = UUID()
+        let game = try XCTUnwrap(service.publicGames[62])
+        service.connect(to: game, withChat: true, owner: .detail(owner))
+        service.showPublicGames(nil, for: b)
+        let final = try XCTUnwrap(socket.gameListReplies.last)
+        socket.emissions.removeAll()
+        service.showPublicGames(nil, for: a)
+        final(["results": [makeShortGameData(id: 63, phase: "play")]], nil)
+        XCTAssertFalse(socket.emissions.contains { $0.command == "game/disconnect" || $0.command == "game/connect" })
+        XCTAssertNil(service.publicGames[63])
+        service.releaseConnection(gameID: 62, owner: .detail(owner))
+        XCTAssertEqual(socket.emissions.filter { $0.command == "game/disconnect" }.count, 1)
     }
 
     func testPublicGameRefreshReleasesOnlyPublicListOwners() throws {
