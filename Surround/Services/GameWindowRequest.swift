@@ -54,10 +54,17 @@ struct MainWindowBookmark: Codable, Equatable {
 
 /// The scene can carry a live study between windows without archiving
 /// references to a move tree that could change before a later launch.
-struct GameWindowStudy {
+struct GameWindowStudy: Equatable {
     let position: BoardPosition?
     let preferred: [ObjectIdentifier: BoardPosition]
     let markups: [ObjectIdentifier: BoardMarkups]
+
+    /// Identical stones in two branches do not make them interchangeable.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.position === rhs.position && lhs.markups == rhs.markups
+            && lhs.preferred.count == rhs.preferred.count
+            && lhs.preferred.allSatisfy { rhs.preferred[$0.key] === $0.value }
+    }
 }
 
 /// A handoff lives until the receiving scene has actually attached. SwiftUI

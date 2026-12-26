@@ -163,7 +163,7 @@ struct GameModeRecorder: Equatable {
 
 extension EnvironmentValues {
     @Entry var attachedGameWindows: [UUID: GameWindowID] = [:]
-    @Entry var initialWindowStudy: GameWindowStudy?
+    @Entry var initialWindowStudy: Binding<GameWindowStudy?> = .constant(nil)
     @Entry var saveGameWindowMode: GameModeRecorder?
     @Entry var restoredMainWindow: MainWindowBookmark?
 }
@@ -224,19 +224,17 @@ private struct DetachedBoard: View {
                                zenMode: initialMode?.zen ?? false,
                                interaction: initialMode?.interaction ?? .forGame(),
                                hasRestoredChatPanel: initialMode != nil)
-                    .environment(\.initialWindowStudy, study)
+                    .environment(\.initialWindowStudy, $study)
                     .environment(\.saveGameWindowMode, GameModeRecorder(owner: nav) { _, mode in
                         savedMode = try? JSONEncoder().encode(mode)
                     })
-                    .task(id: attached[nav.announcerWindow]) {
-                        // The new root has appeared and acquired the same game
-                        // before a successful Move releases the old page.
-                        guard attached[nav.announcerWindow] == id, let ticket else { return }
-                        await Task.yield()
-                        guard !Task.isCancelled, account == ogs.user?.id else { return }
+                    .task(id: attached[nav.announcerWindow] == id && study == nil) {
+                        // The child consumes the study on appearance. A
+                        // mounted window alone cannot release the old page.
+                        guard !Task.isCancelled, attached[nav.announcerWindow] == id,
+                              study == nil, let ticket, account == ogs.user?.id else { return }
                         AppWindowCoordinator.shared.confirm(id, ticket: ticket, in: nav, account: account)
                         self.ticket = nil
-                        study = nil
                     }
             } else if failed {
                 ContentUnavailableView {

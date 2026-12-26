@@ -74,7 +74,6 @@ struct SingleGameView: View {
     @Environment(\.initialWindowStudy) private var initialWindowStudy
     @Environment(\.attachedGameWindows) private var attachedGameWindows
     @Environment(\.openWindow) private var openWindow
-    @State private var didReceiveStudy = false
     @State private var isVisibleForAppReview = false
     @State private var reviewObservationOwnerID = UUID()
     @State private var observedReviewGameID: Int?
@@ -927,6 +926,15 @@ struct SingleGameView: View {
             && gameControlState.coordinateRequest == nil
     }
 
+    private var windowStudy: GameWindowStudy {
+        GameWindowStudy(position: analyticsPosition, preferred: preferredNextPositionByPosition,
+                        markups: analyzeMarkupsByPosition)
+    }
+
+    private var windowMode: GameWindowMode {
+        GameWindowMode(chat: interaction.isChatVisible, analysis: interaction.isAnalyzing, zen: zenMode)
+    }
+
     private var windowActions: GameWindowActions? {
         guard AppWindowCoordinator.supportsGameWindows, navigation.gameWindow == nil,
               let id = game.ogsID, id > 0 else { return nil }
@@ -935,12 +943,12 @@ struct SingleGameView: View {
         return GameWindowActions(canMove: canMove) { move in
             guard isVisibleForAppReview, isChatRouteActive, ogs.superchatCover == nil,
                   !move || (canMove && canLeavePage) else { return }
-            let mode = GameWindowMode(chat: interaction.isChatVisible, analysis: interaction.isAnalyzing, zen: zenMode)
-            let study = GameWindowStudy(position: analyticsPosition, preferred: preferredNextPositionByPosition,
-                                        markups: analyzeMarkupsByPosition)
+            let mode = windowMode, study = windowStudy
             guard let request = GameWindowRequest(game: game, mode: mode, study: study, accountID: ogs.user?.id,
                                                   finish: {
-                if move && canLeavePage { finish?() }
+                // Another click or markup while UIKit creates the scene
+                // belongs to the source. Leave that page open too.
+                if move && canLeavePage && windowStudy == study && windowMode == mode { finish?() }
             }) else { return }
             AppWindowCoordinator.shared.show(request, using: openWindow)
         }
@@ -1458,11 +1466,11 @@ struct SingleGameView: View {
             tellChatWhetherItShows()
             isVisibleForAppReview = true
             stoneSoundPlayer.prepare(theme: theme, enabled: soundOnStonePlacement)
-            if let initialWindowStudy, !didReceiveStudy {
-                didReceiveStudy = true
-                analyticsPosition = initialWindowStudy.position
-                preferredNextPositionByPosition = initialWindowStudy.preferred
-                analyzeMarkupsByPosition = initialWindowStudy.markups
+            if let study = initialWindowStudy.wrappedValue {
+                analyticsPosition = study.position
+                preferredNextPositionByPosition = study.preferred
+                analyzeMarkupsByPosition = study.markups
+                initialWindowStudy.wrappedValue = nil
             }
             #if DEBUG && MAIN_APP
             if !hasAppliedUITestScene, navigation.gameWindow == nil {

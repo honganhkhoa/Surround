@@ -234,6 +234,20 @@ final class AppWindowCoordinatorTests: XCTestCase {
         XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 51)
     }
 
+    func testEditsWhileOpeningAStudyKeepTheSourcePage() {
+        let a = BoardPosition(width: 9, height: 9), b = BoardPosition(width: 9, height: 9)
+        let key = ObjectIdentifier(a)
+        let marks = [key: [BoardPoint(row: 2, column: 2): BoardMarkup(label: "A")]]
+        let sent = GameWindowStudy(position: a, preferred: [key: b], markups: marks)
+        XCTAssertEqual(sent, GameWindowStudy(position: a, preferred: [key: b], markups: marks))
+        XCTAssertNotEqual(sent, GameWindowStudy(position: b, preferred: [key: b], markups: marks))
+        XCTAssertNotEqual(sent, GameWindowStudy(position: a, preferred: [key: a], markups: marks))
+        XCTAssertNotEqual(sent, GameWindowStudy(position: a, preferred: [:], markups: marks))
+        XCTAssertNotEqual(sent, GameWindowStudy(position: a, preferred: [key: b], markups: [:]))
+        XCTAssertEqual(GameWindowStudy(position: nil, preferred: [:], markups: [:]),
+                       GameWindowStudy(position: nil, preferred: [:], markups: [:]))
+    }
+
     @MainActor
     func testOnlyTheAttachedWindowCanCompleteAMoveOnceForTheOpeningAccount() throws {
         let windows = AppWindowCoordinator(focus: .init())
