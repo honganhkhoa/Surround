@@ -188,7 +188,7 @@ final class AppWindowCoordinator: ObservableObject {
         requestMain(release)
         // UIKit can coalesce a request without delivering an error.
         // Let another tap retry it without expiring the pending route.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: release)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { release() }
     }
 
     func deliverWaitingRoute() {
