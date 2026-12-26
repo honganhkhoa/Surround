@@ -124,6 +124,39 @@ private struct LiveAccountWindow: View {
 
 #if DEBUG && MAIN_APP
 private struct OfflineUITestRootView: View {
+    /// After a test ended on an iPad game window, iPadOS can relaunch
+    /// that scene alone. Start the requested fixture in a main scene
+    /// before retiring any game that belonged to an earlier test run.
+    private static let runID = UUID().uuidString
+    private static let mainReady = CurrentValueSubject<Bool, Never>(false)
+    private static var requestedMain = false
+    @SceneStorage("offline.fixtureGameRun") private var fixtureGameRun: String?
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    private func prepareWindow() {
+        guard nav.gameWindow != nil else {
+            if !Self.mainReady.value { Self.mainReady.send(true) }
+            return
+        }
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+        if Self.mainReady.value {
+            // A window requested by this test is part of its journey.
+            if fixtureGameRun == nil { fixtureGameRun = Self.runID }
+            return
+        }
+        guard !Self.requestedMain else { return }
+        Self.requestedMain = true
+        UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest()) { _ in
+            Self.requestedMain = false
+        }
+    }
+
+    private func retireEarlierFixture() {
+        guard UIDevice.current.userInterfaceIdiom == .pad, let id = nav.gameWindow,
+              let fixtureGameRun, fixtureGameRun != Self.runID else { return }
+        dismissWindow(id: GameWindowID.groupID, value: id)
+    }
+
     @StateObject private var ogs: OGSService
     @StateObject private var sgs: SurroundService
     @StateObject private var nav: NavigationService
@@ -251,6 +284,8 @@ private struct OfflineUITestRootView: View {
             }
         }
             .modifier(OfflineWindowHosts(isMounted: Self.mountsSuperchatCover, ogs: ogs, nav: nav))
+            .onAppear(perform: prepareWindow)
+            .onReceive(Self.mainReady.filter { $0 }) { _ in retireEarlierFixture() }
             .friendshipResponseUITestHarness()
             .environmentObject(ogs)
             .environmentObject(sgs)

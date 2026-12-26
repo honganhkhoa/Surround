@@ -1396,6 +1396,13 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         app.typeKey(.tab, modifierFlags: [.control])
         XCTAssertEqual(board.value as? String, original)
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: id.gameDetail(game)).firstMatch.exists)
+
+        // iPadOS may restore the most recent game as the only window.
+        // The next fixture must get its Home even in this launch order.
+        app.terminate()
+        let fresh = launchApp(additionalLaunchArguments: [Contract.homeStatesLaunchArgument])
+        element(id.screenHome, in: fresh)
+        element(id.homeGame(game), in: fresh)
     }
     #endif
 
