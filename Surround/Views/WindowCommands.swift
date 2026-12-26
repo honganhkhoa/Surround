@@ -1,0 +1,244 @@
+//
+//  WindowCommands.swift
+//  Surround
+//
+
+import SwiftUI
+
+/// A keyboard command belongs to one scene. The toolbar and a key can
+/// both outlive a focus change, so check the attached window again at use.
+@MainActor
+final class CommandWindow {
+    weak var window: UIWindow?
+
+    var acceptsCommands: Bool {
+        guard let window, window.isKeyWindow,
+              window.windowScene?.activationState == .foregroundActive else { return false }
+        return window.rootViewController?.presentedViewController == nil
+    }
+}
+
+private struct CommandWindowReader: UIViewRepresentable {
+    let target: CommandWindow
+
+    final class Anchor: UIView {
+        var target: CommandWindow?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let window { target?.window = window }
+        }
+    }
+
+    func makeUIView(context: Context) -> Anchor {
+        let view = Anchor()
+        view.target = target
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: Anchor, context: Context) {}
+}
+
+extension OGSService {
+    /// The same three groups that Home counts in its toolbar.
+    var gamesNeedingAction: [Game] {
+        liveGames.filter { isOnUserTurn(game: $0) }
+            + sortedActiveCorrespondenceGamesOnUserTurn
+            + unclassifiedActiveGames.filter { isOnUserTurn(game: $0) }
+    }
+}
+
+extension NavigationService {
+    var canUseWindowCommands: Bool {
+        #if targetEnvironment(macCatalyst)
+        canPresentMacSheet
+        #else
+        main.activity == nil && main.accountSheet == nil
+            && !home.showingNewGameView && !home.showingPreferredSettings && !home.showingSettings
+        #endif
+    }
+
+    func beginNewGame() {
+        guard !WindowCommandHost.isSupported || canUseWindowCommands else { return }
+        home.showingNewGameView = true
+    }
+}
+
+private struct WindowCommandState: Equatable {
+    let root: RootView
+    let signedIn: Bool
+    let top: StackRoute?
+    let turns: GameTurnCycle
+    let accountID: Int?
+}
+
+@MainActor
+private struct WindowCommandTarget {
+    let window: CommandWindow
+    let nav: NavigationService
+    let ogs: OGSService
+    let state: WindowCommandState
+
+    var isCurrent: Bool {
+        window.acceptsCommands && nav.rootView == state.root && nav.canUseWindowCommands
+            && ogs.superchatCover == nil && ogs.user?.id == state.accountID
+    }
+
+    func select(_ destination: RootView) {
+        guard isCurrent else { return }
+        if destination == .privateMessages || destination == .profile, !ogs.isLoggedIn { return }
+        nav.chooseWindowDestination(destination)
+    }
+
+    func newGame() {
+        guard isCurrent, ogs.isLoggedIn else { return }
+        nav.beginNewGame()
+    }
+
+    func turn(_ id: Int?) {
+        guard isCurrent, let id, ogs.isLoggedIn,
+              let game = ogs.activeGames[id], ogs.isOnUserTurn(game: game) else { return }
+        nav.visitTurn(game)
+    }
+
+    func pop() {
+        let stack = nav.stack(for: state.root)
+        guard isCurrent, let top = state.top, stack.isOnTop(top) else { return }
+        stack.remove(top)
+    }
+}
+
+private extension FocusedValues {
+    @Entry var windowNavigation: WindowCommandTarget?
+    @Entry var windowDismiss: DismissAction?
+}
+
+extension FocusedValues {
+    @Entry var homeLayout: Binding<GameCell.CellDisplayMode>?
+}
+
+extension EnvironmentValues {
+    @Entry var commandWindow: CommandWindow?
+}
+
+/// Unlike routes, direct-view destinations aren't in StackRouter.path.
+/// Publish the destination's own dismiss action until it leaves the window.
+struct DirectDestinationCommands: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.owningTabRoot) private var tab
+    @State private var active = false
+
+    func body(content: Content) -> some View {
+        if WindowCommandHost.isSupported {
+            content
+                .focusedSceneValue(\.windowDismiss, active && tab != nil ? dismiss : nil)
+                .onAppear { active = true }
+                .onDisappear { active = false }
+        } else {
+            content
+        }
+    }
+}
+
+struct WindowCommandHost: ViewModifier {
+    static var isSupported: Bool {
+        #if targetEnvironment(macCatalyst)
+        true
+        #else
+        UIDevice.current.userInterfaceIdiom == .pad
+        #endif
+    }
+
+    @ObservedObject var stack: StackRouter
+    @EnvironmentObject private var nav: NavigationService
+    @EnvironmentObject private var ogs: OGSService
+    @State private var window = CommandWindow()
+    @State private var published: WindowCommandTarget?
+
+    private var state: WindowCommandState? {
+        guard ogs.superchatCover == nil, nav.canUseWindowCommands else { return nil }
+        let current = stack.path.last.flatMap { stack.pages[$0]?.gameID }
+        let turns = GameTurnCycle(waiting: ogs.isLoggedIn ? ogs.gamesNeedingAction.compactMap(\.ogsID) : [],
+                                  current: current)
+        return WindowCommandState(root: nav.rootView, signedIn: ogs.isLoggedIn, top: stack.path.last,
+                                  turns: turns, accountID: ogs.user?.id)
+    }
+
+    func body(content: Content) -> some View {
+        if Self.isSupported {
+            content
+                .background { CommandWindowReader(target: window).frame(width: 0, height: 0) }
+                .environment(\.commandWindow, window)
+                .focusedSceneValue(\.windowNavigation, published)
+                .onChange(of: state, initial: true) { _, new in
+                    published = new.map { WindowCommandTarget(window: window, nav: nav, ogs: ogs, state: $0) }
+                }
+        } else {
+            content
+        }
+    }
+}
+
+/// The shortcuts match the sidebar order. Signed-out destinations remain
+/// discoverable in the menu, with their commands disabled.
+struct WindowNavigationCommands: Commands {
+    @FocusedValue(\.windowNavigation) private var target
+    @FocusedValue(\.windowDismiss) private var dismiss
+    @FocusedBinding(\.homeLayout) private var layout
+
+    private var signedIn: Bool { target?.state.signedIn == true }
+    private var onHome: Bool { target?.state.root == .home && target?.state.top == nil && signedIn && layout != nil }
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Game…") { target?.newGame() }
+                .keyboardShortcut("n")
+                .disabled(!signedIn)
+            Button("New Window") {
+                UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest())
+            }
+            .keyboardShortcut("n", modifiers: [.command, .shift])
+            .disabled(!UIApplication.shared.supportsMultipleScenes)
+        }
+        CommandGroup(after: .sidebar) {
+            Divider()
+            Toggle("as Boards", isOn: selection(.full))
+                .disabled(!onHome)
+            Toggle("as List", isOn: selection(.compact))
+                .disabled(!onHome)
+        }
+        CommandMenu("Go") {
+            Button("Back") {
+                guard let target, target.isCurrent else { return }
+                if let dismiss { dismiss() } else { target.pop() }
+            }
+            .keyboardShortcut("[")
+            .disabled(target == nil || (dismiss == nil && target?.state.top == nil))
+            Divider()
+            Button("Home") { target?.select(.home) }.keyboardShortcut("1")
+                .disabled(target == nil)
+            Button("Public Games") { target?.select(.publicGames) }.keyboardShortcut("2")
+                .disabled(target == nil)
+            Button("Messages") { target?.select(.privateMessages) }.keyboardShortcut("3")
+                .disabled(!signedIn)
+            Button("Profile") { target?.select(.profile) }.keyboardShortcut("4")
+                .disabled(!signedIn)
+            Button("Web Version") { target?.select(.browser) }.keyboardShortcut("5")
+                .disabled(target == nil)
+            Divider()
+            Button("Next Game That Needs You") { target?.turn(target?.state.turns.next) }
+                .keyboardShortcut(.tab, modifiers: .control)
+                .disabled(target?.state.turns.next == nil)
+            Button("Previous Game That Needs You") { target?.turn(target?.state.turns.previous) }
+                .keyboardShortcut(.tab, modifiers: [.control, .shift])
+                .disabled(target?.state.turns.previous == nil)
+        }
+    }
+
+    private func selection(_ mode: GameCell.CellDisplayMode) -> Binding<Bool> {
+        Binding(get: { onHome && layout == mode }, set: { _ in
+            guard onHome, target?.isCurrent == true else { return }
+            layout = mode
+        })
+    }
+}

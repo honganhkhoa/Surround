@@ -244,6 +244,26 @@ struct PageWriter {
 
     private init() {}
 }
+
+/// Follow Home's order. A game can briefly be in two sections while its
+/// clock is being classified. Each turn is visited once, and a single
+/// game already on screen is never offered as its own successor.
+struct GameTurnCycle: Equatable {
+    let next: Int?
+    let previous: Int?
+
+    init(waiting: [Int], current: Int?) {
+        var seen = Set<Int>()
+        let ids = waiting.filter { $0 > 0 && seen.insert($0).inserted }
+        if let current, let index = ids.firstIndex(of: current) {
+            next = ids.count < 2 ? nil : ids[(index + 1) % ids.count]
+            previous = ids.count < 2 ? nil : ids[(index + ids.count - 1) % ids.count]
+        } else {
+            next = ids.first
+            previous = ids.last
+        }
+    }
+}
 #endif
 
 /// What the window shows over its tabs. The selected tab itself is the
@@ -970,6 +990,26 @@ class NavigationService: ObservableObject {
     /// and for every open. Nothing is published when it is selected already.
     func select(_ tab: RootView) {
         if rootView != tab { rootView = tab }
+    }
+
+    /// Like a click on Home or a switch from the game picker. Leave
+    /// unrelated tabs alone, including the conversation under a profile.
+    func visitTurn(_ game: Game) {
+        let home = stack(for: .home)
+        select(.home)
+        if home.isOnTop(.homeGame) {
+            switchHomesGame(to: game, in: home)
+        } else {
+            showHomeGame(game, in: home)
+        }
+    }
+
+    func chooseWindowDestination(_ tab: RootView) {
+        if tab == .profile, Self.usesIPadAccountSheets {
+            main.accountSheet = .profile
+        } else {
+            select(tab)
+        }
     }
 
     /// The selected tab, for the tab bar, the sidebar and the menu, which

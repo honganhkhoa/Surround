@@ -11,6 +11,47 @@ final class StackRouterTests: XCTestCase {
     private var firstPlayer: User { User(username: "First player", id: 101) }
     private var secondPlayer: User { User(username: "Second player", id: 102) }
 
+    func testGameTurnCycleFollowsHomeOrderWithoutRepeats() {
+        func check(_ waiting: [Int], from current: Int?, next: Int?, previous: Int?,
+                   line: UInt = #line) {
+            let cycle = GameTurnCycle(waiting: waiting, current: current)
+            XCTAssertEqual(cycle.next, next, line: line)
+            XCTAssertEqual(cycle.previous, previous, line: line)
+        }
+        check([], from: nil, next: nil, previous: nil)
+        check([-1, 0, 11], from: nil, next: 11, previous: 11)
+        check([11, 11], from: 11, next: nil, previous: nil)
+        let ids = [11, 22, 11, 33, 22]
+        check(ids, from: nil, next: 11, previous: 33)
+        check(ids, from: 44, next: 11, previous: 33)
+        check(ids, from: 11, next: 22, previous: 33)
+        check(ids, from: 22, next: 33, previous: 11)
+        check(ids, from: 33, next: 11, previous: 22)
+    }
+
+    @MainActor
+    func testNextTurnReusesHomeGameAndPreservesOtherTabsAndWindows() {
+        let nav = NavigationService()
+        let other = NavigationService()
+        let home = nav.stack(for: .home)
+        let messages = nav.stack(for: .privateMessages)
+        let first = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(41))
+        let next = Game(width: 9, height: 9, blackName: "Black", whiteName: "White", gameId: .OGS(42))
+        nav.chooseWindowDestination(.privateMessages)
+        messages.push(.conversation(101))
+        other.showHomeGame(next)
+        nav.visitTurn(first)
+        XCTAssertEqual(nav.rootView, .home)
+        XCTAssertEqual(home.path, [.homeGame])
+        XCTAssertEqual(home.pages[.homeGame]?.gameID, 41)
+        XCTAssertEqual(other.stack(for: .home).pages[.homeGame]?.gameID, 42)
+        nav.visitTurn(next)
+        XCTAssertEqual(home.path, [.homeGame])
+        XCTAssertEqual(home.pages[.homeGame]?.gameID, 42)
+        XCTAssertEqual(messages.path, [.conversation(101)])
+        XCTAssertEqual(other.stack(for: .home).path, [.homeGame])
+    }
+
     #if targetEnvironment(macCatalyst)
     @MainActor
     func testMacStoreBelongsToTheWindowAndYieldsToADeepLink() throws {

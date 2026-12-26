@@ -246,7 +246,7 @@ struct HomeView: View {
     #if targetEnvironment(macCatalyst)
     private var margin: CGFloat { HomeLayout.bandMargin }
     private var gamesOnMyMove: Int {
-        userTurnGames.count + ogs.liveGames.filter { ogs.isOnUserTurn(game: $0) }.count
+        ogs.gamesNeedingAction.count
     }
     #else
     private var margin: CGFloat { usesBands ? HomeLayout.bandMargin : HomeLayout.listMargin }
@@ -874,7 +874,7 @@ struct HomeView: View {
     /// New game with your preferred settings beside it, in the action color,
     /// first in Home's list.
     private var newGameCapsule: some View {
-        HomeNewGameCapsule(newGame: { nav.home.showingNewGameView = true }) {
+        HomeNewGameCapsule(newGame: { nav.beginNewGame() }) {
             preferredSettingsMenu
         }
     }
@@ -1038,21 +1038,6 @@ struct HomeView: View {
         }
     }
 
-    private var initialNewGameOption: NewGameView.NewGameOption {
-        switch SurroundUITestContract.compatibilityScene {
-        case .quickMatch?:
-            .quickMatch
-        case .openChallenges?, .rengoOpenChallenges?:
-            .openChallenges
-        case .customGame?:
-            .custom
-        default:
-            SurroundUITestContract.isCapturingAppStoreScreenshots
-                ? .openChallenges
-                : .quickMatch
-        }
-    }
-
     var body: some View {
         return VStack {
             if ogs.isLoggedIn {
@@ -1070,7 +1055,7 @@ struct HomeView: View {
                     MacHomeToolbar(moveCount: gamesOnMyMove, theme: theme, displayMode: $displayMode,
                                    newsCount: ThemeNews.unseen(seenThemes).count,
                                    showThemes: { nav.showMacStore(.themes) },
-                                   newGame: { nav.home.showingNewGameView = true }) {
+                                   newGame: { nav.beginNewGame() }) {
                         preferredSettingsMenu
                     }
                 }
@@ -1126,7 +1111,7 @@ struct HomeView: View {
                 OGSService.previewHome { [nav, ogs, stackRouter] in
                     if OGSService.previewIntroEnabled {
                         OGSService.previewMark("Open")
-                        nav.home.showingNewGameView = true
+                        nav.beginNewGame()
                     } else if let game = ogs.activeGames[SurroundUITestContract.fixtureGameID] {
                         nav.showHomeGame(game, showsCarousel: true, in: stackRouter)
                     } else {
@@ -1199,42 +1184,9 @@ struct HomeView: View {
         ))
         #endif
         .surroundTheme(theme)
-        .sheet(isPresented: $nav.home.showingNewGameView) {
-            AppNavigationStack {
-                NewGameView(newGameOption: initialNewGameOption)
-                    .navigationTitle("New game")
-                    .navigationBarTitleDisplayMode(.inline)
-                    #if DEBUG && MAIN_APP
-                    .modifier(CompatibilityScreenshotReadinessModifier(
-                        scene: SurroundUITestContract.compatibilityScene
-                            .flatMap { $0.isNewGame ? $0 : nil }
-                    ))
-                    #endif
-                    #if targetEnvironment(macCatalyst)
-                    .toolbar(.hidden, for: .navigationBar)
-                    #else
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button(action: { nav.home.showingNewGameView = false }) {
-                                Label("Close", systemImage: "xmark")
-                            }
-                            .labelStyle(.iconOnly)
-                            .accessibilityIdentifier(
-                                SurroundUITestContract.AccessibilityID.newGameClose
-                            )
-                        }
-                    }
-                    #endif
-                    .environmentObject(ogs)
-                    .environmentObject(nav)
-            }
-            .takesNavigation(of: nav)
-            #if targetEnvironment(macCatalyst)
-            .macSheetSize(width: 640, height: 560)
-            #else
-            .presentationSizing(.page)
-            #endif
-        }
+        .focusedSceneValue(\.homeLayout,
+                           WindowCommandHost.isSupported && isVisible && ogs.isLoggedIn ? $displayMode : nil)
+        .modifier(NewGamePresenter(inWindow: false))
         .sheet(isPresented: $nav.home.showingPreferredSettings) {
             AppNavigationStack {
                 PreferredSettingsView(startsCreatingNewSetting: preferredSettingsStartsWithNewSetting)
@@ -1316,6 +1268,73 @@ struct HomeView: View {
                 || recentFinishedLoadState == .loading
                 || recentFinishedLoadState == .failed
         ))
+    }
+}
+
+/// The keyboard opens New Game from any tab on Mac and iPad. Keep the
+/// same sheet on Home on iPhone, including its existing presentation style.
+struct NewGamePresenter: ViewModifier {
+    let inWindow: Bool
+    @EnvironmentObject private var nav: NavigationService
+    @EnvironmentObject private var ogs: OGSService
+
+    private var initialNewGameOption: NewGameView.NewGameOption {
+        switch SurroundUITestContract.compatibilityScene {
+        case .quickMatch?:
+            .quickMatch
+        case .openChallenges?, .rengoOpenChallenges?:
+            .openChallenges
+        case .customGame?:
+            .custom
+        default:
+            SurroundUITestContract.isCapturingAppStoreScreenshots
+                ? .openChallenges
+                : .quickMatch
+        }
+    }
+
+    func body(content: Content) -> some View {
+        if inWindow == WindowCommandHost.isSupported {
+            content
+                .sheet(isPresented: $nav.home.showingNewGameView) {
+                    AppNavigationStack {
+                        NewGameView(newGameOption: initialNewGameOption)
+                            .navigationTitle("New game")
+                            .navigationBarTitleDisplayMode(.inline)
+                            #if DEBUG && MAIN_APP
+                            .modifier(CompatibilityScreenshotReadinessModifier(
+                                scene: SurroundUITestContract.compatibilityScene
+                                    .flatMap { $0.isNewGame ? $0 : nil }
+                            ))
+                            #endif
+                            #if targetEnvironment(macCatalyst)
+                            .toolbar(.hidden, for: .navigationBar)
+                            #else
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button(action: { nav.home.showingNewGameView = false }) {
+                                        Label("Close", systemImage: "xmark")
+                                    }
+                                    .labelStyle(.iconOnly)
+                                    .accessibilityIdentifier(
+                                        SurroundUITestContract.AccessibilityID.newGameClose
+                                    )
+                                }
+                            }
+                            #endif
+                            .environmentObject(ogs)
+                            .environmentObject(nav)
+                    }
+                    .takesNavigation(of: nav)
+                    #if targetEnvironment(macCatalyst)
+                    .macSheetSize(width: 640, height: 560)
+                    #else
+                    .presentationSizing(.page)
+                    #endif
+                }
+        } else {
+            content
+        }
     }
 }
 

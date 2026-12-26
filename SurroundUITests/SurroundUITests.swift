@@ -1349,6 +1349,31 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     }
 
     #if targetEnvironment(macCatalyst)
+    func testMacWindowShortcutsPreserveTheSelectedTabsAndCycleThroughTurns() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1160, height: 740))
+        let live = id.gameDetail(Contract.fixtureGameID)
+        let correspondence = id.gameDetail(Contract.homeStatesLowTimeGameID)
+        let home = element(id.homeNewGame, in: app)
+        app.typeKey(.tab, modifierFlags: [.control])
+        element(live, in: app)
+        app.typeKey(.tab, modifierFlags: [.control])
+        element(correspondence, in: app)
+        app.typeKey(.tab, modifierFlags: [.shift, .control])
+        element(live, in: app)
+        app.typeKey("2", modifierFlags: [.command])
+        element(id.screenPublicGames, in: app)
+        app.typeKey("n", modifierFlags: [.command])
+        element(id.quickMatchFind, in: app)
+        app.typeKey(.escape, modifierFlags: [])
+        element(id.screenPublicGames, in: app)
+        app.typeKey("1", modifierFlags: [.command])
+        element(live, in: app)
+        app.typeKey("[", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 5) { home.exists && home.isHittable })
+    }
+
     func testMacGamePanelsAndClocks() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

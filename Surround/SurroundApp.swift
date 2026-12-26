@@ -70,10 +70,17 @@ struct SurroundApp: App {
         .windowResizability(.contentMinSize)
         // View > Activity, the keyboard's way to the window's Activity.
         .commands {
+            WindowNavigationCommands()
             ActivityMenuCommands()
             MacGameLayoutCommands()
             MacWindowCommands()
             MacStoreCommands()
+        }
+        #else
+        .commands {
+            if WindowCommandHost.isSupported {
+                WindowNavigationCommands()
+            }
         }
         #endif
         #if DEBUG && MAIN_APP

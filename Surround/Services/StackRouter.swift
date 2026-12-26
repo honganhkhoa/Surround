@@ -1453,6 +1453,7 @@ struct AppNavigationLink<Label: View, Destination: View>: View {
                 .environment(\.sceneTitleConnectionLine, nil)
                 .activityCustomBar(.pushed)
                 .modifier(AppNavigationContentLayout())
+                .modifier(DirectDestinationCommands())
         } label: {
             label
         }
@@ -1471,6 +1472,7 @@ extension View {
                 .environment(\.sceneTitleConnectionLine, nil)
                 .activityCustomBar(.pushed)
                 .modifier(AppNavigationContentLayout())
+                .modifier(DirectDestinationCommands())
         }
     }
 }
