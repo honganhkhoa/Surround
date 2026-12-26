@@ -4741,7 +4741,7 @@ class OGSService: ObservableObject {
     }
 
     func submitMove(move: Move, forGame game: Game) -> AnyPublisher<Void, Error> {
-        return Future<Void, Error> { promise in
+        return Future<Void, Error> { [self] promise in
             #if DEBUG && MAIN_APP
             if Self.previewOpeningEnabled, game.ogsID == SurroundUITestContract.fixtureGameID {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {

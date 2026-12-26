@@ -184,12 +184,12 @@ struct GameLinkReceiver: ViewModifier {
         if item.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
             // Ask for the URL representation alone. In particular, never
             // read a file or interpret a file URL as a web shortcut.
-            item.loadObject(ofClass: URL.self) { url, _ in
+            _ = item.loadObject(ofClass: URL.self) { url, _ in
                 let value = url?.absoluteString
                 Task { @MainActor in completion(value) }
             }
         } else if item.canLoadObject(ofClass: String.self) {
-            item.loadObject(ofClass: String.self) { text, _ in
+            _ = item.loadObject(ofClass: String.self) { text, _ in
                 Task { @MainActor in completion(text) }
             }
         } else {
