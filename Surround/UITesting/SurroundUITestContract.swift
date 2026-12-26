@@ -1111,6 +1111,14 @@ enum SurroundUITestContract {
             "messages.row.\(playerID)"
         }
 
+        static func gameMenuOpen(_ gameID: Int) -> String {
+            "game.menu.open.\(gameID)"
+        }
+
+        static func gameMenuBrowser(_ gameID: Int) -> String {
+            "game.menu.browser.\(gameID)"
+        }
+
         static func profileGameMenuEntry(_ gameID: Int, _ playerID: Int) -> String {
             "profile.entry.game-menu.\(gameID).\(playerID)"
         }

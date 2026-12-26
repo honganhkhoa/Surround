@@ -79,10 +79,12 @@ struct PublicGamesList: View {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 300))]) {
                     ForEach(ogs.sortedPublicGames) { game in
-                        Button(action: { nav.showPublicGame(game, in: stackRouter) }) {
+                        let open = { nav.showPublicGame(game, in: stackRouter) }
+                        Button(action: open) {
                             GameCell(game: game)
                                 .modifier(HomeCardOnScene(padding: 12))
                         }
+                        .modifier(GameRowMenu(game: game, open: open))
                         .accessibilityIdentifier(
                             SurroundUITestContract.AccessibilityID.publicGame(game)
                         )

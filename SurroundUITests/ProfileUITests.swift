@@ -1211,6 +1211,32 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.screenshotPrimaryGameID), in: app)
     }
 
+    func testGameRowOpenActionsKeepHomeAsTheOrigin() throws {
+        #if !targetEnvironment(macCatalyst)
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Mac and iPad row actions")
+        #endif
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchProfileContent()
+        let gameID = Contract.screenshotPrimaryGameID
+        let row = elementAfterScrolling(id.homeGame(gameID), in: app)
+        let open = openProfileContextMenu(for: row, expecting: id.gameMenuOpen(gameID),
+                                          title: "Open", in: app)
+        XCTAssertTrue(menuButton(id.gameMenuBrowser(gameID), title: "Open in browser", in: app).exists)
+        XCTAssertTrue(menuButton(id.profileGameMenuEntry(gameID, Contract.profileFixtureOpponentID),
+                                 title: "View Profile", in: app).exists)
+        tap(open, description: "Open this game from its context menu", in: app)
+        element(id.gameDetail(gameID), in: app)
+        #if targetEnvironment(macCatalyst)
+        goBack(in: app)
+        #else
+        let back = try XCTUnwrap(backButtonOfPushedScreen(in: app))
+        tap(back, description: "Return to Home", in: app)
+        #endif
+        element(id.screenHome, in: app)
+        XCTAssertTrue(row.exists(within: 5))
+    }
+
     func testHomeGameMenusOpenOpponentProfilesWithoutOpeningGames() {
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,

@@ -2098,7 +2098,7 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
 
     // UIKit identifies the back control on recent systems. Older releases
     // leave it as the unidentified first button of the titled bar.
-    private func backButtonOfPushedScreen(in app: XCUIApplication) -> XCUIElement? {
+    func backButtonOfPushedScreen(in app: XCUIApplication) -> XCUIElement? {
         let identifiedBack = app.navigationBars.buttons.matching(identifier: "BackButton").firstMatch
         if identifiedBack.exists {
             return identifiedBack

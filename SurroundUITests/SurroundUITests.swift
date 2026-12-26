@@ -1610,6 +1610,40 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 8) { !tree.exists && board.frame.maxX <= chat.frame.minX })
     }
 
+    func testMacChatPointerReturnsToThePinnedPreview() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.gameChat.rawValue,
+        ], size: CGSize(width: 1200, height: 760), screen: id.gameBoard)
+        let board = element(id.gameBoard, in: app)
+        board.hover()
+        let live = try XCTUnwrap(board.value as? String)
+        let variationID = id.gameChatLine("app-store-chat-variation")
+        let message = revealChatItem(variationID, in: app, matching: .button)
+        message.hover()
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            (board.value as? String)?.hasPrefix("variation:91:ii-hh-hi-cq") == true
+        })
+        assertNotSelected(variationID, in: app)
+        board.hover()
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live })
+        click(message, name: "Pin this variation")
+        assertSelected(variationID, in: app)
+        let pinned = try XCTUnwrap(board.value as? String)
+        let move = revealChatItem(id.gameChatMove(91), in: app, matching: .button)
+        move.hover()
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            (board.value as? String)?.hasPrefix("position:91:") == true
+        })
+        board.hover()
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == pinned })
+        assertSelected(variationID, in: app)
+        click(message, name: "Unpin this variation")
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live })
+    }
+
     func testMacChatVariationOpensInAnalysisOnlyOnRequest() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

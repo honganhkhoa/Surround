@@ -286,22 +286,43 @@ struct GameCell: View {
     }
 
     var body: some View {
-        Group {
-            if let opensGame {
-                cellContent
-                    .onTapGesture(perform: opensGame)
-            } else {
-                cellContent
-            }
+        if let opensGame {
+            cellContent
+                .onTapGesture(perform: opensGame)
+                .modifier(GameRowMenu(game: game, open: opensGame))
+        } else {
+            // Public Games supplies one button for the entire card. It
+            // owns its menu too, including the area around the board.
+            cellContent
         }
-        .modifier(GamePlayerProfileMenu(game: game))
     }
 }
 
-/// Game rows keep their normal tap action, with player navigation available
-/// through the same contextual menu on touch and pointer platforms.
-struct GamePlayerProfileMenu: ViewModifier {
+/// Local and demo games have no web destination. Every row supplies the
+/// action it already uses so opening a result keeps its navigation stack.
+struct GameRowOpenActions: View {
+    let game: Game
+    let open: () -> Void
+
+    var body: some View {
+        if WindowCommandHost.isSupported, let id = game.ogsID, id > 0 {
+            Button(action: open) {
+                Label("Open", systemImage: "arrow.up.forward.app")
+            }
+            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameMenuOpen(id))
+            if let url = game.ogsURL {
+                Button { SystemPlatformServices.shared.open(url) } label: {
+                    Label("Open in browser", systemImage: "safari")
+                }
+                .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameMenuBrowser(id))
+            }
+        }
+    }
+}
+
+struct GameRowMenu: ViewModifier {
     @ObservedObject var game: Game
+    let open: () -> Void
     @EnvironmentObject private var ogs: OGSService
     @Environment(\.openPlayerProfile) private var openPlayerProfile
 
@@ -326,23 +347,25 @@ struct GamePlayerProfileMenu: ViewModifier {
 
     func body(content: Content) -> some View {
         let profilePlayers = players
-        if let openPlayerProfile,
-           let gameID = game.ogsID,
-           gameID > 0,
-           !profilePlayers.isEmpty {
+        if let gameID = game.ogsID, gameID > 0,
+           WindowCommandHost.isSupported || (openPlayerProfile != nil && !profilePlayers.isEmpty) {
             content.contextMenu {
-                ForEach(profilePlayers, id: \.id) { player in
-                    Button {
-                        openPlayerProfile(player)
-                    } label: {
-                        Label("View Profile", systemImage: "person.crop.circle")
-                        Text(verbatim: player.usernameAndRank)
-                    }
-                    .accessibilityIdentifier(
-                        SurroundUITestContract.AccessibilityID.profileGameMenuEntry(
-                            gameID, player.id
+                GameRowOpenActions(game: game, open: open)
+                if let openPlayerProfile, !profilePlayers.isEmpty {
+                    if WindowCommandHost.isSupported { Divider() }
+                    ForEach(profilePlayers, id: \.id) { player in
+                        Button {
+                            openPlayerProfile(player)
+                        } label: {
+                            Label("View Profile", systemImage: "person.crop.circle")
+                            Text(verbatim: player.usernameAndRank)
+                        }
+                        .accessibilityIdentifier(
+                            SurroundUITestContract.AccessibilityID.profileGameMenuEntry(
+                                gameID, player.id
+                            )
                         )
-                    )
+                    }
                 }
             }
         } else {

@@ -419,7 +419,7 @@ struct HomeGameRow: View {
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: opensGame)
-        .modifier(GamePlayerProfileMenu(game: game))
+        .modifier(GameRowMenu(game: game, open: opensGame))
     }
 
     private func board(_ facts: HomeGameFacts) -> some View {
@@ -542,7 +542,7 @@ struct HomeGameTile: View {
         .padding(HomeLayout.largeTilePadding)
         .contentShape(Rectangle())
         .onTapGesture(perform: opensGame)
-        .modifier(GamePlayerProfileMenu(game: game))
+        .modifier(GameRowMenu(game: game, open: opensGame))
     }
 }
 
@@ -610,7 +610,7 @@ struct MacHomeGameCard: View {
         }
         .modifier(MacHomeCellSurface(showsSeparator: showsSeparator, cornerRadius: style == .row ? 0 : 10))
         .onTapGesture(perform: opensGame)
-        .modifier(GamePlayerProfileMenu(game: game))
+        .modifier(GameRowMenu(game: game, open: opensGame))
     }
 
     private var metadata: String {

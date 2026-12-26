@@ -568,9 +568,11 @@ struct GameControlRow: View {
                     }
                 }
             }
-            Section {
-                Button(action: { SystemPlatformServices.shared.open(game.ogsURL!) }) {
-                    Label("Open in browser", systemImage: "safari")
+            if let id = game.ogsID, id > 0, let url = game.ogsURL {
+                Section {
+                    Button(action: { SystemPlatformServices.shared.open(url) }) {
+                        Label("Open in browser", systemImage: "safari")
+                    }
                 }
             }
             if game.isUserPlaying && game.gamePhase != .finished {

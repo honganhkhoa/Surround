@@ -266,7 +266,9 @@ struct HistoryGameCell: View {
 
     @ViewBuilder
     private var historyMenu: some View {
+        GameRowOpenActions(game: game, open: action)
         if let openPlayerProfile, let gameID = game.ogsID, gameID > 0 {
+            if WindowCommandHost.isSupported && !profilePlayers.isEmpty { Divider() }
             ForEach(profilePlayers, id: \.id) { player in
                 Button {
                     openPlayerProfile(player)
