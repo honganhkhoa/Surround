@@ -1343,7 +1343,10 @@ struct BoardAppearance: Equatable {
             highlight: .white,
             shade: Color(red: 0.8, green: 0.8, blue: 0.8),
             flat: .white,
-            outline: .gray,
+            // The stone and wood are constant across appearances. System
+            // gray in Mac Dark falls below 3:1 against both. This edge
+            // clears 3:1 on wood and 6:1 on the stone in either appearance.
+            outline: Color(white: 0.38),
             // Dark enough to read on white stones at thumbnail sizes too.
             lastMove: Color(white: 0.3),
             label: .black
