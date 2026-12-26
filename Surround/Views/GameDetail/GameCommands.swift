@@ -1,0 +1,227 @@
+//
+//  GameCommands.swift
+//  Surround
+//
+
+import SwiftUI
+
+/// The toolbar owns panel changes, including focus dismissal and Zen's
+/// transition. The game view owns the board, the pending stone and the tree.
+struct GameToolbarActions {
+    let chat: Bool
+    let analysis: Bool
+    let zen: Bool
+    let setChat: (Bool) -> Void
+    let setAnalysis: (Bool) -> Void
+    let setZen: (Bool) -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var gameToolbarActions: GameToolbarActions?
+}
+
+extension FocusedValues {
+    @Entry var gameCommands: PublishedGameCommands?
+}
+
+@MainActor
+struct GameCommandTarget {
+    /// Publish a new target only for a meaningful change. Publishing a
+    /// freshly built closure or binding on every pass can cause a focus loop.
+    struct Selection: Equatable {
+        let game: ObjectIdentifier
+        let position: ObjectIdentifier
+        let account: Int?
+        let pending: Move?
+        let actions: Set<GamePlayAction>
+        let selected: ObjectIdentifier?
+        let steps: Set<AnalysisNavigation.Step>
+        let preview: Bool
+        let analysis: Bool
+        let playback: Bool
+        let chat: Bool
+        let zen: Bool
+        let coordinates: Bool
+        let editing: Bool
+        let canEstimateAnalysis: Bool
+    }
+
+    let nav: NavigationService
+    let controls: GamePlayControls
+    let toolbar: GameToolbarActions
+    let session: ChatSessionState
+    let analysis: AnalysisNavigation?
+    let setCoordinates: (Bool) -> Void
+    let estimateAnalysis: () -> Void
+    let isVisible: () -> Bool
+
+    var selection: Selection {
+        let game = controls.game
+        let available = controls.availability.actions
+        let steps = analysis.map { actions in
+            Set(AnalysisNavigation.Step.allCases.filter { actions.destination(for: $0) != nil })
+        } ?? []
+        return Selection(game: ObjectIdentifier(game), position: ObjectIdentifier(game.currentPosition),
+                         account: controls.ogs.user?.id, pending: controls.pendingMove.wrappedValue,
+                         actions: available, selected: analysis?.selectedPosition.map(ObjectIdentifier.init),
+                         steps: steps, preview: controls.hasPreview, analysis: toolbar.analysis,
+                         playback: !game.analysisAvailable, chat: toolbar.chat, zen: toolbar.zen,
+                         coordinates: coordinates, editing: session.wantsInputFocus,
+                         canEstimateAnalysis: analysis?.selectedPosition != nil && game.analysisAvailable)
+    }
+    let coordinates: Bool
+
+    /// A published menu represents one particular state of the game.
+    /// Re-read live references when the menu item or shortcut fires.
+    func accepts(_ snapshot: Selection, in scene: WindowCommandTarget, needsBoardFocus: Bool) -> Bool {
+        guard scene.nav === nav, scene.isCurrent, isVisible(), snapshot == selection,
+              controls.state.matches(gameID: controls.game.ID, accountID: snapshot.account),
+              controls.state.confirmation == nil, controls.state.rematchPresentation == nil else { return false }
+        return !needsBoardFocus || (!session.wantsInputFocus && !scene.window.isEditingText)
+    }
+
+    func focusChat() {
+        if !toolbar.chat { toolbar.setChat(true) }
+        session.requestInputFocus()
+    }
+}
+
+/// The commands keep the snapshot that was actually drawn. An old menu must
+/// never submit a newer stone, even if it would also be legal to play.
+@MainActor
+struct PublishedGameCommands {
+    let target: GameCommandTarget
+    let selection: GameCommandTarget.Selection
+}
+
+struct GameCommandFocus: ViewModifier {
+    let target: GameCommandTarget?
+    @State private var published: PublishedGameCommands?
+    @State private var appeared = false
+
+    func body(content: Content) -> some View {
+        if WindowCommandHost.isSupported {
+            let selection = appeared ? target?.selection : nil
+            content
+                .focusedSceneValue(\.gameCommands, published)
+                .onAppear { appeared = true }
+                .onChange(of: selection, initial: true) { _, value in
+                    if let value, let target {
+                        published = PublishedGameCommands(target: target, selection: value)
+                    } else {
+                        published = nil
+                    }
+                }
+                .onDisappear {
+                    appeared = false
+                    published = nil
+                }
+        } else {
+            content
+        }
+    }
+}
+
+struct GameCommands: Commands {
+    @FocusedValue(\.windowNavigation) private var scene
+    @FocusedValue(\.gameCommands) private var game
+
+    private var selection: GameCommandTarget.Selection? {
+        guard let scene, let game, game.target.nav === scene.nav,
+              scene.state.accountID == game.selection.account else { return nil }
+        return game.selection
+    }
+
+    private var usingBoard: Bool { selection?.editing == false }
+    private var showsTools: Bool { selection?.zen == false }
+
+    private func run(needsBoardFocus: Bool = false, _ action: (GameCommandTarget) -> Void) {
+        guard let scene, let game, let selection,
+              game.target.accepts(selection, in: scene, needsBoardFocus: needsBoardFocus) else { return }
+        action(game.target)
+    }
+
+    private func toggled(_ key: KeyPath<GameCommandTarget.Selection, Bool>,
+                         _ change: @escaping (GameCommandTarget, Bool) -> Void) -> Binding<Bool> {
+        Binding(get: { selection?[keyPath: key] == true }, set: { value in run { change($0, value) } })
+    }
+
+    private func allows(_ action: GamePlayAction) -> Bool {
+        usingBoard && selection?.actions.contains(action) == true
+    }
+
+    private func play(_ action: GamePlayAction) {
+        guard allows(action) else { return }
+        run(needsBoardFocus: true) { $0.controls.perform(action) }
+    }
+
+    private func step(_ title: LocalizedStringKey, _ step: AnalysisNavigation.Step,
+                      _ key: KeyEquivalent, modifiers: EventModifiers = []) -> some View {
+        let enabled = usingBoard && selection?.steps.contains(step) == true
+        return Button(title) {
+            run(needsBoardFocus: true) { $0.analysis?.follow(step) }
+        }
+        .keyboardShortcut(enabled ? KeyboardShortcut(key, modifiers: modifiers) : nil)
+        .disabled(!enabled)
+    }
+
+    var body: some Commands {
+        CommandGroup(after: .sidebar) {
+            Divider()
+            Toggle("Chat", isOn: toggled(\.chat) { $0.toolbar.setChat($1) })
+                .keyboardShortcut("c", modifiers: [.command, .option])
+                .disabled(!showsTools)
+            Toggle(selection?.playback == true ? "Playback" : "Analysis",
+                   isOn: toggled(\.analysis) { $0.toolbar.setAnalysis($1) })
+                .keyboardShortcut("a", modifiers: [.command, .option])
+                .disabled(!showsTools)
+            Toggle("Zen Mode", isOn: toggled(\.zen) { $0.toolbar.setZen($1) })
+                .keyboardShortcut("z", modifiers: [.command, .control])
+                .disabled(selection == nil)
+            Toggle("Board Coordinates", isOn: toggled(\.coordinates) { $0.setCoordinates($1) })
+                .keyboardShortcut("b", modifiers: [.command, .option])
+                .disabled(selection == nil)
+        }
+        CommandMenu("Game") {
+            Button("Submit Move") { play(.submit) }
+                .keyboardShortcut(allows(.submit) ? KeyboardShortcut(.return, modifiers: .command) : nil)
+                .disabled(!allows(.submit))
+            if selection?.zen == true && !allows(.clear) {
+                Button("Exit Zen Mode") { run(needsBoardFocus: true) { $0.toolbar.setZen(false) } }
+                    .keyboardShortcut(usingBoard ? KeyboardShortcut(.escape, modifiers: []) : nil)
+                    .disabled(!usingBoard)
+            } else {
+                Button("Clear Pending Stone") { play(.clear) }
+                    .keyboardShortcut(allows(.clear) ? KeyboardShortcut(.escape, modifiers: []) : nil)
+                    .disabled(!allows(.clear))
+            }
+            Button("Pass…") { play(.pass) }.disabled(!allows(.pass))
+            Button("Request Undo") { play(.undo) }.disabled(!allows(.undo))
+            if selection?.actions.contains(.cancel) == true {
+                Button("Cancel Game…") { play(.cancel) }.disabled(!allows(.cancel))
+            } else {
+                Button("Resign…") { play(.resign) }.disabled(!allows(.resign))
+            }
+            Button("Accept Removed Stones…") { play(.acceptScore) }.disabled(!allows(.acceptScore))
+            Divider()
+            Button("Estimate Score") {
+                if selection?.canEstimateAnalysis == true {
+                    run(needsBoardFocus: true) { $0.estimateAnalysis() }
+                } else {
+                    play(.estimate)
+                }
+            }
+            .disabled(!usingBoard || !(allows(.estimate) || selection?.canEstimateAnalysis == true))
+            Button("Focus Chat") { run { $0.focusChat() } }
+                .keyboardShortcut("l", modifiers: [.command, .option])
+                .disabled(!showsTools || scene?.state.signedIn != true)
+            Divider()
+            step("Previous Move", .previous, .leftArrow)
+            step("Next Move", .next, .rightArrow)
+            step("Previous Branch", .previousBranch, .upArrow)
+            step("Next Branch", .nextBranch, .downArrow)
+            step("First Move", .first, .leftArrow, modifiers: .command)
+            step("Back to Live", .live, .rightArrow, modifiers: .command)
+        }
+    }
+}

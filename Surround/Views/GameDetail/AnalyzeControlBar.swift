@@ -5,45 +5,39 @@
 
 import SwiftUI
 
-struct AnalyzeControlBar: View {
-    private enum ConditionalMoveQuickActionPresentation {
-        case labeled
-        case iconOnly
+/// Each arrow and its keyboard equivalent follow the same branch,
+/// including the remembered child when stepping back and then forward.
+struct AnalysisNavigation {
+    enum Step: CaseIterable {
+        case first, previous, next, live, previousBranch, nextBranch, fork
     }
 
-    typealias Estimate = AnalyzeChipEstimate
-
-    @ObservedObject var moveTree: MoveTree
+    let moveTree: MoveTree
     @Binding var selectedPosition: BoardPosition?
     @Binding var preferredNextPositionByPosition: [ObjectIdentifier: BoardPosition]
-    @Binding var boardTool: AnalyzeBoardTool
-    var markups: BoardMarkups
-    var analysisAvailable: Bool
-    var canShareVariation: Bool
-    var canAddConditionalMoves: Bool
-    var addReplacesConditionalVariations: Bool
-    var canRemoveConditionalMoves: Bool
-    var showsConditionalMoveQuickAction: Bool
-    var canDeleteSelectedBranch: Bool
-    var deletesConditionalVariations: Bool
-    var shareVariation: () -> Void
-    var addToConditionalMoves: () -> Void
-    var removeFromConditionalMoves: () -> Void
-    var deleteBranch: (BoardPosition) -> Void
-    var verticalTree = false
-    var currentPosition: BoardPosition? = nil
-    /// The estimate on the board, if any. Its chip takes the editing tools'
-    /// place: a tap on it clears the estimate.
-    var estimate: Estimate? = nil
-    var estimateScore: () -> Void = {}
-    var clearEstimate: () -> Void = {}
+    let currentPosition: BoardPosition?
 
-    // Home can switch games in place, keeping this bar and its state.
-    // The confirmation belongs to the exact branch that requested it.
-    @State private var pendingDeletion: BoardPosition?
-    #if SURROUND_ANIMATION_DIAGNOSTICS
-    @State private var animationObservationID = UUID()
-    #endif
+    func destination(for step: Step) -> BoardPosition? {
+        guard let selectedPosition,
+              moveTree.indexByBoardPosition[ObjectIdentifier(selectedPosition)] != nil else { return nil }
+        switch step {
+        case .first: return selectedPosition === moveTree.initialPosition ? nil : moveTree.initialPosition
+        case .previous: return previousPosition
+        case .next: return nextPosition
+        case .live: return livePosition
+        case .previousBranch: return previousBranch
+        case .nextBranch: return nextBranch
+        case .fork: return nearestForkDestination
+        }
+    }
+
+    func follow(_ step: Step) {
+        guard let destination = destination(for: step) else { return }
+        if step == .previous, let selectedPosition {
+            preferredNextPositionByPosition[ObjectIdentifier(destination)] = selectedPosition
+        }
+        selectedPosition = destination
+    }
 
     private var previousPosition: BoardPosition? {
         guard let selectedPosition,
@@ -120,6 +114,53 @@ struct AnalyzeControlBar: View {
         guard let currentPosition, selectedPosition !== currentPosition,
               moveTree.indexByBoardPosition[ObjectIdentifier(currentPosition)] != nil else { return nil }
         return currentPosition
+    }
+}
+
+struct AnalyzeControlBar: View {
+    private enum ConditionalMoveQuickActionPresentation {
+        case labeled
+        case iconOnly
+    }
+
+    typealias Estimate = AnalyzeChipEstimate
+
+    @ObservedObject var moveTree: MoveTree
+    @Binding var selectedPosition: BoardPosition?
+    @Binding var preferredNextPositionByPosition: [ObjectIdentifier: BoardPosition]
+    @Binding var boardTool: AnalyzeBoardTool
+    var markups: BoardMarkups
+    var analysisAvailable: Bool
+    var canShareVariation: Bool
+    var canAddConditionalMoves: Bool
+    var addReplacesConditionalVariations: Bool
+    var canRemoveConditionalMoves: Bool
+    var showsConditionalMoveQuickAction: Bool
+    var canDeleteSelectedBranch: Bool
+    var deletesConditionalVariations: Bool
+    var shareVariation: () -> Void
+    var addToConditionalMoves: () -> Void
+    var removeFromConditionalMoves: () -> Void
+    var deleteBranch: (BoardPosition) -> Void
+    var verticalTree = false
+    var currentPosition: BoardPosition? = nil
+    /// The estimate on the board, if any. Its chip takes the editing tools'
+    /// place: a tap on it clears the estimate.
+    var estimate: Estimate? = nil
+    var estimateScore: () -> Void = {}
+    var clearEstimate: () -> Void = {}
+
+    // Home can switch games in place, keeping this bar and its state.
+    // The confirmation belongs to the exact branch that requested it.
+    @State private var pendingDeletion: BoardPosition?
+    #if SURROUND_ANIMATION_DIAGNOSTICS
+    @State private var animationObservationID = UUID()
+    #endif
+
+    private var navigation: AnalysisNavigation {
+        AnalysisNavigation(moveTree: moveTree, selectedPosition: $selectedPosition,
+                           preferredNextPositionByPosition: $preferredNextPositionByPosition,
+                           currentPosition: currentPosition)
     }
 
     var body: some View {
@@ -280,14 +321,14 @@ struct AnalyzeControlBar: View {
                 systemImage: verticalTree ? "arrow.left" : "arrow.up",
                 accessibilityIdentifier: SurroundUITestContract
                     .AccessibilityID.gameAnalyzePreviousBranch,
-                destination: previousBranch
+                step: .previousBranch
             )
             controlButton(
                 "Next branch",
                 systemImage: verticalTree ? "arrow.right" : "arrow.down",
                 accessibilityIdentifier: SurroundUITestContract
                     .AccessibilityID.gameAnalyzeNextBranch,
-                destination: nextBranch
+                step: .nextBranch
             )
         }
         if showsFork {
@@ -296,7 +337,7 @@ struct AnalyzeControlBar: View {
                 systemImage: verticalTree ? "arrow.turn.up.left" : "arrow.turn.left.up",
                 accessibilityIdentifier: SurroundUITestContract
                     .AccessibilityID.gameAnalyzeBackToFork,
-                destination: nearestForkDestination
+                step: .fork
             )
         }
         controlButton(
@@ -304,20 +345,19 @@ struct AnalyzeControlBar: View {
             systemImage: verticalTree ? "chevron.up" : "chevron.left",
             accessibilityIdentifier: SurroundUITestContract
                 .AccessibilityID.gameAnalyzePrevious,
-            destination: previousPosition,
-            remembersCurrentPosition: true
+            step: .previous
         )
         controlButton(
             "Next",
             systemImage: verticalTree ? "chevron.down" : "chevron.right",
             accessibilityIdentifier: SurroundUITestContract
                 .AccessibilityID.gameAnalyzeNext,
-            destination: nextPosition
+            step: .next
         )
         if showsLiveButton {
             controlButton("Back to live", systemImage: "forward.end",
                           accessibilityIdentifier: "game.analyze.live",
-                          destination: livePosition)
+                          step: .live)
         }
     }
 
@@ -338,12 +378,21 @@ struct AnalyzeControlBar: View {
     // the same separators in the same places and keeps the identifiers.
     private var actionsMenu: some View {
         Menu {
+            if WindowCommandHost.isSupported {
+                Button {
+                    navigation.follow(.first)
+                } label: {
+                    Label("First move", systemImage: "backward.end")
+                }
+                .disabled(navigation.destination(for: .first) == nil)
+                .accessibilityIdentifier("game.analyze.first.menu")
+            }
             Button {
-                if let livePosition { selectedPosition = livePosition }
+                navigation.follow(.live)
             } label: {
                 Label("Back to live", systemImage: "forward.end")
             }
-            .disabled(livePosition == nil)
+            .disabled(navigation.destination(for: .live) == nil)
             .accessibilityIdentifier("game.analyze.live.menu")
 
             Button(action: shareVariation) {
@@ -485,18 +534,10 @@ struct AnalyzeControlBar: View {
         _ title: LocalizedStringKey,
         systemImage: String,
         accessibilityIdentifier: String,
-        destination: BoardPosition?,
-        remembersCurrentPosition: Bool = false
+        step: AnalysisNavigation.Step
     ) -> some View {
         Button {
-            guard let destination else {
-                return
-            }
-            if remembersCurrentPosition, let selectedPosition {
-                preferredNextPositionByPosition[ObjectIdentifier(destination)] =
-                    selectedPosition
-            }
-            self.selectedPosition = destination
+            navigation.follow(step)
         } label: {
             Label(title, systemImage: systemImage)
                 .labelStyle(IconOnlyLabelStyle())
@@ -504,7 +545,7 @@ struct AnalyzeControlBar: View {
         }
         .contentShape(RoundedRectangle(cornerRadius: 10))
         .hoverEffect(.highlight)
-        .disabled(destination == nil)
+        .disabled(navigation.destination(for: step) == nil)
         .help(Text(title))
         .accessibilityIdentifier(accessibilityIdentifier)
     }

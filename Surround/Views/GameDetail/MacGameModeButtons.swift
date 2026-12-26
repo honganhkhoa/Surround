@@ -15,7 +15,10 @@ struct MacGameModeLayout {
         let step = Self.height + Self.spacing
         let extra = windowWidth - CatalystDesktopWindowMetrics.minimumWidth
         let needed = step + (conditional ? step : 0) + (flowingInk ? step : 0)
-        if extra >= needed {
+        // When both panels open, the window may be growing from 900
+        // to 962 pt as Catalyst measures the toolbar. Keep the shorter
+        // text buttons through that transition to avoid a second row.
+        if extra >= needed + 32 {
             (analysisWidth, chatWidth) = (96, 76)
         } else if extra + step >= needed {
             (analysisWidth, chatWidth) = (74, 54)
@@ -49,10 +52,10 @@ struct MacGameModeButtons: View {
             }
             panel(game.analysisAvailable ? "Analysis" : "Playback",
                   symbol: game.analysisAvailable ? "arrow.triangle.branch" : "arrow.left.and.right",
-                  width: layout.analysisWidth, selected: isAnalyzing, set: setAnalyzing)
+                  width: layout.analysisWidth, selected: isAnalyzing, shortcut: "⌥⌘A", set: setAnalyzing)
                 .accessibilityIdentifier(ID.gameAnalyzeToggle)
             panel("Chat", symbol: "message", width: layout.chatWidth, selected: showsChat,
-                  unread: showsChat ? 0 : game.chatUnreadCount, set: setChatVisible)
+                  unread: showsChat ? 0 : game.chatUnreadCount, shortcut: "⌥⌘C", set: setChatVisible)
                 .accessibilityIdentifier(ID.gameDisplayModePicker + ".chat")
         }
         .fixedSize()
@@ -63,7 +66,7 @@ struct MacGameModeButtons: View {
     }
 
     private func panel(_ title: LocalizedStringKey, symbol: String, width: CGFloat, selected: Bool,
-                       unread: Int = 0, set: @escaping (Bool) -> Void) -> some View {
+                       unread: Int = 0, shortcut: String, set: @escaping (Bool) -> Void) -> some View {
         Button { set(!selected) } label: {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 5) {
@@ -90,7 +93,7 @@ struct MacGameModeButtons: View {
         .accessibilityLabel(unread > 0 ? Text("Chat, unread messages") : Text(title))
         .accessibilityValue(unread > 0 ? Text(verbatim: unread.formatted()) : Text(""))
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .help(Text(title))
+        .help(Text("\(Text(title)) (\(shortcut))"))
     }
 }
 

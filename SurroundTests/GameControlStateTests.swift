@@ -108,6 +108,56 @@ final class GameControlStateTests: XCTestCase {
     private let secondGame = GameID.OGS(2)
     private let accountID = 100
 
+    func testGameCommandsRequireAPendingStoneAndRespectTheDisplayedBoard() {
+        func actions(_ move: Move? = nil, playing: Bool = true, turn: Bool = true, handicap: Bool = false,
+                     cancelledInstead: Bool = false, undo: Bool = false, scoring: Bool = false,
+                     connected: Bool = true, blocked: Bool = false, preview: Bool = false,
+                     estimate: Bool = true) -> Set<GamePlayAction> {
+            GamePlayAvailability(isPlaying: playing, turn: turn, inPlay: !scoring,
+                                 handicapPlacement: handicap, canCancel: cancelledInstead,
+                                 canUndo: playing && !cancelledInstead, hasUndoRequest: undo,
+                                 needsScoreAcceptance: scoring, allowsEstimate: estimate,
+                                 connected: connected, blocked: blocked, preview: preview, pending: move).actions
+        }
+        let stone = Move.placeStone(1, 2)
+        XCTAssertEqual(actions(), [.pass, .undo, .resign, .estimate])
+        XCTAssertEqual(actions(stone), [.submit, .clear, .resign, .estimate])
+        XCTAssertEqual(actions(.pass), [.resign, .estimate], "Return can never submit a pass")
+        XCTAssertEqual(actions(stone, connected: false), [.clear, .estimate])
+        XCTAssertEqual(actions(stone, undo: true), [.clear, .resign, .estimate])
+        XCTAssertEqual(actions(stone, turn: false), [.clear, .resign, .estimate])
+        XCTAssertEqual(actions(stone, preview: true), [])
+        XCTAssertEqual(actions(stone, blocked: true), [])
+        XCTAssertEqual(actions(playing: false), [.estimate])
+        XCTAssertEqual(actions(handicap: true, cancelledInstead: true), [.cancel, .estimate])
+        XCTAssertEqual(actions(scoring: true), [.resign, .acceptScore])
+        XCTAssertEqual(actions(scoring: true, connected: false), [])
+        XCTAssertFalse(actions(estimate: false).contains(.estimate))
+    }
+
+    @MainActor
+    func testScoringConfirmationIsBoundToTheProposalAndPhase() throws {
+        let (game, service, socket, _) = try scoringFixture()
+        let points: Set<[Int]> = [[1, 2]]
+        game.currentPosition.removedStones = points
+        game.removedStonesAccepted = [:]
+        let action = GameControlConfirmation.Kind.acceptScore(
+            position: ObjectIdentifier(game.currentPosition), stones: points
+        )
+        let state = GameControlState()
+        state.confirm(action, gameID: game.ID, accountID: service.user?.id)
+        XCTAssertTrue(action.applies(to: game))
+        game.currentPosition.removedStones = [[2, 3]]
+        XCTAssertFalse(action.applies(to: game))
+        game.currentPosition.removedStones = points
+        game.removedStonesAccepted[try XCTUnwrap(game.userStoneColor)] = points
+        XCTAssertFalse(action.applies(to: game))
+        game.removedStonesAccepted = [:]
+        game.gamePhase = .play
+        XCTAssertFalse(action.applies(to: game))
+        XCTAssertFalse(socket.commands.contains("game/removed_stones/accept"))
+    }
+
     @MainActor
     func testDelayedEstimateCannotReturnAfterAMoveAndUndoToTheSamePosition() throws {
         let game = Game(width: 9, height: 9, blackName: "black", whiteName: "white", gameId: firstGame)

@@ -167,6 +167,7 @@ private struct MacHomeActions<PreferredSettings: View>: View {
                 .contentShape(Rectangle())
             }
             .accessibilityLabel("New Game")
+            .help("New Game (⌘N)")
             .accessibilityIdentifier(ID.homeNewGame)
 
             Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 24)

@@ -1374,6 +1374,60 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 5) { home.exists && home.isHittable })
     }
 
+    func testMacGameKeysRespectThePendingStoneAndChatFocus() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Play")
+        let board = element(id.gameBoard, in: app)
+        let live = try XCTUnwrap(board.value as? String)
+        let pass = app.buttons["Pass"].firstMatch
+        let submit = app.buttons["Submit move"].firstMatch
+        XCTAssertTrue(pass.exists(within: 5))
+        let menu = app.menuBars.menuBarItems["Game"].firstMatch
+        XCTAssertTrue(menu.exists(within: 5))
+        menu.click()
+        XCTAssertTrue(menu.menuItems["Pass…"].firstMatch.isEnabled)
+        XCTAssertFalse(menu.menuItems["Submit Move"].firstMatch.isEnabled)
+        menu.menuItems["Pass…"].firstMatch.click()
+        let confirmation = app.alerts.firstMatch
+        XCTAssertTrue(confirmation.exists(within: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !confirmation.exists })
+
+        // A19 is empty. Neither hovering nor a second click may submit.
+        let a19 = board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025))
+        a19.hover()
+        XCTAssertEqual(board.value as? String, live)
+        XCTAssertTrue(pass.isEnabled)
+        a19.click()
+        XCTAssertTrue(submit.exists(within: 5))
+        a19.click()
+        XCTAssertTrue(submit.isEnabled)
+        XCTAssertEqual(board.value as? String, live)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pass.exists(within: 5))
+        XCTAssertEqual(board.value as? String, live)
+
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String != live })
+        let previous = try XCTUnwrap(board.value as? String)
+        app.typeKey("l", modifierFlags: [.command, .option])
+        let input = app.textFields[id.gameChatInput].firstMatch
+        XCTAssertTrue(input.exists(within: 5))
+        app.typeText("ab")
+        app.typeKey(.leftArrow, modifierFlags: [])
+        app.typeText("c")
+        XCTAssertTrue(pollUntil(timeout: 5) { input.value as? String == "acb" })
+        XCTAssertEqual(board.value as? String, previous, "Chat editing owns the arrow keys.")
+        app.typeKey("c", modifierFlags: [.command, .option])
+        XCTAssertTrue(pollUntil(timeout: 5) { !input.exists })
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live })
+    }
+
     func testMacGamePanelsAndClocks() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

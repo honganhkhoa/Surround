@@ -6,12 +6,59 @@
 import Foundation
 import Combine
 
+/// Only a pending stone is a keyboard submission. A pass and the two
+/// ways of ending a game always open a confirmation. Keep local actions
+/// available during a disconnect, including removing a pending stone.
+enum GamePlayAction: Hashable {
+    case submit, clear, pass, undo, cancel, resign, estimate, acceptScore
+}
+
+struct GamePlayAvailability: Equatable {
+    private(set) var actions: Set<GamePlayAction> = []
+
+    init(isPlaying: Bool, turn: Bool, inPlay: Bool, handicapPlacement: Bool,
+         canCancel: Bool, canUndo: Bool, hasUndoRequest: Bool, needsScoreAcceptance: Bool,
+         allowsEstimate: Bool, connected: Bool, blocked: Bool, preview: Bool, pending: Move?) {
+        guard !blocked, !preview else { return }
+        if case .placeStone = pending { actions.insert(.clear) }
+        if inPlay, allowsEstimate { actions.insert(.estimate) }
+        guard isPlaying, connected else { return }
+        actions.insert(canCancel ? .cancel : .resign)
+        if needsScoreAcceptance { actions.insert(.acceptScore) }
+        guard inPlay else { return }
+        if canUndo, !hasUndoRequest, pending == nil { actions.insert(.undo) }
+        guard turn else { return }
+        if case .placeStone = pending, !hasUndoRequest {
+            actions.insert(.submit)
+        } else if pending == nil, !handicapPlacement {
+            actions.insert(.pass)
+        }
+    }
+}
+
 struct GameControlConfirmation: Identifiable {
     enum Kind {
         case pass
         case resume
         case resign
         case cancel
+        /// Score proposals can change under a visible confirmation.
+        case acceptScore(position: ObjectIdentifier, stones: Set<[Int]>)
+
+        func applies(to game: Game) -> Bool {
+            switch self {
+            case .pass: return game.gamePhase == .play && game.isUserTurn
+            case .resume: return game.isUserPlaying && game.gamePhase == .stoneRemoval
+            case .resign: return game.isUserPlaying && game.gamePhase != .finished && !game.canBeCancelled
+            case .cancel: return game.isUserPlaying && game.canBeCancelled
+            case let .acceptScore(position, stones):
+                guard game.isUserPlaying, game.gamePhase == .stoneRemoval,
+                      let color = game.userStoneColor else { return false }
+                return position == ObjectIdentifier(game.currentPosition)
+                    && stones == (game.currentPosition.removedStones ?? [])
+                    && game.removedStonesAccepted[color] != game.currentPosition.removedStones
+            }
+        }
     }
 
     let id = UUID()

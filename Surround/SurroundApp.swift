@@ -72,6 +72,7 @@ struct SurroundApp: App {
         .commands {
             WindowNavigationCommands()
             ActivityMenuCommands()
+            GameCommands()
             MacGameLayoutCommands()
             MacWindowCommands()
             MacStoreCommands()
@@ -80,6 +81,7 @@ struct SurroundApp: App {
         .commands {
             if WindowCommandHost.isSupported {
                 WindowNavigationCommands()
+                GameCommands()
             }
         }
         #endif

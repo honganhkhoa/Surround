@@ -36,7 +36,8 @@ struct GameDetailView: View {
     /// How the game's content draws its board, for the same Zen layout.
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
-    @Setting(.showsBoardCoordinates) private var showsBoardCoordinates: Bool
+    @AppStorage(SettingKey<Bool>.showsBoardCoordinates.name, store: userDefaults)
+    private var showsBoardCoordinates = SettingKey<Bool>.showsBoardCoordinates.defaultValue
     /// The window's width class and shape, measured at its root long before
     /// a game opens.
     @Environment(\.gameControlWindowClass) private var gameControlWindowClass
@@ -1633,6 +1634,20 @@ private struct GameToolbarLayout: ViewModifier {
         changePanel { interaction.setAnalyzing(selected) }
     }
 
+    private var toolbarActions: GameToolbarActions? {
+        guard WindowCommandHost.isSupported, gameControl.isOnScreen,
+              !showSettings, !gameControl.isPopoverOpen, ogs.superchatCover == nil else { return nil }
+        return GameToolbarActions(chat: chatIsPresented, analysis: analyzingIsPresented, zen: zenMode,
+                                  setChat: setChatVisible, setAnalysis: setAnalyzing, setZen: { enabled in
+            if enabled {
+                endChatInput()
+                enterZenMode()
+            } else {
+                exitZenMode()
+            }
+        })
+    }
+
     #if targetEnvironment(macCatalyst)
     private var gameLayout: MacGameLayoutTarget {
         MacGameLayoutTarget(panels: Binding {
@@ -1755,7 +1770,7 @@ private struct GameToolbarLayout: ViewModifier {
             }
             // Zen from Analyze shows the live game; leaving restores the analysis.
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameZenEnter)
-            .help("Zen mode")
+            .help("Zen mode (⌃⌘Z)")
             .surroundUITestZenShortcut()
         }
     }
@@ -1957,6 +1972,8 @@ private struct GameToolbarLayout: ViewModifier {
                         Text(verbatim: macSubtitle).font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     .lineLimit(1)
+                    .modifier(HomeSceneLegibility())
+                    .environment(\.surroundTheme, theme)
                     .frame(width: MacGameToolbarClocks.width, alignment: .leading)
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
@@ -2302,10 +2319,10 @@ private struct GameToolbarLayout: ViewModifier {
         // draws the bar, so the control is there from the bar's first frame.
         let control = gameControlBarState()
         return content
+            .environment(\.gameToolbarActions, toolbarActions)
             #if targetEnvironment(macCatalyst)
             .modifier(MacGameLayoutFocus(
-                game: game, target: gameControl.isOnScreen && !zenMode && !showSettings
-                    && ogs.superchatCover == nil ? gameLayout : nil
+                game: game, target: toolbarActions != nil && !zenMode ? gameLayout : nil
             ))
             #endif
             // SwiftUI also places custom principal content in its title

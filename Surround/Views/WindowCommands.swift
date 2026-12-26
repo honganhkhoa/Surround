@@ -11,6 +11,16 @@ import SwiftUI
 final class CommandWindow {
     weak var window: UIWindow?
 
+    /// The board's arrows and Escape must leave text selection, IME
+    /// composition and completion to the field in this window.
+    var isEditingText: Bool {
+        func editing(_ view: UIView) -> Bool {
+            if view.isFirstResponder, view is UITextInput { return true }
+            return view.subviews.contains(where: editing)
+        }
+        return window.map(editing) ?? false
+    }
+
     var acceptsCommands: Bool {
         guard let window, window.isKeyWindow,
               window.windowScene?.activationState == .foregroundActive else { return false }
@@ -64,7 +74,7 @@ extension NavigationService {
     }
 }
 
-private struct WindowCommandState: Equatable {
+struct WindowCommandState: Equatable {
     let root: RootView
     let signedIn: Bool
     let top: StackRoute?
@@ -73,7 +83,7 @@ private struct WindowCommandState: Equatable {
 }
 
 @MainActor
-private struct WindowCommandTarget {
+struct WindowCommandTarget {
     let window: CommandWindow
     let nav: NavigationService
     let ogs: OGSService
@@ -107,17 +117,13 @@ private struct WindowCommandTarget {
     }
 }
 
-private extension FocusedValues {
+extension FocusedValues {
     @Entry var windowNavigation: WindowCommandTarget?
     @Entry var windowDismiss: DismissAction?
 }
 
 extension FocusedValues {
     @Entry var homeLayout: Binding<GameCell.CellDisplayMode>?
-}
-
-extension EnvironmentValues {
-    @Entry var commandWindow: CommandWindow?
 }
 
 /// Unlike routes, direct-view destinations aren't in StackRouter.path.
@@ -167,7 +173,6 @@ struct WindowCommandHost: ViewModifier {
         if Self.isSupported {
             content
                 .background { CommandWindowReader(target: window).frame(width: 0, height: 0) }
-                .environment(\.commandWindow, window)
                 .focusedSceneValue(\.windowNavigation, published)
                 .onChange(of: state, initial: true) { _, new in
                     published = new.map { WindowCommandTarget(window: window, nav: nav, ogs: ogs, state: $0) }

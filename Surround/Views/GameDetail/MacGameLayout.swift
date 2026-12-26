@@ -64,13 +64,6 @@ struct MacGameLayoutCommands: Commands {
     var body: some Commands {
         CommandGroup(after: .sidebar) {
             Divider()
-            Toggle("Chat", isOn: target?.panels.chat ?? .constant(false))
-                .keyboardShortcut("c", modifiers: [.command, .option])
-                .disabled(target == nil)
-            Toggle(target?.playback == true ? "Playback" : "Analysis",
-                   isOn: target?.panels.analysis ?? .constant(false))
-                .keyboardShortcut("a", modifiers: [.command, .option])
-                .disabled(target == nil)
             Button("Swap Chat and Analysis") {
                 target?.panels.wrappedValue.swap()
             }

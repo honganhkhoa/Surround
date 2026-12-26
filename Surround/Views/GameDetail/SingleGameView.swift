@@ -69,6 +69,7 @@ struct SingleGameView: View {
     @ScaledMetric(relativeTo: .body) private var clockScale: CGFloat = 1
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.appReviewCoordinator) private var appReviewCoordinator
+    @Environment(\.gameToolbarActions) private var toolbarActions
     @State private var isVisibleForAppReview = false
     @State private var reviewObservationOwnerID = UUID()
     @State private var observedReviewGameID: Int?
@@ -107,7 +108,8 @@ struct SingleGameView: View {
     var showsCompactChatBoard: Binding<Bool> = .constant(true)
     var variationShareDraft: Binding<VariationShareDraft?> = .constant(nil)
     var selectedChatChannel: Binding<OGSChatSendChannel> = .constant(.main)
-    @Setting(.showsBoardCoordinates) var showsBoardCoordinates: Bool
+    @AppStorage(SettingKey<Bool>.showsBoardCoordinates.name, store: userDefaults)
+    private var showsBoardCoordinates = SettingKey<Bool>.showsBoardCoordinates.defaultValue
     @Setting(.soundOnStonePlacement) var soundOnStonePlacement: Bool
     @Setting(.hidesRank) private var hidesRank: Bool
 
@@ -878,6 +880,24 @@ struct SingleGameView: View {
         actionRow()
     }
 
+    private var commandTarget: GameCommandTarget? {
+        guard let toolbarActions, isChatRouteActive, isVisibleForAppReview,
+              gameControlState.confirmation == nil, gameControlState.rematchPresentation == nil else { return nil }
+        let analysis = showsAnalysisPanel && !showsChatPreview ? AnalysisNavigation(
+            moveTree: game.moveTree, selectedPosition: analysisPositionSelection,
+            preferredNextPositionByPosition: $preferredNextPositionByPosition,
+            currentPosition: game.currentPosition
+        ) : nil
+        return GameCommandTarget(
+            nav: navigation, controls: gameActions.playControls(using: ogs, review: appReviewCoordinator),
+            toolbar: toolbarActions, session: chatSession, analysis: analysis,
+            setCoordinates: { showsBoardCoordinates = $0 },
+            estimateAnalysis: estimateSelectedPosition,
+            isVisible: { isVisibleForAppReview && isChatRouteActive },
+            coordinates: showsBoardCoordinates
+        )
+    }
+
     private var recoveryHeight: CGFloat {
         gameControlState.scoringNotice == nil ? 0 : max(72, 72 * min(clockScale, 1.65))
     }
@@ -1319,6 +1339,7 @@ struct SingleGameView: View {
 
     private var presentedGameContent: some View {
         gameContent
+        .modifier(GameCommandFocus(target: commandTarget))
         .modifier(GameControlPresentation(
             state: gameControlState,
             game: game,
