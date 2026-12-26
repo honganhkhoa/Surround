@@ -2813,7 +2813,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let help = app.menuBars.menuBarItems["Help"].firstMatch
         XCTAssertTrue(help.exists(within: 10))
         help.click()
-        for name in ["Surround Help", "Demo Game", "Contact Support", "Thanks To", "Terms of Use",
+        for name in ["Surround Help", "Keyboard Shortcuts", "Demo Game", "Contact Support", "Thanks To", "Terms of Use",
                      "Privacy Policy", "Write a Review…", "Support OGS…"] {
             XCTAssertTrue(help.menuItems[name].firstMatch.exists, "Help should offer \(name).")
         }
@@ -2822,6 +2822,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let thanks = element("help.thanks", in: app)
         click(app.buttons["Done"].firstMatch, name: "Done")
         XCTAssertTrue(pollUntil(timeout: 10) { !thanks.exists })
+        macCommand("Help", "Keyboard Shortcuts", in: app).click()
+        let guide = element("help.shortcuts", in: app)
+        element("help.shortcuts.submit", in: app)
+        keepWindowScreenshots("Keyboard Shortcuts", in: app)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !guide.exists })
     }
     #endif
 

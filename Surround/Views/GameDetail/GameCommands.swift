@@ -172,14 +172,18 @@ struct GameCommands: Commands {
         run(needsBoardFocus: true) { $0.controls.perform(action) }
     }
 
-    private func step(_ title: LocalizedStringKey, _ step: AnalysisNavigation.Step,
-                      _ key: KeyEquivalent, modifiers: EventModifiers = []) -> some View {
-        let enabled = usingBoard && selection?.steps.contains(step) == true
-        return Button(title) {
-            run(needsBoardFocus: true) { $0.analysis?.follow(step) }
+    @ViewBuilder
+    private var analysisSteps: some View {
+        ForEach(AnalysisNavigation.Step.menuOrder, id: \.self) { step in
+            if let command = step.command {
+                let enabled = usingBoard && selection?.steps.contains(step) == true
+                Button(command.title) {
+                    run(needsBoardFocus: true) { $0.analysis?.follow(step) }
+                }
+                .keyboardShortcut(enabled ? command.shortcut : nil)
+                .disabled(!enabled)
+            }
         }
-        .keyboardShortcut(enabled ? KeyboardShortcut(key, modifiers: modifiers) : nil)
-        .disabled(!enabled)
     }
 
     var body: some Commands {
@@ -256,12 +260,7 @@ struct GameCommands: Commands {
                 .keyboardShortcut("l", modifiers: [.command, .option])
                 .disabled(!showsTools || scene?.state.signedIn != true)
             Divider()
-            step("Previous Move", .previous, .leftArrow)
-            step("Next Move", .next, .rightArrow)
-            step("Previous Branch", .previousBranch, .upArrow)
-            step("Next Branch", .nextBranch, .downArrow)
-            step("First Move", .first, .leftArrow, modifiers: .command)
-            step("Back to Live", .live, .rightArrow, modifiers: .command)
+            analysisSteps
         }
     }
 }

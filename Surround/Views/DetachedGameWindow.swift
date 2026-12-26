@@ -52,6 +52,7 @@ struct DetachedGameWindow: View {
             .modifier(AppAnnouncerWindowRegistration(window: nav.announcerWindow))
             .letsOpensClearItsWindow(of: nav)
             #if targetEnvironment(macCatalyst)
+            .modifier(MacHelpPresentation())
             .modifier(MacStorePresentation())
             #endif
             .onChange(of: awake, initial: true) { _, value in keepAwake(value) }

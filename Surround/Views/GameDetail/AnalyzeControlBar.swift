@@ -10,6 +10,40 @@ import SwiftUI
 struct AnalysisNavigation {
     enum Step: CaseIterable {
         case first, previous, next, live, previousBranch, nextBranch, fork
+
+        struct Command {
+            let title: LocalizedStringKey
+            let shortcut: KeyboardShortcut
+            let keys: String
+
+            init(_ title: LocalizedStringKey, _ key: KeyEquivalent, _ keys: String,
+                 modifiers: EventModifiers = []) {
+                self.title = title
+                shortcut = KeyboardShortcut(key, modifiers: modifiers)
+                self.keys = keys
+            }
+        }
+
+        static let menuOrder: [Self] = [.previous, .next, .previousBranch, .nextBranch, .first, .live]
+
+        /// The keys stay put when the tree changes orientation. Its
+        /// chevrons, on the other hand, follow the direction of play.
+        var command: Command? {
+            switch self {
+            case .previous: Command("Previous Move", .leftArrow, "←")
+            case .next: Command("Next Move", .rightArrow, "→")
+            case .previousBranch: Command("Previous Branch", .upArrow, "↑")
+            case .nextBranch: Command("Next Branch", .downArrow, "↓")
+            case .first: Command("First Move", .leftArrow, "⌘←", modifiers: .command)
+            case .live: Command("Back to Live", .rightArrow, "⌘→", modifiers: .command)
+            case .fork: nil
+            }
+        }
+
+        func help(_ title: LocalizedStringKey) -> Text {
+            guard WindowCommandHost.isSupported, let command else { return Text(title) }
+            return Text("\(Text(command.title)) (\(command.keys))")
+        }
     }
 
     let moveTree: MoveTree
@@ -546,7 +580,7 @@ struct AnalyzeControlBar: View {
         .contentShape(RoundedRectangle(cornerRadius: 10))
         .hoverEffect(.highlight)
         .disabled(navigation.destination(for: step) == nil)
-        .help(Text(title))
+        .help(step.help(title))
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 
