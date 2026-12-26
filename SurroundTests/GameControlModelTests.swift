@@ -1110,9 +1110,16 @@ final class GameControlModelTests: XCTestCase {
                     fold: CGRect? = nil) -> (corner: Corner?, exit: CGRect, plan: GameDetailLayoutPlan) {
             let size = CGSize(width: window.width, height: window.height - top - bottom)
             let landscape = window.width > window.height
+            #if targetEnvironment(macCatalyst)
+            // This fixture reproduces iPad and Duo clock collisions.
+            // Catalyst ignores the simulated content-size category.
+            // Feed it the iOS body scale, including the app's 1.65 cap.
+            let scale: CGFloat = text.isAccessibilitySize ? 1.65 : (text == .xxxLarge ? 23.0 / 17 : 1)
+            #else
             let scale = min(UIFontMetrics(forTextStyle: .body).scaledValue(
                 for: 1, compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(text))
             ), 1.65)
+            #endif
             let actions = GameControlRowMetrics(dynamicTypeSize: text, phase: .play,
                                                 localizedLabels: ["Pass", "Submit move", "Rematch", "Next (999+)"])
             let plan = GameDetailLayoutPlan(size: size, compact: false, zen: true, analyze: false, chat: false,
