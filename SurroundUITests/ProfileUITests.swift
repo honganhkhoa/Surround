@@ -832,14 +832,18 @@ final class ProfileUITests: SurroundJourneyUITestCase {
                           "Recent results must use the signed-in viewer's perspective.")
         }
         keepScreenshot("Profile – viewer-relative head-to-head", in: app)
+        #if targetEnvironment(macCatalyst)
+        let previewCount = 8
+        #else
         let previewCount = UIDevice.current.userInterfaceIdiom == .phone ? 2 : 4
+        #endif
         _ = revealProfileControl(SurroundUITestContract.AccessibilityID.profileHistoryGame(historyIDs[0]), in: app)
         for gameID in historyIDs.prefix(previewCount) {
             element(SurroundUITestContract.AccessibilityID.profileHistoryGame(gameID), in: app)
         }
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier:
             SurroundUITestContract.AccessibilityID.profileHistoryGame(historyIDs[previewCount])).firstMatch.exists,
-            "The profile history preview must show two games on phone and four at regular width.")
+            "The profile history preview must stop at \(previewCount) games.")
         let history = revealProfileControl(SurroundUITestContract.AccessibilityID.profileAllHistory, in: app)
         tap(history, description: "See the player's complete game history", in: app)
         element(SurroundUITestContract.AccessibilityID.screenProfileGameHistory, in: app)
@@ -873,13 +877,22 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         let firstID = SurroundUITestContract.AccessibilityID.profileHistoryGame(ids[0])
         let secondID = SurroundUITestContract.AccessibilityID.profileHistoryGame(ids[1])
         let first = revealProfileControl(firstID, in: app)
+        #if targetEnvironment(macCatalyst)
+        // The Mac table never requests a replay. All metadata, including
+        // Rapid and the player's stone, comes from the surviving listing.
+        XCTAssertTrue(first.label.contains("Rapid"))
+        XCTAssertTrue(first.label.contains("Black"))
+        XCTAssertFalse(first.label.contains("Loading board"))
+        XCTAssertFalse(first.label.contains("Board unavailable"))
+        #else
         let previewFailed = NSPredicate(format: "label CONTAINS %@", "Board unavailable")
         XCTAssertEqual(waitWithFinalCheck(for: [XCTNSPredicateExpectation(predicate: previewFailed, object: first)],
                                           timeout: stateSettleTimeout), .completed)
-        XCTAssertTrue(first.label.contains("Lost"))
-        XCTAssertTrue(first.label.contains("by resignation"))
         XCTAssertTrue(first.label.contains("Board unavailable"),
                       "The row must distinguish a missing replay from an empty final board.")
+        #endif
+        XCTAssertTrue(first.label.contains("Lost"))
+        XCTAssertTrue(first.label.contains("by resignation"))
         let second = revealProfileControl(secondID, in: app)
         XCTAssertTrue(second.label.contains("Won"))
         XCTAssertFalse(second.label.contains("Board unavailable"))
@@ -893,7 +906,12 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         let filtered = element(firstID, in: app)
         XCTAssertTrue(filtered.label.contains("Won"), "The listing keeps the viewer's head-to-head perspective.")
         XCTAssertTrue(filtered.label.contains("CopperKoi"))
+        #if targetEnvironment(macCatalyst)
+        XCTAssertTrue(filtered.label.contains("Rapid"))
+        XCTAssertTrue(filtered.label.contains("White"))
+        #else
         XCTAssertTrue(filtered.label.contains("Board unavailable"))
+        #endif
         elementAfterScrolling(SurroundUITestContract.AccessibilityID.profileHistoryGame(ids.last!), in: app)
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier:
             SurroundUITestContract.AccessibilityID.gameHistoryError).firstMatch.exists)
@@ -904,7 +922,12 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             description: "Reopen general history after preview demand was cancelled", in: app)
         let reopened = element(firstID, in: app)
         XCTAssertTrue(reopened.label.contains("Lost"))
+        #if targetEnvironment(macCatalyst)
+        XCTAssertTrue(reopened.label.contains("Rapid"))
+        XCTAssertTrue(reopened.label.contains("Black"))
+        #else
         XCTAssertTrue(reopened.label.contains("Board unavailable"))
+        #endif
         elementAfterScrolling(SurroundUITestContract.AccessibilityID.profileHistoryGame(ids.last!), in: app)
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier:
             SurroundUITestContract.AccessibilityID.gameHistoryError).firstMatch.exists)

@@ -2,6 +2,19 @@ import SwiftUI
 import XCTest
 
 final class MessagesLayoutTests: XCTestCase {
+    func testMacSidebarAndInboxLeaveSpaceForTheConversation() {
+        for width in [CGFloat(580), 581, 600, 601, 655, 680, 980, 1480] {
+            let layout = MessagesColumnLayout(size: CGSize(width: width, height: 600), mac: true)
+            XCTAssertTrue(layout.usesColumns)
+            XCTAssertEqual(layout.inboxWidth, min(300, width - 301))
+            XCTAssertGreaterThanOrEqual(width - layout.inboxWidth - layout.gap, 300)
+        }
+        let one = MessagesColumnLayout(size: CGSize(width: 579, height: 760), mac: true)
+        XCTAssertFalse(one.usesColumns)
+        XCTAssertEqual(one.inboxWidth, 579)
+        XCTAssertEqual(one.gap, 0)
+    }
+
     func testWidthBelowMessagesBreakpointUsesOnePane() {
         let layout = MessagesColumnLayout(size: CGSize(width: 659, height: 900))
 

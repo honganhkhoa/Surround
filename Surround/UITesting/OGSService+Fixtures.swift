@@ -2057,7 +2057,8 @@ extension OGSService {
                             whiteLost: data.winner == data.players.black.id,
                             annulled: false, name: data.gameName,
                             handicap: data.handicap, komi: data.komi,
-                            rules: data.rules, rengo: false, ranked: data.ranked
+                            rules: data.rules, rengo: false, ranked: data.ranked,
+                            speed: .rapid
                         )
                         game.gameData = nil
                         game.ogsRawData = nil

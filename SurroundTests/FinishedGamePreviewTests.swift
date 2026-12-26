@@ -127,6 +127,27 @@ final class FinishedGamePreviewTests: XCTestCase {
         XCTAssertEqual(summary.result(for: 4), .loss)
     }
 
+    func testHistorySpeedUsesListingClockOrLegacyPerMoveBoundaries() throws {
+        var payload = summaryPayload()
+        payload.removeValue(forKey: "time_per_move")
+        payload.removeValue(forKey: "time_control_parameters")
+        XCTAssertNil(try decodeSummary(payload).speed)
+        payload["time_per_move"] = 20
+        payload["time_control_parameters"] = #"{"speed":"rapid","system":"byoyomi"}"#
+        XCTAssertEqual(try decodeSummary(payload).speed, .rapid)
+        payload["time_control_parameters"] = ["speed": "blitz"]
+        XCTAssertEqual(try decodeSummary(payload).speed, .blitz)
+        payload["time_control_parameters"] = "invalid"
+        let cases: [(Double, TimeControlSpeed?)] = [
+            (-1, nil), (0, .correspondence), (9.5, .blitz), (10, .live),
+            (3599, .live), (3600, .correspondence), (86400, .correspondence)
+        ]
+        for (seconds, speed) in cases {
+            payload["time_per_move"] = seconds
+            XCTAssertEqual(try decodeSummary(payload).speed, speed, "\(seconds)")
+        }
+    }
+
     func testSummaryRejectsMalformedRequiredIdentityButKeepsUnknownOptionalResults() throws {
         for key in ["id", "width", "height", "players"] {
             var payload = summaryPayload()

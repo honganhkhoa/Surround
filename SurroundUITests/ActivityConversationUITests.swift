@@ -482,6 +482,41 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
     #if targetEnvironment(macCatalyst)
     // MARK: The Mac
 
+    func testMacMessageToolsStayInTheToolbarAndSearchKeepsTheDraft() {
+        let app = launchMac(.several)
+        openPaneConversation(tenukiTomID, in: app)
+        let window = mainWindow(app)
+        let field = element(ID.privateMessageComposer, in: app, matching: .textField)
+        click(field, name: "Reply field")
+        let draft = "Unsent while searching"
+        field.typeText(draft)
+        XCTAssertTrue(waitForValue(draft, in: field, timeout: stateSettleTimeout))
+        let compose = macToolbarItem("New Message", identifier: "messages.compose", in: window)
+        click(compose, name: "New Message")
+        let cancel = element("messages.cancelPlayerSearch", in: app)
+        let search = element("messages.playerSearchField", in: app, matching: .textField)
+        search.typeText("Ten")
+        XCTAssertTrue(waitForValue("Ten", in: search, timeout: stateSettleTimeout))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitForAbsence(cancel, timeout: stateSettleTimeout))
+        XCTAssertTrue(waitForValue(draft, in: field, timeout: stateSettleTimeout))
+
+        resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
+        let actions = ["messages.challenge.\(tenukiTomID)", ID.profileMessageToolbarEntry(tenukiTomID)]
+        for action in actions {
+            let button = macToolbarItems(in: window).matching(identifier: action).firstMatch
+            XCTAssertTrue(button.exists(within: 6))
+            XCTAssertTrue(window.frame.contains(button.frame))
+            XCTAssertTrue(button.isHittable)
+        }
+        let inbox = element("messages.inboxPane", in: app)
+        let detail = element("messages.detailPane", in: app)
+        XCTAssertLessThanOrEqual(inbox.frame.width, 301)
+        XCTAssertGreaterThanOrEqual(detail.frame.width, 300)
+        XCTAssertFalse(inbox.frame.intersects(detail.frame))
+        keepWindowScreenshots("Messages with toolbar and unsent reply at minimum width", in: app)
+    }
+
     /// An Activity state at Home on the Mac, in a window whose content is
     /// 1200 × 760, so Messages has two columns beside the sidebar.
     private func launchMac(_ state: State, offline: Bool = false, file: StaticString = #filePath,

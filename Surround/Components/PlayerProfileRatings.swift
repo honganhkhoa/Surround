@@ -27,10 +27,32 @@ struct PlayerProfileRatings: View {
                 VStack(alignment: .leading, spacing: 8) {
                     if dynamicTypeSize.isAccessibilitySize {
                         accessibleRatings
-                    } else if horizontalSizeClass == .regular {
-                        regularRatings
                     } else {
-                        compactRatings
+                        #if targetEnvironment(macCatalyst)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .top, spacing: 0) {
+                                ForEach(ratings, id: \.category) { rating in
+                                    if rating.category == .blitz { Divider() }
+                                    ratingCell(rating, centered: false)
+                                }
+                            }
+                            .frame(minWidth: 740)
+                            .fixedSize(horizontal: false, vertical: true)
+                            compactRatings
+                        }
+                        .padding(5)
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(Color(.separator), lineWidth: 0.5)
+                        }
+                        #else
+                        if horizontalSizeClass == .regular {
+                            regularRatings
+                        } else {
+                            compactRatings
+                        }
+                        #endif
                     }
                     if ratings.contains(where: \.isProvisional) {
                         Group {
@@ -47,7 +69,11 @@ struct PlayerProfileRatings: View {
                     }
                 }
                 .profileContentMargins()
+                #if targetEnvironment(macCatalyst)
+                .padding(.vertical, 8)
+                #else
                 .padding(.vertical, 12)
+                #endif
             }
             .background(Color(.systemBackground))
             .accessibilityElement(children: .contain)
@@ -60,7 +86,12 @@ struct PlayerProfileRatings: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
             : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
         return layout {
-            Text("Rating")
+            #if targetEnvironment(macCatalyst)
+            let title = Text("Ratings")
+            #else
+            let title = Text("Rating")
+            #endif
+            title
                 .font(.headline)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
@@ -69,12 +100,22 @@ struct PlayerProfileRatings: View {
                 Text("Rating").tag(true)
             }
             .pickerStyle(.segmented)
+            #if targetEnvironment(macCatalyst)
+            .labelsHidden()
+            .controlSize(.small)
+            .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 132)
+            #else
             .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 168)
+            #endif
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileRatingMode)
         }
         .profileContentMargins()
+        #if targetEnvironment(macCatalyst)
+        .padding(.top, 8)
+        #else
         .padding(.vertical, 6)
         .background(Color(.systemGray3).shadow(radius: 2))
+        #endif
     }
 
     private var compactRatings: some View {
@@ -184,7 +225,11 @@ struct PlayerProfileRatings: View {
 
     private func primaryValue(_ rating: ProfileRating) -> some View {
         Text(verbatim: showsRatings ? rating.ratingText : rating.rankText())
+            #if targetEnvironment(macCatalyst)
+            .font(.system(size: 16, weight: .medium))
+            #else
             .font(.subheadline.weight(.semibold))
+            #endif
             .foregroundStyle(!rating.hasData || (showsRatings && rating.isProvisional) ? .secondary : .primary)
             .monospacedDigit()
             .fixedSize(horizontal: true, vertical: false)

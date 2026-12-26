@@ -107,7 +107,11 @@ struct FriendshipControls: View {
                 if presentation == .requestBanner {
                     invitationActions.buttonStyle(.bordered)
                 } else if presentation == .inboxRow {
+                    #if targetEnvironment(macCatalyst)
+                    invitationActions.controlSize(.small)
+                    #else
                     invitationActions.buttonStyle(.plain)
+                    #endif
                 } else {
                     invitationActions.buttonStyle(.borderless)
                 }
@@ -214,6 +218,10 @@ struct FriendshipControls: View {
                     confirmingRejection = true
                 } label: {
                     Text("Reject")
+                        #if targetEnvironment(macCatalyst)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        #else
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.red)
                         .padding(.horizontal, 10)
@@ -221,6 +229,7 @@ struct FriendshipControls: View {
                         .background(Color(uiColor: .systemGray5), in: Capsule())
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
+                        #endif
                 }
                 .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.friendRequestReject(user.id))
                 .resultFocus(requestHooks?.focus, .control(user.id, .reject))
@@ -248,6 +257,10 @@ struct FriendshipControls: View {
     private var compactAcceptButton: some View {
         Button { perform(.accept) } label: {
             Text("Accept")
+                #if targetEnvironment(macCatalyst)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                #else
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 10)
@@ -255,7 +268,11 @@ struct FriendshipControls: View {
                 .background(.indigo, in: Capsule())
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
+                #endif
         }
+        #if targetEnvironment(macCatalyst)
+        .buttonStyle(.borderedProminent)
+        #endif
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.friendRequestAccept(user.id))
         .resultFocus(requestHooks?.focus, .control(user.id, .accept))
     }
@@ -272,14 +289,14 @@ struct FriendshipControls: View {
             case .none?:
                 Button { perform(.send) } label: {
                     Label("Add friend", systemImage: "person.badge.plus")
-                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .profileActionSize()
                 }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileFriendshipAction)
             case .requestSent?:
                 Button {} label: {
                     Label("Request sent", systemImage: "clock")
-                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .profileActionSize()
                 }
                 .buttonStyle(.bordered)
                 .disabled(true)
@@ -292,7 +309,7 @@ struct FriendshipControls: View {
                     .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileRemoveFriend)
                 } label: {
                     Label("Friends", systemImage: "person.crop.circle.badge.checkmark")
-                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .profileActionSize()
                 }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileFriendshipAction)

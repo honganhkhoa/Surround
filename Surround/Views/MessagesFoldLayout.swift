@@ -8,7 +8,7 @@ struct MessagesColumnLayout: Equatable {
     let inboxWidth: CGFloat
     let gap: CGFloat
 
-    init(size: CGSize, divisions: [CGRect] = [], usesColumns: Bool? = nil) {
+    init(size: CGSize, divisions: [CGRect] = [], usesColumns: Bool? = nil, mac: Bool = false) {
         let bounds = CGRect(origin: .zero, size: size)
         let clippedDivisions: [CGRect] = divisions.map { $0.intersection(bounds) }
         let verticalDivision: CGRect? = clippedDivisions.first { division in
@@ -16,14 +16,18 @@ struct MessagesColumnLayout: Equatable {
                 && division.width < size.width * 0.2
                 && division.midX >= 280 && size.width - division.midX >= 280
         }
-        self.usesColumns = usesColumns ?? (size.width >= Self.minimumWideWidth || verticalDivision != nil)
+        let breakpoint: CGFloat = mac ? 580 : Self.minimumWideWidth
+        self.usesColumns = usesColumns ?? (size.width >= breakpoint || verticalDivision != nil)
         if self.usesColumns, let verticalDivision {
             // Division frames include the system's fold clearance. Equal panes
             // meet at the fold; do not fabricate an interim center region.
             inboxWidth = verticalDivision.minX
             gap = verticalDivision.width
         } else {
-            inboxWidth = self.usesColumns ? 360 : size.width
+            // A wider system sidebar can leave the Mac with less than
+            // 620 pt. Give the conversation at least 300 pt at the cutoff.
+            let columnWidth = mac ? min(300, max(278, size.width - 301)) : 360
+            inboxWidth = self.usesColumns ? columnWidth : size.width
             gap = self.usesColumns ? 1 : 0
         }
     }

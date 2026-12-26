@@ -147,9 +147,11 @@ struct PlayerProfileView: View {
                         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileLoading)
                 case .loaded(let profile):
                     PlayerBiographySummary(profile: profile)
-                    actions(for: profile.user)
-                        .profileContentMargins()
-                        .padding(.bottom, 16)
+                    if !isOwnProfile || showsInlineAccountActions {
+                        actions(for: profile.user)
+                            .profileContentMargins()
+                            .padding(.bottom, 16)
+                    }
                     PlayerProfileRatings(user: profile.user)
                     PlayerProfileGames(profile: profile, activeGames: activeGames,
                                        refreshID: attempt)
@@ -174,6 +176,29 @@ struct PlayerProfileView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(false)
         .toolbar(.visible, for: .navigationBar)
+        #if targetEnvironment(macCatalyst)
+        .toolbar {
+            if loadedProfile != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    ShareLink(item: profileURL) {
+                        Label("Share profile", systemImage: "square.and.arrow.up")
+                    }
+                    .help("Share profile")
+                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileShare)
+                }
+                if isOwnProfile {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(action: editProfile) {
+                            Label("Edit on OGS", systemImage: "arrow.up.right.square")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        .help("Edit on OGS")
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileEdit)
+                    }
+                }
+            }
+        }
+        #endif
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.screenPlayerProfile)
         .task(id: loadIdentity) {
             isVisible = true
@@ -204,14 +229,33 @@ struct PlayerProfileView: View {
         }
     }
 
+    private var showsInlineAccountActions: Bool {
+        #if targetEnvironment(macCatalyst)
+        false
+        #else
+        true
+        #endif
+    }
+
+    private func editProfile() {
+        refreshAfterEditing = true
+        openURL(profileURL)
+    }
+
+    private var playerActionLayout: AnyLayout {
+        #if targetEnvironment(macCatalyst)
+        if !dynamicTypeSize.isAccessibilitySize {
+            return AnyLayout(HStackLayout(spacing: 10))
+        }
+        #endif
+        return AnyLayout(VStackLayout(spacing: 8))
+    }
+
     @ViewBuilder
     private func actions(for player: OGSUser) -> some View {
         if player.id == ogs.user?.id {
             VStack(spacing: 8) {
-                Button {
-                    refreshAfterEditing = true
-                    openURL(profileURL)
-                } label: {
+                Button(action: editProfile) {
                     Label("Edit on OGS", systemImage: "arrow.up.right.square")
                         .frame(maxWidth: .infinity, minHeight: 32)
                 }
@@ -237,58 +281,70 @@ struct PlayerProfileView: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileFriendRequest)
                 }
-                if let selectionID, let selection = navigation.selections[selectionID] {
-                    Button {
-                        navigation.selectOpponent(player, selectionID: selectionID, viewerID: ogs.user?.id)
-                    } label: {
-                        switch selection.action {
-                        case .selectOpponent:
-                            Label("Select opponent", systemImage: "person.crop.circle.badge.checkmark")
-                                .frame(maxWidth: .infinity, minHeight: 32)
-                        case .challengeWithSettings:
+                playerActionLayout {
+                    if let selectionID, let selection = navigation.selections[selectionID] {
+                        Button {
+                            navigation.selectOpponent(player, selectionID: selectionID, viewerID: ogs.user?.id)
+                        } label: {
+                            switch selection.action {
+                            case .selectOpponent:
+                                Label("Select opponent", systemImage: "person.crop.circle.badge.checkmark")
+                                    .profileActionSize()
+                            case .challengeWithSettings:
+                                Label {
+                                    Text("Challenge with these settings")
+                                } icon: {
+                                    Image("custom.squareshape.split.3x3.bubble.right")
+                                }
+                                    .profileActionSize()
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier(selection.action == .selectOpponent
+                                                 ? SurroundUITestContract.AccessibilityID.profileSelectOpponent : SurroundUITestContract.AccessibilityID.profileChallengeWithSettings)
+                    } else if selectionID == nil {
+                        Button {
+                            navigation.openChallenge(for: player)
+                        } label: {
                             Label {
-                                Text("Challenge with these settings")
+                                Text("Challenge")
                             } icon: {
                                 Image("custom.squareshape.split.3x3.bubble.right")
                             }
-                                .frame(maxWidth: .infinity, minHeight: 32)
+                                .profileActionSize()
                         }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileChallenge)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier(selection.action == .selectOpponent
-                                             ? SurroundUITestContract.AccessibilityID.profileSelectOpponent : SurroundUITestContract.AccessibilityID.profileChallengeWithSettings)
-                } else if selectionID == nil {
-                    Button {
-                        navigation.openChallenge(for: player)
-                    } label: {
-                        Label {
-                            Text("Challenge")
-                        } icon: {
-                            Image("custom.squareshape.split.3x3.bubble.right")
+                    let layout = dynamicTypeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(spacing: 8))
+                        : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+                    layout {
+                        Button {
+                            navigation.openConversation(player)
+                        } label: {
+                            Label("Message", systemImage: "bubble.left.and.bubble.right")
+                                .profileActionSize()
                         }
-                            .frame(maxWidth: .infinity, minHeight: 32)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileChallenge)
-                }
-                let layout = dynamicTypeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(spacing: 8))
-                    : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
-                layout {
-                    Button {
-                        navigation.openConversation(player)
-                    } label: {
-                        Label("Message", systemImage: "bubble.left.and.bubble.right")
-                            .frame(maxWidth: .infinity, minHeight: 32)
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileMessage)
-                    if ogs.friendship(for: player.id) != .requestReceived {
-                        FriendshipControls(user: player)
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileMessage)
+                        if ogs.friendship(for: player.id) != .requestReceived {
+                            FriendshipControls(user: player)
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+extension View {
+    func profileActionSize() -> some View {
+        #if targetEnvironment(macCatalyst)
+        self
+        #else
+        frame(maxWidth: .infinity, minHeight: 32)
+        #endif
     }
 }
 
@@ -365,7 +421,11 @@ private struct PlayerProfileIdentity: View {
         if dynamicTypeSize.isAccessibilitySize || (availableWidth > 0 && availableWidth < 320) {
             return AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
         }
+        #if targetEnvironment(macCatalyst)
+        return AnyLayout(HStackLayout(alignment: .center, spacing: 16))
+        #else
         return AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+        #endif
     }
 
     private var avatar: some View {
@@ -377,7 +437,11 @@ private struct PlayerProfileIdentity: View {
                 .scaledToFit()
                 .foregroundStyle(.secondary)
         }
+        #if targetEnvironment(macCatalyst)
+        .frame(width: 72, height: 72)
+        #else
         .frame(width: 96, height: 96)
+        #endif
         .background(Color(.secondarySystemBackground))
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .accessibilityHidden(true)
@@ -385,6 +449,32 @@ private struct PlayerProfileIdentity: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 8) {
+            #if targetEnvironment(macCatalyst)
+            HStack(alignment: .center, spacing: 8) {
+                Text(verbatim: user.username)
+                    .font(.system(size: 21, weight: .bold))
+                    .foregroundStyle(nameColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !(settings[.hidesRank] ?? false) {
+                    Text(verbatim: user.formattedRank)
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(.quaternary, in: Capsule())
+                        .fixedSize()
+                }
+                if isOwnProfile {
+                    Text("You").font(.caption.bold())
+                        .foregroundStyle(.tint)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(.tint.opacity(0.12), in: Capsule())
+                        .fixedSize()
+                }
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) { membership }.fixedSize()
+                VStack(alignment: .leading, spacing: 4) { membership }
+            }
+            #else
             Text(verbatim: user.usernameAndRank)
                 .font(.title2.bold())
                 .foregroundStyle(nameColor)
@@ -396,24 +486,30 @@ private struct PlayerProfileIdentity: View {
                     .padding(.vertical, 4)
                     .background(.tint.opacity(0.12), in: Capsule())
             }
-            if user.isOGSSupporter {
-                Label("OGS Supporter", systemImage: "heart.fill")
-                    .font(.caption)
-            }
-            if let countryName {
-                Label(countryName, systemImage: "globe")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            if let registrationDate {
-                Label {
-                    Text("Member since \(registrationDate, format: .dateTime.month(.wide).year())")
-                } icon: {
-                    Image(systemName: "calendar")
-                }
+            membership
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private var membership: some View {
+        if user.isOGSSupporter {
+            Label("OGS Supporter", systemImage: "heart.fill")
+                .font(.caption)
+        }
+        if let countryName {
+            Label(countryName, systemImage: "globe")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+        }
+        if let registrationDate {
+            Label {
+                Text("Member since \(registrationDate, format: .dateTime.month(.wide).year())")
+            } icon: {
+                Image(systemName: "calendar")
             }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
         }
     }
 }

@@ -89,11 +89,12 @@ struct PrivateMessagesView: View {
             // root. Its bounds also exclude sidebar/toolbar layout feedback.
             let size = duoTabContext?.layoutSize ?? container.size
             let mode: Bool? = size.width > 0 && size.height > 0
-                ? MessagesColumnLayout(size: size, divisions: container.messagesDivisionFrames).usesColumns : nil
+                ? MessagesColumnLayout(size: size, divisions: container.messagesDivisionFrames,
+                                       mac: MessagesStyle.mac).usesColumns : nil
             TabStack(navigation) {
                 GeometryReader { geometry in
                     let layout = MessagesColumnLayout(size: geometry.size,
-                        divisions: geometry.messagesDivisionFrames, usesColumns: usesColumns)
+                        divisions: geometry.messagesDivisionFrames, usesColumns: usesColumns, mac: MessagesStyle.mac)
                     HStack(spacing: 0) {
                         inbox(inColumns: layout.usesColumns, availableHeight: geometry.size.height)
                             .frame(width: layout.inboxWidth)
@@ -148,6 +149,15 @@ struct PrivateMessagesView: View {
                 .navigationTitle("Messages")
                 .navigationBarTitleDisplayMode(usesColumns == true ? .inline : .large)
                 .toolbar {
+                    #if targetEnvironment(macCatalyst)
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: beginPlayerSearch) {
+                            Label("New Message", systemImage: "square.and.pencil")
+                        }
+                        .help("New Message")
+                        .accessibilityIdentifier("messages.compose")
+                    }
+                    #else
                     if #available(iOS 26.0, *) {
                         ToolbarItem(placement: .topBarTrailing) {
                             loadingIndicator
@@ -158,6 +168,7 @@ struct PrivateMessagesView: View {
                             loadingIndicator
                         }
                     }
+                    #endif
                 }
                 // Request results go once the inbox is off screen, covered by
                 // what it pushed or left for another tab. Going as a push
@@ -303,7 +314,7 @@ struct PrivateMessagesView: View {
                     .accessibilityIdentifier("messages.loadingStatus")
             }
         }
-        .frame(width: 44, height: 44)
+        .frame(width: MessagesStyle.mac ? 20 : 44, height: MessagesStyle.mac ? 20 : 44)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: ""))
         .accessibilityIdentifier("messages.loadingSlot")
@@ -311,10 +322,17 @@ struct PrivateMessagesView: View {
     }
 
     private var searchBar: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 9) {
+        HStack(spacing: MessagesStyle.mac ? 6 : 10) {
+            HStack(spacing: MessagesStyle.mac ? 6 : 9) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Search players", text: $playerSearchQuery)
+                    #if targetEnvironment(macCatalyst)
+                    .textFieldStyle(.plain)
+                    .onKeyPress(.escape) {
+                        cancelPlayerSearch()
+                        return .handled
+                    }
+                    #endif
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .focused($searchFocused).submitLabel(.search)
                     .accessibilityIdentifier("messages.playerSearchField")
@@ -322,20 +340,40 @@ struct PrivateMessagesView: View {
                     Button { playerSearchQuery = "" } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }
+                    #if targetEnvironment(macCatalyst)
+                    .buttonStyle(.plain)
+                    .help("Clear search")
+                    .frame(width: 20, height: 24)
+                    #else
                     .frame(minWidth: 44, minHeight: 44)
+                    #endif
                     .contentShape(Rectangle())
                     .accessibilityLabel("Clear search")
                 }
+                #if targetEnvironment(macCatalyst)
+                loadingIndicator.controlSize(.small)
+                #endif
             }
+            #if targetEnvironment(macCatalyst)
+            .font(.body)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 28)
+            .background(MessagesStyle.searchField, in: RoundedRectangle(cornerRadius: 7))
+            #else
             .font(.subheadline).padding(.horizontal, 14).frame(minHeight: 42)
             .background(MessagesStyle.searchField, in: Capsule())
+            #endif
             if isSearchingPlayers {
                 Button("Cancel", action: cancelPlayerSearch)
                     .font(.subheadline).accessibilityIdentifier("messages.cancelPlayerSearch")
+                    #if targetEnvironment(macCatalyst)
+                    .fixedSize()
+                    #endif
                     .transition(.opacity)
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .padding(.horizontal, MessagesStyle.inset)
+        .padding(.vertical, MessagesStyle.mac ? 8 : 12)
         .onChange(of: searchFocused) { _, focused in
             #if DEBUG && MAIN_APP
             KeyboardIdleProbe.record("focus=\(focused)")
@@ -346,7 +384,7 @@ struct PrivateMessagesView: View {
 
     private func inboxSections(expanded: Bool, availableHeight: CGFloat) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: MessagesStyle.sectionGap) {
                 if !ogs.visibleFriendInvitations.isEmpty || ogs.friendInvitationsError != nil || !requestResults.isEmpty {
                     requestsSection.id("messages.requests")
                 }
@@ -368,20 +406,20 @@ struct PrivateMessagesView: View {
                 }
             }
             .scrollTargetLayout()
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 28)
+            .padding(.horizontal, MessagesStyle.inset)
+            .padding(.top, MessagesStyle.mac ? 4 : 12)
+            .padding(.bottom, MessagesStyle.mac ? 18 : 28)
         }
-        .scrollIndicators(.hidden)
+        .scrollIndicators(MessagesStyle.mac ? .automatic : .hidden)
         .scrollPosition($inboxPosition)
         .accessibilityIdentifier("messages.inboxScroll")
     }
 
     private var requestsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: MessagesStyle.rowGap) {
             HStack(spacing: 6) {
                 Text("Friend requests")
-                    .font(.headline)
+                    .font(MessagesStyle.heading)
                 if !ogs.visibleFriendInvitations.isEmpty {
                     Text(verbatim: "\(ogs.visibleFriendInvitations.count)")
                         .font(.caption.weight(.bold))
@@ -413,15 +451,15 @@ struct PrivateMessagesView: View {
                         }
                     }
                 }
-                .background(MessagesStyle.card, in: RoundedRectangle(cornerRadius: 16))
+                .background(MessagesStyle.card, in: RoundedRectangle(cornerRadius: MessagesStyle.cardRadius))
             }
         }
     }
 
     private func conversationsSection(expanded: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: MessagesStyle.rowGap) {
             Text("Conversations")
-                .font(.headline)
+                .font(MessagesStyle.heading)
             if data.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "bubble.left")
@@ -431,15 +469,21 @@ struct PrivateMessagesView: View {
                         .background(MessagesStyle.paleAccent, in: Circle())
                     Text("No conversations yet")
                         .font(.headline)
-                    Text("Tap a friend to send a message or a challenge, or search for any player on OGS.")
+                    Group {
+                        #if targetEnvironment(macCatalyst)
+                        Text("Select a friend to send a message or a challenge, or search for any player on OGS.")
+                        #else
+                        Text("Tap a friend to send a message or a challenge, or search for any player on OGS.")
+                        #endif
+                    }
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 20)
-                .padding(.vertical, 30)
-                .background(MessagesStyle.card, in: RoundedRectangle(cornerRadius: 16))
+                .padding(.vertical, MessagesStyle.mac ? 18 : 30)
+                .background(MessagesStyle.card, in: RoundedRectangle(cornerRadius: MessagesStyle.cardRadius))
             } else {
                 VStack(spacing: 0) {
                     ForEach(data, id: \.peer.id) { peer, lastMessage in
@@ -471,12 +515,13 @@ struct PrivateMessagesView: View {
                                 )
                             }
                         }
-                        if peer.id != data.last?.peer.id {
+                        if !MessagesStyle.mac && peer.id != data.last?.peer.id {
                             Divider().padding(.leading, 68)
                         }
                     }
                 }
-                .background(MessagesStyle.card, in: RoundedRectangle(cornerRadius: 16))
+                .background(MessagesStyle.mac ? Color.clear : MessagesStyle.card,
+                            in: RoundedRectangle(cornerRadius: MessagesStyle.cardRadius))
                 Text("Private messages are only stored for a few days, so please make sure to save any important information somewhere else.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -504,8 +549,8 @@ struct PrivateMessagesView: View {
                 Label("Find players", systemImage: "magnifyingglass")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 22)
-                    .frame(minHeight: 44)
+                    .padding(.horizontal, MessagesStyle.mac ? 14 : 22)
+                    .frame(minHeight: MessagesStyle.actionSize)
                     .background(MessagesStyle.accent, in: Capsule())
             }
             .buttonStyle(.plain)
@@ -533,7 +578,41 @@ private struct MessagesConversationRow: View {
         return DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .none)
     }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        #if targetEnvironment(macCatalyst)
+        HStack(spacing: 9) {
+            MessageAvatar(user: peer, size: MessagesStyle.avatarSize)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(verbatim: peer.usernameAndRank)
+                        .font(.body.weight(isUnread ? .bold : .medium))
+                    Spacer(minLength: 0)
+                    Text(verbatim: timeLabel)
+                        .font(.caption)
+                        .foregroundStyle(isSelected ? .white.opacity(0.9) : Color.secondary)
+                        .fixedSize()
+                }
+                HStack(spacing: 6) {
+                    Text(verbatim: lastMessage.content.message)
+                        .font(.subheadline.weight(isUnread ? .medium : .regular))
+                        .foregroundStyle(isSelected ? .white.opacity(0.95) : isUnread ? Color.primary : Color.secondary)
+                    Spacer(minLength: 0)
+                    if isUnread {
+                        Circle().fill(isSelected ? Color.white : MessagesStyle.accent).frame(width: 7, height: 7)
+                    }
+                }
+            }
+            .lineLimit(1)
+        }
+        .foregroundStyle(isSelected ? Color.white : Color.primary)
+        .padding(.horizontal, 9)
+        .frame(minHeight: 48)
+        .background(isSelected ? Color(uiColor: .systemIndigo) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: MessagesStyle.cardRadius))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(isUnread ? Text("Unread conversation") : Text(""))
+        #else
         HStack(spacing: 12) {
             MessageAvatar(user: peer, size: 44)
             VStack(alignment: .leading, spacing: 4) {
@@ -565,16 +644,19 @@ private struct MessagesConversationRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityValue(isUnread ? Text("Unread conversation") : Text(""))
+        #endif
     }
 }
 
 
-/// Wide conversation actions belong to the content header. Compact actions use
-/// native navigation chrome; Profile and Challenge retain the stack's Back.
+/// Wide iPad conversations keep actions in the content header. Compact
+/// conversations and the Mac use the navigation toolbar.
 /// While a live game needs you, a control before Challenge and Profile shows
 /// it (`ConversationGameControlPlacement`); a tap opens it through Home, and
 /// the draft stays.
 struct MessagesConversationView: View {
+    @ObservedObject private var preferences = userDefaults
+    @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     @EnvironmentObject private var ogs: OGSService
     @EnvironmentObject private var nav: NavigationService
     @EnvironmentObject private var navigation: StackRouter
@@ -606,6 +688,40 @@ struct MessagesConversationView: View {
         conversationContent(headingControl: control.item(at: .headingChip))
         .modifier(MessagesConversationNavigation(isPane: isPane, title: peer.username))
         .toolbar {
+            #if targetEnvironment(macCatalyst)
+            ToolbarItem(placement: .principal) {
+                // The existing live-game chip stays with the peer, even when
+                // the pane's heading moves into the native Mac toolbar.
+                MacToolbarControls {
+                    HStack(spacing: 10) {
+                        MessageAvatar(user: peer, size: 30)
+                            .environment(\.surroundAllowsRemoteActivity, allowsRemoteActivity)
+                        peerHeading
+                        if let chip = control.item(at: .headingChip) { chip }
+                    }
+                    .frame(width: 284, height: 42)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("messages.conversation.heading")
+                }
+                .frame(width: 284, height: 42)
+            }
+            .sharedBackgroundVisibility(.hidden)
+            if let icon = control.item(at: .macToolbarIcon) {
+                ToolbarItem(placement: .topBarTrailing) { icon }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                MacToolbarControls {
+                    HStack(spacing: 8) {
+                        challengeButton
+                        profileButton
+                    }
+                    .controlSize(.regular)
+                    .fixedSize()
+                }
+                .frame(width: 158, height: 34, alignment: .trailing)
+            }
+            .sharedBackgroundVisibility(.hidden)
+            #else
             if isPane && isVerticalToolbar {
                 if let rail = control.item(at: .railIcon) {
                     AppVerticalToolbarGroup { rail }
@@ -639,6 +755,7 @@ struct MessagesConversationView: View {
                     }
                 }
             }
+            #endif
         }
         .appTabBarHidden(!isPane)
         // Pushed or in the side pane, a conversation hides Activity's bar.
@@ -720,7 +837,7 @@ struct MessagesConversationView: View {
 
     private func conversationContent(headingControl: AnyView?) -> some View {
         VStack(spacing: 0) {
-            if isPane {
+            if isPane && !Self.isCatalyst {
                 HStack(spacing: 10) {
                     MessageAvatar(user: peer, size: 36)
                     peerHeading
@@ -794,42 +911,64 @@ struct MessagesConversationView: View {
                 .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.messagesSuperchatEnded))
     }
 
+    private var peerSubtitle: Text? {
+        let isFriend = ogs.friendship(for: peer.id) == .friends
+        if preferences[.hidesRank] == true { return isFriend ? Text("Friend") : nil }
+        let rank = Text(verbatim: peer.formattedRank)
+        return isFriend ? Text("\(rank) \(Text("· Friend"))") : rank
+    }
+
     private var peerHeading: some View {
         Button { navigation.openProfile(peer) } label: {
             VStack(alignment: isPane ? .leading : .center, spacing: 2) {
                 Text(verbatim: peer.username).font(.headline)
                     .foregroundStyle(peer.uiColor).lineLimit(1)
-                HStack(spacing: 4) {
-                    Text(verbatim: peer.formattedRank)
-                    if ogs.friendship(for: peer.id) == .friends { Text("· Friend") }
-                }.font(.caption).foregroundStyle(.secondary)
+                if let peerSubtitle {
+                    peerSubtitle.font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
-            .frame(minHeight: 44)
+            .frame(minHeight: Self.isCatalyst ? 34 : 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text("View \(peer.username)’s profile"))
-        .accessibilityValue(ogs.friendship(for: peer.id) == .friends
-            ? Text("\(Text(verbatim: peer.formattedRank)) \(Text("· Friend"))")
-            : Text(verbatim: peer.formattedRank))
+        .accessibilityValue(peerSubtitle ?? Text(verbatim: ""))
         .accessibilityIdentifier("messages.conversation.profile.\(peer.id)")
     }
 
     private var challengeButton: some View {
         Button { navigation.openChallenge(for: peer) } label: {
+            #if targetEnvironment(macCatalyst)
+            Text("Challenge…")
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: 108)
+            #else
             Image("custom.squareshape.split.3x3.bubble.right")
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
+            #endif
         }
+        #if targetEnvironment(macCatalyst)
+        .help(Text("Challenge \(peer.username)"))
+        #endif
         .accessibilityLabel(Text("Challenge \(peer.username)"))
         .accessibilityIdentifier("messages.challenge.\(peer.id)")
     }
     private var profileButton: some View {
         Button { navigation.openProfile(peer) } label: {
             Image(systemName: "person.crop.circle")
+                #if targetEnvironment(macCatalyst)
+                .font(.system(size: 16))
+                .frame(width: 18, height: 18)
+                #else
                 .frame(minWidth: 44, minHeight: 44)
+                #endif
                 .contentShape(Rectangle())
         }
+        #if targetEnvironment(macCatalyst)
+        .help(Text("View \(peer.username)’s profile"))
+        #endif
         .accessibilityLabel(Text("View \(peer.username)’s profile"))
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileMessageToolbarEntry(peer.id))
     }

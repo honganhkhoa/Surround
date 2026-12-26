@@ -145,25 +145,27 @@ struct GameHistoryView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
             }
+            #if targetEnvironment(macCatalyst)
+            VStack(spacing: 12) {
+                if !pagination.games.isEmpty {
+                    MacHistoryTable(games: pagination.games,
+                                    perspectivePlayerID: perspectivePlayerID ?? player?.id,
+                                    identifier: rowIdentifier, lastRowAppeared: loadNextPage,
+                                    open: openGame)
+                }
+                statusRow
+            }
+            .profileContentMargins()
+            .padding(.vertical, 12)
+            #else
             // On a theme's scene each game sits on its own card, as on Home.
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 300))],
                       spacing: theme.hasScene ? HomeLayout.rowSpacing : nil) {
                 ForEach(pagination.games) { game in
                     HistoryGameCell(game: game, perspectivePlayerID: perspectivePlayerID ?? player?.id,
                                     inCard: theme.hasScene,
-                                    retryPreview: { previewLoader.retry(game: game, using: ogs) }) {
-                        if player != nil {
-                            navigation.openGame(game, using: nav)
-                        } else {
-                            nav.showHistoryGame(game, in: navigation)
-                        }
-                    }
-                    .accessibilityIdentifier(
-                        player == nil
-                            ? SurroundUITestContract.AccessibilityID.homeHistoryGame(game)
-                            : game.ogsID.map(SurroundUITestContract.AccessibilityID.profileHistoryGame)
-                                ?? SurroundUITestContract.AccessibilityID.homeHistoryGame(game)
-                    )
+                                    retryPreview: { previewLoader.retry(game: game, using: ogs) }) { openGame(game) }
+                    .accessibilityIdentifier(rowIdentifier(game))
                     .modifier(HomeCardOnScene())
                     .padding(.horizontal)
                     .historyPreviewDemand(for: game, loader: previewLoader, using: ogs,
@@ -174,29 +176,13 @@ struct GameHistoryView: View {
                         }
                     }
                 }
-                if let loadStatus {
-                    GameHistoryLoadStatusView(
-                        status: loadStatus,
-                        accessibilityIdentifiers: .init(
-                            loading: SurroundUITestContract.AccessibilityID
-                                .gameHistoryLoading,
-                            error: SurroundUITestContract.AccessibilityID
-                                .gameHistoryError,
-                            retry: SurroundUITestContract.AccessibilityID
-                                .gameHistoryRetry,
-                            empty: SurroundUITestContract.AccessibilityID
-                                .gameHistoryEmpty
-                        ),
-                        retry: loadNextPage
-                    )
-                    .modifier(HomeCardOnScene(padding: 8))
-                    .padding(.horizontal, theme.hasScene ? 16 : 0)
-                }
+                statusRow
             }
             // Cards keep clear of the title and the bottom edge, as on Home.
             .padding(.top, theme.hasScene ? 8 : 0)
             .padding(.bottom, theme.hasScene ? 24 : 0)
             .background(theme.hasScene ? .clear : Color(colorScheme == .dark ? UIColor.systemGray5 : UIColor.white))
+            #endif
         }
         // On the scroll view itself: after the backdrop, the identifier would
         // also mark the backdrop's empty host, and a first match finds that.
@@ -227,6 +213,43 @@ struct GameHistoryView: View {
             resetPages(for: identity)
         }
         .modifier(ThemeSceneNavigationTitle(title: Text("Game history"), theme: theme))
+    }
+
+    private func openGame(_ game: Game) {
+        if player != nil {
+            navigation.openGame(game, using: nav)
+        } else {
+            nav.showHistoryGame(game, in: navigation)
+        }
+    }
+
+    private func rowIdentifier(_ game: Game) -> String {
+        if player != nil, let gameID = game.ogsID {
+            return SurroundUITestContract.AccessibilityID.profileHistoryGame(gameID)
+        }
+        return SurroundUITestContract.AccessibilityID.homeHistoryGame(game)
+    }
+
+    @ViewBuilder
+    private var statusRow: some View {
+        if let loadStatus {
+            GameHistoryLoadStatusView(
+                status: loadStatus,
+                accessibilityIdentifiers: .init(
+                    loading: SurroundUITestContract.AccessibilityID
+                        .gameHistoryLoading,
+                    error: SurroundUITestContract.AccessibilityID
+                        .gameHistoryError,
+                    retry: SurroundUITestContract.AccessibilityID
+                        .gameHistoryRetry,
+                    empty: SurroundUITestContract.AccessibilityID
+                        .gameHistoryEmpty
+                ),
+                retry: loadNextPage
+            )
+            .modifier(HomeCardOnScene(padding: 8))
+            .padding(.horizontal, theme.hasScene ? 16 : 0)
+        }
     }
 
     private var loadStatus: GameHistoryLoadStatus? {
