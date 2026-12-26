@@ -18,11 +18,15 @@ enum CorrespondenceNotifications {
         return user.isOGSSupporter || user.isOGSAdmin || user.isOGSModerator
     }
 
-    static func setEnabled(_ enabled: Bool, store: SurroundService) {
+    static func savePreference(_ enabled: Bool, store: SurroundService) {
         userDefaults[.notificationEnabled] = enabled
         guard !SurroundUITestContract.isEnabled else { return }
         store.setPushEnabled(enabled: enabled)
-        guard enabled else { return }
+    }
+
+    static func setEnabled(_ enabled: Bool, store: SurroundService) {
+        savePreference(enabled, store: store)
+        guard enabled, !SurroundUITestContract.isEnabled else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
             if let error {
                 print(error)

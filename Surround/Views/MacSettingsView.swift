@@ -1,5 +1,6 @@
 #if targetEnvironment(macCatalyst)
 import SwiftUI
+import UserNotifications
 
 /// Observe the keys individually. A plain Setting binding reads a new value
 /// when asked, but does not invalidate an already visible Mac switch.
@@ -43,6 +44,7 @@ struct MacSettingsView: View {
     @EnvironmentObject private var sgs: SurroundService
     @EnvironmentObject private var nav: NavigationService
     @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
+    @Environment(\.scenePhase) private var phase
     @ObservedObject private var preferences = userDefaults
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
     private var themeID = SurroundTheme.standard.rawValue
@@ -67,6 +69,8 @@ struct MacSettingsView: View {
     @AppStorage(.notificationOnTimeRunningOut) private var notifyTime: Bool
     @AppStorage(.notificationOnNewGame) private var notifyStart: Bool
     @AppStorage(.notiticationOnGameEnd) private var notifyEnd: Bool
+    @State private var notificationAccess = MacNotificationOptions.Access.checking
+    @State private var requestingFor: Int?
 
     private enum Sheet: Hashable, Identifiable {
         case store(MacStorePage), profile, signIn
@@ -168,7 +172,11 @@ struct MacSettingsView: View {
             .takesNavigation(of: nav)
         }
         .onChange(of: ogs.user?.id) { _, _ in
+            requestingFor = nil
             if sheet?.isAccount == true { sheet = nil }
+        }
+        .task(id: requestingFor) {
+            if let account = requestingFor { await requestNotifications(for: account) }
         }
     }
 
@@ -349,23 +357,107 @@ struct MacSettingsView: View {
         }
     }
 
+    private var notificationOptions: MacNotificationOptions {
+        .init(production: OGSEnvironment.current == .production,
+              account: ogs.isLoggedIn ? ogs.user?.id : nil,
+              eligible: CorrespondenceNotifications.canToggle(enabled: false, user: ogs.user, store: sgs),
+              enabled: notificationsEnabled, access: notificationAccess)
+    }
+
+    private func refreshNotificationAccess() async {
+        guard phase == .active, requestingFor == nil else { return }
+        guard allowsRemoteActivity, !SurroundUITestContract.isEnabled, notificationOptions.production else {
+            if notificationAccess == .checking { notificationAccess = .ready }
+            return
+        }
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        guard !Task.isCancelled, requestingFor == nil else { return }
+        notificationAccess = settings.authorizationStatus == .denied ? .denied : .ready
+    }
+
+    private func setNotifications(_ enabled: Bool) {
+        if enabled {
+            guard notificationOptions.canEnable else { return }
+            requestingFor = notificationOptions.account
+        } else {
+            requestingFor = nil
+            CorrespondenceNotifications.savePreference(false, store: sgs)
+        }
+    }
+
+    private func requestNotifications(for account: Int) async {
+        defer { if !Task.isCancelled && requestingFor == account { requestingFor = nil } }
+        guard notificationOptions.canApplyGrant(for: account) else { return }
+        let granted: Bool
+        if allowsRemoteActivity && !SurroundUITestContract.isEnabled {
+            do {
+                granted = try await UNUserNotificationCenter.current()
+                    .requestAuthorization(options: [.alert, .sound, .badge])
+            } catch {
+                if !Task.isCancelled { notificationAccess = .failed }
+                return
+            }
+        } else {
+            granted = !ProcessInfo.processInfo.arguments.contains(SurroundUITestContract.denyMacNotifications)
+        }
+        guard !Task.isCancelled, requestingFor == account,
+              notificationOptions.canApplyGrant(for: account) else { return }
+        notificationAccess = granted ? .ready : .denied
+        guard granted else { return }
+        CorrespondenceNotifications.savePreference(true, store: sgs)
+        // The AppStorage value in this view may update on the next pass.
+        if allowsRemoteActivity && !SurroundUITestContract.isEnabled {
+            SystemPlatformServices.shared.registerForRemoteNotifications()
+        }
+    }
+
+    /// The registration body carries the four event choices. Reuse
+    /// the app's registration queue instead of retaining an APNs token.
+    private func refreshNotificationEvents() {
+        guard allowsRemoteActivity, !SurroundUITestContract.isEnabled, notificationOptions.canEditEvents else {
+            return
+        }
+        SystemPlatformServices.shared.registerForRemoteNotifications()
+    }
+
     private var notifications: some View {
-        let allowed = CorrespondenceNotifications.canToggle(enabled: notificationsEnabled, user: ogs.user, store: sgs)
+        let options = notificationOptions
         return Group {
             MacSettingsGroup("Correspondence games") {
                 Toggle("Correspondence games notifications", isOn: Binding(
                     get: { notificationsEnabled },
-                    set: { CorrespondenceNotifications.setEnabled($0, store: sgs) }
+                    set: setNotifications
                 ))
-                .disabled(!allowed)
+                .disabled(requestingFor != nil || !options.canToggle)
+                .accessibilityIdentifier("settings.mac.notifications.enabled")
             } footer: {
-                if !allowed {
+                switch options.notice {
+                case .beta:
+                    Text("Push notifications are unavailable on OGS Beta.")
+                case .signedOut:
+                    Text("Sign in to receive correspondence game notifications.")
+                case .supporter:
                     Text("Push notifications for correspondence games are available to Supporters.")
                     Button("Support Surround…") { sheet = .store(.support) }
+                case .denied:
+                    Text("Allow notifications for Surround in System Settings → Notifications.")
+                        .accessibilityIdentifier("settings.mac.notifications.denied")
+                    Button("Open Notification Settings…") {
+                        guard allowsRemoteActivity,
+                              let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return }
+                        SystemPlatformServices.shared.open(url)
+                    }
+                    .accessibilityIdentifier("settings.mac.notifications.system")
+                case .failed:
+                    Text("Couldn’t request notification permission. Try again.")
+                case nil:
+                    EmptyView()
                 }
             }
+            .task(id: phase) { await refreshNotificationAccess() }
             MacSettingsGroup("Send a notification on...") {
                 Toggle("My turn", isOn: $notifyTurn)
+                    .accessibilityIdentifier("settings.mac.notifications.turn")
                 Divider()
                 Toggle("Time running low", isOn: $notifyTime)
                 Divider()
@@ -373,7 +465,10 @@ struct MacSettingsView: View {
                 Divider()
                 Toggle("A game ends", isOn: $notifyEnd)
             }
-            .disabled(!notificationsEnabled)
+            .disabled(!options.canEditEvents)
+            .onChange(of: [notifyTurn, notifyTime, notifyStart, notifyEnd]) { _, _ in
+                refreshNotificationEvents()
+            }
         }
     }
 

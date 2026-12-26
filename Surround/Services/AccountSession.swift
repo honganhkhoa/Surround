@@ -71,3 +71,39 @@ enum MacGameNotice: Equatable {
         self = .banner
     }
 }
+
+/// The user's saved preference and the system's permission are separate.
+/// A blocked account may always opt out, even after losing a subscription.
+struct MacNotificationOptions {
+    enum Access: Equatable { case checking, ready, denied, failed }
+    enum Notice: Equatable { case beta, signedOut, supporter, denied, failed }
+
+    let production: Bool
+    let account: Int?
+    let eligible: Bool
+    let enabled: Bool
+    let access: Access
+
+    var notice: Notice? {
+        if !production { return .beta }
+        if account == nil { return .signedOut }
+        if !eligible { return .supporter }
+        if access == .denied { return .denied }
+        if access == .failed { return .failed }
+        return nil
+    }
+
+    var canEnable: Bool {
+        production && account != nil && eligible && (access == .ready || access == .failed)
+    }
+
+    var canToggle: Bool { enabled || canEnable }
+
+    var canEditEvents: Bool {
+        production && account != nil && eligible && enabled && access == .ready
+    }
+
+    func canApplyGrant(for requestedAccount: Int) -> Bool {
+        canEnable && account == requestedAccount && !enabled
+    }
+}

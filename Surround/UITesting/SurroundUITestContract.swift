@@ -14,6 +14,7 @@ enum SurroundUITestContract {
     /// socket and network path (in-app notices). Production root only.
     static let connectionStatusProbeLaunchArgument = "--surround-connection-status-probe"
     static let keyboardIdleProbeLaunchArgument = "--surround-keyboard-idle-probe"
+    static let denyMacNotifications = "--surround-ui-deny-mac-notifications"
     static let animationDiagnosticsLaunchArgument =
         "--surround-animation-diagnostics"
     static let screenshotLaunchArgument = "--surround-app-store-screenshots"

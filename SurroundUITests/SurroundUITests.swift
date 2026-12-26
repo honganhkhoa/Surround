@@ -2560,6 +2560,37 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         element(id.screenHome, in: app)
     }
 
+    func testMacDeniedNotificationPermissionLeavesTheSwitchOff() {
+        typealias Contract = SurroundUITestContract
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.themeAccessLaunchArgument, "supporter", Contract.denyMacNotifications,
+        ])
+        element(Contract.AccessibilityID.screenHome, in: app)
+        let settings = openMacSettings(in: app)
+        selectMacSettingsTab("Notifications", in: app)
+        let master = element("settings.mac.notifications.enabled", in: app)
+        let turn = element("settings.mac.notifications.turn", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { master.isEnabled })
+        XCTAssertFalse(turn.isEnabled)
+        master.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -25, dy: 0)).click()
+        element("settings.mac.notifications.denied", in: app)
+        element("settings.mac.notifications.system", in: app)
+        XCTAssertFalse(master.isEnabled)
+        XCTAssertEqual(String(describing: master.value ?? ""), "0")
+        XCTAssertFalse(turn.isEnabled)
+        let proof = XCTAttachment(screenshot: settings.screenshot(), quality: .original)
+        proof.name = "Mac Settings – Notifications denied"
+        proof.lifetime = .keepAlways
+        add(proof)
+        selectMacSettingsTab("Gameplay", in: app)
+        selectMacSettingsTab("Notifications", in: app)
+        element("settings.mac.notifications.denied", in: app)
+        XCTAssertEqual(String(describing: master.value ?? ""), "0")
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 5) { !settings.exists })
+    }
+
     func testMacSettingsWindow() {
         let id = SurroundUITestContract.AccessibilityID.self
         let app = launchApp(additionalLaunchArguments: [

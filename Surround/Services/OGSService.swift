@@ -2546,7 +2546,8 @@ class OGSService: ObservableObject {
                 ogsWebsocket.closeThenReconnect()
             }
             #if MAIN_APP
-            if enablesAppSideEffects && isLoggedIn && (preferences[.notificationEnabled] == true) {
+            if enablesAppSideEffects, OGSEnvironment.current == .production,
+               isLoggedIn, preferences[.notificationEnabled] == true {
                 SystemPlatformServices.shared.registerForRemoteNotifications()
             }
             #endif

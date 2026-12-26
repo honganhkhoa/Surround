@@ -7,6 +7,35 @@ import SwiftUI
 import XCTest
 
 final class AccountSessionTests: XCTestCase {
+    func testMacNotificationChoicesRequireApprovalForTheCurrentAccount() {
+        func options(_ access: MacNotificationOptions.Access = .ready, production: Bool = true,
+                     account: Int? = 24, eligible: Bool = true, enabled: Bool = false) -> MacNotificationOptions {
+            .init(production: production, account: account, eligible: eligible, enabled: enabled, access: access)
+        }
+        XCTAssertFalse(options(.checking).canEnable)
+        XCTAssertNil(options().notice)
+        XCTAssertTrue(options().canApplyGrant(for: 24))
+        XCTAssertFalse(options().canApplyGrant(for: 25))
+        XCTAssertFalse(options(account: nil).canApplyGrant(for: 24))
+        XCTAssertEqual(options(account: nil).notice, .signedOut)
+        XCTAssertFalse(options(eligible: false).canEnable)
+        XCTAssertEqual(options(eligible: false).notice, .supporter)
+        XCTAssertTrue(options(eligible: false, enabled: true).canToggle, "A former supporter can opt out.")
+        XCTAssertFalse(options(eligible: false, enabled: true).canEditEvents)
+        XCTAssertTrue(options(.denied, enabled: true).canToggle)
+        XCTAssertFalse(options(.denied).canToggle)
+        XCTAssertEqual(options(production: false).notice, .beta)
+        XCTAssertFalse(options(production: false).canEnable)
+        XCTAssertFalse(options(production: false, enabled: true).canEditEvents)
+        XCTAssertEqual(options(.denied).notice, .denied)
+        XCTAssertFalse(options(.denied).canApplyGrant(for: 24))
+        XCTAssertFalse(options(.denied, enabled: true).canEditEvents)
+        XCTAssertTrue(options(.failed).canEnable, "A failed request can be retried.")
+        XCTAssertFalse(options().canEditEvents)
+        XCTAssertTrue(options(enabled: true).canEditEvents)
+        XCTAssertFalse(options(enabled: true).canApplyGrant(for: 24), "A second callback cannot register again.")
+    }
+
     @MainActor
     private func makeSession() -> AccountSession {
         AccountSession(ogs: OGSService(previewState: .init()))
