@@ -120,6 +120,7 @@ private struct ChatLogRowView: View, Equatable {
     let isLineSelected: Bool
     let selectMove: (Int) -> Void
     let selectLine: (OGSChatLine) -> Void
+    let pointerChanged: (ChatLogSelection.Target, Bool) -> Void
     let openInAnalysis: ((OGSChatLine) -> Void)?
     /// From the transcript's environment: each pass of the game screen sets a
     /// new closure there, which would build every row that reads it again.
@@ -173,6 +174,7 @@ private struct ChatLogRowView: View, Equatable {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .chatPointerPreview { pointerChanged(.move(moveNumber), $0) }
                 .accessibilityAddTraits(isMoveSelected ? .isSelected : [])
                 .accessibilityIdentifier(
                     SurroundUITestContract.AccessibilityID.gameChatMove(moveNumber)
@@ -188,6 +190,9 @@ private struct ChatLogRowView: View, Equatable {
                     .AccessibilityID.gameChatLine(row.chatLine.id),
                 select: {
                     selectLine(row.chatLine)
+                },
+                previewVariation: row.chatLine.variation == nil ? nil : { over in
+                    pointerChanged(.chatLine(row.chatLine.id), over)
                 },
                 openProfile: openProfile.map { action in
                     { action(row.chatLine.user) }
@@ -208,6 +213,7 @@ struct ChatLog: View {
     @ObservedObject var session: ChatSessionState
     @EnvironmentObject var ogs: OGSService
     var selection: Binding<ChatLogSelection?> = .constant(nil)
+    var pointerPreview: Binding<ChatLogSelection?> = .constant(nil)
     var selectedChannel: Binding<OGSChatSendChannel> = .constant(.main)
     var variationShareDraft: Binding<VariationShareDraft?> = .constant(nil)
     var showsComposer = true
@@ -217,6 +223,8 @@ struct ChatLog: View {
     var openInAnalysis: ((OGSChatLine) -> Void)?
     
     @State private var isVisible = false
+    @State private var pointerTarget: ChatLogSelection.Target?
+    @Environment(\.scenePhase) private var scenePhase
     @State private var visibleLineIDs: Set<OGSChatLine.ID> = []
     @State private var followsLatestMessages = true
     @State private var scrollPosition = ScrollPosition(idType: String.self, edge: .bottom)
@@ -443,37 +451,67 @@ struct ChatLog: View {
         session.dismissInput()
     }
 
-    private func toggleMoveSelection(_ moveNumber: Int) {
-        let target = ChatLogSelection.Target.move(moveNumber)
-        guard selection.wrappedValue?.target != target else {
-            clearSelection()
-            return
-        }
-
-        selection.wrappedValue = ChatLogSelection(
-            target: target,
+    private func moveSelection(_ moveNumber: Int) -> ChatLogSelection {
+        ChatLogSelection(
+            target: .move(moveNumber),
             preview: ChatLogSelectionPreview(
                 position: game.positionByLastMoveNumber[moveNumber]
             )
         )
     }
 
-    private func toggleChatLineSelection(_ line: OGSChatLine) {
-        let target = ChatLogSelection.Target.chatLine(line.id)
-        guard selection.wrappedValue?.target != target else {
+    private func toggleSelection(_ item: ChatLogSelection) {
+        clearPointerPreview()
+        guard selection.wrappedValue?.target != item.target else {
             clearSelection()
             return
         }
+        selection.wrappedValue = item
+    }
 
+    private func lineSelection(_ line: OGSChatLine) -> ChatLogSelection {
         var line = line
-        selection.wrappedValue = ChatLogSelection(
-            target: target,
+        return ChatLogSelection(
+            target: .chatLine(line.id),
             preview: ChatLogSelectionPreview(
                 position: line.variation?.position,
                 variation: line.variation,
                 coordinates: line.coordinates
             )
         )
+    }
+
+    private func clearPointerPreview() {
+        if pointerTarget != nil { pointerTarget = nil }
+        if pointerPreview.wrappedValue != nil { pointerPreview.wrappedValue = nil }
+    }
+
+    private func pointerChanged(_ target: ChatLogSelection.Target, over: Bool) {
+        if over {
+            guard isVisible, scrollPhase == .idle, scenePhase == .active else { return }
+            if pointerPreview.wrappedValue != nil { pointerPreview.wrappedValue = nil }
+            pointerTarget = target
+        } else if pointerTarget == target {
+            clearPointerPreview()
+        }
+    }
+
+    /// Wait for a pause before replacing the board. The task follows the
+    /// target so a click, a scroll or moving to another row cancels it.
+    private func previewAtPointer() async {
+        guard let target = pointerTarget else { return }
+        do { try await Task.sleep(for: .milliseconds(130)) } catch { return }
+        guard isVisible, scenePhase == .active, scrollPhase == .idle,
+              pointerTarget == target, !Task.isCancelled else { return }
+        let item: ChatLogSelection
+        switch target {
+        case .move(let number):
+            item = moveSelection(number)
+        case .chatLine(let id):
+            guard let line = game.visibleChatLog.first(where: { $0.id == id }) else { return }
+            item = lineSelection(line)
+        }
+        if item.preview.position != nil { pointerPreview.wrappedValue = item }
     }
 
     private var chatLines: some View {
@@ -493,8 +531,9 @@ struct ChatLog: View {
                 hidesRank: hidesRank,
                 isMoveSelected: target != nil && target == row.moveDividerNumber.map(ChatLogSelection.Target.move),
                 isLineSelected: target == .chatLine(row.chatLine.id),
-                selectMove: toggleMoveSelection,
-                selectLine: toggleChatLineSelection,
+                selectMove: { toggleSelection(moveSelection($0)) },
+                selectLine: { toggleSelection(lineSelection($0)) },
+                pointerChanged: pointerChanged,
                 openInAnalysis: row.chatLine.variation == nil ? nil : openInAnalysis,
                 openProfile: openPlayerProfile
             )
@@ -605,8 +644,13 @@ struct ChatLog: View {
                     let wasSettling = placeKeeper.isSettling
                     DispatchQueue.main.async { firstVisibleLineChanged(whileSettling: wasSettling) }
                 }
+                .task(id: pointerTarget) { await previewAtPointer() }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase != .active { clearPointerPreview() }
+                }
                 .onScrollPhaseChange { _, newPhase in
                     guard isVisible else { return }
+                    if newPhase != .idle { clearPointerPreview() }
                     let oldPhase = scrollPhase
                     scrollPhase = newPhase
                     if Self.isUserScrolling(newPhase)
@@ -641,10 +685,12 @@ struct ChatLog: View {
                 }
                 .onDisappear {
                     isVisible = false
+                    clearPointerPreview()
                     scrollPhase = .idle
                     placeKeeper.listHasSettled()
                 }
                 .onChange(of: game.ID) { _, _ in
+                    clearPointerPreview()
                     // The active-game picker retains this transcript view. Its
                     // local reading intent must reset with the owning session.
                     session.resetReadingPosition()

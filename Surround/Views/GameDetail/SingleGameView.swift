@@ -114,6 +114,7 @@ struct SingleGameView: View {
     @Setting(.hidesRank) private var hidesRank: Bool
 
     @State private var selectedChatItem: ChatLogSelection?
+    @State private var hoveredChatItem: ChatLogSelection?
     
     @State var analyticsPosition: BoardPosition?
     
@@ -175,6 +176,7 @@ struct SingleGameView: View {
         Binding(
             get: { selectedChatItem },
             set: { newSelection in
+                hoveredChatItem = nil
                 selectedChatItem = newSelection
                 if newSelection != nil {
                     interaction.beginChatPreview()
@@ -227,7 +229,7 @@ struct SingleGameView: View {
     private var analysisPositionSelection: Binding<BoardPosition?> {
         Binding(get: { analyticsPosition }, set: { position in
             interaction.setAnalyzing(true)
-            selectedChatItem = nil
+            clearChatPreview()
             analyticsPosition = position
         })
     }
@@ -235,7 +237,7 @@ struct SingleGameView: View {
     private var analysisToolSelection: Binding<AnalyzeBoardTool> {
         Binding(get: { analyzeBoardTool }, set: { tool in
             interaction.setAnalyzing(true)
-            selectedChatItem = nil
+            clearChatPreview()
             analyzeBoardTool = tool
         })
     }
@@ -317,22 +319,40 @@ struct SingleGameView: View {
         !zenMode && interaction.isAnalyzing
     }
 
+    private func clearChatPreview() {
+        hoveredChatItem = nil
+        selectedChatItem = nil
+    }
+
+    /// The pointer borrows the board without changing the pinned selection,
+    /// opening a panel, interrupting an estimate or committing a move.
+    private var displayedChatItem: ChatLogSelection? {
+        guard !zenMode else { return nil }
+        if let hoveredChatItem, showsChatPanel, isChatRouteActive,
+           !analysisEstimate.isActive, !gameControlState.blocksGameActions,
+           game.currentPosition.estimatedScores == nil,
+           gameControlState.confirmation == nil {
+            return hoveredChatItem
+        }
+        return selectedChatItem
+    }
+
     private var showsChatPreview: Bool {
-        !zenMode && selectedChatItem?.preview.position != nil
+        displayedChatItem?.preview.position != nil
     }
 
     /// What the chip in the main action's place says while a chat variation
     /// or move is on the board.
     private var chatPreviewShowing: GameBoardShowing? {
         guard showsChatPreview else { return nil }
-        if case let .move(number) = selectedChatItem?.target {
+        if case let .move(number) = displayedChatItem?.target {
             return .chatMove(number)
         }
         return .chatVariation
     }
 
     var boardView: some View {
-        let selectedChatPreview = zenMode ? nil : selectedChatItem?.preview
+        let selectedChatPreview = displayedChatItem?.preview
         return ZStack {
             if let selectedChatPosition = selectedChatPreview?.position {
                 BoardView(
@@ -424,7 +444,7 @@ struct SingleGameView: View {
 
     #if DEBUG && MAIN_APP
     private var boardUITestAccessibilityValue: String {
-        if !zenMode, let preview = selectedChatItem?.preview,
+        if let preview = displayedChatItem?.preview,
            let position = preview.position {
             return boardUITestAccessibilityValue(
                 position: position,
@@ -486,7 +506,7 @@ struct SingleGameView: View {
     private func showConditionalVariation(
         _ branch: ConditionalMoveBranch
     ) {
-        selectedChatItem = nil
+        clearChatPreview()
         analyticsPosition = branch.position
         withAnimation {
             zenMode = false
@@ -562,7 +582,7 @@ struct SingleGameView: View {
 
         analyticsPendingMove = nil
         analyticsPendingPosition = nil
-        selectedChatItem = nil
+        clearChatPreview()
         variationShareDraft.wrappedValue = VariationShareDraft(
             gameID: game.ID,
             variation: variation
@@ -623,7 +643,7 @@ struct SingleGameView: View {
         }
         analyticsPendingMove = nil
         analyticsPendingPosition = nil
-        selectedChatItem = nil
+        clearChatPreview()
         analysisEstimate.estimate(analyticsPosition, on: game.computeQueue)
     }
 
@@ -871,7 +891,7 @@ struct SingleGameView: View {
                        connectionWords: connection.status.gameActionWords(hasConnected: connection.hasConnected,
                                                                           socket: ogs.socketStatus),
                        chatPreview: chatPreviewShowing,
-                       endChatPreview: { selectedChatItem = nil },
+                       endChatPreview: clearChatPreview,
                        previewOnly: showsAnalysisPanel)
     }
 
@@ -974,6 +994,7 @@ struct SingleGameView: View {
     // the field is tapped. Sharing a variation still requests focus itself.
     private var conversationPanel: some View {
         ChatLog(game: game, session: chatSession, selection: chatSelection,
+                pointerPreview: $hoveredChatItem,
                 selectedChannel: selectedChatChannel,
                 variationShareDraft: currentGameVariationShareDraft,
                 showsComposer: false,
@@ -1436,6 +1457,7 @@ struct SingleGameView: View {
         }
         .onDisappear {
             isVisibleForAppReview = false
+            hoveredChatItem = nil
             stopReviewGameObservation()
             stoneSoundPlayer.reset()
             // This owner survives adaptive layout changes. Leaving its route
@@ -1467,7 +1489,7 @@ struct SingleGameView: View {
         }
         .onChange(of: interaction.isChatVisible) { _, visible in
             if !visible {
-                selectedChatItem = nil
+                clearChatPreview()
                 // A task switch dismisses input; replacing its adaptive host
                 // during rotation still preserves focus through the session.
                 chatSession.dismissInput()
@@ -1482,7 +1504,7 @@ struct SingleGameView: View {
             // One thing at a time: Analyze takes the board from a chat
             // variation. This screen's estimate of the game ends with
             // `showsAnalysisPanel` below.
-            selectedChatItem = nil
+            clearChatPreview()
             if analyticsPosition == nil {
                 analyticsPosition = game.currentPosition
             }
@@ -1504,10 +1526,11 @@ struct SingleGameView: View {
         .onChange(of: game.currentPosition.estimatedScores != nil) { _, estimated in
             // One thing at a time: an estimate that arrives, from this window
             // or another one on the game, ends a chat variation on the board.
-            if estimated { selectedChatItem = nil }
+            if estimated { clearChatPreview() }
         }
         .onChange(of: showsChatPanel, initial: true) { _, visible in
             if visible { game.markAllChatAsRead() }
+            else { hoveredChatItem = nil }
         }
         .onChange(of: interaction.analysisResetRevision) { _, _ in
             // Account and game-speed changes reset the session. Panel switches,
@@ -1550,7 +1573,7 @@ struct SingleGameView: View {
             pendingMove = nil
             pendingPosition = nil
             stoneRemovalSelectedPoints.removeAll()
-            selectedChatItem = nil
+            clearChatPreview()
             analysisEstimate.clear()
             analyzeMarkupsByPosition.removeAll()
             resetAnalyzeBoardTool()
@@ -1582,7 +1605,7 @@ struct SingleGameView: View {
             tellChatWhetherItShows()
             conditionalMoveRequest.updateContext(gameID: game.ID, accountID: ogs.user?.id)
             showingConditionalMoveSubmissionError = false
-            selectedChatItem = nil
+            clearChatPreview()
             analysisEstimate.clear()
             pendingMove = nil
             pendingPosition = nil

@@ -7,6 +7,20 @@
 
 import SwiftUI
 
+extension View {
+    /// Keep the sender's profile, links and the row's margins out of the
+    /// board preview. A row can leave a lazy stack without a pointer exit.
+    @ViewBuilder
+    func chatPointerPreview(enabled: Bool = true, changed: @escaping (Bool) -> Void) -> some View {
+        if enabled && WindowCommandHost.isSupported {
+            onHover(perform: changed)
+                .onDisappear { changed(false) }
+        } else {
+            self
+        }
+    }
+}
+
 private func gameChatReviewLabel(reviewID: Int) -> Text {
     Text(
         "Review: #\(String(reviewID))",
@@ -24,6 +38,7 @@ struct ChatLine: View {
     var isSelected = false
     var accessibilityIdentifier = ""
     var select: () -> Void = {}
+    var previewVariation: ((Bool) -> Void)?
     var openProfile: (() -> Void)?
     var openInAnalysis: (() -> Void)?
 
@@ -307,6 +322,7 @@ struct ChatLine: View {
                         }
                     }
                     .variationActions(openInAnalysis)
+                    .chatPointerPreview(enabled: previewVariation != nil) { previewVariation?($0) }
                 }
                 if case .leading = horizontalAlignment {
                     Spacer()
