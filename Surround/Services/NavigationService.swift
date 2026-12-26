@@ -309,6 +309,31 @@ class NavigationService: ObservableObject {
     init(gameWindow: GameWindowID? = nil) {
         self.gameWindow = gameWindow
     }
+
+    var canUseWindowCommands: Bool {
+        #if targetEnvironment(macCatalyst)
+        canPresentMacSheet
+        #else
+        main.activity == nil && main.accountSheet == nil
+            && !home.showingNewGameView && !home.showingPreferredSettings && !home.showingSettings
+        #endif
+    }
+
+    /// A notification can bring this board forward without reloading it.
+    /// Only a loaded page at the top of the selected tab qualifies. A
+    /// hidden board, failed load or obstructing sheet still needs routing.
+    @MainActor
+    func displaysGame(_ id: Int) -> Bool {
+        guard gameWindow == nil, canUseWindowCommands, demoGames.presentation == nil,
+              navigationHold?.isCovered != true, heldTap == nil, heldInternalNavigation == nil,
+              pendingGameOpen == nil, !isClearingTheWindow,
+              windowPresentations?.isMoving != true, windowPresentations?.names.isEmpty != false else {
+            return false
+        }
+        let selected = stack(for: rootView)
+        guard let top = selected.path.last else { return false }
+        return selected.pages[top]?.game?.ogsID == id
+    }
     #endif
     /// Withdraws this scene's foreground claim on UIKit disconnect.
     var accountWindowClosed: (() -> Void)?

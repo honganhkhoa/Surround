@@ -169,15 +169,6 @@ extension NavigationService {
         visitTurn(game)
     }
 
-    var canUseWindowCommands: Bool {
-        #if targetEnvironment(macCatalyst)
-        canPresentMacSheet
-        #else
-        main.activity == nil && main.accountSheet == nil
-            && !home.showingNewGameView && !home.showingPreferredSettings && !home.showingSettings
-        #endif
-    }
-
     func beginNewGame() {
         guard !WindowCommandHost.isSupported || canUseWindowCommands else { return }
         home.showingNewGameView = true

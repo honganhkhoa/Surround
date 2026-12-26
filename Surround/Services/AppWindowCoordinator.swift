@@ -39,6 +39,7 @@ final class AppWindowCoordinator: ObservableObject {
     }
 
     private let focus: AppAnnouncerWindowRegistry
+    private let prefersVisibleBoard: Bool
     private let requestMain: (@escaping () -> Void) -> Void
     private var hasAttachedWindow = false
     private var mainRequest: UUID?
@@ -63,8 +64,10 @@ final class AppWindowCoordinator: ObservableObject {
         return entries[id]?.navigation
     }
 
-    init(focus: AppAnnouncerWindowRegistry, requestMain: @escaping (@escaping () -> Void) -> Void = { _ in }) {
+    init(focus: AppAnnouncerWindowRegistry, prefersVisibleBoard: Bool = true,
+         requestMain: @escaping (@escaping () -> Void) -> Void = { _ in }) {
         self.focus = focus
+        self.prefersVisibleBoard = prefersVisibleBoard
         self.requestMain = requestMain
     }
 
@@ -150,6 +153,14 @@ final class AppWindowCoordinator: ObservableObject {
     func open(_ route: AppRoute, from source: NavigationService? = nil) {
         waiting = nil
         if let id = route.ogsGameID, focusGame(.game(id)) { return }
+        // A notification has no receiving scene. A board that is already
+        // showing wins over replacing the front window's game or draft.
+        // An explicit URL keeps its receiving main window.
+        if prefersVisibleBoard, source == nil, let id = route.ogsGameID,
+           let visible = preferred({ $0.displaysGame(id) }) {
+            visible.activate()
+            return
+        }
         if let source, source.gameWindow == nil {
             // The system can deliver a URL before the first window reader
             // registers. Its actual receiving scene is already known.
@@ -187,7 +198,9 @@ final class AppWindowCoordinator: ObservableObject {
 
 #if MAIN_APP
 extension AppWindowCoordinator {
-    static let shared = AppWindowCoordinator(focus: AppAnnouncer.windows) { failed in
+    static let shared = AppWindowCoordinator(
+        focus: AppAnnouncer.windows, prefersVisibleBoard: UIApplication.shared.supportsMultipleScenes
+    ) { failed in
         let application = UIApplication.shared
         guard application.supportsMultipleScenes else { failed(); return }
         application.activateSceneSession(for: UISceneSessionActivationRequest()) { _ in failed() }

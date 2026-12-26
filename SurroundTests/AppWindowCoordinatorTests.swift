@@ -114,6 +114,65 @@ final class AppWindowCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testNotificationRaisesAnOpenBoardBeforeReplacingTheFrontWindow() throws {
+        let focus = AppAnnouncerWindowRegistry()
+        let windows = AppWindowCoordinator(focus: focus)
+        let study = NavigationService(), front = NavigationService()
+        let a = UUID(), b = UUID()
+        var activated: [String] = []
+        windows.connect(study, owner: a) { activated.append("study") }
+        windows.connect(front, owner: b) { activated.append("front") }
+        focus.update(study.announcerWindow, owner: a, activation: .active, focused: true)
+        focus.update(front.announcerWindow, owner: b, activation: .active, focused: true)
+        let board = NavigationProbe.game(71), other = NavigationProbe.game(72)
+        study.showHomeGame(board)
+        front.showHomeGame(other)
+        let route = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 71))
+        let ticket = try XCTUnwrap(study.stack(for: .home).pages[.homeGame]?.ticket)
+        windows.open(route)
+        XCTAssertEqual(activated, ["study"])
+        XCTAssertNil(study.pendingGameOpen)
+        XCTAssertNil(front.pendingGameOpen)
+        XCTAssertEqual(study.stack(for: .home).pages[.homeGame]?.ticket, ticket)
+        XCTAssertTrue(front.stack(for: .home).pages[.homeGame]?.game === other)
+
+        let dedicated = NavigationService(gameWindow: .game(71))
+        let owner = UUID()
+        windows.connect(dedicated, owner: owner) { activated.append("game") }
+        windows.open(route)
+        XCTAssertEqual(activated.last, "game")
+        windows.disconnect(dedicated.announcerWindow, owner: owner)
+        study.select(.publicGames)
+        windows.open(route)
+        XCTAssertEqual(activated.last, "front")
+        XCTAssertEqual(front.pendingGameOpen?.ogsGameID, 71)
+        XCTAssertEqual(study.rootView, .publicGames)
+    }
+
+    @MainActor
+    func testExplicitLinkAndSingleWindowRoutingKeepTheirOriginalSemantics() throws {
+        let shown = NavigationService(), receiver = NavigationService()
+        shown.showHomeGame(NavigationProbe.game(73))
+        let route = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 73))
+        let windows = AppWindowCoordinator(focus: .init())
+        windows.connect(shown, owner: UUID()) { XCTFail("URL has a receiving window") }
+        windows.connect(receiver, owner: UUID()) {}
+        windows.open(route, from: receiver)
+        XCTAssertEqual(receiver.pendingGameOpen?.ogsGameID, 73)
+        XCTAssertNil(shown.pendingGameOpen)
+
+        XCTAssertTrue(shown.displaysGame(73))
+        shown.home.showingNewGameView = true
+        XCTAssertFalse(shown.displaysGame(73))
+        shown.home.showingNewGameView = false
+        let phone = AppWindowCoordinator(focus: .init(), prefersVisibleBoard: false)
+        phone.connect(shown, owner: UUID()) {}
+        phone.open(route)
+        XCTAssertEqual(shown.pendingGameOpen?.ogsGameID, 73)
+        XCTAssertFalse(shown.displaysGame(73))
+    }
+
+    @MainActor
     func testADedicatedGameWinsWithoutReopeningOrNavigatingTheWrongGame() throws {
         let windows = AppWindowCoordinator(focus: .init())
         let main = NavigationService(), detached = NavigationService(gameWindow: .game(22))
