@@ -64,6 +64,12 @@ final class AppWindowCoordinator: ObservableObject {
         return entries[id]?.navigation
     }
 
+    /// Settings can outlive the window that opened it. A game scene is
+    /// never a substitute for a main window, even when it has focus.
+    var preferredMainNavigation: NavigationService? {
+        preferred { $0.gameWindow == nil }?.navigation
+    }
+
     init(focus: AppAnnouncerWindowRegistry, prefersVisibleBoard: Bool = true,
          requestMain: @escaping (@escaping () -> Void) -> Void = { _ in }) {
         self.focus = focus

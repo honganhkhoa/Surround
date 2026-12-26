@@ -28,7 +28,7 @@ struct MacWindowCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) {
-            Button("Settings…") { MacSettingsWindow.shared.show(using: openWindow) }
+            Button("Settings…") { MacSettingsWindow.shared.show(using: openWindow, from: demo) }
                 .keyboardShortcut(",", modifiers: .command)
         }
         MacHelpCommands(openDemo: demo.map { navigation in
@@ -43,8 +43,8 @@ struct MacWindowCommands: Commands {
     }
 }
 
-/// Only main windows register. Look up the key window at command time, without
-/// keeping its services alive or creating an OGS connection for Settings.
+/// Only main windows register. Settings uses the shared account and
+/// keeps a weak reference to the window that requested it most recently.
 struct MacMainWindowAnchor: UIViewRepresentable {
     let ogs: OGSService
     let sgs: SurroundService
@@ -93,7 +93,12 @@ final class MacSettingsWindow {
             guard let scene = $0.window?.windowScene else { return false }
             return scene.activationState != .unattached
         }
-        return connected.first { $0.window?.isKeyWindow == true } ?? connected.first
+        if let preferred = AppWindowCoordinator.shared.preferredMainNavigation,
+           let match = connected.first(where: { $0.source?.nav === preferred }) {
+            return match
+        }
+        // A single main window can register before its focus anchor.
+        return connected.count == 1 ? connected.first : nil
     }
 
     fileprivate func register(_ window: MacMainWindowAnchor.Anchor) {
@@ -112,16 +117,19 @@ final class MacSettingsWindow {
     }
 
     func show(using openWindow: OpenWindowAction, from navigation: NavigationService? = nil) {
+        let sender = navigation.flatMap { nav in windows.allObjects.first { $0.source?.nav === nav && $0.window != nil } }
         if let scene, scene.activationState != .unattached {
+            // ⌘, brings the singleton forward. A later Try in Demo
+            // should return to this sender, even if another opened it.
+            if let sender { owner = sender }
             UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(session: scene.session))
             return
         }
         // Coalesce key repeats during creation. openWindow has no failure
         // callback on Catalyst, so a failed request must be retryable.
         guard request == nil || Date().timeIntervalSince(openedAt) > 3 else { return }
-        let sender = navigation.flatMap { nav in windows.allObjects.first { $0.source?.nav === nav && $0.window != nil } }
         guard let main = sender ?? main else {
-            openMain { [weak self] _ in self?.show(using: openWindow) }
+            openMain { [weak self] anchor in self?.show(using: openWindow, from: anchor.source?.nav) }
             return
         }
         guard main.source?.ogs.superchatCover == nil else { return }
@@ -136,9 +144,9 @@ final class MacSettingsWindow {
         scene?.session.persistentIdentifier == session.persistentIdentifier
     }
 
-    fileprivate func source(for id: UUID?) -> MacMainWindowAnchor? {
-        guard let id, request == id else { return nil }
-        return owner?.source
+    fileprivate func source(for id: UUID?) -> (ogs: OGSService, sgs: SurroundService)? {
+        guard let id, request == id, let source = owner?.source ?? main?.source else { return nil }
+        return (source.ogs, source.sgs)
     }
 
     fileprivate func attach(_ window: UIWindowScene, for id: UUID?) {
@@ -185,7 +193,7 @@ final class MacSettingsWindow {
 
 struct MacSettingsRoot: View {
     let request: UUID?
-    @State private var source: MacMainWindowAnchor?
+    @State private var source: (ogs: OGSService, sgs: SurroundService)?
     @StateObject private var nav = NavigationService()
     @StateObject private var chats = GameChatSessionStore()
 

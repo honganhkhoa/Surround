@@ -7,6 +7,25 @@ import Combine
 import XCTest
 
 final class AppWindowCoordinatorTests: XCTestCase {
+    @MainActor
+    func testSettingsCanFindTheLastMainWindowAfterItsOwnerCloses() {
+        let focus = AppAnnouncerWindowRegistry()
+        let windows = AppWindowCoordinator(focus: focus)
+        let first = NavigationService(), second = NavigationService()
+        let game = NavigationService(gameWindow: .game(12))
+        let a = UUID(), b = UUID(), c = UUID()
+        for (navigation, owner) in [(first, a), (second, b), (game, c)] {
+            windows.connect(navigation, owner: owner) { XCTFail("Looking up a window must not activate it.") }
+            focus.update(navigation.announcerWindow, owner: owner, activation: .active, focused: true)
+        }
+        XCTAssertTrue(windows.frontmostNavigation === game)
+        XCTAssertTrue(windows.preferredMainNavigation === second)
+        windows.disconnect(second.announcerWindow, owner: b)
+        XCTAssertTrue(windows.preferredMainNavigation === first)
+        windows.disconnect(first.announcerWindow, owner: a)
+        XCTAssertNil(windows.preferredMainNavigation)
+    }
+
     func testNotificationsNeedTheGameAndNumericIDExpectedByBothSenders() {
         XCTAssertEqual(AppRoute(notification: ["rootView": "home", "ogsGameId": 91]),
                        AppRoute(rootView: .home, ogsGameID: 91))

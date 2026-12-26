@@ -2591,6 +2591,29 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 5) { !settings.exists })
     }
 
+    func testMacReopeningSettingsReturnsTheDemoToTheRequestingWindow() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        let first = app.windows.containing(.any, identifier: id.gameDetail(Contract.fixtureGameID))
+        app.typeKey(.tab, modifierFlags: [.control])
+        XCTAssertTrue(first.firstMatch.exists(within: 5))
+        openMacSettings(in: app)
+        selectMacSettingsTab("Gameplay", in: app)
+
+        app.typeKey("n", modifierFlags: [.shift, .command])
+        element(id.homeGame(Contract.fixtureGameID), in: app)
+        openMacSettings(in: app)
+        XCTAssertEqual(app.windows.matching(NSPredicate(format: "title == %@", "Settings")).count, 1)
+        click(element(id.settingsTryDemo, in: app), name: "Try It in a Demo Game")
+        element(id.screenDemoGame, in: app)
+        closeMacDemo(in: app)
+        app.typeKey("2", modifierFlags: [.command])
+        element(id.screenPublicGames, in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { first.count == 1 },
+                      "The first window must still be on its original game.")
+    }
+
     func testMacSettingsWindow() {
         let id = SurroundUITestContract.AccessibilityID.self
         let app = launchApp(additionalLaunchArguments: [
