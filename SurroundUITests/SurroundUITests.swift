@@ -1474,6 +1474,73 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && source.exists && !moved.exists })
     }
 
+    func testMacNarrowGameWindowPreservesTheBoardAndLeavesHomeAlone() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let home = id.homeGame(Contract.fixtureGameID)
+        let source = scenes.containing(.any, identifier: home).firstMatch
+        let original = source.frame.size
+        click(element(home, in: app), name: "Live game")
+        element(id.gameChatLog, in: app)
+        macCommand("Window", "Move Game to New Window", in: app).click()
+        let game = scenes.containing(.any, identifier: id.gameBoard).firstMatch
+        let controls = game.descendants(matching: .any)
+        let board = controls.matching(identifier: id.gameBoard).firstMatch
+        let chat = controls.matching(identifier: id.gameChatLog).firstMatch
+        let tree = controls.matching(identifier: id.gameAnalyzeControlBar).firstMatch
+        let moved = pollUntil(timeout: 12) { scenes.count == 2 && source.exists && board.exists && chat.exists }
+        guard moved else {
+            return XCTFail("The original list and the game with Chat should be in different windows.")
+        }
+        let live = try XCTUnwrap(board.value as? String)
+        let toolbar = macToolbarItems(in: game)
+        let clocks = ["game.clock.black", "game.clock.white"].map { toolbar.matching(identifier: $0).firstMatch }
+        let analysis = toolbar.matching(identifier: id.gameAnalyzeToggle).firstMatch
+        let options = macToolbarItem("Options", identifier: id.gameOptions, in: game)
+
+        func check(_ width: CGFloat, line: UInt = #line) {
+            // Only main windows carry the launch-size probe. Grab the
+            // dedicated window's own corner and measure its native frame.
+            for _ in 0..<3 where abs(game.frame.width - width) > 6 {
+                let delta = CGVector(dx: width - game.frame.width, dy: 0)
+                let corner = game.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+                    .withOffset(CGVector(dx: -2, dy: -2))
+                corner.click(forDuration: 0.6, thenDragTo: corner.withOffset(delta))
+                _ = pollUntil(timeout: 3) { abs(game.frame.width - width) <= 6 }
+            }
+            let ready = pollUntil(timeout: 6) {
+                abs(game.frame.width - width) <= 6 && chat.exists && board.exists
+                    && (clocks + [analysis, options]).allSatisfy {
+                        $0.exists && !$0.frame.isEmpty && game.frame.contains($0.frame)
+                    }
+            }
+            keepWindowScreenshots("Game window at \(Int(width)) pt", in: app)
+            guard ready else {
+                keepHierarchy(of: app, name: "Game window toolbar")
+                return XCTFail("The clocks and actions should be reachable at \(width) pt.", line: line)
+            }
+            XCTAssertLessThanOrEqual(clocks[1].frame.maxX, analysis.frame.minX, line: line)
+            XCTAssertLessThanOrEqual(board.frame.maxX, chat.frame.minX, line: line)
+            XCTAssertEqual(board.value as? String, live, line: line)
+            XCTAssertEqual(source.frame.size, original, line: line)
+        }
+        check(820)
+        check(760)
+        app.typeKey("a", modifierFlags: [.command, .option])
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            game.frame.width >= 961 && tree.exists && chat.exists && board.exists
+        })
+        XCTAssertEqual(source.frame.size, original)
+        keepWindowScreenshots("Window grows to make room for both panels", in: app)
+        app.typeKey("a", modifierFlags: [.command, .option])
+        XCTAssertTrue(pollUntil(timeout: 5) { !tree.exists })
+        check(760)
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && source.exists })
+    }
+
     func testMacMovesTheLiveDemoWithItsTrialAndUnsubmittedStone() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

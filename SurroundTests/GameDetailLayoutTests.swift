@@ -150,8 +150,10 @@ final class GameDetailLayoutTests: XCTestCase {
             for chat in [true, false] {
                 for analysis in [true, false] {
                     let panels = MacGamePanels(chat: chat, analysis: analysis, arrangement: arrangement)
-                    let minimum = max(900, panels.minimumWidth)
-                    for width in [minimum, 1040, 1200, 1381, 1382, 1440] {
+                    // A game window can be narrower than a main window.
+                    // Both must still leave room for all requested panels.
+                    let minimum = max(760, panels.minimumWidth)
+                    for width in [minimum, 820, 900, 1040, 1200, 1381, 1382, 1440] where width >= minimum {
                         for height in [CGFloat(600), 601, 628, 660, 671, 672, 760, 1010] {
                             let plan = macPlan(width, height, chat: chat, analysis: analysis, arrangement: arrangement)
                             let board = plan[.board]
