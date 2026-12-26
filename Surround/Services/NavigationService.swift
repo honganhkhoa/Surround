@@ -726,7 +726,7 @@ class NavigationService: ObservableObject {
     /// and 27.2).
     func windowClosed() {
         #if targetEnvironment(macCatalyst)
-        macStore = nil
+        if macStore != nil { macStore = nil }
         #endif
         heldTap = nil
         heldInternalNavigation = nil
