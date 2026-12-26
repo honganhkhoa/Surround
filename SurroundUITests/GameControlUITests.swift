@@ -99,8 +99,8 @@ final class GameControlUITests: SurroundJourneyUITestCase {
     /// control asked for the popover too: UIKit threw as it started one
     /// that hangs from a button with no view, which stopped the app, or the
     /// two popovers closed each other and left the window unable to present
-    /// anything. An open now runs once what it closes has gone
-    /// (`NavigationService.Presentation`).
+    /// anything. An open now first takes away whatever covers the window, and
+    /// runs once nothing is left (`NavigationService.windowPresentations`).
     func testTheControlOpensAfterActivitysRowLeftAWatchedGame() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip(Self.iOSOnly)
@@ -262,6 +262,41 @@ final class GameControlUITests: SurroundJourneyUITestCase {
 
         XCTAssertTrue(pollUntil(timeout: 10) { !demo.exists }, "\(context): the link closes the demo")
         assertTheControlOpens(in: [linked], opened: "by a link", context: context, in: app)
+        #endif
+    }
+
+    /// An open comes to the front, whatever covers the window. A link to the
+    /// game you are in shows nothing new, yet closes that game's Settings. A
+    /// menu reports nothing to the app, and used to stay over the link's
+    /// game, where its Resign spoke of the new game. The share sheet closes
+    /// too, but it is the system's, and a hosted simulator may draw it
+    /// differently: check that one by hand.
+    func testALinkClosesWhateverCoversTheWindow() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip(Self.iOSOnly)
+        #else
+        let first = SurroundUITestContract.liveBannerCorrespondenceGameIDs[0]
+        let second = SurroundUITestContract.liveBannerCorrespondenceGameIDs[1]
+        let app = launchLiveBanner()
+        // The link reaches the running app, as a notification's does.
+        func openLink(to gameID: Int) {
+            XCUIDevice.shared.system.open(URL(string: "surround://home/\(gameID)")!)
+        }
+
+        openFromHome(first, in: app)
+        element(ID.gameDetail(first), in: app)
+        tap(ID.gameOptions, in: app, matching: .button)
+        let settings = element(ID.screenGameOptions, in: app)
+        openLink(to: first)
+        XCTAssertTrue(pollUntil(timeout: 10) { !settings.exists }, "A link to the game you are in closes its Settings")
+        element(ID.gameDetail(first), in: app)
+
+        tap(ID.gameActionsMenu, in: app, matching: .button)
+        let resign = requiredMenuButton(ID.gameResign, title: "Resign", in: app)
+        openLink(to: second)
+        element(ID.gameDetail(second), in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !resign.exists }, "One game's menu does not stay over the next")
+        assertTheControlOpens(in: [second], opened: "by a link", context: "A link over a game's menu", in: app)
         #endif
     }
 
@@ -516,6 +551,46 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         element(ID.gameDetail(liveGameID), in: app)
         keepScreenshot("The chip's game after the sheet closed", in: app)
         backToHome(from: liveGameID, in: app)
+        #endif
+    }
+
+    /// Your own profile in the Rematch sheet, and a finished game from it. On
+    /// an iPad that sheet is narrow in a wide window. The game used to begin
+    /// with the window's bars and change them for the sheet's during its push,
+    /// where UIKit ended the app on iPadOS 18.
+    func testAGameOpensFromAProfileInTheRematchSheet() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip(Self.iOSOnly)
+        #else
+        let app = launchLiveBanner()
+        let historyGameID = SurroundUITestContract.liveBannerHistoryGameID
+        let history = elementAfterScrolling(ID.homeHistoryViewAll, in: app, matching: .button)
+        scrollIntoTappableArea(history, in: app)
+        tap(history, description: "Open Game history", in: app)
+        let list = element(ID.screenGameHistory, in: app)
+        let row = list.descendants(matching: .any).matching(identifier: ID.homeHistoryGame(historyGameID)).firstMatch
+        XCTAssertTrue(row.exists(within: 10), "Game history lists the finished game")
+        scrollIntoTappableArea(row, in: app)
+        tap(row, description: "Open the finished game from Game history", in: app)
+        tap(ID.gameRematch, in: app, matching: .button)
+        element(ID.screenCustomGame, in: app)
+
+        let ownName = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "profile.entry.challenge.")).firstMatch
+        XCTAssertTrue(ownName.exists(within: 10), "The rematch editor names you as the challenger")
+        scrollIntoTappableArea(ownName, in: app)
+        tap(ownName, description: "Open your own profile in the sheet", in: app)
+        let profile = element(ID.screenPlayerProfile, in: app, matching: .scrollView)
+        let finished = elementAfterScrolling(ID.profileHistoryGame(historyGameID), in: app, within: profile)
+        tap(finished, description: "Open the finished game from your profile", in: app)
+        // The game under the sheet, and the same one in it, over the profile.
+        let games = app.descendants(matching: .any).matching(identifier: ID.gameDetail(historyGameID))
+        XCTAssertTrue(pollUntil(timeout: 10) { games.count == 2 && !profile.exists }, "The game opens in the sheet")
+        keepScreenshot("A finished game in the Rematch sheet", in: app)
+
+        let named = NSPredicate(format: "identifier == %@ OR label IN %@", "BackButton", ["Back", "Profile"])
+        guard let back = visibleBack(named, in: app, description: "Back in the sheet") else { return }
+        tap(back, description: "Back to the profile", in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { profile.exists && games.count == 1 }, "Back leads to the profile in the sheet")
         #endif
     }
 

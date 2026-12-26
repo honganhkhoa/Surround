@@ -39,7 +39,7 @@ extension EnvironmentValues {
 
 extension View {
     /// The line under this root's title, where the window says its status
-    /// there. AppNavigationStack applies it to its root content; nil, the
+    /// there. Every stack applies it to its root content (`StackHost`); nil, the
     /// root of no tab, as in a presented stack, leaves the content as it is.
     func rootConnectionLine(_ root: RootView?) -> some View {
         modifier(RootConnectionStatus(root: root))

@@ -6,12 +6,13 @@
 //  and on iPadOS 18: the custom bar, which each screen of a tab's stack draws
 //  in a bottom inset that is always there, and SwiftUI's bottom accessory on
 //  MainView's TabView from iOS 26.1. Both decide in body from the window's
-//  bar state, the host policy, the registry's settled place, the docked
-//  keyboard's notifications and on iPad the sidebar's observable copy
-//  (`ActivityBarHostState.shownBar`), never from geometry, and
-//  each draws exactly the value its decision came from. Neither presents
-//  anything: the bar's taps go through NavigationService, and Activity opens
-//  from MainView's presenters.
+//  bar state, the host policy and the registry's settled place, and the
+//  custom bar also from the docked keyboard's notifications, from whether a
+//  screen keeps the tab bar away and, on iPad, from the sidebar's observable
+//  copy (`ActivityBarHostState.shownBar`), never from geometry, and each
+//  draws exactly the value its decision came from. Neither presents anything:
+//  the bar's taps go through NavigationService, and Activity opens from
+//  MainView's presenters.
 //
 
 import Combine
@@ -158,9 +159,10 @@ private struct ActivityCustomBarHost: ViewModifier {
 
 /// The inset at a screen's bottom, always present, with the bar inside only
 /// while it shows: there is content, no docked keyboard covers the window,
-/// on a root the registry doesn't hide it and, on iPad, the sidebar copy says
-/// hidden or unavailable. A pushed game or conversation draws none of its
-/// own, so the registry's turn never adds an inset under one.
+/// on a root the registry doesn't hide it, the tab bar isn't away
+/// (`isTabBarAway`), and, on iPad, the sidebar copy says hidden or
+/// unavailable. A pushed game or conversation draws none of its own, so the
+/// registry's turn never adds an inset under one.
 private struct ActivityCustomBarInset: ViewModifier {
     let place: ActivityCustomBarPlace
     let root: RootView
@@ -168,8 +170,13 @@ private struct ActivityCustomBarInset: ViewModifier {
     /// The iPad's context, whose sidebar copy the policy reads: shown as the
     /// sidebar starts to show, hidden once its hide completes, each a turn
     /// later. Never the delivered metrics, which follow layout. It also says
-    /// whether a docked keyboard covers this window.
+    /// whether a screen keeps the tab bar away, and whether a docked keyboard
+    /// covers this window.
     let iPadTabs: IPadTabContext?
+    /// This screen's stack. In SwiftUI's `TabView` it says whether its
+    /// screens keep the tab bar away; in the iOS 27 container, where only the
+    /// Debug flag puts this bar, nothing tells it, and the bar doesn't wait.
+    @EnvironmentObject private var stack: StackRouter
     @ObservedObject var bar: ActivityBarState
     @ObservedObject var places: ActivityPlaceRegistry
     @ObservedObject var keyboard: ActivityDockedKeyboard
@@ -188,7 +195,9 @@ private struct ActivityCustomBarInset: ViewModifier {
         let keyboardOverWindow = iPadTabs?.activityKeyboardOverWindow ?? keyboard.isShown
         let state = ActivityBarHostState(facts: facts, overrides: overrides,
                                          placeHidesBar: place == .root && places.hidesActivity(in: root),
-                                         hasContent: barContent != nil, isKeyboardOverWindow: keyboardOverWindow)
+                                         hasContent: barContent != nil,
+                                         isTabBarAway: iPadTabs?.isTabBarAway ?? stack.screensHideTabBar,
+                                         isKeyboardOverWindow: keyboardOverWindow)
         let shown = state.shownBar == .customBar ? barContent : nil
         // The form comes from the vertical size class: one 48 pt line in
         // compact height, else two lines in 56 pt.
@@ -223,6 +232,7 @@ private struct ActivityCustomBarInset: ViewModifier {
                     ("root", root.rawValue), ("place", place == .root ? "root" : "pushed"),
                     ("shown", NoticesHostProbeLog.flag(isShown)), ("sidebar", facts.sidebar.rawValue),
                     ("keyboard", NoticesHostProbeLog.flag(keyboardOverWindow)),
+                    ("tabBarAway", NoticesHostProbeLog.flag(state.isTabBarAway)),
                 ])
             }
             #endif
@@ -245,7 +255,7 @@ private struct ActivityCustomBarInset: ViewModifier {
 struct ActivityBottomAccessoryHost: ViewModifier {
     @ObservedObject var bar: ActivityBarState
     @ObservedObject var places: ActivityPlaceRegistry
-    /// The selected tab, read directly (`nav.main.rootView`). The registry is
+    /// The selected tab, read directly (`nav.rootView`). The registry is
     /// settled per tab, so a newly selected tab whose top screen is a game
     /// clears the bar in the same pass; a copy settled a turn later would
     /// leave it up for a frame.

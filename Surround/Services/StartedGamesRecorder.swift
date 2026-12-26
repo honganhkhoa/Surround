@@ -120,7 +120,7 @@ final class StartedGamesRecorder {
         Publishers.CombineLatest3(
             navigation.$gameDetailNotificationContexts.map(NavigationService.ownLiveGameIDs(in:)),
             navigation.$pendingGameOpen.map { $0?.ogsGameID },
-            navigation.$home.map { $0.activeGame?.ogsID }
+            navigation.homesGameIDs
         )
         .map { shown, pending, home in shown.union([pending, home].compactMap { $0 }) }
         .removeDuplicates()

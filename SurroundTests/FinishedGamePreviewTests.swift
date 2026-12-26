@@ -850,6 +850,46 @@ final class FinishedGamePreviewTests: XCTestCase {
         XCTAssertNil(game.historyDetailRequestID)
     }
 
+    func testCancellingPreviewDuringRequestSetupCancelsRequest() {
+        let setupStarted = expectation(description: "preview reached the cooldown check")
+        let cancellationSent = DispatchSemaphore(value: 0)
+        let clockReads = PreviewRequestCounter()
+        let timeout = eventTimeout
+        let cooldown = FinishedGamePreviewCooldown(now: {
+            clockReads.increment()
+            if clockReads.count == 1 {
+                // The service checks the clock just before creating the request.
+                // Hold background setup here until the main thread cancels.
+                // On main, setup and cancellation already run in sequence.
+                setupStarted.fulfill()
+                if !Thread.isMainThread {
+                    XCTAssertEqual(cancellationSent.wait(timeout: .now() + timeout), .success)
+                }
+            }
+            return Date(timeIntervalSince1970: 1_000)
+        })
+        PreviewURLProtocol.configure { _ in } // Keep the request in flight until cancelled.
+
+        var gameID: Int
+        repeat {
+            gameID = Int.random(in: 1_500_000_000...1_900_000_000)
+        } while FinishedGameCache.shared.contains(gameID: gameID)
+        let service = makeService(cooldown: cooldown)
+        let preview = service.loadFinishedGamePreview(for: makeHistoryGame(id: gameID))
+            .sink(receiveCompletion: { _ in }, receiveValue: { _ in })
+        wait(for: [setupStarted], timeout: eventTimeout)
+
+        // Alamofire can cancel before URLProtocol even starts loading.
+        let matchesPreview: (Notification) -> Bool = { [gameID] notification in
+            (notification.request as? DataRequest)?.convertible.urlRequest?.url?.lastPathComponent == String(gameID)
+        }
+        let cancelled = expectation(forNotification: Request.didCancelNotification, object: nil, handler: matchesPreview)
+        let finished = expectation(forNotification: Request.didFinishNotification, object: nil, handler: matchesPreview)
+        preview.cancel()
+        cancellationSent.signal()
+        wait(for: [cancelled, finished], timeout: eventTimeout)
+    }
+
     func testPreviousAccountHTTP429ResponseCannotStartSharedCooldown() throws {
         let clock = PreviewClock()
         let cooldown = FinishedGamePreviewCooldown(now: { clock.now })

@@ -809,7 +809,7 @@ final class ActivityModelTests: XCTestCase {
         open.id = 4
         nav.activityLastKnown.attach(ogs: signedInService { $0.openChallengeSentById = [4: open] })
 
-        nav.main.rootView = .privateMessages
+        nav.select(.privateMessages)
         let ogs = signedInService { $0.challengesSent = [self.received(5)] }
         let input = Model.Input.window(ogs: ogs, nav: nav, place: .root(isMessagesTab: true), now: 1_010, fixture: nil)
         XCTAssertEqual(input.startedGames, [7: 1_000])
@@ -842,7 +842,7 @@ final class ActivityModelTests: XCTestCase {
 
     func testADebugStatesInputStandsInForTheServicesLessWhatOGSConfirmedGone() {
         let nav = navigation(rejecting: [9])
-        nav.main.rootView = .privateMessages
+        nav.select(.privateMessages)
         var fixture = Model.Input()
         fixture.liveGames = [yourMove(1)]
         fixture.challengesReceived = [Model.Challenge(id: 9, isLive: true), Model.Challenge(id: 8, isLive: false)]

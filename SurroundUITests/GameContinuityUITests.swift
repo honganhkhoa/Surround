@@ -1311,6 +1311,174 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
         keepScreenshot("Phone analysis and chat retained through rotation", in: app)
     }
 
+    #if !targetEnvironment(macCatalyst)
+    /// Chat's rows used to be lazy, so their heights were estimates. As an
+    /// iPhone turned, an estimate could move the list and the move change the
+    /// estimate. The reader lost their place, Chat came back empty, or the
+    /// app hung.
+    func testALongChatKeepsItsPlaceAcrossNativeRotation() throws {
+        try XCTSkipIf(isDuo, "XCUIDevice turns neither the Duo nor its window.")
+        let app = launchLongChat()
+        turn(app, keeping: "the latest message") { $0.last == SurroundUITestContract.longChatLineCount }
+
+        for _ in 1...2 {
+            // A busy host can lose a swipe: UIKit keeps a touch from the app
+            // until SpringBoard has ruled it is none of its gestures, and
+            // SpringBoard may get to it only once the finger has lifted.
+            var swiped: LongChat?
+            for _ in 1...3 where swiped?.linesOnScreen.contains(SurroundUITestContract.longChatLineCount) ?? true {
+                element(ID.gameChatLog, in: app, matching: .scrollView).swipeDown()
+                swiped = settledLongChat(in: app)
+            }
+            let chat = try XCTUnwrap(swiped)
+            XCTAssertFalse(chat.linesOnScreen.contains(SurroundUITestContract.longChatLineCount))
+            let place = try XCTUnwrap(chat.readersLine)
+            turn(app, keeping: "message \(place)") { $0.contains(place) }
+        }
+        goBackToTheEndOfTheLongChat(in: app)
+    }
+
+    /// Chat opens with the latest messages only. Earlier ones join above as
+    /// the reader gets near them. They must not move the reader, who would
+    /// come near the next ones and so run on to the start of the chat.
+    func testEarlierMessagesOfALongChatJoinAsTheReaderGoesBack() throws {
+        let app = launchLongChat()
+        let chatLog = element(ID.gameChatLog, in: app, matching: .scrollView)
+        var chat = settledLongChat(in: app)
+        let opened = chat.rows.count
+        for _ in 1...5 where chat.rows.count == opened {
+            let place = try XCTUnwrap(chat.linesOnScreen.first)
+            chatLog.swipeDown(velocity: .fast)
+            chat = settledLongChat(in: app)
+            XCTAssertGreaterThan(try XCTUnwrap(chat.linesOnScreen.first), place - 100, "One swipe went back too far.")
+        }
+        XCTAssertGreaterThan(chat.rows.count, opened, "Earlier messages join.")
+
+        // The messages follow the finger, also when others join above. The
+        // swipes can bring in several batches, and then it takes more drags
+        // to get near the first message again.
+        let laidOut = chat.rows.count
+        for drag in 1...15 where drag <= 5 || chat.rows.count == laidOut {
+            let place = try XCTUnwrap(chat.linesOnScreen.first), before = try XCTUnwrap(chat.rows[place])
+            let distance = chat.list.height / 2
+            let start = chatLog.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+            // The finger rests before it moves. On a busy host the app or
+            // SpringBoard can get to a touch late, and the list then follows
+            // the finger only from where it has got to by then. Half a second
+            // would select text.
+            start.press(forDuration: 0.4, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)),
+                        withVelocity: .slow, thenHoldForDuration: 0.3)
+            chat = settledLongChat(in: app)
+            // The drag starts to move the list some 10 points on.
+            XCTAssertEqual(try XCTUnwrap(chat.rows[place]).minY - before.minY, distance - 10, accuracy: 25)
+        }
+        XCTAssertGreaterThan(chat.rows.count, laidOut, "No messages joined while the finger moved the list.")
+
+        for _ in 1...20 where (chat.linesOnScreen.first ?? 0) > SurroundUITestContract.longChatEarlierLine {
+            chatLog.swipeDown(velocity: .fast)
+            chat = settledLongChat(in: app)
+            let lines = chat.linesOnScreen
+            XCTAssertEqual(lines, lines.first.map { Array($0..<$0 + lines.count) })
+        }
+        let place = try XCTUnwrap(chat.readersLine)
+        XCTAssertLessThanOrEqual(place, SurroundUITestContract.longChatEarlierLine + 1)
+
+        // Chat comes back where the reader left it.
+        setGameChatVisible(false, in: app)
+        openGameChat(in: app)
+        XCTAssertTrue(settledLongChatLines(in: app).contains(place))
+
+        goBackToTheEndOfTheLongChat(in: app)
+    }
+
+    /// The game with the long chat, upright, its chat open at the latest message.
+    private func launchLongChat() -> XCUIApplication {
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.compatibilityScreenshotLaunchArgument,
+            SurroundUITestContract.compatibilitySceneLaunchArgument,
+            SurroundUITestContract.CompatibilityScene.activeGameBoard.rawValue,
+            SurroundUITestContract.longChatLaunchArgument,
+        ], orientation: .portrait)
+        openGameChat(in: app)
+        XCTAssertEqual(settledLongChatLines(in: app).last, SurroundUITestContract.longChatLineCount,
+                       "Chat opens at its latest message.")
+        return app
+    }
+
+    private func goBackToTheEndOfTheLongChat(in app: XCUIApplication,
+                                             file: StaticString = #filePath, line: UInt = #line) {
+        var lines: [Int] = []
+        for _ in 1...20 where lines.last != SurroundUITestContract.longChatLineCount {
+            element(ID.gameChatLog, in: app, matching: .scrollView).swipeUp(velocity: .fast)
+            lines = settledLongChatLines(in: app, file: file, line: line)
+        }
+        XCTAssertEqual(lines.last, SurroundUITestContract.longChatLineCount, file: file, line: line)
+    }
+
+    /// Turns the device on its side and upright again, twice. Each time the
+    /// list must settle with lines on screen that meet the condition.
+    private func turn(_ app: XCUIApplication, keeping place: String, untilLines areRight: ([Int]) -> Bool,
+                      file: StaticString = #filePath, line: UInt = #line) {
+        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait, .landscapeRight, .portrait] {
+            turnWindow(to: orientation, in: app, file: file, line: line)
+            var lines: [Int] = []
+            XCTAssertTrue(pollUntil(timeout: 20) {
+                let previous = lines
+                lines = longChat(in: app).linesOnScreen
+                return areRight(lines) && lines == previous
+            }, "Chat lost \(place) in orientation \(orientation.rawValue): \(lines)", file: file, line: line)
+        }
+    }
+
+    /// The long chat as laid out: its list, and its lines by number, those
+    /// above and below the visible part too.
+    private struct LongChat: Equatable {
+        var list = CGRect.zero
+        var rows: [Int: CGRect] = [:]
+
+        /// Those whose middle is on screen, from the top.
+        var linesOnScreen: [Int] {
+            rows.filter { list.minY < $0.value.midY && $0.value.midY < list.maxY }
+                .sorted { $0.value.midY < $1.value.midY }.map(\.key)
+        }
+
+        /// The first that is there in full. Chat may take it or the one
+        /// before it, cut in half, for the line the reader is at.
+        var readersLine: Int? { linesOnScreen.first { rows[$0]!.minY >= list.minY } }
+    }
+
+    private func settledLongChatLines(in app: XCUIApplication,
+                                      file: StaticString = #filePath, line: UInt = #line) -> [Int] {
+        settledLongChat(in: app, file: file, line: line).linesOnScreen
+    }
+
+    /// The long chat, once two reads agree.
+    private func settledLongChat(in app: XCUIApplication,
+                                 file: StaticString = #filePath, line: UInt = #line) -> LongChat {
+        var chat = LongChat()
+        XCTAssertTrue(pollUntil(timeout: 20) {
+            let previous = chat
+            chat = longChat(in: app)
+            return !chat.rows.isEmpty && chat == previous
+        }, "Chat's list did not come to rest.", file: file, line: line)
+        return chat
+    }
+
+    private func longChat(in app: XCUIApplication) -> LongChat {
+        guard let chatLog = listedSnapshot(of: app.scrollViews[ID.gameChatLog].firstMatch) else { return LongChat() }
+        let numbers = Dictionary(uniqueKeysWithValues: (1...SurroundUITestContract.longChatLineCount).map {
+            (ID.gameChatLine(SurroundUITestContract.longChatLineID($0)), $0)
+        })
+        var chat = LongChat(list: chatLog.frame)
+        func collect(_ element: XCUIElementSnapshot) {
+            if let number = numbers[element.identifier] { chat.rows[number] = element.frame }
+            element.children.forEach(collect)
+        }
+        collect(chatLog)
+        return chat
+    }
+    #endif
+
     func testSharingKeepsDraftAndAnalysisSessionAcrossLayouts() throws {
         let app = launchContinuityScene(.gameAnalysis)
         // The narrow analysis pane intentionally drops adjacent-branch buttons.
@@ -1410,4 +1578,78 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
             "value", equals: preferredChild, of: element(ID.gameBoard, in: app)
         )
     }
+
+    /// A link that opens a game in one tab closes its page in another. The two
+    /// pages share the game's chat, and the one that is left can say goodbye
+    /// last, as on iOS 18.6 and 26.5. That once ended the chat of the page on
+    /// screen: the field there showed what was typed but kept none of it, a
+    /// tap outside left the keyboard up, and Send did nothing.
+    func testALinkToTheSameGameInAnotherTabKeepsItsChat() {
+        let gameID = SurroundUITestContract.liveBannerCorrespondenceGameIDs[0]
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.liveGameBannerNavigationLaunchArgument,
+        ])
+        element(ID.screenHome, in: app)
+        XCUIDevice.shared.system.open(URL(string: "surround://publicGames/\(gameID)")!)
+        element(ID.gameDetail(gameID), in: app)
+        typeDraft("1", in: app)
+
+        // The first page is popped before Home's is pushed, and both have the
+        // same identifiers. In the regular layout, as on an iPad or a large
+        // phone on its side, Home's opens with its chat, as the first one's
+        // was open, and a tap on Chat would close it. In the compact layout
+        // it opens without.
+        let isRegularLayout = app.descendants(matching: .any)
+            .matching(identifier: ID.gameAnalyzeToggle).firstMatch.exists
+        XCUIDevice.shared.system.open(URL(string: "surround://home/\(gameID)")!)
+        if isRegularLayout {
+            XCTAssertTrue(pollUntil(timeout: 10) { !chatInputHasKeyboardFocus(in: app) },
+                          "The first page's keyboard goes as the link is followed.")
+        } else {
+            XCTAssertTrue(pollUntil(timeout: 10) { !app.scrollViews[ID.gameChatLog].exists },
+                          "The first page's chat goes as the link is followed.")
+            openGameChat(in: app)
+        }
+        let input = element(ID.gameChatInput, in: app, matching: .textField)
+        assertProperty("value", equals: "1", of: input)
+        tap(input, description: "Go on with the draft on Home's page", in: app)
+        input.typeText("2")
+        assertProperty("value", equals: "12", of: input)
+        dismissSoftwareKeyboardIfNeeded(in: app)
+        tap(ID.gameChatSend, in: app, matching: .button)
+        XCTAssertTrue(pollUntil(timeout: 10) {
+            let text = input.value as? String ?? ""
+            return text.isEmpty || text == input.placeholderValue
+        }, "Send takes the draft.")
+
+        // Only from Home's page does Back lead to Home.
+        guard let back = visibleBack(NSPredicate(
+            format: "identifier IN %@ OR (identifier != %@ AND (label == %@ OR label == %@))",
+            ["BackButton", ID.gameBack], ID.gameActiveGamesButton, "Active games", "Back"
+        ), in: app, description: "the game's Back") else { return }
+        tap(back, description: "Back to Home", in: app)
+        element(ID.screenHome, in: app)
+    }
+
+    #if !targetEnvironment(macCatalyst)
+    /// Each name in sight opens its player's profile. A name is 13 points
+    /// high. iOS weighs all that lies under the finger, and iOS 18 gave a
+    /// tap in the very middle of a name to nobody where free space is above it.
+    func testNamesInALongChatOpenTheirProfiles() {
+        let app = launchLongChat()
+        let chatLog = element(ID.gameChatLog, in: app, matching: .scrollView)
+        let names = chatLog.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", ID.profileChatEntry("")))
+        let list = chatLog.frame
+        let inSight = names.allElementsBoundByIndex.filter { list.contains($0.frame) && $0.isHittable }.map(\.identifier)
+        XCTAssertFalse(inSight.isEmpty, "The long chat names its players.")
+        for name in inSight {
+            tap(names.matching(identifier: name).firstMatch, description: "The name over a message", in: app)
+            let profile = element(ID.screenPlayerProfile, in: app)
+            let named = NSPredicate(format: "identifier == %@ OR label == %@", "BackButton", "Back")
+            guard let back = visibleBack(named, in: app, description: "Back from the profile") else { return }
+            tap(back, description: "Back to the chat", in: app)
+            XCTAssertTrue(pollUntil(timeout: 10) { !profile.exists && chatLog.exists }, "Back leads to the chat again")
+        }
+    }
+    #endif
 }

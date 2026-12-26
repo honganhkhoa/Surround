@@ -26,6 +26,16 @@ final class ActivityFixturesTests: XCTestCase {
         super.tearDown()
     }
 
+    func testKeyboardProbeFollowsOnlyTheSelectedLaunchCaller() {
+        func launchesProbe(_ environment: [String: String], caller: String = #function) -> Bool {
+            Contract.probesKeyboardIdle(in: caller, environment: environment)
+        }
+        let selected = ["SURROUND_UI_KEYBOARD_IDLE": "testKeyboardProbeFollowsOnlyTheSelectedLaunchCaller"]
+        XCTAssertTrue(launchesProbe(selected))
+        XCTAssertFalse(launchesProbe(selected, caller: "testOtherJourney()"))
+        XCTAssertFalse(launchesProbe([:]))
+    }
+
     // MARK: Builders
 
     private func decodedGame(_ resource: String) throws -> OGSGame {

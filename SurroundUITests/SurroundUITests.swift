@@ -1265,10 +1265,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "The iPad tab sidebar only.")
         let id = SurroundUITestContract.AccessibilityID.self
         let gameID = SurroundUITestContract.fixtureGameID
-        let app = launchApp()
+        // Upright at first: the sidebar's place beside the list is then new to
+        // the app when the iPad turns.
+        let app = launchApp(orientation: .portrait)
         element(id.screenHome, in: app)
         let settingsRow = app.cells.matching(identifier: id.navigationSettings).firstMatch
-        func visitGame() {
+        func visitGame(tapsOnBack: Int = 1) {
             tap(id.homeGamePlayerInfo(gameID), in: app)
             element(id.gameBoard, in: app)
             // iOS 18 exposes the destination title; newer UIKit uses BackButton.
@@ -1277,20 +1279,61 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 format: "identifier == %@ OR (identifier != %@ AND label == %@)",
                 "BackButton", id.gameActiveGamesButton, "Active games"
             )).firstMatch
-            tap(back, description: "Back to active games", in: app)
+            if tapsOnBack == 1 {
+                tap(back, description: "Back to active games", in: app)
+            } else {
+                XCTAssertTrue(waitUntilHittable(back, timeout: stateSettleTimeout), "Expected Back to be hittable")
+                back.tap(withNumberOfTaps: tapsOnBack, numberOfTouches: 1)
+            }
             XCTAssertTrue(app.navigationBars["Active games"].exists(within: 10))
             // Let the sidebar finish any change before checking it.
             Thread.sleep(forTimeInterval: 1)
         }
-        func rotateToPortraitAndBack() {
-            XCUIDevice.shared.orientation = .portrait
-            Thread.sleep(forTimeInterval: 2)
-            XCUIDevice.shared.orientation = .landscapeLeft
-            Thread.sleep(forTimeInterval: 2)
+        func turn(to orientation: UIDeviceOrientation) {
+            // As the iPad turns, iPadOS can give a window the narrow size back
+            // that an earlier journey left it with (see `growWindowBack`). So
+            // the window settles first and fills the screen, and only then are
+            // its proportions checked. Its size tells that it has turned: for
+            // a moment the window from before can stand on the turned screen.
+            let before = windowFrame(in: app).size
+            var last: CGRect?
+            XCUIDevice.shared.orientation = orientation
+            _ = pollUntil(timeout: 10) {
+                let window = windowFrame(in: app)
+                defer { last = window }
+                return window.size != before && window == last
+            }
+            restoreFullSizeWindow(in: app)
+            turnWindow(to: orientation, in: app)
+            // Let the sidebar finish its change.
+            Thread.sleep(forTimeInterval: 1)
         }
-        XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Landscape opens with the sidebar shown")
+        // The sidebar can come a moment after the list: look for three seconds.
+        func sidebarStaysClosed() -> Bool { !pollUntil(timeout: 3) { iPadSidebarIsShown(in: app) } }
+        func rotateToPortraitAndBack() {
+            turn(to: .portrait)
+            // Upright the sidebar could only lie over Home. The first Back
+            // after a turn with the sidebar open once brought it there.
+            visitGame()
+            XCTAssertTrue(sidebarStaysClosed(), "Upright, leaving a game doesn't bring the sidebar over Home")
+            turn(to: .landscapeLeft)
+        }
+        turn(to: .landscapeLeft)
+        XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Sideways the sidebar shows beside the list")
         visitGame()
         XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Leaving a game brings the sidebar back")
+        if #unavailable(iOS 26) {
+            // The open sidebar's own button stands where Back was, so a later
+            // tap can close the sidebar that is just coming back. The app
+            // undoes that, and doesn't keep it as the person's choice. Without
+            // the undoing, two taps on that button cancel each other out, so
+            // this tries even and odd numbers of taps. A pass can't tell a
+            // closing that was undone from taps that missed the button.
+            for taps in [6, 7, 8] {
+                visitGame(tapsOnBack: taps)
+                XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "\(taps) quick taps on Back keep the sidebar open")
+            }
+        }
         rotateToPortraitAndBack()
         XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Rotating back to landscape brings the sidebar back")
 
@@ -1299,9 +1342,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let folded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: settingsRow)
         XCTAssertEqual(waitWithFinalCheck(for: [folded], timeout: 10), .completed)
         visitGame()
-        XCTAssertFalse(settingsRow.isHittable, "Leaving a game keeps the top tab bar the person chose")
+        XCTAssertTrue(sidebarStaysClosed(), "Leaving a game keeps the top tab bar the person chose")
         rotateToPortraitAndBack()
-        XCTAssertFalse(settingsRow.isHittable, "Rotating back to landscape keeps the top tab bar the person chose")
+        XCTAssertTrue(sidebarStaysClosed(), "Rotating back to landscape keeps the top tab bar the person chose")
         #endif
     }
 
@@ -2917,14 +2960,15 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     /// control's popover, open the live game and a finished one. Debug
     /// drivers keep the live game's clock ticking and step the control's
     /// state as each screen closes, or opens, so every hide meets every form
-    /// of the control and its absence. After each Back, Home's Activity bar,
-    /// or the Now section on an iPad with its sidebar shown, shows what the
-    /// state leads with, and no game shows a bar, as the bar's Debug element
-    /// says, so every hide also meets the bar, whose content changes inside
-    /// it with on-appear. On the Duo every cycle keeps the pose Device Hub
-    /// set, so the journey never turns it; its games show the control as the
-    /// rail's native item, whose countdown isn't read, and in the wide poses
-    /// draw their own Back.
+    /// of the control and its absence. A game whose board goes before its
+    /// screen has slid away takes one step more, and so fails the check of
+    /// Home. After each Back, Home's Activity bar, or the Now section on an
+    /// iPad with its sidebar shown, shows what the state leads with, and no
+    /// game shows a bar, as the bar's Debug element says, so every hide also
+    /// meets the bar, whose content changes inside it with on-appear. On the
+    /// Duo every cycle keeps the pose Device Hub set, so the journey never
+    /// turns it; its games show the control as the rail's native item, whose
+    /// countdown isn't read, and in the wide poses draw their own Back.
     func testOwnGameNavigationAndSwitchingRemainResponsive() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("This regression exercises native iOS tab-bar layout.")
@@ -3017,8 +3061,15 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let gameIDs = Contract.liveBannerCorrespondenceGameIDs
         let liveGameID = Contract.fixtureGameID
         let historyGameID = Contract.liveBannerHistoryGameID
-        let popover = app.descendants(matching: .any)
-            .matching(identifier: id.gameActiveGamesPopover).firstMatch
+        // Filter by exact ID first so only matches incur label, value and placeholder reads.
+        // The second matcher keeps the container ID in XCTest logs and stall reports.
+        func container(_ identifier: String) -> XCUIElement {
+            app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier == %@", identifier))
+                .matching(identifier: identifier).firstMatch
+        }
+        let popover = container(id.gameActiveGamesPopover)
+        let history = container(id.screenGameHistory)
         let board = app.descendants(matching: .any)
             .matching(identifier: id.gameBoard).firstMatch
         let firstState = app.descendants(matching: .any)
@@ -3375,7 +3426,16 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 return homeShows(cycleState, reading)
             }
             if shows { statesOnHome.insert(cycleState) }
-            requireWithEvidence(shows, "Cycle \(cycle): after \(back), Home's Activity shows the \(cycleState) state: \(reading).")
+            var ahead = ""
+            if !shows, homeShows(cycleState.next, reading) {
+                ahead = " The \(cycleState.next) state, the next one, looks like that. The cycle takes a step too many "
+                    + "when a game's board goes before its screen or a game was open twice (GAME-CONTROL-CYCLE in the "
+                    + "app's log)."
+                // Both have the same lead, and only the outage names itself.
+                if cycleState == .outage { ahead += " Or Home doesn't say that the connection is down." }
+            }
+            requireWithEvidence(shows, "Cycle \(cycle): after \(back), Home's Activity should show the \(cycleState) "
+                + "state, but shows: \(reading).\(ahead)")
         }
 
         /// In each game, no floating bar: no host applies one.
@@ -3405,7 +3465,6 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
         func openHistoryGame() {
             tapOnHome(id.homeHistoryViewAll, description: "Home's history list", liesAbove: false)
-            let history = app.descendants(matching: .any).matching(identifier: id.screenGameHistory).firstMatch
             guard requireWithEvidence(history.exists(within: 10),
                                       "Game history must open within ten seconds.") else { return }
             // Home keeps its own row for the game behind the pushed list.
@@ -3441,8 +3500,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 }
 
                 checkpoint("switch-own-game", cycle: cycle)
-                let picker = openGameControlPopover(in: app)
-                let secondGame = picker.buttons.matching(
+                openGameControlPopover(in: app, popover: popover)
+                // Keep the button named in XCTest's readiness checks so the
+                // CI supervisor can prioritize a stalled entry lookup.
+                let secondGame = popover.buttons.matching(
                     identifier: id.gameActiveGamesEntry(gameIDs[1])
                 ).firstMatch
                 tapReady(secondGame, description: "second own correspondence game")
@@ -3471,15 +3532,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 openGame(historyGameID, cycle: cycle, by: openHistoryGame)
                 checkpoint("return-to-game-history", cycle: cycle)
                 tapBack(to: "Game history", description: "Back to Game history")
-                element(id.screenGameHistory, in: app)
+                requireWithEvidence(history.exists(within: 10),
+                                    "Back must return to Game history within ten seconds.")
                 leaves(historyGameID)
                 stepOnClose()
                 checkpoint("return-home-from-game-history", cycle: cycle)
                 tapBack(to: "Active games", description: "Back to Home from Game history")
                 element(id.screenHome, in: app)
-                XCTAssertTrue(pollUntil(timeout: 10) {
-                    !app.descendants(matching: .any).matching(identifier: id.screenGameHistory).firstMatch.exists
-                }, "Back must leave Game history.")
+                XCTAssertTrue(pollUntil(timeout: 10) { !history.exists }, "Back must leave Game history.")
                 checkTheBarOnHome(cycle: cycle, after: "Back from Game history")
                 checkpoint("complete", cycle: cycle)
             }
@@ -6761,5 +6821,150 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             ),
             in: app
         )
+    }
+
+    /// A link's game takes the place of the screens pushed on Home. They used
+    /// to leave first, and the game was pushed a moment later: over a game
+    /// opened from Game history, iOS 18 could then let go of the link's game
+    /// and keep its page, with nothing in it. A game that has to be fetched
+    /// shows Home's list meanwhile, where a failure is told.
+    func testALinksGameTakesThePlaceOfGameHistory() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("iOS only: it hands a link over through the iOS system; on the Mac, links are checked by hand.")
+        #else
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.liveGameBannerNavigationLaunchArgument,
+            SurroundUITestContract.widgetDeepLinkRoutingLaunchArgument,
+        ], orientation: UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .landscapeLeft)
+        let id = SurroundUITestContract.AccessibilityID.self
+        let finishedGameID = SurroundUITestContract.liveBannerHistoryGameID
+        let linkedGameID = SurroundUITestContract.liveBannerCorrespondenceGameIDs[0]
+        let history = app.descendants(matching: .any).matching(identifier: id.screenGameHistory).firstMatch
+        let finishedGame = app.descendants(matching: .any).matching(identifier: id.gameDetail(finishedGameID)).firstMatch
+        func openGameHistory() {
+            let viewAll = elementAfterScrolling(id.homeHistoryViewAll, in: app,
+                                                within: element(id.screenHome, in: app, matching: .scrollView),
+                                                matching: .button)
+            scrollIntoTappableArea(viewAll, in: app)
+            tap(viewAll, description: "Open Game history", in: app)
+            element(id.screenGameHistory, in: app)
+        }
+        func openLink(to gameID: Int) {
+            XCUIDevice.shared.system.open(URL(string: "surround://home/\(gameID)")!)
+        }
+
+        openGameHistory()
+        openLink(to: SurroundUITestContract.widgetRoutingMissingGameID)
+        let failure = openGameFailureAlert(in: app)
+        XCTAssertFalse(history.exists, "Home's list shows while the link's game is fetched.")
+        tap(failure.buttons["Cancel"].firstMatch, description: "Cancel", in: app)
+        element(id.screenHome, in: app)
+
+        openGameHistory()
+        let row = history.descendants(matching: .any).matching(identifier: id.homeHistoryGame(finishedGameID)).firstMatch
+        XCTAssertTrue(row.exists(within: 10), "Game history lists the finished game.")
+        scrollIntoTappableArea(row, in: app)
+        tap(row, description: "Open the finished game from Game history", in: app)
+        element(id.gameDetail(finishedGameID), in: app)
+        openLink(to: linkedGameID)
+        element(id.gameDetail(linkedGameID), in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !finishedGame.exists && !history.exists }, "The link's game takes their place.")
+        tapBackFromGame(to: "Active games", in: app)
+        element(id.screenHome, in: app)
+        XCTAssertFalse(history.exists, "Back leads to Home.")
+        #endif
+    }
+
+    /// As the app leaves the screen, iPadOS 18 opens the sidebar over a game
+    /// and the tab container closes it again: the game's bar must not keep
+    /// the sidebar's room. Added at the end: a test declared earlier moves
+    /// every journey after it to another part of CI's main tests.
+    func testIPadGameBarKeepsItsPlaceWhileTheAppIsAway() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("The Mac sidebar is always shown.")
+        #else
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "The iPad tab sidebar only.")
+        let id = SurroundUITestContract.AccessibilityID.self
+        let app = launchApp()
+        element(id.screenHome, in: app)
+        let settingsRow = app.cells.matching(identifier: id.navigationSettings).firstMatch
+        XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Landscape opens with the sidebar shown")
+        let sidebarEdge = settingsRow.frame.maxX
+        // The game's sidebar button stands near the start of its bar, left of
+        // where the sidebar's rows ended. One snapshot reads it: just after a
+        // push the page that leaves still lists a button of its own.
+        var buttonFrame: CGRect?
+        func barHasItsPlace() -> Bool {
+            guard !iPadSidebarIsShown(in: app) else { return false }
+            buttonFrame = nativeSidebarToggle(in: app).flatMap { listedSnapshot(of: $0)?.frame }
+            return buttonFrame.map { $0.minX < sidebarEdge } ?? false
+        }
+
+        tap(id.homeGamePlayerInfo(SurroundUITestContract.fixtureGameID), in: app)
+        element(id.gameBoard, in: app)
+        XCTAssertTrue(
+            pollUntil(timeout: 10, condition: barHasItsPlace),
+            "The sidebar closes over a game, whose sidebar button belongs left of \(sidebarEdge); it stood at \(String(describing: buttonFrame))"
+        )
+        // Let the sidebar finish its change.
+        Thread.sleep(forTimeInterval: 1)
+
+        XCUIDevice.shared.press(.home)
+        // On iPadOS 18 XCTest can go on reporting the app in the foreground
+        // under the Home Screen, so its state only paces this.
+        if !app.wait(for: .runningBackground, timeout: 4) {
+            XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
+            _ = app.wait(for: .runningBackground, timeout: 6)
+        }
+        // As the app leaves, iPadOS 18 lays it out in other sizes for the app
+        // switcher's pictures and opens the sidebar. That is over by then.
+        Thread.sleep(forTimeInterval: 3)
+        app.activate()
+        element(id.gameBoard, in: app)
+        XCTAssertTrue(
+            pollUntil(timeout: 10, condition: barHasItsPlace),
+            "The game's sidebar button belongs left of \(sidebarEdge), where the sidebar's rows ended; it stood at \(String(describing: buttonFrame))"
+        )
+
+        // Opened sideways, the app brings the sidebar back as the game goes.
+        tapBackFromGame(to: "Active games", in: app)
+        XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Leaving the game brings the sidebar back")
+        #endif
+    }
+
+    /// A link's game that has to be fetched can come just after another tab
+    /// was chosen, while UIKit still takes Home away. Pushed there at once,
+    /// it ended the app in most runs of this test on iOS 18.6 and 26.5 and
+    /// in none on 27.2; a run can also pass without the wait, by chance.
+    /// The app itself times the game (`HomeView`).
+    func testAGameThatComesAsHomeIsLeftShowsThereLater() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("iOS only: it hands a link over through the iOS system; on the Mac, links are checked by hand.")
+        #else
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.liveGameBannerNavigationLaunchArgument,
+            SurroundUITestContract.widgetDeepLinkRoutingLaunchArgument,
+        ], orientation: UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .landscapeLeft)
+        let id = SurroundUITestContract.AccessibilityID.self
+        let gameID = SurroundUITestContract.liveBannerHistoryGameID
+        element(id.screenHome, in: app)
+        XCUIDevice.shared.system.open(URL(string: "surround://home/\(gameID)")!)
+        let openingGame = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Opening game")).firstMatch
+        XCTAssertTrue(openingGame.exists(within: 10), "Home waits for the link's game")
+
+        selectMainNavigation(id.navigationPublicGames, in: app)
+        element(id.screenPublicGames, in: app)
+        // The game has come by then.
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertEqual(app.state, .runningForeground, "The game that came as Home was left ended the app")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: id.screenPublicGames).firstMatch.exists,
+                      "The window stays in the tab that the person chose")
+
+        selectMainNavigation(id.navigationHome, in: app)
+        element(id.gameDetail(gameID), in: app)
+        tapBackFromGame(to: "Active games", in: app)
+        element(id.screenHome, in: app)
+        #endif
     }
 }

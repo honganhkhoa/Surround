@@ -71,6 +71,14 @@
       "purpose": "Offline UI tests: a placeholder in place of the web view."
     },
     {
+      "file": "Surround/Services/StackRouter.swift",
+      "where": "GameRouteScreen.body",
+      "class": "modifier",
+      "starts": ".modifier(GameControlCycleScreen())",
+      "digest": "4b6e72ee57d7",
+      "purpose": "UI tests: steps the in-game control's state cycle as a game's screen leaves, and names the screen for the game inside."
+    },
+    {
       "file": "Surround/SurroundApp.swift",
       "where": "SurroundApp.body",
       "class": "modifier",
@@ -116,7 +124,7 @@
       "where": "ActivityCustomBarInset.body",
       "class": "modifier",
       "starts": ".onChange(of: shown != nil",
-      "digest": "fede1a7cad48",
+      "digest": "21db14a456b6",
       "purpose": "Notices host probe log: when the custom bar comes and goes."
     },
     {
@@ -203,14 +211,6 @@
       "parts": 2,
       "digest": "43e47c4a655a",
       "purpose": "UI tests and captures: opens the control's popover on request, and a hidden element with the Activity request's source."
-    },
-    {
-      "file": "Surround/Views/GameDetail/GameDetailView.swift",
-      "where": "GameDetailView.measuredContent",
-      "class": "modifier",
-      "starts": ".modifier(GameControlCycleScreen(id: gameControlCycleScreen",
-      "digest": "493d2c1bf315",
-      "purpose": "UI tests: steps the in-game control's state cycle as the screen opens and leaves."
     },
     {
       "file": "Surround/Views/GameDetail/GameDetailView.swift",

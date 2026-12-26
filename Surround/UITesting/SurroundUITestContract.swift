@@ -13,6 +13,7 @@ enum SurroundUITestContract {
     /// DEBUG: shows and logs each window's connection status from the real
     /// socket and network path (in-app notices). Production root only.
     static let connectionStatusProbeLaunchArgument = "--surround-connection-status-probe"
+    static let keyboardIdleProbeLaunchArgument = "--surround-keyboard-idle-probe"
     static let animationDiagnosticsLaunchArgument =
         "--surround-animation-diagnostics"
     static let screenshotLaunchArgument = "--surround-app-store-screenshots"
@@ -164,6 +165,9 @@ enum SurroundUITestContract {
     /// `ConnectionCommand.passUnreachableDelay` passes the wait at once. The
     /// 2 s rules keep real time. The iOS journeys launch with it.
     static let connectionOutageHeldLaunchArgument = "--surround-connection-outage-held"
+    /// DEBUG: for links to games that have to be fetched. The missing game's
+    /// fails after a second. A finished game's comes half a second after
+    /// another tab was chosen, and not while Home stays (`HomeView`).
     static let widgetDeepLinkRoutingLaunchArgument =
         "--surround-widget-deep-link-routing"
     static let liveGameBannerNavigationLaunchArgument =
@@ -174,6 +178,9 @@ enum SurroundUITestContract {
         "--surround-attached-software-keyboard-visible"
     static let structuredChatFormatsLaunchArgument =
         "--surround-structured-chat-formats"
+    /// Adds `longChatLineCount` messages to the game's chat, more than Chat
+    /// lays out when it opens.
+    static let longChatLaunchArgument = "--surround-long-chat"
     static let appReviewPresentationLaunchArgument =
         "--surround-app-review-presentation"
     /// DEBUG notices host flags (TESTING.md), which the real hosts read; any
@@ -295,6 +302,13 @@ enum SurroundUITestContract {
         "ui-test-chat-third-person"
     static let structuredChatThirdPersonText =
         "checks the third-person format"
+    static let longChatLineCount = 240
+    /// A line that Chat only lays out once the reader goes back to it.
+    static let longChatEarlierLine = 150
+
+    static func longChatLineID(_ number: Int) -> String {
+        "ui-test-chat-long-\(number)"
+    }
 
     enum Appearance: String, CaseIterable {
         case light
@@ -684,6 +698,12 @@ enum SurroundUITestContract {
             && ProcessInfo.processInfo.arguments.contains(
                 structuredChatFormatsLaunchArgument
             )
+    }
+
+    static var addsLongChatToCompatibilityFixture: Bool {
+        isCapturingCompatibilityScreenshots
+            && !isCapturingAppStoreScreenshots
+            && ProcessInfo.processInfo.arguments.contains(longChatLaunchArgument)
     }
 
     static var compatibilityScene: CompatibilityScene? {
@@ -1535,6 +1555,12 @@ extension SurroundUITestContract {
         (environment["SURROUND_UI_NOTICES_HOST_PROBE"] ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
     }
 
+    /// The iPhone runner passes the checked Swift method name without parentheses.
+    static func probesKeyboardIdle(in caller: String, environment: [String: String]) -> Bool {
+        guard let method = environment["SURROUND_UI_KEYBOARD_IDLE"] else { return false }
+        return caller == method + "()"
+    }
+
     /// Opens the Activity list once at launch, over the offline root:
     /// `--surround-activity-open sheet`, or `game-popover`, which opens game
     /// 26268404 and then its in-game control's popover. It needs an
@@ -1664,7 +1690,8 @@ extension SurroundUITestContract {
     /// live-banner fixture: game 26268404, the challenges the user received
     /// and the socket step through `GameControlCycleState`, one state each
     /// time a Game Detail leaves the screen, or each time one comes on
-    /// screen. The cycle moves by itself, so no command is posted.
+    /// screen, and one more as a game's screen leaves whose board went before
+    /// it. The cycle moves by itself, so no command is posted.
     static let gameControlCycleLaunchArgument = "--surround-game-control-cycle"
 
     /// `--surround-forum-224-control <low>,<high>`: version 2.4's compact

@@ -49,13 +49,18 @@ fi
 derived_data_path="${derived_data_root%/}/Surround-iPhoneUITests-${simulator_id}"
 
 readonly test_target="SurroundUITests"
-# The navigation step: the compact account journey and Messages' two.
+# The navigation step: the compact account journey, Messages' two, a link over
+# Game history, a link's game that comes as Home is left, and the turns with a
+# long chat open, which used to hang an iPhone.
 readonly navigation_test_cases=(
   ProfileUITests/testCompactAccountMenuPushesOwnProfileAndOpensSettings
   SurroundUITests/testMessagesNavigationIsHiddenWhenSignedOut
   SurroundUITests/testMessagesNavigationRemainsAvailableWithoutThreads
+  SurroundUITests/testALinksGameTakesThePlaceOfGameHistory
+  SurroundUITests/testAGameThatComesAsHomeIsLeftShowsThereLater
+  GameContinuityUITests/testALongChatKeepsItsPlaceAcrossNativeRotation
 )
-# The game control step: the own-game freeze regression and seven journeys of
+# The game control step: the own-game freeze regression and eight journeys of
 # the in-game control in a phone's bars.
 readonly game_control_test_cases=(
   SurroundUITests/testCompactBottomBarKeepsActiveGamesBeforeTheModes
@@ -63,12 +68,15 @@ readonly game_control_test_cases=(
   GameControlUITests/testTheControlNeverHidesAnalyzeOrChat
   GameControlUITests/testAtTheLargestTextSizeAHoldOpensThePopover
   GameControlUITests/testTheControlOpensAfterActivitysRowLeftAWatchedGame
+  GameControlUITests/testALinkClosesWhateverCoversTheWindow
   DemoGameUITests/testGameTakesTouchesAfterLinkOverLockedThemeDemo
   DemoGameUITests/testGameTakesTouchesAfterLinkOverHomeAppearanceDemo
   DemoGameUITests/testGameTakesTouchesAfterLinkOverHomeAllThemesDemo
 )
 # The Activity bar step runs this whole class.
 readonly activity_bar_test_class="ActivityBarUITests"
+# Validate the watched method even though the step selects the whole class.
+readonly keyboard_test="${activity_bar_test_class}/testTheBarHidesWithTheKeyboard"
 
 # xcodebuild accepts an unknown -only-testing selector and exits successfully
 # after running zero tests. Every phase, the build first, keeps each selection
@@ -88,7 +96,7 @@ require_test_class() {
   fi
 }
 
-for test_case in "${navigation_test_cases[@]}" "${game_control_test_cases[@]}"; do
+for test_case in "${navigation_test_cases[@]}" "${game_control_test_cases[@]}" "$keyboard_test"; do
   test_class_name="${test_case%%/*}"
   test_name="${test_case#*/}"
   require_test_class "$test_class_name"
@@ -103,17 +111,6 @@ for test_case in "${navigation_test_cases[@]}" "${game_control_test_cases[@]}"; 
     exit 1
   fi
 done
-require_test_class "$activity_bar_test_class"
-test_declaration_count="$(
-  grep -Ec \
-    "^[[:space:]]*func[[:space:]]+test[[:alnum:]_]*[[:space:]]*\\(" \
-    "SurroundUITests/${activity_bar_test_class}.swift" \
-    || true
-)"
-if [[ "$test_declaration_count" == "0" ]]; then
-  echo "Expected test declarations in SurroundUITests/${activity_bar_test_class}.swift; the iPhone Activity bar step cannot run empty." >&2
-  exit 1
-fi
 
 # The products are built and run without code coverage, as the iPad lanes'
 # are: the build phase and every test phase share these arguments, and a
@@ -139,10 +136,12 @@ common_arguments=(
 # Each deadline holds the step and one rerun of its longest journey at the
 # slowest a hosted iOS 26 iPhone ran them from November 20 to 30, 2026. The
 # navigation step took up to 11 minutes and the compact account journey up to
-# four. The game control step took 17 minutes at the median and up to 23, and
-# the own-game navigation journey nine and a half at the median and up to
-# eleven and a half. The Activity bar step took up to 19 minutes, and its
-# journeys about one each and up to three and a half.
+# four. The long chat journey came after that: it takes 40 to 50 seconds on a
+# local simulator, so about twice that on a hosted iOS 26 iPhone. The game
+# control step took 17 minutes at the median and up to 23, and the own-game
+# navigation journey nine and a half at the median and up to eleven and a
+# half. The Activity bar step took up to 19 minutes, and its journeys about
+# one each and up to three and a half.
 readonly navigation_deadline_seconds=$((21 * 60))
 readonly game_control_deadline_seconds=$((41 * 60))
 readonly activity_bar_deadline_seconds=$((26 * 60))
@@ -191,6 +190,9 @@ boot_simulator() {
     echo "Warning: simctl bootstatus failed; xcodebuild boots the simulator for this step." >&2
   else
     echo "The simulator is booted; the wait took $((SECONDS - started)) s."
+    # On GitHub's runners only, and it warns at most. It runs beside
+    # xcodebuild's start and takes nothing from the step's deadline.
+    python3 .github/ci-tools/stop-simulator-push-service.py "$simulator_id" &
   fi
 }
 
@@ -208,6 +210,10 @@ run_supervised_tests() {
   # SpringBoard and the app when they come (TESTING.md).
   if [[ "$result_name" == GameControl ]]; then
     supervisor_arguments+=(--watch-dropped-events)
+  elif [[ "$result_name" == ActivityBar ]]; then
+    # The app launch and the supervisor follow the same checked selector.
+    export TEST_RUNNER_SURROUND_UI_KEYBOARD_IDLE="${keyboard_test#*/}"
+    supervisor_arguments+=(--watch-keyboard-idle "$test_target/$keyboard_test")
   fi
   mkdir -p TestResults
   boot_simulator
@@ -239,7 +245,7 @@ case "$phase" in
       selection_arguments+=("-only-testing:${test_target}/${test_case}")
     done
 
-    echo "Running the iPhone compact account and Messages navigation UI tests."
+    echo "Running the iPhone compact account, Messages, link navigation and long chat UI tests."
     run_supervised_tests "$navigation_deadline_seconds" "$short_test_allowance_seconds" Navigation \
       "${selection_arguments[@]}"
     ;;

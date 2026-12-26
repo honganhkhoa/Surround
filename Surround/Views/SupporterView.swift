@@ -500,7 +500,6 @@ struct SupporterView: View {
         } message: {
             Text("No Supporter tier or theme purchase was found for this Apple Account.", comment: "Message of the alert after Restore Purchases found nothing")
         }
-        .reportsScreenDialog(isPresented: restoreFoundNothing) { restoreFoundNothing = false }
     }
 }
 

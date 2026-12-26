@@ -628,6 +628,9 @@ final class ActivityBarModelTests: XCTestCase {
             state.isKeyboardOverWindow = true
             XCTAssertNil(state.shownBar, "It hides with the keyboard, as the tab bar does: \(facts)")
             state.isKeyboardOverWindow = false
+            state.isTabBarAway = true
+            XCTAssertNil(state.shownBar, "After Back it waits for the tab bar: \(facts)")
+            state.isTabBarAway = false
             state.placeHidesBar = true
             XCTAssertNil(state.shownBar, "Game Detail, or a conversation, a pane's included: \(facts)")
             state.placeHidesBar = false

@@ -42,10 +42,6 @@ struct SuperchatCoverMount: ViewModifier {
     /// Only the cover state. Observing `ogs` itself would replace the
     /// cover's root view on every socket event.
     @State private var cover: SuperchatCover?
-    /// Drops this window's held navigation once its views go. A scene the
-    /// system disconnects never lowers its cover, and its NavigationService
-    /// is reused when it returns.
-    @StateObject private var lifetime: ViewLifetime
 
     init(ogs: OGSService, nav: NavigationService, store: SuperchatStore) {
         self.ogs = ogs
@@ -53,12 +49,6 @@ struct SuperchatCoverMount: ViewModifier {
         self.store = store
         // Covered at the first render, so a window that opens covered raises at attach.
         _cover = State(initialValue: ogs.superchatCover)
-        // Made once per view state, so it needs no onAppear.
-        _lifetime = StateObject(wrappedValue: {
-            let lifetime = ViewLifetime()
-            lifetime.release = { [weak nav] in nav?.dropHeldNavigation() }
-            return lifetime
-        }())
     }
 
     func body(content: Content) -> some View {

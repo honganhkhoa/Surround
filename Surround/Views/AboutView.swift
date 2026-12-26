@@ -100,7 +100,6 @@ private extension FocusedValues {
 /// About Surround itself, using the app icon, version and bundle copyright.
 struct MacHelpPresentation: ViewModifier {
     @EnvironmentObject private var ogs: OGSService
-    @EnvironmentObject private var nav: NavigationService
     @State private var showsThanks = false
 
     func body(content: Content) -> some View {
@@ -122,7 +121,6 @@ struct MacHelpPresentation: ViewModifier {
                 .frame(width: 600, height: 600)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("help.thanks")
-                .reportsPresentation(.ofAScreen, to: nav, close: { showsThanks = false })
             }
     }
 }
@@ -420,7 +418,7 @@ struct AboutView: View {
 #if DEBUG
 #Preview("Acknowledgements") {
     let nav = NavigationService()
-    nav.main.rootView = .about
+    nav.select(.about)
     return NavigationStack {
         ThanksView()
     }
@@ -435,7 +433,7 @@ struct AboutView: View {
 
 #Preview("About") {
     let nav = NavigationService()
-    nav.main.rootView = .about
+    nav.select(.about)
     return NavigationStack {
         AboutView()
             .modifier(RootViewSwitchingMenu())

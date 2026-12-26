@@ -11,6 +11,7 @@ struct PublicGamesList: View {
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject var nav: NavigationService
+    @EnvironmentObject private var stackRouter: StackRouter
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
     private var gameThemeID = SurroundTheme.standard.rawValue
     @AppStorage(SettingKey<Bool>.themeAppliesToWholeApp.name, store: userDefaults)
@@ -56,14 +57,14 @@ struct PublicGamesList: View {
                 }
             )
             let resolution = try await resolver.resolve(
-                gameID: request.ogsGameID
+                gameID: request.ogsGameID,
+                onRESTRequired: { stackRouter.clearTab(for: request) }
             )
             guard !Task.isCancelled,
                   nav.pendingGameOpen?.id == request.id else {
                 return
             }
-            nav.publicGames.activeGame = resolution.game
-            nav.clearPendingGameOpen(id: request.id)
+            nav.finishGameOpen(request, with: resolution.game)
         } catch {
             guard !Task.isCancelled,
                   nav.pendingGameOpen?.id == request.id else {
@@ -78,7 +79,7 @@ struct PublicGamesList: View {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 300))]) {
                     ForEach(ogs.sortedPublicGames) { game in
-                        Button(action: { nav.showPublicGame(game) }) {
+                        Button(action: { nav.showPublicGame(game, in: stackRouter) }) {
                             GameCell(game: game)
                                 .modifier(HomeCardOnScene(padding: 12))
                         }
@@ -98,10 +99,6 @@ struct PublicGamesList: View {
             .background { if theme.hasScene { ThemeSceneBackdrop() } }
             .surroundTheme(theme)
         }
-        .stackDestination(isPresented: Binding(
-            get: { nav.publicGames.activeGame != nil },
-            set: { if !$0 { nav.publicGames.activeGame = nil } }
-        ), route: .publicGame)
         .onAppear {
 //            print("Appeared \(self)")
             ogs.fetchPublicGames()
@@ -110,8 +107,8 @@ struct PublicGamesList: View {
         // game covers the list, so a game requested then, such as a link's,
         // would wait for Back. The list's reappearance runs this again, and
         // an open still under way carries on.
-        .onChange(of: nav.pendingGameOpen?.id, initial: true) {
-            let request = nav.pendingGameOpen?.rootView == .publicGames ? nav.pendingGameOpen : nil
+        .onChange(of: nav.gameOpenToFetch(in: .publicGames)?.id, initial: true) {
+            let request = nav.gameOpenToFetch(in: .publicGames)
             if let request, request.id == pendingGameOpenTask?.requestID { return }
             pendingGameOpenTask?.task.cancel()
             pendingGameOpenTask = nil
@@ -129,7 +126,7 @@ struct PublicGamesList: View {
 #if DEBUG
 private func publicGamesPreview(games: [Game]) -> some View {
     let nav = NavigationService()
-    nav.main.rootView = .publicGames
+    nav.select(.publicGames)
     return AppNavigationStack {
         PublicGamesList()
             .modifier(RootViewSwitchingMenu())

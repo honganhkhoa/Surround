@@ -89,7 +89,7 @@ struct ConnectionStatusHost: ViewModifier {
                 source.setVisible(phase != .background)
             }
             .onReceive(source.announcements) { announcement in
-                let place = navigation.activityPlaces.place(in: navigation.main.rootView)
+                let place = navigation.activityPlaces.place(in: navigation.rootView)
                 let platform = ActivityHostPolicy.Facts.current(.swiftUITabView).platform
                 guard ConnectionStatusModel.Announcement.windowPosts(from: place, on: platform) else { return }
                 navigation.announce(announcement.appAnnouncement)

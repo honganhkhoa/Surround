@@ -179,7 +179,7 @@ final class ActivityBarState: ObservableObject {
             nav.activityResults.objectWillChange.eraseToAnyPublisher(),
             nav.activityLastKnown.objectWillChange.eraseToAnyPublisher(),
             nav.activityPlaces.stateDidChange.map { _ in }.eraseToAnyPublisher(),
-            nav.$main.map(\.rootView).removeDuplicates().dropFirst().map { _ in }.eraseToAnyPublisher(),
+            nav.$rootView.removeDuplicates().dropFirst().map { _ in }.eraseToAnyPublisher(),
             // The window's started games change as it opens one, and the
             // recorder publishes nothing.
             StartedGamesRecorder.openedGameIDs(in: nav).dropFirst().map { _ in }.eraseToAnyPublisher(),
@@ -204,7 +204,7 @@ final class ActivityBarState: ObservableObject {
     private func recompute() {
         recomputeIsScheduled = false
         guard let ogs, let nav else { return }
-        let place = nav.activityPlaces.place(in: nav.main.rootView)
+        let place = nav.activityPlaces.place(in: nav.rootView)
         let input = ActivityModel.Input.window(ogs: ogs, nav: nav, place: place, now: now())
         let results = nav.activityResults
         // As the list does: once the service no longer lists a hidden item,

@@ -49,7 +49,6 @@ struct SingleGameView: View {
     @EnvironmentObject private var stackRouter: StackRouter
     @EnvironmentObject private var navigation: NavigationService
     @Environment(\.owningStackRoute) private var owningStackRoute
-    @State private var owningRootView: RootView?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.locale) private var locale
     @Environment(\.isVerticalToolbar) private var isVerticalToolbar
@@ -67,6 +66,7 @@ struct SingleGameView: View {
     #endif
     #if DEBUG && MAIN_APP
     @State private var hasAppliedUITestScene = false
+    @Environment(\.gameControlCycleScreen) private var gameControlCycleScreen
     #endif
     @State var pendingMove: Move? = nil
     @State var pendingPosition: BoardPosition? = nil
@@ -87,6 +87,8 @@ struct SingleGameView: View {
         nonmutating set { interaction.selectPanel(newValue) }
     }
     @ObservedObject var chatSession: ChatSessionState
+    /// This page, to a chat that another page of its game can share.
+    var chatPage: UUID? = nil
     @ObservedObject var gameControlState = GameControlState()
     var selectedConditionalVariation: Binding<ConditionalMoveBranch?> = .constant(nil)
     @State private var preferredNextPositionByPosition =
@@ -147,8 +149,13 @@ struct SingleGameView: View {
     }
 
     private var isChatRouteActive: Bool {
-        (owningRootView == nil || navigation.main.rootView == owningRootView)
+        (stackRouter.tabRoot == nil || navigation.rootView == stackRouter.tabRoot)
             && stackRouter.path.last == owningStackRoute
+    }
+
+    private func tellChatWhetherItShows() {
+        chatSession.setGamePresentationActive(isChatRouteActive && !zenMode, on: chatPage,
+                                              isPresented: stackRouter.tabRoot == nil)
     }
 
     private var chatSelection: Binding<ChatLogSelection?> {
@@ -942,7 +949,7 @@ struct SingleGameView: View {
     }
 
     private var chatComposer: some View {
-        NewChatInput(game: game, session: chatSession,
+        NewChatInput(game: game, session: chatSession, page: chatPage,
                      selectedChannel: selectedChatChannel,
                      variationShareDraft: currentGameVariationShareDraft,
                      onInteraction: chatInteractionOccurred,
@@ -1013,9 +1020,7 @@ struct SingleGameView: View {
         return .init(avatarSize: 52, padding: 8)
     }
 
-    private func layoutPlan(in geometry: GeometryProxy, columnStyle: ColumnIdentityStyle,
-                            analyze: Bool? = nil, chat: Bool? = nil,
-                            zen: Bool? = nil) -> GameDetailLayoutPlan {
+    private func layoutPlan(in geometry: GeometryProxy, columnStyle: ColumnIdentityStyle) -> GameDetailLayoutPlan {
         let actionMetrics = GameControlRowMetrics(dynamicTypeSize: dynamicTypeSize, locale: locale,
                                                  phase: game.gamePhase,
                                                  relabelsOffline: connectionPlacement.action == .relabelled,
@@ -1032,8 +1037,8 @@ struct SingleGameView: View {
                                             theme: theme, leading: fullCards ? 10 : 8, compact: !fullCards))
         }
         return GameDetailLayoutPlan(
-            size: geometry.size, compact: compact, zen: zen ?? zenMode,
-            analyze: analyze ?? showsAnalysisPanel, chat: chat ?? showsChatPanel,
+            size: geometry.size, compact: compact, zen: zenMode,
+            analyze: showsAnalysisPanel, chat: showsChatPanel,
             hidesBoard: !showsCompactChatBoard.wrappedValue,
             keyboard: attachedKeyboardVisible,
             accessibility: dynamicTypeSize.isAccessibilitySize,
@@ -1101,19 +1106,15 @@ struct SingleGameView: View {
         GeometryReader { geometry in
             let columnStyle = columnIdentityStyle(in: geometry)
             let plan = layoutPlan(in: geometry, columnStyle: columnStyle)
-            // Chat's slots always hold the frames chat has when open, so it
-            // appears and leaves at its final size instead of growing out of
-            // an empty slot. Chat is never open in Zen: entering Zen fades it
-            // out in place rather than shrinking it into an empty slot.
-            let chatPlan = showsChatPanel ? plan
-                : layoutPlan(in: geometry, columnStyle: columnStyle,
-                             analyze: interaction.allowsConcurrentPanels && showsAnalysisPanel,
-                             chat: true, zen: false)
-            let chatTransition = GameDetailPanelTransition(panel: chatPlan[.chat], board: chatPlan[.board])
+            // Chat and Analyze come and go at full size, with the same fade and
+            // slide. Entering Zen is the exception: it can move the content up,
+            // and a message list or a tree that moves while it leaves is laid
+            // out again and again. So a panel that Zen hides leaves at once.
+            let chatTransition = GameDetailPanelTransition(panel: plan[.chat], board: plan[.board])
             let analysisTransition = GameDetailPanelTransition(panel: plan[.analysis], board: plan[.board])
             let opponentFacesBoard = plan.verticalActions
                 || (plan[.opponent].width > 0 && plan[.opponent].maxX < plan[.board].minX)
-            GameDetailLayout(plan: plan, chatPlan: chatPlan) {
+            GameDetailLayout(plan: plan) {
                 // Keep this board in a single structural slot across every pose,
                 // panel and Zen transition. Selection lives in this screen. The
                 // layout animates its frame, so it redraws at every size.
@@ -1153,9 +1154,6 @@ struct SingleGameView: View {
                     .gameDetailSlot(.opponent, plan: plan)
                 actionCorner(plan: plan, columnStyle: columnStyle)
                     .gameDetailSlot(.actions, plan: plan)
-                // Entering Zen can move the content up, and a tree that moves
-                // while it leaves is laid out again and again. So the tree and
-                // its controls then leave at once.
                 GameDetailPanelSlot(slot: .analysis, plan: plan, isShown: showsAnalysisPanel,
                                     transition: analysisTransition, leavesAtOnce: zenMode) {
                     analysisPanel(plan: plan)
@@ -1168,29 +1166,26 @@ struct SingleGameView: View {
                 }
                 GameDetailInformationCard(game: game)
                     .gameDetailSlot(.information, plan: plan)
-                Group { if showsChatPanel {
+                GameDetailPanelSlot(slot: .chat, plan: plan, isShown: showsChatPanel,
+                                    transition: chatTransition, leavesAtOnce: zenMode) {
                     conversationPanel
                         #if targetEnvironment(macCatalyst)
                         .modifier(MacGamePanelHeading(title: "Chat"))
                         #else
                         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
                         #endif
-                        .transition(chatTransition)
-                } }
-                    .modifier(SummitMistAtmosphereExclusion())
-                    .gameDetailSlot(.chat, plan: chatPlan)
-                Group { if showsChatPanel && ogs.user != nil {
+                        .modifier(SummitMistAtmosphereExclusion())
+                }
+                GameDetailPanelSlot(slot: .composer, plan: plan, isShown: showsChatPanel && ogs.user != nil,
+                                    transition: chatTransition, leavesAtOnce: zenMode) {
                     chatComposer.clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 12, bottomTrailingRadius: 12))
-                        .transition(chatTransition)
-                } }
-                    .modifier(SummitMistAtmosphereExclusion())
-                    .gameDetailSlot(.composer, plan: chatPlan)
+                        .modifier(SummitMistAtmosphereExclusion())
+                }
             }
             .transformAnchorPreference(key: GameDetailForegroundAnchorsKey.self, value: .bounds) { anchors, bounds in
                 guard theme == .koiPond else { return }
-                var panels = [plan[.clocks], plan[.status], plan[.analysis], plan[.analysisControls],
-                              plan[.information]]
-                if showsChatPanel { panels += [chatPlan[.chat], chatPlan[.composer]] }
+                let panels = [plan[.clocks], plan[.status], plan[.analysis], plan[.analysisControls],
+                              plan[.information], plan[.chat], plan[.composer]]
                 anchors.pondLayout = KoiPondGameLayout(bounds: bounds, panels: panels.filter { !$0.isEmpty },
                                                        showsBoard: !plan[.board].isEmpty)
             }
@@ -1268,9 +1263,7 @@ struct SingleGameView: View {
             pendingMove: $pendingMove,
             pendingPosition: $pendingPosition
         ))
-        .onChange(of: isChatRouteActive) { _, active in
-            chatSession.setGamePresentationActive(active && !zenMode)
-        }
+        .onChange(of: isChatRouteActive) { _, _ in tellChatWhetherItShows() }
         #if SURROUND_ANIMATION_DIAGNOSTICS
         .surroundAnimationObservation(
             "game.content", ownerID: animationObservationID,
@@ -1309,8 +1302,7 @@ struct SingleGameView: View {
                                   enabled: soundOnStonePlacement && isVisibleForAppReview)
         }
         .onAppear {
-            if owningRootView == nil { owningRootView = navigation.main.rootView }
-            chatSession.setGamePresentationActive(isChatRouteActive && !zenMode)
+            tellChatWhetherItShows()
             isVisibleForAppReview = true
             stoneSoundPlayer.prepare(theme: theme, enabled: soundOnStonePlacement)
             #if DEBUG && MAIN_APP
@@ -1365,10 +1357,15 @@ struct SingleGameView: View {
             stoneSoundPlayer.reset()
             // This owner survives adaptive layout changes. Leaving its route
             // suspends keyboard focus without discarding the chat draft.
-            chatSession.gamePresentationDisappeared()
+            chatSession.gamePresentationDisappeared(from: chatPage)
             // Preserve analysis, markups, and chat selection across both pushed
             // destinations and tab switches. Game/mode changes below reset
             // them; removing this game route destroys the retained view state.
+            #if DEBUG && MAIN_APP
+            // The own-game journey's driver compares this with the screen's
+            // leaving.
+            if let gameControlCycleScreen { GameControlCycleDriver.boardLeft(gameControlCycleScreen) }
+            #endif
         }
         .onReceive(game.moveTree.objectWillChange) {
             DispatchQueue.main.async {
@@ -1446,7 +1443,7 @@ struct SingleGameView: View {
             }
         }
         .onChange(of: zenMode) { _, newValue in
-            chatSession.setGamePresentationActive(!newValue && isChatRouteActive)
+            tellChatWhetherItShows()
             if !newValue && currentGameVariationShareDraft.wrappedValue != nil {
                 // Leaving Zen explicitly resumes the suspended sharing flow.
                 // A size-class change alone keeps any keyboard dismissal.
@@ -1463,7 +1460,7 @@ struct SingleGameView: View {
             updateReviewGameObservation()
             // Drafts and pending sends belong to the game; GameDetail owns
             // this route's main-channel-on-switch policy.
-            chatSession.setGamePresentationActive(isChatRouteActive && !zenMode)
+            tellChatWhetherItShows()
             conditionalMoveRequest.updateContext(gameID: game.ID, accountID: ogs.user?.id)
             showingConditionalMoveSubmissionError = false
             preferredNextPositionByPosition.removeAll()
@@ -1497,6 +1494,9 @@ struct SingleGameView: View {
             stoneSoundPlayer.reset()
             stoneSoundPlayer.prepare(theme: theme, enabled: soundOnStonePlacement && isVisibleForAppReview)
             chatSession.reset()
+            // The new account's chat knows no page yet, and this one may
+            // stay on screen, as under a sheet.
+            tellChatWhetherItShows()
             conditionalMoveRequest.updateContext(gameID: game.ID, accountID: ogs.user?.id)
             showingConditionalMoveSubmissionError = false
             selectedChatItem = nil
@@ -1527,9 +1527,6 @@ struct SingleGameView: View {
             isPresented: $showingConditionalMoveSubmissionError
         ) {} message: {
             Text("Please try again.")
-        }
-        .reportsScreenDialog(isPresented: showingConditionalMoveSubmissionError) {
-            showingConditionalMoveSubmissionError = false
         }
     }
 }

@@ -250,37 +250,20 @@ final class DemoGameHosts<Opening: AnyObject>: ObservableObject {
     @Published private(set) var presentation: Opening?
     @Published private(set) var hosts: [DemoGamePresenter] = []
 
-    // When an open closes a sheet, the demo goes with it. Keep the
-    // current cover in place until then, without asking UIKit to dismiss
-    // it separately or letting the window root pick it up.
-    private var lastHost: UUID?
-
     nonisolated init() {}
-
-    func endWithHost(_ id: UUID, presentation: Opening) {
-        guard self.presentation === presentation, lastHost == nil else { return }
-        lastHost = id
-        // A late report can outlive its host. There will be no further
-        // removeHost for it, and this can be inside SwiftUI's update.
-        if !hosts.contains(where: { $0.id == id }) {
-            DispatchQueue.main.async { [weak self] in self?.close(presentation) }
-        }
-    }
 
     /// The host that presents while `selectedTab` is the window's tab. A
     /// host left in another tab stays mounted there and is passed over.
     func presentingHost(selectedTab: RootView) -> UUID? {
-        lastHost ?? DemoGamePresenter.presenting(among: hosts, selectedTab: selectedTab)
+        DemoGamePresenter.presenting(among: hosts, selectedTab: selectedTab)
     }
 
     func open(_ opening: Opening) {
-        lastHost = nil
         presentation = opening
     }
 
     func close(_ opening: Opening?) {
         guard let opening, presentation === opening else { return }
-        lastHost = nil
         presentation = nil
     }
 
@@ -293,7 +276,6 @@ final class DemoGameHosts<Opening: AnyObject>: ObservableObject {
     }
 
     func removeHost(_ id: UUID) {
-        if lastHost == id { close(presentation) }
         hosts.removeAll { $0.id == id }
     }
 }

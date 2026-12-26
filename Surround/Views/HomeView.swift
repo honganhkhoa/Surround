@@ -123,7 +123,7 @@ struct HomeView: View {
 
     func showGameDetail(game: Game, showsCarousel: Bool = true) {
         print("Opening game \(game)")
-        nav.showHomeGame(game, showsCarousel: showsCarousel)
+        nav.showHomeGame(game, showsCarousel: showsCarousel, in: stackRouter)
     }
 
     /// Reloads the most recent finished games.
@@ -545,7 +545,7 @@ struct HomeView: View {
                         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.homeHistoryEmpty)
                 }
                 #endif
-                Button(action: { nav.home.showingGameHistory = true }) {
+                Button(action: { stackRouter.present(.gameHistory) }) {
                     #if targetEnvironment(macCatalyst)
                     Text("Show All")
                     #else
@@ -739,6 +739,16 @@ struct HomeView: View {
                                 .widgetRoutingRESTDelayNanoseconds
                         )
                     }
+                    // A link's finished game comes half a second after
+                    // another tab was chosen, while UIKit still takes Home
+                    // away. A test can't time that: its tap returns only once
+                    // the app rests.
+                    if SurroundUITestContract.simulatesWidgetDeepLinkRouting,
+                       let game = ogs.offlineUITestFinishedGames.first(where: { $0.ogsID == gameID }) {
+                        while nav.rootView == .home { try await Task.sleep(nanoseconds: 10_000_000) }
+                        try await Task.sleep(nanoseconds: 500_000_000)
+                        return game
+                    }
                     #endif
                     for try await game in ogs.getGameDetail(
                         gameID: gameID
@@ -751,6 +761,7 @@ struct HomeView: View {
             let resolution = try await resolver.resolve(
                 gameID: request.ogsGameID,
                 onRESTRequired: {
+                    stackRouter.clearTab(for: request)
                     openingGameRequestID = request.id
                 }
             )
@@ -767,7 +778,7 @@ struct HomeView: View {
                 openingGameRequestID = nil
             }
             guard !Task.isCancelled,
-                  nav.pendingGameOpen?.id == request.id else {
+                  nav.gameOpenToFetch(in: .home)?.id == request.id else {
                 return
             }
             failedGameOpen = request
@@ -781,11 +792,7 @@ struct HomeView: View {
     ) {
         guard nav.pendingGameOpen?.id == request.id else { return }
         failedGameOpen = nil
-        showGameDetail(
-            game: game,
-            showsCarousel: game.gamePhase != .finished
-        )
-        nav.clearPendingGameOpen(id: request.id)
+        nav.finishGameOpen(request, with: game)
     }
 
     private func retryFailedGameOpen() {
@@ -851,7 +858,6 @@ struct HomeView: View {
         .popover(isPresented: $showingAppearance) {
             HomeAppearanceOptions(displayMode: $displayMode)
                 .presentationCompactAdaptation(.popover)
-                .reportsScreenPresentation { showingAppearance = false }
         }
     }
 
@@ -1111,37 +1117,17 @@ struct HomeView: View {
         } message: {
             Text("The game may have ended or could not be loaded. Please try again.")
         }
-        .reportsScreenDialog(isPresented: failedGameOpen != nil, close: cancelFailedGameOpen)
-        .stackDestination(isPresented: Binding(
-            get: { nav.home.activeGame != nil },
-            set: {
-                if !$0 {
-                    nav.home.activeGame = nil
-                    nav.home.activeGameShowsCarousel = true
-                }
-            }
-        ), route: .homeGame)
-        .stackDestination(
-            isPresented: Binding(
-                get: { nav.home.showingGameHistory },
-                set: { presented in
-                    if presented { nav.home.showingGameHistory = true }
-                    else { nav.closeGameHistory() }
-                }
-            ),
-            route: .gameHistory
-        )
         .onAppear {
             isVisible = true
             loadRecentFinishedGames()
             #if DEBUG && MAIN_APP
             if !allowsRemoteActivity && (OGSService.previewIntroEnabled || OGSService.previewOpeningEnabled) {
-                OGSService.previewHome { [nav, ogs] in
+                OGSService.previewHome { [nav, ogs, stackRouter] in
                     if OGSService.previewIntroEnabled {
                         OGSService.previewMark("Open")
                         nav.home.showingNewGameView = true
                     } else if let game = ogs.activeGames[SurroundUITestContract.fixtureGameID] {
-                        nav.showHomeGame(game, showsCarousel: true)
+                        nav.showHomeGame(game, showsCarousel: true, in: stackRouter)
                     } else {
                         OGSService.previewMark("MissingGame")
                     }
@@ -1169,7 +1155,7 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showingSupporterTiers) {
             SupporterSheet(isPresented: $showingSupporterTiers, store: .active)
-                .reportsScreenPresentation(handingOver: nav) { showingSupporterTiers = false }
+                .takesNavigation(of: nav)
         }
         .onChange(of: ogs.user?.id) { _, _ in
             resetRecentFinishedGames()
@@ -1220,7 +1206,7 @@ struct HomeView: View {
                     pendingDemo = demo
                     showingThemes = false
                 })
-                .reportsScreenPresentation(handingOver: nav) { showingThemes = false }
+                .takesNavigation(of: nav)
         }
         #else
         .modifier(ThemeSceneNavigationTitle(
@@ -1254,7 +1240,7 @@ struct HomeView: View {
                     .environmentObject(ogs)
                     .environmentObject(nav)
             }
-            .reportsPresentation(.newGame, to: nav)
+            .takesNavigation(of: nav)
             .presentationSizing(.page)
         }
         .sheet(isPresented: $nav.home.showingPreferredSettings) {
@@ -1271,7 +1257,7 @@ struct HomeView: View {
                     .environmentObject(ogs)
                     .environmentObject(nav)
             }
-            .reportsPresentation(.settings, to: nav)
+            .takesNavigation(of: nav)
         }
         .sheet(isPresented: $nav.home.showingSettings) {
             AppNavigationStack {
@@ -1287,7 +1273,7 @@ struct HomeView: View {
                     .environmentObject(ogs)
                     .environmentObject(nav)
             }
-            .reportsPresentation(.settings, to: nav)
+            .takesNavigation(of: nav)
         }
         // A Task, not a task(id:). A task(id:) doesn't run while Home's own
         // game covers Home, so an open from that game, such as Activity's,
@@ -1296,12 +1282,18 @@ struct HomeView: View {
         // iOS 27.2 while a popover is still closing; a Task starts after it.
         // Home's reappearance runs this again: an open still under way
         // carries on, and one that failed starts over, so its alert shows.
-        .onChange(of: nav.pendingGameOpen?.id, initial: true) {
-            let request = nav.pendingGameOpen?.rootView == .home ? nav.pendingGameOpen : nil
+        .onChange(of: nav.gameOpenToFetch(in: .home)?.id, initial: true) {
+            let request = nav.gameOpenToFetch(in: .home)
             if let request, request.id == pendingGameOpenTask?.requestID { return }
             pendingGameOpenTask?.task.cancel()
             pendingGameOpenTask = nil
-            guard let request else { return }
+            guard let request else {
+                // A later open took its place, or its game has come after
+                // all, so the alert of a failure goes. One that has not come
+                // up, as under Home's own game, never shows.
+                failedGameOpen = nil
+                return
+            }
             let task = Task {
                 await resolvePendingGameOpen(request)
                 if pendingGameOpenTask?.requestID == request.id { pendingGameOpenTask = nil }

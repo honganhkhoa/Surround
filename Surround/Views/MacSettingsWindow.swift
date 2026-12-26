@@ -194,8 +194,8 @@ struct MacSettingsRoot: View {
         ZStack {
             if let source {
                 MacSettingsView(openInMain: MacSettingsWindow.shared.present)
-                    .screenPresentationsReport(to: nav)
-                    .readsPresentationWindow(for: nav)
+                    .letsOpensClearItsWindow(of: nav)
+                    .onAppear { nav.attach(source.ogs) }
                     .modifier(SuperchatCoverMount(ogs: source.ogs, nav: nav, store: .shared))
                     .modifier(GameControlWindowClassHost())
                     .environmentObject(source.ogs)

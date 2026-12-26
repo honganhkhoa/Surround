@@ -384,7 +384,7 @@ final class ActivityBarStateTests: XCTestCase {
         try prepare(.nothingLeads)
         attach()
         XCTAssertEqual(bar.activity.lead, .nothingLeads(count: 3))
-        nav.main.rootView = .privateMessages
+        nav.select(.privateMessages)
         XCTAssertEqual(barScheduler.pendingTurns, 1)
         barScheduler.turn()
         XCTAssertEqual(bar.activity.lead, .nothingLeads(count: 1), "Unread conversations don't count on Messages.")
@@ -520,7 +520,7 @@ final class ActivityBarStateTests: XCTestCase {
         bar.$activity.dropFirst().sink { leads.append($0.lead) }.store(in: &subscriptions)
         try rejectReceivedChallenge()
         ogs.processOverview(overview: ["challenges": []])
-        nav.main.rootView = .publicGames
+        nav.select(.publicGames)
         XCTAssertEqual(barScheduler.pendingTurns, 1)
         barScheduler.turn()
         XCTAssertEqual(leads, [fixtureGame])
@@ -623,7 +623,7 @@ final class ActivityBarStateTests: XCTestCase {
         attach()
         let publishes = countPublishes()
         ogs.objectWillChange.send()
-        nav.main.rootView = .publicGames
+        nav.select(.publicGames)
         barScheduler.turn()
         // A clock's tick changes only the game itself.
         let game = try XCTUnwrap(ogs.activeGames[ID.harborMistGameID])
@@ -658,7 +658,7 @@ final class ActivityBarStateTests: XCTestCase {
         XCTAssertEqual(spoken, [.challenge(challengeID: ID.usualChallengeID)])
         ogs.objectWillChange.send()
         barScheduler.turn()
-        nav.main.rootView = .publicGames
+        nav.select(.publicGames)
         barScheduler.turn()
         XCTAssertEqual(spoken, [.challenge(challengeID: ID.usualChallengeID)], "Said once.")
     }

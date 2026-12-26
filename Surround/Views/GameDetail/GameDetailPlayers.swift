@@ -546,7 +546,6 @@ private struct GameDetailClockCard: View {
             GameDetailClockDetails(game: game, showsClocks: revealsBothClocks || style == .inline,
                                    clockOverride: clockOverride, isConnected: isConnected,
                                    recoversConnection: state.recoversConnection)
-                .reportsScreenPresentation { showsDetails = false }
         }
     }
 
@@ -1573,7 +1572,6 @@ struct GameDetailPlayerIdentity: View {
         #endif
         .popover(isPresented: $showsTeam) {
             GameDetailTeamDetails(game: game, color: color)
-                .reportsScreenPresentation { showsTeam = false }
         }
         #if DEBUG && MAIN_APP
         .overlay(alignment: .topLeading) {
@@ -2216,7 +2214,6 @@ private struct GameDetailInformationContent: View {
         .disabled(!game.rengo && (openPlayerProfile == nil || (player?.id ?? 0) <= 0))
         .popover(isPresented: Binding(get: { selectedTeam == color }, set: { if !$0 { selectedTeam = nil } })) {
             GameDetailTeamDetails(game: game, color: color)
-                .reportsScreenPresentation { if selectedTeam == color { selectedTeam = nil } }
         }
     }
 

@@ -29,6 +29,9 @@ touch, the simulator's own log shows it between that test's start and its
 end. Before the rerun, the simulator must read Booted and `simctl bootstatus`
 must report its boot finished; a simulator that xcodebuild left shut down is
 booted the same way before its log is read, when a rerun could still follow.
+The step passes when each rerun test passed. A test that a simulator crash
+alone failed may skip itself instead, as a test for another device does in any
+run, when the rerun's console names it as skipped.
 Python 3.9+; macOS xcrun.
 """
 
@@ -61,6 +64,11 @@ CRASH_FAILURE = re.compile(r"Test crashed with signal (?:term|kill)\.?")
 # rerun; a hang that only makes queries time out reads like a stall.
 QUERY_TIMEOUT_FAILURE = re.compile(
     r"Failed to (?:get matching snapshots?|resolve query): Timed out while evaluating UI query\.?")
+# A tap looks up its target both before and during event synthesis. Only
+# the first lookup can qualify, and only with matching console evidence.
+TAP_QUERY_TIMEOUT = re.compile(
+    r'Failed to tap ("[A-Za-z0-9_.-]+" (?:Button|Switch)): Timed out while evaluating UI query\.?')
+TEST_ERROR = re.compile(r"^.+\.swift:\d+: error: -\[(\w+)\.(\w+) (\w+)\] : (.+)$")
 # The failure text XCTest records when the app goes away under a UI query. It
 # names a rerun cause only beside the app's crash report for one fault of
 # XCTest's own. XCTest's library inside the app, XCTAutomationSupport,
@@ -107,6 +115,12 @@ ABORT_WITHIN_SECONDS = 30
 FAILED_TEST_CASE = re.compile(r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' failed \((\d+(?:\.\d+)?) seconds\)")
 STARTED_TEST_CASE = re.compile(r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' started")
 ENDED_TEST_CASE = re.compile(r"Test Case '-\[[^]]+\]' (?:passed|failed|skipped)")
+# Each test's result and length. A rerun's skips are read with it, and so is
+# the pace of every test.
+TEST_CASE_RESULT = re.compile(
+    r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' (passed|failed|skipped) \((\d+(?:\.\d+)?) seconds\)")
+# XCTest's line for a test that skipped itself, with the reason the test gave.
+SKIPPED_TEST = re.compile(r"\] : Test skipped - (.+)")
 WAIT_FOR_IDLE = re.compile(r"Wait for (\S+) to idle")
 # XCTest's first line of a UI test, in the simulator's time zone, which is the host's.
 START_TEST_AT = re.compile(r"Start Test at (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)")
@@ -257,6 +271,12 @@ def read_summary(bundle, timeout=20):
     return json.loads(completed.stdout)
 
 
+def skip_reasons(console):
+    """The reasons given by the tests that skipped themselves, as XCTest printed them."""
+    printed = Path(console).read_text(encoding="utf-8", errors="replace")
+    return "; ".join(dict.fromkeys(reason.strip().rstrip(".") for reason in SKIPPED_TEST.findall(printed)))
+
+
 def summarize_failures(summary):
     return [{"test": failure.get("testIdentifierString"), "target": failure.get("targetName"),
              "failure": (failure.get("failureText") or "")[:500]}
@@ -272,11 +292,49 @@ def selector_of(failure):
     return target + "/" + re.sub(r"\(\)$", "", identifier)
 
 
-def cause_of(text):
-    """The rerun cause a failure's own text names: "crash", "queryTimeout", "lostConnection" or None."""
+def tap_query_timeouts(lines):
+    """Map a test to its tap timeout only when it failed finding the target before the touch."""
+    matches = {}
+    activities = deque(maxlen=5)
+    current = evidence = None
+    for line in lines:
+        started = STARTED_TEST_CASE.search(line)
+        if started:
+            current = "/".join(started.group(1, 2, 3))
+            matches.pop(current, None)
+            activities.clear()
+            evidence = None
+        elif current and ENDED_TEST_CASE.search(line):
+            failed = FAILED_TEST_CASE.search(line)
+            if evidence and failed and "/".join(failed.group(1, 2, 3)) == current:
+                matches[current] = evidence
+            current = None
+        elif current and ": error:" in line:
+            error = TEST_ERROR.fullmatch(line.rstrip())
+            if evidence is None and error and "/".join(error.group(1, 2, 3)) == current:
+                timeout = TAP_QUERY_TIMEOUT.fullmatch(error[4])
+                if timeout:
+                    target = timeout[1]
+                    find = "Find the " + target
+                    if list(activities) == ["Tap " + target, APP_IDLE_WAIT, find,
+                                            find + " (retry 1)", find + " (retry 2)"]:
+                        evidence = error[4]
+                        continue
+            # Another error in this test makes the sequence ambiguous.
+            evidence = False
+        elif current:
+            activity = ACTIVITY.match(line)
+            if activity:
+                activities.append(activity[1])
+    return matches
+
+
+def cause_of(failure, tap_timeouts=None):
+    """A tap timeout needs the same failure in the result bundle and the console."""
+    text = (failure.get("failureText") or "").strip()
     if CRASH_FAILURE.fullmatch(text):
         return "crash"
-    if QUERY_TIMEOUT_FAILURE.fullmatch(text):
+    if QUERY_TIMEOUT_FAILURE.fullmatch(text) or (tap_timeouts and tap_timeouts.get(selector_of(failure)) == text):
         return "queryTimeout"
     if LOST_CONNECTION_FAILURE.fullmatch(text):
         return "lostConnection"
@@ -293,14 +351,14 @@ def lost_connection_pids(summary):
     return lost
 
 
-def tests_needing_touch_evidence(summary):
+def tests_needing_touch_evidence(summary, tap_timeouts=None):
     """The failed tests with a failure whose text names no cause: only a
     touch the simulator cancelled during the test can still have one rerun."""
     return sorted({selector_of(failure) for failure in summary.get("testFailures") or []
-                   if selector_of(failure) and cause_of((failure.get("failureText") or "").strip()) is None})
+                   if selector_of(failure) and cause_of(failure, tap_timeouts) is None})
 
 
-def rerun_candidates(summary, cancelled=(), unread=None):
+def rerun_candidates(summary, cancelled=(), unread=None, tap_timeouts=None):
     """Return ({selector: causes}, None) when every failure is a signal crash,
     a UI query timeout, a connection to the app lost under a UI query, or in
     one of the `cancelled` tests, during which the simulator cancelled a
@@ -318,7 +376,7 @@ def rerun_candidates(summary, cancelled=(), unread=None):
         text = (failure.get("failureText") or "").strip()
         if not selector:
             return None, "a failure has no test identifier"
-        cause = cause_of(text)
+        cause = cause_of(failure, tap_timeouts)
         if cause is None:
             if selector not in cancelled:
                 reason = "{} failed with: {}".format(identifier, text[:200])
@@ -745,7 +803,7 @@ def rerun_decision(attempt, summary, summary_error, reports, recovered, remainin
         return None, "the step reached its deadline"
     if summary is None:
         return None, "the result bundle could not be read: " + (summary_error or "unknown error")
-    tests, reason = rerun_candidates(summary, cancelled, unread)
+    tests, reason = rerun_candidates(summary, cancelled, unread, attempt.get("tapQueryTimeouts"))
     if reason:
         return None, reason
     if attempt["consoleMarkers"].get("executionTimeAllowanceFailures"):
@@ -788,9 +846,6 @@ def rerun_decision(attempt, summary, summary_error, reports, recovered, remainin
 HOST_SAMPLE_SECONDS = 5
 HOST_TOP_PROCESSES = 12
 VM_STAT_COUNTERS = ("pageins", "pageout", "swapins", "swapouts", "comprs", "dcomprs")
-# Each test's start, result and length, for the pace of every test.
-TEST_CASE_RESULT = re.compile(
-    r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' (passed|failed|skipped) \((\d+(?:\.\d+)?) seconds\)")
 # XCTest prints each activity as it starts, so a console that stays quiet
 # after one means the activity is still running. The main-thread hang of
 # December 5, 2026 (Zen's continuity test) was a wait for the app to go idle
@@ -798,12 +853,23 @@ TEST_CASE_RESULT = re.compile(
 # December 1, backboardd held a tap's first touch for 11.4 to 15.5 s, while
 # XCTest confirmed the event itself at 5 s and moved on. So the app is sampled
 # when its idle wait stays quiet for 20 s, and backboardd, SpringBoard and
-# testmanagerd when a synthesized event does for 4 s. Only an activity line or
-# a test's start or end counts as news; xcodebuild's own notes do not.
+# testmanagerd when a synthesized event does for 4 s. xcodebuild's own notes
+# do not end an activity.
 ACTIVITY = re.compile(r"^\s*t\s*=\s*[0-9.]+s\s+(.+?)\s*$")
 APP_IDLE_WAIT = "Wait for {} to idle".format(TESTED_BUNDLES[0])
 SYNTHESIZE_EVENT = "Synthesize event"
-QUIET_SECONDS = {"appIdleWait": 20, "touchConfirmation": 4}
+PLAYER_SEARCH_FIELD = '"messages.playerSearchField"'
+KEYBOARD_SNAPSHOT = "com.honganhkhoa.Surround.debug.keyboard.snapshot"
+KEYBOARD_NOTICE_SECONDS = 15
+# In the iPad journey a later poll or Find can stall after a fast first
+# check. Keep the current checkpoint for every query until the phase ends.
+OWN_GAME_TEST = "SurroundUITests/SurroundUITests/testOwnGameNavigationAndSwitchingRemainResponsive"
+OWN_GAME_CHECKPOINT = re.compile(
+    r"^\[OwnGameFreezeRegression\] cycle=(?P<cycle>\d+/\d+) phase=(?P<phase>\S+) "
+    r"orientation=(?P<orientation>\d+) state=(?P<state>\w+)\b")
+QUERY_RETRY = re.compile(r" \(retry \d+\)$")
+QUIET_SECONDS = {"appIdleWait": 20, "touchConfirmation": 4, "ownGameQuery": 10}
+APP_STALLS = ("appIdleWait", "ownGameQuery")
 # In the popover's failures (December 4 and 5, 2026) SpringBoard went silent
 # for 2.5 to 3.7 s at a drag's first move, its event queue overflowed, and
 # backboardd dropped 49 touch events. No confirmation was late, so the quiet
@@ -822,12 +888,17 @@ DROP_WATCH_STREAM_SECONDS = 60
 # Drops this close together are one burst, and ask for one capture.
 DROP_BURST_SECONDS = 10
 DROP_WATCH_FAILURE_LIMIT = 5
-STACK_CAPTURE_LIMITS = {"appIdleWait": 3, "touchConfirmation": 6, "droppedEvents": 3}
+STACK_CAPTURE_LIMITS = {"appIdleWait": 3, "touchConfirmation": 6, "droppedEvents": 3, "ownGameQuery": 3,
+                        "keyboardIdleWait": 1}
+# In run 429 three earlier queries could have used the whole budget before
+# Game Detail stalled. Leave room for either it or the second game's button.
+PRIORITY_QUERY_IDS = ('"game.detail.26268398"', '"game.activeGames.entry.26268399"')
+OTHER_QUERY_LIMIT = 2
 # A quiet synthesized event samples testmanagerd too, which hands XCTest's
 # events on to backboardd: in the preflight's failure of PR run 47371086726
 # (December 5, 2026) it logged the event 7.3 s after XCTest began it.
 CAPTURE_ROLES = {"appIdleWait": ("app",), "touchConfirmation": ("backboardd", "SpringBoard", "testmanagerd"),
-                 "droppedEvents": ("SpringBoard", "app")}
+                 "droppedEvents": ("SpringBoard", "app"), "ownGameQuery": ("app",)}
 # Each round samples for SAMPLE_SECONDS, and the rounds start
 # SAMPLE_PERIOD_SECONDS apart, each on its own time: a round never waits for
 # the one before it to read its symbols. They count from the first, which
@@ -844,7 +915,7 @@ CAPTURE_ROLES = {"appIdleWait": ("app",), "touchConfirmation": ("backboardd", "S
 # first hosted run both iOS 26.5 idle-wait captures that sampled began their
 # first round 3.3 to 4.2 s after their wait had ended, after job lists of 4.4
 # and 9.6 s.
-CAPTURE_ROUNDS = {"appIdleWait": 3, "touchConfirmation": 3, "droppedEvents": 1}
+CAPTURE_ROUNDS = {"appIdleWait": 3, "touchConfirmation": 3, "droppedEvents": 1, "ownGameQuery": 1}
 SAMPLE_PERIOD_SECONDS = 5
 SAMPLE_SECONDS = 2
 # `sample` suspends the process at each of its samples, 10 ms apart, takes
@@ -869,6 +940,7 @@ CALL_GRAPH = re.compile(r"^Call graph:\n +\d+ Thread_", re.MULTILINE)
 # December 6, 2026). One that was cut at its limit had printed every job, so
 # what a list printed is read whether or not it was cut.
 LAUNCHCTL_LIMIT_SECONDS = 15
+UUID_PATTERN = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 # A capture still running when the step ends may take this long to finish.
 CAPTURE_FINISH_SECONDS = 15
 APP_JOB = re.compile(r"UIKitApplication:" + re.escape(TESTED_BUNDLES[0]) + r"(?:\[[^\]\s]+\])+")
@@ -891,8 +963,8 @@ SIMULATOR_JOBS = {"backboardd": "com.apple.backboardd", "SpringBoard": "com.appl
 # later read is fast: right away, so usually during the tests, otherwise
 # during the step's end reads, and it is stopped if it still runs
 # CAPTURE_FINISH_SECONDS after them. Until a probe of the job has written a
-# call graph, the job captures no idle wait: on iOS 26.5 each such capture
-# that sampled held the only capture worker for 150 s and kept nothing. The
+# call graph, the job skips ordinary idle waits and own-game queries. On iOS 26.5 each
+# idle wait sampled held the only capture worker for 150 s and kept nothing. The
 # marker in RUNNER_TEMP holds the probe's record for the job's later steps. A
 # later step probes again when the probe before it found no backboardd, was
 # stopped with its step, failed, or left no outcome, but a job probes at most
@@ -1012,6 +1084,27 @@ SPRINGBOARD_LOG_SECONDS = 600
 SPRINGBOARD_SILENCE_KEPT_SECONDS = 1.0
 SPRINGBOARD_READS = 5
 TOUCH_SILENCES_LISTED = 5
+# The three demo links exercise a single outside tap. In runs 455 and
+# 493 the app's window got the release, but SpringBoard dispatched it
+# after the virtual touchscreen detached. Read just the final tap and
+# its polls, after the step has failed. Keep this out of the rerun rules.
+DEMO_LINKS = {"SurroundUITests/DemoGameUITests/testGameTakesTouchesAfterLinkOver" + route
+              for route in ("HomeAllThemesDemo", "HomeAppearanceDemo", "LockedThemeDemo")}
+DISMISSAL_FAILURE = "XCTAssertTrue failed - A tap outside closes the popover"
+TIMED_ACTIVITY = re.compile(r"^\s*t\s*=\s*(\d+(?:\.\d+)?)s\s+(.+?)\s*$")
+DISMISSAL_TARGET = '"PopoverDismissRegion" Other'
+DISMISSAL_TAP = ("Tap " + DISMISSAL_TARGET, APP_IDLE_WAIT, "Find the " + DISMISSAL_TARGET,
+                 "Check for interrupting elements affecting " + DISMISSAL_TARGET, SYNTHESIZE_EVENT, APP_IDLE_WAIT)
+DISMISSAL_LOG_PREDICATE = (
+    '(' + TOUCH_LOG_PREDICATE + ') OR '
+    '(process == "backboardd" AND category == "TouchEvents" AND eventMessage BEGINSWITH "digitizer detached") OR '
+    '(category == "EventDispatch" AND ('
+    '(process == "SpringBoard" AND eventMessage CONTAINS "to window: <_UISystemGestureWindow:") OR '
+    '(process == "Surround" AND (eventMessage CONTAINS "to window: <UIWindow:" '
+    'OR eventMessage CONTAINS "systemGestureStateChange: 1"))))')
+WINDOW_DISPATCH = re.compile(r"^Sending UIEvent type: 0; subtype: 0; to window: <(_UISystemGestureWindow|UIWindow): "
+                             r"[^>]+>; contextId: (0x[0-9A-Fa-f]+)")
+TOUCH_DETACHED = re.compile(r"^digitizer detached \(sender ([0-9A-Fa-f]+)\)")
 # XCTest's own lines in the app over each idle wait that stayed quiet, read
 # at the step's end, pass or fail. In a hosted continuity hang (November 28,
 # 2026) XCTest asked the app about once a minute to say when its animations
@@ -1023,9 +1116,12 @@ TOUCH_SILENCES_LISTED = 5
 # thread sat in its run loop in every sample. So the requests and replies of
 # each kind are counted over the wait, with the first request for animations
 # that got no reply. They are Default and Error lines. Only the
-# IDLE_WAIT_READS longest waits are read.
+# IDLE_WAIT_READS longest waits are read, reserving one read per keyboard
+# attempt with a prolonged wait when that watch is on.
 XCTEST_IDLE_PREDICATE = ('process == "Surround" AND subsystem == "com.apple.dt.xctest" AND '
                          '(eventMessage CONTAINS "idle" OR eventMessage CONTAINS "animationDidStop without")')
+KEYBOARD_PREDICATE = ('(' + XCTEST_IDLE_PREDICATE + ') OR '
+                      '(process == "Surround" AND category == "KeyboardInvestigation")')
 XCTEST_IDLE_LINES = (
     ("animationsIdleRequests", "Received request to notify when animations are idle"),
     ("animationsIdleReplies", "Sending animations idle reply"),
@@ -1452,22 +1548,63 @@ def process_times(pid):
         return str(error)
 
 
+def is_priority_query(activity):
+    return any(key in activity for key in PRIORITY_QUERY_IDS)
+
+
+def simulator_app_process(simulator, pid=None):
+    """Return the private process identity, a public outcome and elapsed seconds.
+
+    Simulator apps are host processes. Read executable names, never arguments,
+    and keep the listing out of the diagnostics. With LC_ALL=C, lstart is
+    five fields (Tue Dec 22 10:57:41 2026). A path can contain spaces.
+    """
+    started = time.monotonic()
+
+    def result(outcome, identity=None):
+        return identity, outcome, round(time.monotonic() - started, 3)
+
+    selection = ["-axww"] if pid is None else ["-ww", "-p", str(pid)]
+    try:
+        listing = subprocess.run(["ps", *selection, "-o", "pid=,lstart=,comm="], env=dict(os.environ, LC_ALL="C"),
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 text=True, errors="replace", check=True, timeout=2)
+    except subprocess.TimeoutExpired:
+        return result("timeout")
+    except (OSError, subprocess.SubprocessError):
+        return result("error")
+    app = re.compile(r"/.*/CoreSimulator/Devices/" + re.escape(simulator.upper())
+                     + r"/data/Containers/Bundle/Application/" + UUID_PATTERN + r"/Surround\.app/Surround")
+    found = None
+    for line in listing.stdout.splitlines():
+        fields = line.split(None, 6)
+        if len(fields) != 7 or not fields[0].isdigit() or not app.fullmatch(fields[-1]):
+            continue
+        if found is not None or int(fields[0]) <= 0:
+            return result("ambiguous")
+        found = (int(fields[0]), " ".join(fields[1:6]), fields[-1])
+    return result("found", found) if found else result("missing")
+
+
 class StackCaptures:
-    """Samples the processes a stalled activity waits on, one capture at a
-    time, on a thread of its own; the console is never held up by one."""
+    """Samples the processes a stalled activity waits on, off the console
+    thread. Only the first keyboard capture can overlap a regular capture."""
 
     def __init__(self, simulator, output, stop, period=SAMPLE_PERIOD_SECONDS):
         self.simulator, self.output, self.stop, self.period = simulator, output, stop, period
-        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-        self.future = None
+        # One ordinary capture, the first keyboard capture and its notice.
+        # The notice and process discovery must never wait for each other.
+        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=3)
+        self.future = self.keyboard_future = None
         self.records, self.skipped = [], {}
         self.counts = dict.fromkeys(STACK_CAPTURE_LIMITS, 0)
+        self.other_queries = 0
         # The probe runs on its own thread: on a fresh Mac it reads symbols
         # for a minute or more, and a capture must not wait behind it.
         self.probe_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         self.probe_future = None
         self.probe_record = None
-        # In CI an idle-wait capture is passed over, and counted in
+        # In CI an ordinary app stall is passed over, and counted in
         # before_probe, until this is set, once a probe of the job has written
         # a call graph (stack_probe); a wait passed over is not sampled later,
         # even if it outlasts the probe. Outside CI nothing probes and nothing
@@ -1480,34 +1617,53 @@ class StackCaptures:
     def busy(self):
         return self.future is not None and not self.future.done()
 
-    def request(self, kind, test, activity, quiet, still):
-        """Sample for `kind` unless its limit is reached or another capture is running.
+    def prepare_query_app(self):
+        # Never hold up the console or occupy an ordinary capture slot.
+        return self.pool.submit(simulator_app_process, self.simulator)
+
+    def request(self, kind, test, activity, quiet, still, checkpoint=None, query_app=None):
+        """Sample for `kind` within its limit and available worker slots.
 
         `still()` says whether the activity is still the console's latest.
         """
         with self.lock:
-            self.request_locked(kind, test, activity, quiet, still)
+            self.request_locked(kind, test, activity, quiet, still, checkpoint, query_app)
 
-    def request_locked(self, kind, test, activity, quiet, still):
+    def request_locked(self, kind, test, activity, quiet, still, checkpoint, query_app):
         if self.stop.is_set():
             return
-        if kind == "appIdleWait" and self.probe_read is not None and not self.probe_read.is_set():
+        if kind in APP_STALLS and self.probe_read is not None and not self.probe_read.is_set():
             self.before_probe += 1
             return
-        if self.counts[kind] >= STACK_CAPTURE_LIMITS[kind] or self.busy():
+        other_query = kind == "ownGameQuery" and not is_priority_query(activity)
+        keyboard = kind == "keyboardIdleWait"
+        if (self.counts[kind] >= STACK_CAPTURE_LIMITS[kind] or (self.busy() and not keyboard)
+                or (other_query and self.other_queries >= OTHER_QUERY_LIMIT)):
             self.skipped[kind] = self.skipped.get(kind, 0) + 1
             return
         self.counts[kind] += 1
+        if other_query:
+            self.other_queries += 1
+        if keyboard:
+            kind = "appIdleWait"  # Keep the ordinary idle-stack record for the incident summary.
         name = "{:02d}-{}-{}".format(len(self.records) + 1, kind, (test or "between-tests").rsplit("/", 1)[-1])
+        requested = time.monotonic()
         record = {"kind": kind, "test": test, "activity": activity,
                   "quietSeconds": None if quiet is None else round(quiet, 1),
                   "atUTC": utc_stamp(), "directory": "stacks/" + name}
+        if checkpoint is not None:
+            record["checkpoint"] = checkpoint
         self.records.append(record)
         what = ("{} stayed quiet for {:.0f} s".format(activity, quiet) if quiet is not None
                 else "backboardd dropped touch events")
         print("[SurroundCI] {} in {}; sampling stacks into {}.".format(
             what, test or "no test", self.output / "stacks" / name), file=sys.stderr, flush=True)
-        self.future = self.pool.submit(self.capture, kind, self.output / "stacks" / name, record, still)
+        future = self.pool.submit(self.capture, kind, self.output / "stacks" / name, record, still,
+                                  requested, keyboard, query_app)
+        if keyboard:
+            self.keyboard_future = future
+        else:
+            self.future = future
 
     def jobs(self, directory, record, limit=LAUNCHCTL_LIMIT_SECONDS):
         """{role: pid} from the simulator's `launchctl list`, read as far as it
@@ -1536,42 +1692,96 @@ class StackCaptures:
             record["callGraph"] = False
         return record
 
-    def capture(self, kind, directory, record, still):
+    def query_jobs(self, directory, record, query_app, still):
+        # Nine of ten lookups in runs 461–472 timed out in launchctl.
+        # Never wait on the early read or trust a cached PID on its own.
+        info = record["queryProcess"] = {"source": None, "verification": "not attempted"}
+        candidate = None
+        if not query_app.done():
+            info["prefetch"] = "pending"
+        elif query_app.cancelled() or query_app.exception():
+            info["prefetch"] = "unavailable"
+        else:
+            candidate, info["prefetch"], info["prefetchSeconds"] = query_app.result()
+        if candidate and still():
+            current, outcome, info["verificationSeconds"] = simulator_app_process(self.simulator, candidate[0])
+            if current == candidate:
+                info.update(source="ps", verification="matched")
+                return {"app": candidate[0]}
+            info["verification"] = "mismatch" if current else outcome
+        if not still():
+            info["reason"] = "query ended before fallback"
+            return {}
+        info.update(source="launchctl", reason="unverified" if candidate else "no candidate")
+        return self.jobs(directory, record)
+
+    def release_query_slot(self, record):
+        # Keep the discovery record, but no sample used these slots.
+        with self.lock:
+            self.counts["ownGameQuery"] -= 1
+            if not is_priority_query(record["activity"]):
+                self.other_queries -= 1
+
+    def capture(self, kind, directory, record, still, requested, keyboard=False, query_app=None):
+        notice = None
         try:
             directory.mkdir(parents=True)
-            pids = record["pids"] = self.jobs(directory, record)
+            if keyboard:
+                command = ["xcrun", "simctl", "spawn", self.simulator, "notifyutil", "-p", KEYBOARD_SNAPSHOT]
+                notice = self.pool.submit(collect, command, directory / "notify.log", KEYBOARD_NOTICE_SECONDS,
+                                          self.stop.is_set, survivors=self.survivors)
+            if kind == "ownGameQuery" and query_app is not None:
+                record["discoveryDelaySeconds"] = round(time.monotonic() - requested, 3)
+                pids = self.query_jobs(directory, record, query_app, still)
+            else:
+                pids = self.jobs(directory, record)
+            record["pids"] = pids
             roles = [role for role in CAPTURE_ROLES[kind] if role in pids]
             if not roles:
-                record["error"] = missing_jobs(record["launchctl"], CAPTURE_ROLES[kind])
+                if "launchctl" in record:
+                    record["error"] = missing_jobs(record["launchctl"], CAPTURE_ROLES[kind])
+                if kind == "ownGameQuery":
+                    record["rounds"] = []
+                    if not still():
+                        record["activityEndedBeforeRound"] = 1
                 return
             # The rounds count from the first, which starts once the job list is
             # read: a slow list delays them all and never bunches them.
-            rounds, record["rounds"], started = CAPTURE_ROUNDS[kind], [], time.monotonic()
+            # Run 460 timed out reading symbols for all six background samples.
+            # Take just one normal-priority sample on the first keyboard wait,
+            # independently of the background worker and its probe.
+            rounds = 1 if keyboard else CAPTURE_ROUNDS[kind]
+            record["rounds"], started = [], time.monotonic()
             with concurrent.futures.ThreadPoolExecutor(max_workers=len(roles) * rounds) as pool:
                 submitted = []
                 for number in range(1, rounds + 1):
                     if number > 1 and self.stop.wait(max(0, started + (number - 1) * self.period - time.monotonic())):
                         break
-                    # An idle wait can end while the job list is read, so the first round asks too.
-                    if kind == "appIdleWait" and not still():
+                    # A wait or query can end during process discovery. Check even the first round.
+                    if kind in APP_STALLS and not still():
                         record["activityEndedBeforeRound"] = number
                         break
                     taken = {"atUTC": utc_stamp()}
-                    if kind == "appIdleWait":
+                    if kind == "appIdleWait" and not keyboard:
                         taken["ps"] = process_times(pids["app"])
                     elif kind == "touchConfirmation":
                         taken["activityStillLatest"] = still()
                     record["rounds"].append(taken)
                     submitted.append((taken, {role: pool.submit(self.sample, pids[role], directory / "{}-{}.txt".format(
-                        role, number)) for role in roles}))
+                        role, number), background=not keyboard) for role in roles}))
                 for taken, futures in submitted:
                     samples = {role: future.result() for role, future in futures.items()}
-                    if kind == "appIdleWait":
+                    if kind in APP_STALLS:
                         taken["sample"] = samples["app"]
                     else:
                         taken["samples"] = samples
         except Exception as error:  # A capture never ends the step.
             record["error"] = "{}: {}".format(type(error).__name__, error)
+        finally:
+            if kind == "ownGameQuery" and not record.get("rounds"):
+                self.release_query_slot(record)
+            if notice is not None:
+                record["keyboardSnapshot"] = notice.result()
 
     def probe(self, marker, earlier=None):
         """Sample backboardd for a second at normal priority, to learn what a
@@ -1623,7 +1833,7 @@ class StackCaptures:
         """Give a capture still running up to `grace` seconds, or until
         `stopped()`, stop it, and return status.json's record of the captures."""
         until = time.monotonic() + grace
-        for future in (self.future, self.probe_future):
+        for future in (self.future, self.keyboard_future, self.probe_future):
             while future is not None and not future.done() and not stopped():
                 left = until - time.monotonic()
                 if left <= 0:
@@ -1662,19 +1872,26 @@ class StallWatch:
     too long. Each app idle wait that does joins `idle_waits`, as {"test",
     "start", "end" (epoch seconds), "endedWith" (the line that ended it)}."""
 
-    def __init__(self, request, scale=1, idle_waits=None):
+    def __init__(self, request, scale=1, idle_waits=None, watch_own_game_queries=False, watch_keyboard_idle=None,
+                 prepare_query_app=None):
         self.request = request
+        self.watch_own_game_queries = watch_own_game_queries
+        self.prepare_query_app = prepare_query_app
+        self.watch_keyboard_idle = watch_keyboard_idle
+        self.keyboard_requested = False  # One dedicated capture per step, including a rerun.
         self.quiet = {kind: seconds * scale for kind, seconds in QUIET_SECONDS.items()}
         self.idle_waits = [] if idle_waits is None else idle_waits
         self.reset()
 
     def reset(self):
-        self.test = self.activity = None
-        self.news = 0  # Counts activity lines and test starts and ends.
+        self.test = self.test_started = self.activity = self.checkpoint = None
+        self.query_app = None
+        self.keyboard_armed = False
 
     def close(self, now, line=None):
-        """End the idle wait under way, if one was kept, at `now`: by `line`, or with its attempt."""
+        """End the current activity and any recorded idle wait, even when an attempt exits mid-test."""
         wait = (self.activity or {}).get("wait")
+        self.activity = None
         if wait is not None and wait["end"] is None:
             wait.update(end=wall_time(now), endedWith=line)
 
@@ -1683,28 +1900,60 @@ class StallWatch:
         activity = ACTIVITY.match(text)
         if started or ENDED_TEST_CASE.search(text):
             self.close(now, text.strip()[:200])
-            self.news += 1
-            self.test = "/".join(started.group(1, 2, 3)) if started else None
-            self.activity = None
+            self.reset()
+            if started:
+                self.test = "/".join(started.group(1, 2, 3))
+                self.test_started = wall_time(now)
         elif activity:
-            self.close(now, activity.group(1)[:200])
-            self.news += 1
-            self.activity = {"description": activity.group(1), "since": now, "news": self.news, "asked": False}
+            description = activity.group(1)
+            # XCTest can retry while the app is still evaluating the first request.
+            # Keep the original timer and pending capture only for that exact query.
+            if (self.activity and self.activity["kind"] == "ownGameQuery"
+                    and QUERY_RETRY.search(description)
+                    and QUERY_RETRY.sub("", description) == self.activity["description"]):
+                return
+            self.close(now, description[:200])
+            kind = {APP_IDLE_WAIT: "appIdleWait", SYNTHESIZE_EVENT: "touchConfirmation"}.get(description)
+            self.activity = {"description": description, "since": now, "kind": kind, "asked": False}
+            # A slow launch can use up the snapshot before Messages opens.
+            if self.test and self.test == self.watch_keyboard_idle and PLAYER_SEARCH_FIELD in description:
+                self.keyboard_armed = True
+            if self.watch_own_game_queries and self.test == OWN_GAME_TEST:
+                if description.startswith(("Launch " + TESTED_BUNDLES[0], "Terminate " + TESTED_BUNDLES[0])):
+                    self.query_app = None
+                elif (description.startswith(("Checking existence of ", "Find the "))
+                      and not QUERY_RETRY.search(description)):
+                    # At test start the previous test's app may still be alive.
+                    if self.prepare_query_app and self.query_app is None:
+                        self.query_app = self.prepare_query_app()
+                    self.activity.update(kind="ownGameQuery", checkpoint=self.checkpoint)
+        elif self.watch_own_game_queries and self.test == OWN_GAME_TEST:
+            checkpoint = OWN_GAME_CHECKPOINT.match(text)
+            if (checkpoint or ": error: -[" in text) and (self.activity or {}).get("kind") == "ownGameQuery":
+                self.close(now, text)
+            if checkpoint:
+                self.checkpoint = checkpoint.groupdict()
 
     def check(self, now):
         activity = self.activity
         if self.test is None or activity is None or activity["asked"]:
             return
-        kind = {APP_IDLE_WAIT: "appIdleWait", SYNTHESIZE_EVENT: "touchConfirmation"}.get(activity["description"])
+        kind = activity["kind"]
         if kind and now - activity["since"] >= self.quiet[kind]:
             activity["asked"] = True
             if kind == "appIdleWait":
                 activity["wait"] = {"test": self.test, "start": wall_time(activity["since"]), "end": None,
                                     "endedWith": None}
+                if self.test == self.watch_keyboard_idle:
+                    activity["wait"]["keyboardStart"] = self.test_started
+                    if self.keyboard_armed and not self.keyboard_requested:
+                        self.keyboard_requested = True
+                        kind = "keyboardIdleWait"
                 self.idle_waits.append(activity["wait"])
-            news = activity["news"]
+            # Use identity so even an identical query in a rerun cannot revive a pending sample.
             self.request(kind, self.test, activity["description"], now - activity["since"],
-                         lambda: self.news == news)
+                         lambda: self.activity is activity, activity.get("checkpoint"),
+                         self.query_app if kind == "ownGameQuery" else None)
 
 
 class DropWatch:
@@ -2081,7 +2330,7 @@ def last_entry_time(path, tail=1024 * 1024):
     return None
 
 
-def read_window(simulator, begin, until, predicate, path, left, stopped):
+def read_window(simulator, begin, until, predicate, path, left, stopped, *, require_complete=False):
     """One bounded read of the simulator's log from `begin` to `until`, epoch
     seconds, into `path`: (its entries, the query's record, and why it gave
     none, or None); never raises."""
@@ -2093,8 +2342,15 @@ def read_window(simulator, begin, until, predicate, path, left, stopped):
     try:
         query["bytes"] = path.stat().st_size
         with open(path, errors="replace") as stream:
+            if require_complete:
+                # A missing line could hide a dropped event or a gesture update.
+                lines = stream.readlines()
+                entries = touch_log_entries(lines)
+                if not lines or json.loads(lines[-1]) != {"count": len(entries), "finished": 1}:
+                    return [], query, "incomplete simulator log"
+                return entries, query, None
             return touch_log_entries(stream), query, None
-    except OSError as error:
+    except (OSError, ValueError) as error:
         return [], query, str(error)
 
 
@@ -2187,36 +2443,57 @@ def idle_replies(entries):
 
 def idle_wait_logs(simulator, waits, output, budget, stopped, keep):
     """status.json's record of XCTest's own idle requests and replies in the
-    app over each idle wait that stayed quiet: the IDLE_WAIT_READS longest,
-    each from one bounded read of its own window, in order; never raises.
-    The lines stay on disk only when `keep`."""
-    # Each wait ends by its attempt's end, or when the stall watch failed; one with no end is not guessed at.
-    ended = [wait for wait in waits if wait["end"] is not None]
-    longest = sorted(sorted(ended, key=lambda wait: wait["start"] - wait["end"])[:IDLE_WAIT_READS],
-                     key=lambda wait: wait["start"])
+    app over each idle wait that stayed quiet. Read each keyboard attempt
+    once, then the longest remaining waits, up to IDLE_WAIT_READS reads.
+    The lines stay on disk when keep is true or for the keyboard trace."""
+    # Only waits with known ends. One keyboard attempt may stall several times.
+    keyboard, ordinary = {}, []
+    for wait in waits:
+        if wait["end"] is None:
+            continue
+        if "keyboardStart" in wait:
+            keyboard.setdefault(wait["keyboardStart"], []).append(wait)
+        else:
+            ordinary.append(wait)
+    groups = list(keyboard.values())[:IDLE_WAIT_READS]
+    longest = sorted(ordinary, key=lambda w: w["start"] - w["end"])[:IDLE_WAIT_READS - len(groups)]
+    groups.extend([wait] for wait in sorted(longest, key=lambda w: w["start"]))
     records = []
-    for number, wait in enumerate(longest, 1):
-        record = {"test": wait["test"], "startUTC": utc_stamp(wait["start"]), "endUTC": utc_stamp(wait["end"]),
-                  "seconds": round(wait["end"] - wait["start"], 1), "endedWith": wait["endedWith"]}
-        records.append(record)
+    for number, group in enumerate(groups, 1):
+        first = group[0]
+        trace = first.get("keyboardStart")
+        query = None
         left = budget()
         if stopped():
-            record["notRead"] = "stopped with the step"
-            continue
-        if left < REPORT_MINIMUM_SECONDS:
-            record["notRead"] = "only {:.0f} s remained of the step's margin".format(max(0, left))
-            continue
-        path = output / "xctest-idle-log-{}.ndjson".format(number)
-        entries, record["query"], failure = read_window(simulator, wait["start"] - 1, wait["end"] + 1,
-                                                        XCTEST_IDLE_PREDICATE, path, left, stopped)
-        if failure:
-            record["notRead"] = failure
+            failure = "stopped with the step"
+        elif left < REPORT_MINIMUM_SECONDS:
+            failure = "only {:.0f} s remained of the step's margin".format(max(0, left))
         else:
-            record.update(idle_replies(entries))
-        if keep and not failure:
-            record["log"] = path.name
-        else:
-            discard(path)
+            path = output / "xctest-idle-log-{}.ndjson".format(number)
+            begin, until, predicate = first["start"] - 1, group[-1]["end"] + 1, XCTEST_IDLE_PREDICATE
+            if trace is not None:
+                # Keep the whole lead-up and allow for late delivery of the notice.
+                begin, until, predicate = trace - 1, until + KEYBOARD_NOTICE_SECONDS, KEYBOARD_PREDICATE
+            entries, query, failure = read_window(simulator, begin, until, predicate, path, left, stopped)
+            if failure or not (keep or trace is not None):
+                discard(path)
+        for wait in group:
+            record = {"test": wait["test"], "startUTC": utc_stamp(wait["start"]), "endUTC": utc_stamp(wait["end"]),
+                      "seconds": round(wait["end"] - wait["start"], 1), "endedWith": wait["endedWith"]}
+            if trace is not None:
+                record["keyboardTraceStartUTC"] = utc_stamp(trace)
+            if wait is first and query is not None:
+                record["query"] = query
+            if failure:
+                record["notRead"] = failure
+            else:
+                # Match each wait separately, allowing for console lag.
+                window = entries if trace is None else [
+                    (t, msg) for t, msg in entries if wait["start"] - 1 <= t <= wait["end"]]
+                record.update(idle_replies(window))
+                if keep or trace is not None:
+                    record["log"] = path.name
+            records.append(record)
     return {"waits": len(waits), "longest": records}
 
 
@@ -2258,15 +2535,148 @@ def read_step_log(simulator, since, windows, output, limit, stopped):
     return record, sessions
 
 
+def dismissal_window(lines, test):
+    """Read the final outside tap's times from XCTest, independent of console buffering."""
+    current = start = window = None
+    activities = []
+    for line in lines:
+        started = STARTED_TEST_CASE.search(line)
+        if started:
+            current = "/".join(started.group(1, 2, 3))
+            start = window = None
+            activities.clear()
+        elif current != test:
+            continue
+        elif ENDED_TEST_CASE.search(line):
+            failed = FAILED_TEST_CASE.search(line)
+            if (failed and "/".join(failed.group(1, 2, 3)) == test
+                    and window and window[-1] <= start + float(failed[4])):
+                return window
+            return None
+        elif ": error:" in line:
+            error = TEST_ERROR.fullmatch(line.rstrip())
+            if (window or not error or "/".join(error.group(1, 2, 3)) != test
+                    or error[4] != DISMISSAL_FAILURE or start is None):
+                return None
+            # A second opening supersedes the first. Only polls may follow the tap.
+            n = len(DISMISSAL_TAP)
+            if (len(activities) <= n or tuple(name for _, name in activities[:n]) != DISMISSAL_TAP
+                    or any(name != "Checking existence of `Popover (First Match)`" for _, name in activities[n:])):
+                return None
+            begin, idle, end = (start + activities[i][0] for i in (n - 2, n - 1, -1))
+            if not begin < idle <= end:
+                return None
+            window = begin, idle, end
+        elif not window:
+            clock = START_TEST_AT.search(line)
+            if clock:
+                start = local_seconds(clock[1])
+            activity = TIMED_ACTIVITY.match(line)
+            if activity:
+                if activity[2] == DISMISSAL_TAP[0]:
+                    activities.clear()
+                activities.append((float(activity[1]), activity[2]))
+    return None
+
+
+def dismissal_dispatch(entries, begin, idle, end):
+    """Identify a lifted tap whose app window remained a gesture destination at detach."""
+    # read_window rounds out to whole seconds. Exclude gestures beyond the tap and polls.
+    events = [(when, message) for when, message in entries if begin <= when <= end]
+    # One attach, two contact changes, one detach, one cancellation and two
+    # dispatches per window. Reject extra input, drops and gesture state changes.
+    if len(events) != 9:
+        return None
+    sessions = touch_sessions(events)
+    contacts = {message.split()[1] for _, message in events if CONTACT_PRESENCE.match(message)}
+    if len(sessions) != 1 or len(contacts) != 1:
+        return None
+    touch = sessions[0]
+    down, lift, cancel = touch["down"], touch["lifted"], touch["cancelled"]
+    if None in (down, lift, cancel) or touch["stillTouching"] or touch["drops"]:
+        return None
+    app, springboard = [], []
+    detach = None
+    for when, message in events:
+        detached = TOUCH_DETACHED.match(message)
+        if detached and "0x" + detached[1].lower() == touch["sender"]:
+            detach = when
+        dispatch = WINDOW_DISPATCH.match(message)
+        if dispatch:
+            sends = app if dispatch[1] == "UIWindow" else springboard
+            sends.append((when, dispatch[2]))
+    if detach is None or len(app) != 2 or len(springboard) != 2:
+        return None
+    (app_down, context), (app_up, released) = app
+    (sb_down, system), (sb_up, system_released) = springboard
+    if context != released or touch["latentContexts"] != [context] or system != system_released:
+        return None
+    # In 455 even SpringBoard's first dispatch came after detach.
+    if not (touch["attached"] <= down <= app_down < lift <= app_up < detach <= cancel <= idle
+            and down <= sb_down < sb_up and detach < sb_up):
+        return None
+    return dict(session_record(touch), detachedAtUTC=utc_stamp(detach),
+                appDownAtUTC=utc_stamp(app_down), appUpAtUTC=utc_stamp(app_up),
+                springBoardDownAtUTC=utc_stamp(sb_down), springBoardUpAtUTC=utc_stamp(sb_up),
+                springBoardUpAfterLiftMS=round((sb_up - lift) * 1000))
+
+
+def demo_dismissal_logs(simulator, attempts, output, budget, stopped):
+    """One short simulator log read per matching failed demo route and attempt."""
+    found = {}
+    for attempt, prefix in zip(attempts, ("", "rerun-")):
+        failures = {}
+        for failure in attempt.get("failures", []):
+            test = (failure.get("target") or "") + "/" + (failure.get("test") or "").removesuffix("()")
+            if test in DEMO_LINKS:
+                failures.setdefault(test, []).append(failure.get("failure"))
+        for test, messages in failures.items():
+            if messages != [DISMISSAL_FAILURE]:
+                continue
+            name = ("rerun " if prefix else "") + test
+            try:
+                with (output / (prefix + "console.log")).open(errors="replace") as lines:
+                    window = dismissal_window(lines, test)
+            except OSError as error:
+                found[name] = {"notRead": str(error)}
+                continue
+            if not window:
+                continue
+            begin, idle, end = window
+            record = {"synthesisAtUTC": utc_stamp(begin), "idleWaitAtUTC": utc_stamp(idle),
+                      "lastPollAtUTC": utc_stamp(end)}
+            found[name] = record
+            left = budget()
+            if stopped() or left < REPORT_MINIMUM_SECONDS:
+                record["notRead"] = "stopped or too little time left in the step's margin"
+                continue
+            path = output / "demo-dismissal-{}.ndjson".format(len(found))
+            entries, record["query"], error = read_window(
+                simulator, begin, end, DISMISSAL_LOG_PREDICATE, path, left, stopped, require_complete=True)
+            if error:
+                record["notRead"] = error
+                discard(path)
+                continue
+            record["log"] = path.name
+            late = dismissal_dispatch(entries, *window)
+            if late:
+                record["lateRelease"] = late
+                annotate("warning", "Late popover release",
+                         "In {} SpringBoard dispatched the release {} ms after lift. The virtual touchscreen had "
+                         "already detached with Surround still a gesture destination. See {}.".format(
+                             name, late["springBoardUpAfterLiftMS"], path.name))
+    return found
+
+
 def step_reports(supervisor, args, status, output, failed, idle_waits=()):
     """Read what the simulator's log says of the step once its outcome is
     final: the app's pace, SpringBoard's minute ticks and the step's touches,
     XCTest's idle requests and replies over its long idle waits, and, when the
-    step failed, SpringBoard's silences inside its failed tests' touches. It
-    decides nothing and never raises. Each read may take report_limit(), and
+    step failed, SpringBoard's silences and the dispatches of failed demo
+    dismissals. It decides nothing. Each read may take report_limit(), and
     all end by REPORT_MARGIN_SECONDS past the deadline and stop at a signal;
-    the simulator is not booted for them. Their lines are kept only when the
-    step failed."""
+    the simulator is not booted for them. A failed step keeps its lines.
+    A keyboard attempt with prolonged waits keeps its trace even on success."""
     attempts = status["attempts"]
     stopped = lambda: bool(supervisor.external_signals)
     budget = lambda: supervisor.remaining() + REPORT_MARGIN_SECONDS
@@ -2290,6 +2700,10 @@ def step_reports(supervisor, args, status, output, failed, idle_waits=()):
         if not failed:
             discard(path)
     status["idleWaits"] = idle_wait_logs(args.simulator, idle_waits, output, budget, stopped, keep=failed)
+    if failed:
+        dismissals = demo_dismissal_logs(args.simulator, attempts, output, budget, stopped)
+        if dismissals:
+            status["stepLog"]["demoDismissals"] = dismissals
 
 
 
@@ -2679,7 +3093,8 @@ def touch_evidence(supervisor, args, summary, attempt, output, status, rerun_wit
     status["cancelledTouches"] = None
     if summary is None or attempt["externalSignal"] or attempt["stoppedAtDeadline"]:
         return {}, None
-    starts = {test: attempt["failedTestStarts"][test] for test in tests_needing_touch_evidence(summary)
+    tap_timeouts = attempt.get("tapQueryTimeouts")
+    starts = {test: attempt["failedTestStarts"][test] for test in tests_needing_touch_evidence(summary, tap_timeouts)
               if test in attempt["failedTestStarts"]}
     if not starts:
         return {}, None
@@ -2691,8 +3106,8 @@ def touch_evidence(supervisor, args, summary, attempt, output, status, rerun_wit
     if state != "Booted":
         tests, reason, remaining = rerun_with(set(starts))
         if tests:
-            needed = rerun_seconds(rerun_candidates(summary, set(starts))[0], attempt["failedTestSeconds"],
-                                   args.min_rerun_seconds)
+            candidates = rerun_candidates(summary, set(starts), tap_timeouts=tap_timeouts)[0]
+            needed = rerun_seconds(candidates, attempt["failedTestSeconds"], args.min_rerun_seconds)
             record["boot"] = boot_simulator(args.simulator, min(BOOT_LIMIT_SECONDS, remaining - needed),
                                             output / "boot.log", lambda: bool(supervisor.external_signals))
             if not record["boot"]["finished"]:
@@ -2752,8 +3167,8 @@ def evidence_start(report_dirs, core_simulator_log):
 def collect_failure(supervisor, args, bundle, attempt, report_dirs, since, status):
     """Keep the failed first attempt's evidence.
 
-    Returns (tests to rerun, their causes, the seconds the rerun needs), or
-    three Nones.
+    Returns ({test to rerun: its causes}, all their causes, the seconds the
+    rerun needs), or three Nones.
     """
     output = Path(args.diagnostics)
     summary, summary_error = None, None
@@ -2765,6 +3180,13 @@ def collect_failure(supervisor, args, bundle, attempt, report_dirs, since, statu
             summary_error = str(error)
     else:
         summary_error = "no result bundle at " + bundle
+    if summary and any(TAP_QUERY_TIMEOUT.fullmatch((f.get("failureText") or "").strip())
+                       for f in summary.get("testFailures") or []):
+        try:
+            with (output / "console.log").open(errors="replace") as lines:
+                attempt["tapQueryTimeouts"] = tap_query_timeouts(lines)
+        except OSError as error:
+            status["errors"].append("console.log: " + str(error))
     reports, recovered, status["coreSimulatorLog"] = collect_crash_evidence(
         args, report_dirs, since, output, "", status)
     status["simulatorDevices"] = bounded_tool(
@@ -2789,14 +3211,14 @@ def collect_failure(supervisor, args, bundle, attempt, report_dirs, since, statu
     status["crashSummary"] = status["causeSummary"] = None
     if not tests:
         return None, None, None
-    candidates = rerun_candidates(summary, cancelled)[0]
+    candidates = rerun_candidates(summary, cancelled, tap_timeouts=attempt.get("tapQueryTimeouts"))[0]
     causes = sorted(set().union(*candidates.values()))
     needed = rerun_seconds(candidates, attempt["failedTestSeconds"], args.min_rerun_seconds)
     status["rerun"].update(causes=causes, neededSeconds=round(needed))
     if "crash" in causes:
         status["crashSummary"] = crash_summary(reports)
     status["causeSummary"] = cause_summary(causes, reports)
-    return tests, causes, needed
+    return {test: candidates[test] for test in tests}, causes, needed
 
 
 def label_dropped_touch_events(status):
@@ -2833,7 +3255,8 @@ def stack_probe(captures):
     no backboardd, was stopped with its step, failed, or left no outcome, up
     to PROBE_ATTEMPTS probes in the job; otherwise copied from the marker. A
     probe cut at its own limit is not repeated. Until a probe of the job has
-    written a call graph, `captures` takes no idle-wait capture. None outside
+    written a call graph, `captures` skips ordinary idle waits and own-game
+    queries. The dedicated keyboard sample runs independently. None outside
     CI, where nothing probes or is passed over."""
     if os.environ.get("GITHUB_ACTIONS") != "true" or not os.environ.get("RUNNER_TEMP"):
         return None
@@ -2879,7 +3302,8 @@ def run(args):
     idle_waits = []  # The stall watch's, kept should the watch fail.
     try:
         host.start()
-        supervisor.watch = StallWatch(captures.request, args.stall_scale, idle_waits)
+        supervisor.watch = StallWatch(captures.request, args.stall_scale, idle_waits, args.watch_own_game_queries,
+                                      args.watch_keyboard_idle, captures.prepare_query_app)
         status["stackProbe"] = stack_probe(captures)
         if drops is not None:
             drops.start()
@@ -2948,12 +3372,25 @@ def run(args):
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
             status["errors"].append("rerun result bundle: " + str(error))
         # xcodebuild exits 0 when a selector matches nothing; require the tests ran.
+        # A test for another device or layout often finds that out only once the
+        # app is up, so a simulator that crashes during its launch fails it first,
+        # and its rerun can only skip. A skip therefore counts for a test that a
+        # crash alone failed, when the console names that test as skipped: the
+        # crash explains the failure. After any other cause the app may be at
+        # fault, and a test that skipped has not checked it.
+        ended = {entry["test"]: entry["outcome"] for entry in rerun["tests"]}
+        skipped = [test for test in tests if tests[test] == {"crash"} and ended.get(test) == "skipped"]
+        passed = (rerun_summary or {}).get("passedTests") or 0
         if (rerun["exitCode"] == 0 and not rerun["stoppedAtDeadline"] and not supervisor.external_signals
                 and rerun_summary is not None and rerun_summary.get("failedTests") == 0
-                and (rerun_summary.get("passedTests") or 0) >= len(tests)):
+                and passed + len(skipped) >= len(tests)):
+            outcome = ("it passed" if not skipped else "it skipped" if not passed
+                       else "{} passed and {} skipped".format(passed, len(skipped)))
+            reasons = skip_reasons(output / "rerun-console.log") if skipped else ""
             annotate("warning", title + " recovered",
-                     "{} during {}; it passed on a rerun. The first result bundle keeps the failure; "
-                     "evidence is in {}.".format(status["causeSummary"], names, output))
+                     "{} during {}; {} on a rerun{}. The first result bundle keeps the failure; "
+                     "evidence is in {}.".format(status["causeSummary"], names, outcome,
+                                                 " (" + reasons + ")" if reasons else "", output))
             status["exitCode"] = 0
             return 0
         rerun_reports, rerun_recovered, rerun_log = collect_crash_evidence(
@@ -2967,8 +3404,13 @@ def run(args):
                 names, rerun_bundle))
             status["exitCode"] = DEADLINE_EXIT_CODE
         else:
-            annotate("error", title, "The rerun of {} after {} did not pass; see {}.".format(
-                names, cause_phrase(causes), rerun_bundle))
+            # xcodebuild calls a run of skipped tests a success, so name one that did not count.
+            refused = [test for test in tests if rerun["exitCode"] == 0 and ended.get(test) == "skipped"
+                       and test not in skipped]
+            annotate("error", title, "The rerun of {} after {} did not pass{}; see {}.".format(
+                names, cause_phrase(causes),
+                " ({} skipped itself, which counts only for a test that a simulator crash alone failed)".format(
+                    "it" if len(tests) == 1 else ", ".join(refused)) if refused else "", rerun_bundle))
             status["exitCode"] = rerun["exitCode"] or attempt["exitCode"] or 1
         return status["exitCode"]
 
@@ -3036,7 +3478,12 @@ def main():
                         help="Seconds the simulator's log may take to say which touches it cancelled")
     parser.add_argument("--stall-scale", type=float, default=1,
                         help="Scales the quiet times after which stacks are sampled (20 s for the app's idle "
-                             "wait, 4 s for a synthesized event) and the time between their rounds")
+                             "wait, 4 s for a synthesized event, 10 s for an own-game query) and the time "
+                             "between their rounds")
+    parser.add_argument("--watch-own-game-queries", action="store_true",
+                        help="Sample the app during slow existence checks and Find queries in the iPad own-game test")
+    parser.add_argument("--watch-keyboard-idle", metavar="TARGET/CLASS/METHOD",
+                        help="Trace app idle waits and take one snapshot after the player search field appears")
     parser.add_argument("--watch-dropped-events", action="store_true",
                         help="Stream backboardd's category Common and sample SpringBoard and the app when it "
                              "drops touch events")
@@ -3046,7 +3493,9 @@ def main():
     parser.add_argument("--core-simulator-log", default=CORE_SIMULATOR_LOG)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    if not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", args.simulator):
+    if args.watch_keyboard_idle is not None and not re.fullmatch(r"\w+/\w+/\w+", args.watch_keyboard_idle):
+        parser.error("--watch-keyboard-idle requires TARGET/CLASS/METHOD")
+    if not re.fullmatch(UUID_PATTERN, args.simulator):
         parser.error("--simulator must be an exact UUID, never 'booted'")
     if args.command and args.command[0] == "--":
         args.command.pop(0)

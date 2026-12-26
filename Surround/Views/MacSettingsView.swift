@@ -179,7 +179,7 @@ struct MacSettingsView: View {
             .environmentObject(ogs)
             .environmentObject(sgs)
             .environment(\.openMacDemo, { dismissAndOpen(.demo($0)) })
-            .reportsScreenPresentation(handingOver: nav) { sheet = nil }
+            .takesNavigation(of: nav)
         }
         .onChange(of: ogs.user?.id) { _, _ in
             if sheet?.isAccount == true { sheet = nil }

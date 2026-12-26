@@ -1325,7 +1325,7 @@ final class OGSBlockedPlayersTests: XCTestCase {
         BlocksURLProtocol.answer(.body(blocks(chat: [ignoredID])))
         socket.deliverBlocksChanged()
         waitUntil("the block") { service.chatBlockedPlayerIDs == [self.ignoredID] }
-        XCTAssertEqual(game.chatUnreadCount, 0, "An empty chat has no unread line.")
+        XCTAssertEqual(game.chatUnreadCount, 0, "Both lines are read.")
         XCTAssertTrue(counts.allSatisfy { $0 >= 0 }, "Published after the reset: \(counts)")
     }
 
@@ -1385,6 +1385,38 @@ final class OGSBlockedPlayersTests: XCTestCase {
         XCTAssertEqual(game.chatUnreadCount, 1)
     }
 
+    /// A replay can stall for longer than the chat waits for it. A line that
+    /// comes after that is as read as it was, whatever others were sent in the
+    /// same second.
+    func testLinesThatComeAfterTheWaitForAReplayAreAsReadAsBefore() throws {
+        let service = makeFixtureService(blocked: [OGSBlockedPlayer(playerID: ignoredID, blockChat: true)])
+        let game = makeGame(id: 55, service: service)
+        game.chatReplayPatience = 0.05
+        let oldest = try chatLine(id: "oldest", from: strangerID, at: 1)
+        let read = [
+            try chatLine(id: "middle", from: strangerID, at: 2), try chatLine(id: "hidden", from: ignoredID, at: 2),
+            try chatLine(id: "last-but-one", from: strangerID, at: 3),
+        ]
+        let removed = try chatLine(id: "removed", from: strangerID, at: 3), new = try chatLine(id: "new", from: strangerID, at: 3)
+        ([oldest] + read + [removed]).forEach(game.addChatLine)
+        game.markAllChatAsRead()
+        game.addChatLine(new)
+        XCTAssertEqual(game.chatUnreadCount, 1)
+
+        for replay in 1...2 {
+            game.resetChats()
+            game.addChatLine(oldest)
+            waitUntil("the end of the wait") { game.chatLog.count == 1 }
+            XCTAssertEqual(game.chatUnreadCount, 0)
+            for line in read {
+                game.addChatLine(line)
+                XCTAssertEqual(game.chatUnreadCount, 0, "Replay \(replay), \(line.id).")
+            }
+            game.addChatLine(new)
+            XCTAssertEqual(game.chatUnreadCount, 1, "Replay \(replay).")
+        }
+    }
+
     func testASecondResetKeepsTheOriginalCutoffUntilTheReadLineReturns() throws {
         let service = makeFixtureService(blocked: [OGSBlockedPlayer(playerID: ignoredID, blockChat: true)])
         let game = makeGame(id: 53, service: service)
@@ -1406,6 +1438,32 @@ final class OGSBlockedPlayersTests: XCTestCase {
         XCTAssertEqual(game.chatUnreadCount, 1)
         game.addChatLine(lastRead)
         XCTAssertEqual(game.chatUnreadCount, 1)
+    }
+
+    /// The lines from before a reset still show until the replay has caught
+    /// up: a player blocked meanwhile is gone from them at once.
+    func testABlockDuringAReplayHidesTheLinesThatStillShow() throws {
+        let socket = FakeWebsocket()
+        let service = makeFixtureService(socket: socket)
+        let game = makeGame(id: 54, service: service)
+        let lines = [
+            try chatLine(id: "a", from: strangerID, at: 1), try chatLine(id: "b", from: ignoredID, at: 2),
+            try chatLine(id: "c", from: strangerID, at: 3),
+        ]
+        lines.forEach(game.addChatLine)
+        var shown = [[String]]()
+        game.visibleChatChanges.sink { _ in shown.append(game.visibleChatLog.map(\.id)) }.store(in: &cancellables)
+
+        game.resetChats()
+        game.addChatLine(lines[0])
+        BlocksURLProtocol.answer(.body(blocks(chat: [ignoredID])))
+        socket.deliverBlocksChanged()
+        waitUntil("the block") { service.chatBlockedPlayerIDs == [self.ignoredID] }
+        XCTAssertEqual(shown, [["a", "c"]])
+        lines.dropFirst().forEach(game.addChatLine)
+        XCTAssertEqual(shown, [["a", "c"]])
+        XCTAssertEqual(game.visibleChatLog.map(\.id), ["a", "c"])
+        XCTAssertEqual(game.chatLog.map(\.id), ["a", "b", "c"])
     }
 
     // MARK: Writing to an ignored player

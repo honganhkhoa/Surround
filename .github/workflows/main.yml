@@ -58,6 +58,9 @@ jobs:
       - name: Test the UI incident summary
         run: python3 .github/ci-tools/tests/test_summarize_ui_incidents.py
 
+      - name: Test the push service switch
+        run: python3 .github/ci-tools/tests/test_stop_simulator_push_service.py
+
   test:
     runs-on: macos-26
     timeout-minutes: 30
@@ -137,7 +140,7 @@ jobs:
           .github/ci-tools/run-iphone-ui-tests.sh build \
             "${{ steps.simulator.outputs.id }}" "iPhone-iOS${{ matrix.ios }}"
 
-      - name: Run compact account and Messages navigation tests
+      - name: Run compact account, Messages navigation and long chat tests
         if: ${{ !cancelled() && steps.iphone_ui_build.outcome == 'success' }}
         timeout-minutes: 25
         shell: bash

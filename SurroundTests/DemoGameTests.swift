@@ -1,5 +1,9 @@
 import XCTest
 
+/// The demo that `NavigationService` holds here: its views are the app's own,
+/// and the unit tests build none of them.
+typealias DemoGameCoordinator = DemoGameHosts<NSObject>
+
 final class DemoGameTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private let supporter = ThemeEntitlements(hasSupporterTier: true)
@@ -371,66 +375,15 @@ final class DemoGameTests: XCTestCase {
     }
 
     @MainActor
-    func testANestedDemoStaysWithTheClosingSheetUntilItsHostGoes() {
-        let opening = Opening()
-        let coordinator = openDemo(opening)
-        coordinator.endWithHost(sheetHost.id, presentation: opening)
-        let other = DemoGamePresenter(id: UUID(), place: .presented, depth: 3)
-        coordinator.add(other)
-        coordinator.endWithHost(other.id, presentation: opening)
-        XCTAssertEqual(coordinator.presentingHost(selectedTab: .home), sheetHost.id)
-        XCTAssertTrue(coordinator.presentation === opening)
-
-        coordinator.removeHost(sheetHost.id)
-        XCTAssertNil(coordinator.presentation)
-    }
-
-    @MainActor
     func testAnOlderDemosCallbacksLeaveTheNewOpeningAlone() {
         let old = Opening()
         let coordinator = openDemo(old)
-        coordinator.endWithHost(sheetHost.id, presentation: old)
         let current = Opening()
         coordinator.open(current)
 
         coordinator.close(old)
         coordinator.removeHost(sheetHost.id)
-        coordinator.endWithHost(sheetHost.id, presentation: old)
         XCTAssertTrue(coordinator.presentation === current)
         XCTAssertEqual(coordinator.presentingHost(selectedTab: .home), windowHost.id)
-    }
-
-    @MainActor
-    func testAReportAfterHostRemovalClosesTheDemoOutsideTheUpdate() async {
-        let opening = Opening()
-        let coordinator = openDemo(opening)
-        coordinator.removeHost(sheetHost.id)
-        coordinator.endWithHost(sheetHost.id, presentation: opening)
-        XCTAssertTrue(coordinator.presentation === opening)
-        XCTAssertEqual(coordinator.presentingHost(selectedTab: .home), sheetHost.id)
-
-        await nextMainQueueTurn()
-        XCTAssertNil(coordinator.presentation)
-    }
-
-    @MainActor
-    func testDeferredCleanupLeavesANewerDemoOpen() async {
-        let old = Opening()
-        let coordinator = openDemo(old)
-        coordinator.removeHost(sheetHost.id)
-        coordinator.endWithHost(sheetHost.id, presentation: old)
-        let current = Opening()
-        coordinator.open(current)
-
-        await nextMainQueueTurn()
-        XCTAssertTrue(coordinator.presentation === current)
-        XCTAssertEqual(coordinator.presentingHost(selectedTab: .home), windowHost.id)
-    }
-
-    @MainActor
-    private func nextMainQueueTurn() async {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.main.async { continuation.resume() }
-        }
     }
 }

@@ -1,5 +1,6 @@
 import Combine
-import Foundation
+import SwiftUI
+import UIKit
 
 /// One game owns this state; adaptive chat views only present it.
 final class ChatSessionState: ObservableObject {
@@ -58,16 +59,18 @@ final class ChatSessionState: ObservableObject {
         setMessage(message, in: channel)
     }
     @Published private(set) var isSending = false
-    @Published var failure: Failure?
+    @Published var failure: Failure? {
+        didSet { isFailureTold = showsFailure }
+    }
     @Published private(set) var wantsInputFocus = false
     @Published private(set) var focusRestorationRevision = 0
     @Published private(set) var composerPresentationID = UUID()
-    var scrollAnchor: String?
+    var scrollAnchor: ChatLogAnchor?
     private(set) var isAtEndOfChat = true
 
     /// Layout changes can move the visible end without changing reading intent.
     /// Only a user scroll may enter history mode or resume following messages.
-    func recordScrollPosition(atEnd: Bool, anchor: String?, userInitiated: Bool) {
+    func recordScrollPosition(atEnd: Bool, anchor: ChatLogAnchor?, userInitiated: Bool) {
         guard userInitiated else { return }
         isAtEndOfChat = atEnd
         if atEnd {
@@ -85,10 +88,35 @@ final class ChatSessionState: ObservableObject {
 
     private var sendCancellable: AnyCancellable?
     private var sendID: UUID?
-    private var activeComposerID: UUID?
-    private var isGamePresentationActive = true
+    /// A game's page on screen that can show this chat, also while its Chat is
+    /// closed. One without a name stands for any page until the first one says
+    /// that it shows. Previews and most tests have only that one.
+    private struct Page {
+        let id: UUID?
+        /// In a sheet or a popover, so over every tab's page.
+        let isPresented: Bool
+    }
+    /// The pages on screen that can show this chat, in the order in which they
+    /// came, a sheet's after every tab's. One game can be on two: in a sheet
+    /// over its own page, and, for a moment, on a page that a link or a change
+    /// of tabs leaves and on the one that shows the game next. The page that
+    /// is left can go after the other has come. The last one has the chat: the
+    /// field and its alert. It gives them back as it goes. The reader's place
+    /// in the chat is one for all.
+    private var pages = [Page(id: nil, isPresented: false)]
+    private var isGamePresentationActive: Bool { !pages.isEmpty }
+    /// Each page's field. A page that is hidden or covered can draw its next
+    /// one while another page has the chat.
+    private var composers: [UUID?: UUID] = [:]
+    private var activeComposerID: UUID? { pages.last.flatMap { composers[$0.id] } }
+    /// Whether the failure's alert has shown, as the failure came or since.
+    /// Only a told failure goes with its page: one that came while the page
+    /// was away, or while its chat was closed, waits until the chat shows.
+    private var isFailureTold = false
     private var hasFocusIntent = false
-    private var consumedShareFocusRequestID: UUID?
+    /// The shared variations that have asked for the keyboard. Each asks
+    /// once, though two can wait at a time, on two pages of the game.
+    private var usedShareFocusRequests: Set<UUID> = []
     private(set) var focusRevision = 0
     private var sizeTransitionFocus: (id: UUID, revision: Int)?
 
@@ -155,24 +183,36 @@ final class ChatSessionState: ObservableObject {
             } receiveValue: { _ in }
     }
 
-    func composerAppeared(id: UUID, shareFocusRequestID: UUID?) {
-        activeComposerID = id
-        guard isGamePresentationActive else { return }
+    func composerAppeared(id: UUID, on page: UUID? = nil, shareFocusRequestID: UUID?) {
+        composers[page] = id
+        guard isActiveComposer(id) else { return }
+        askForFailureAlert()
         requestShareFocus(shareFocusRequestID)
     }
 
-    func composerDisappeared(id: UUID) {
-        guard activeComposerID == id else { return }
-        activeComposerID = nil
+    func composerDisappeared(id: UUID, on page: UUID? = nil) {
+        guard composers[page] == id else { return }
+        composers[page] = nil
     }
 
     /// The game screen was left or replaced by Zen, rather than resized.
     /// Keep drafts and requests, but reject focus events from its old composer.
-    func gamePresentationDisappeared() {
-        guard isGamePresentationActive else { return }
+    /// A page that did not have the chat ends nothing, and one that lies under
+    /// the page that goes has the chat again.
+    func gamePresentationDisappeared(from page: UUID? = nil) {
+        guard let index = pages.firstIndex(where: { $0.id == page }) else { return }
+        if index == pages.endIndex - 1 { endInput() }
+        pages.remove(at: index)
+        if isGamePresentationActive { askForFailureAlert() }
+    }
+
+    /// The page that has the chat loses it.
+    private func endInput() {
+        guard let page = pages.last else { return }
         sizeTransitionFocus = nil
-        isGamePresentationActive = false
-        activeComposerID = nil
+        composers[page.id] = nil
+        // An alert that showed goes with the page, and its failure with it.
+        if isFailureTold { failure = nil }
         if hasFocusIntent {
             dismissInput()
         }
@@ -181,16 +221,48 @@ final class ChatSessionState: ObservableObject {
         composerPresentationID = UUID()
     }
 
-    func setGamePresentationActive(_ active: Bool) {
-        if active {
-            isGamePresentationActive = true
-        } else {
-            gamePresentationDisappeared()
+    /// `page` of the game is on screen, or is not any more. One that is there
+    /// already keeps its place. A tab's page that comes under a sheet's, as
+    /// when the window's size builds it again, does not take the chat from it.
+    func setGamePresentationActive(_ active: Bool, on page: UUID? = nil, isPresented: Bool = false) {
+        guard active else { return gamePresentationDisappeared(from: page) }
+        if page != nil { pages.removeAll { $0.id == nil } }
+        if !pages.contains(where: { $0.id == page }) {
+            let place = isPresented ? pages.endIndex : pages.firstIndex(where: \.isPresented) ?? pages.endIndex
+            if place == pages.endIndex { endInput() }
+            pages.insert(Page(id: page, isPresented: isPresented), at: place)
         }
+        askForFailureAlert()
     }
 
     func isActiveComposer(_ id: UUID) -> Bool {
         isGamePresentationActive && activeComposerID == id
+    }
+
+    /// A failure's alert shows over the page with the chat only, never over
+    /// the game that took its place.
+    func showsFailureAlert(composerID: UUID) -> Bool {
+        failure != nil && isActiveComposer(composerID)
+    }
+
+    /// The alert has gone, by its button or with everything else as an open
+    /// clears the window. Either way the failure has been told. A composer
+    /// that another layout has replaced ends nothing: the next one tells it.
+    func failureAlertClosed(composerID: UUID) {
+        if isActiveComposer(composerID) { failure = nil }
+    }
+
+    /// The failure's alert shows now: over its page, with its chat.
+    private var showsFailure: Bool {
+        failure != nil && activeComposerID.map(isActiveComposer) == true
+    }
+
+    /// The composer has become the active one, which nothing publishes. Its
+    /// alert then shows, and the failure has been told.
+    private func askForFailureAlert() {
+        guard failure != nil else { return }
+        if showsFailure { isFailureTold = true }
+        objectWillChange.send()
     }
 
     func shouldRestoreInputFocus(composerID: UUID, revision: Int) -> Bool {
@@ -199,9 +271,7 @@ final class ChatSessionState: ObservableObject {
     }
 
     func requestShareFocus(_ requestID: UUID?) {
-        guard let requestID,
-              requestID != consumedShareFocusRequestID else { return }
-        consumedShareFocusRequestID = requestID
+        guard let requestID, usedShareFocusRequests.insert(requestID).inserted else { return }
         requestInputFocus()
     }
 
@@ -250,9 +320,9 @@ final class ChatSessionState: ObservableObject {
         // queued focus callbacks must not carry over to the new session.
         focusRevision += 1
         hasFocusIntent = false
-        consumedShareFocusRequestID = nil
+        usedShareFocusRequests = []
         wantsInputFocus = false
-        activeComposerID = nil
+        composers.removeAll()
         composerPresentationID = UUID()
         resetReadingPosition()
     }
@@ -285,9 +355,9 @@ final class GameChatSessionStore: ObservableObject {
         return session
     }
 
-    func deactivate(gameID: GameID?, accountID: Int?) {
+    func deactivate(gameID: GameID?, accountID: Int?, on page: UUID? = nil) {
         sessions[Key(accountID: accountID, gameID: gameID)]?
-            .gamePresentationDisappeared()
+            .gamePresentationDisappeared(from: page)
     }
 
     /// Account changes must also invalidate callbacks held by old composers.
@@ -298,5 +368,252 @@ final class GameChatSessionStore: ObservableObject {
             sessionObservations.removeValue(forKey: key)?.cancel()
             sessions.removeValue(forKey: key)?.reset()
         }
+    }
+}
+
+/// Keeps the messages on screen where they are while earlier ones join above
+/// them. SwiftUI does that only for a list at its end. Anywhere else, and in
+/// the middle of a swipe, its offset stays as far from the top as it was, and
+/// the reader would go back by as much as the content grew: far enough to ask
+/// for the next lines, and so on to the start of the chat.
+///
+/// All that the content grows by counts. A new message moves the reader by its
+/// height if it comes in the same frame as earlier ones.
+///
+/// It also tells Chat of every change of where the list is, from the list
+/// itself. SwiftUI's reports of a scroll view's geometry run at most two
+/// changes in a frame and drop the rest for good: the reader's return to the
+/// end, amid earlier lines joining, went untold.
+@MainActor
+final class ChatLogPlaceKeeper {
+    /// A change of where the list is, or of a size that says where its end is.
+    struct Move {
+        let old: GameChatEnd?
+        let end: GameChatEnd
+        /// A finger moved the list since the change before.
+        let isInteracting: Bool
+    }
+
+    /// Each change, once the turn of the main thread that made it is over.
+    /// A layout sets the list's sizes and offset one after the other: told
+    /// together, they show that the list moved with its content.
+    let moves = PassthroughSubject<Move, Never>()
+
+    private weak var list: UIScrollView?
+    private var contentSize: NSKeyValueObservation?
+    private var contentOffset: NSKeyValueObservation?
+    private var settling: Task<Void, Never>?
+    /// Where the list was at the last change told, or since then came to rest.
+    private var end: GameChatEnd?
+    private var isMoveDue = false
+    private var isInteracting = false
+    private var movesWithEarlierLines = false
+
+    /// The content grows at its top with the next layout.
+    private(set) var expectsEarlierLines = false
+
+    /// Whether the list may still be on its way to the line it was sent to.
+    var isSettling: Bool { settling != nil }
+
+    /// Whether the list settles only for new lines that it follows. Chat then
+    /// moves it to its end and nowhere else.
+    var settlesForNewLines: Bool {
+        isSettling && isForNewLines && movesForAnotherReason == nil
+    }
+
+    private var isForNewLines = false
+
+    /// For a second after Chat sent the list elsewhere, or its size changed,
+    /// the list can still move without the reader. New lines that keep it
+    /// settling do not make that second longer.
+    private var movesForAnotherReason: Task<Void, Never>?
+
+    func earlierLinesWillJoin() {
+        expectsEarlierLines = true
+    }
+
+    /// The list was sent to a line. It has a second to get there.
+    func listWillSettle(forNewLines: Bool = false, then action: @escaping () -> Void) {
+        isForNewLines = forNewLines
+        if !forNewLines { listMovesForAnotherReason() }
+        settling?.cancel()
+        settling = afterASecond { [self] in
+            settling = nil
+            action()
+        }
+    }
+
+    /// A turn or the keyboard changed the list's size. Its offset can follow
+    /// a moment later, without the reader.
+    func listWasResized() {
+        listMovesForAnotherReason()
+    }
+
+    func listHasSettled() {
+        settling?.cancel()
+        settling = nil
+        movesForAnotherReason?.cancel()
+        movesForAnotherReason = nil
+        isForNewLines = false
+        listRests()
+    }
+
+    /// The reader's next move starts from where the list is now. A scroll
+    /// view tells of a change of its size or insets along with its offset, but
+    /// nothing says that it always will. Next to a place from before one, a
+    /// move to the end in one step would pass for a move that the change made.
+    private func listRests() {
+        if !isMoveDue { end = listEnd }
+    }
+
+    private func listMovesForAnotherReason() {
+        movesForAnotherReason?.cancel()
+        movesForAnotherReason = afterASecond { [self] in movesForAnotherReason = nil }
+    }
+
+    /// Counted in steps: on a slow device one layout alone can take longer.
+    private func afterASecond(_ action: @escaping () -> Void) -> Task<Void, Never> {
+        Task {
+            for _ in 1...10 { try? await Task.sleep(for: .milliseconds(100)) }
+            // Asked here, as the list can be sent on after the last step ended
+            // and before the main thread gets to this.
+            guard !Task.isCancelled else { return }
+            listRests()
+            action()
+        }
+    }
+
+    /// Whether less than `distance` of the content is above what the list
+    /// shows.
+    func isNearTop(within distance: CGFloat) -> Bool {
+        guard let list else { return false }
+        return list.contentOffset.y + list.adjustedContentInset.top < distance
+    }
+
+    /// Where the list is now, from its end.
+    var listEnd: GameChatEnd? {
+        guard let list, list.bounds.height > 0, list.contentSize.height > 0 else { return nil }
+        return GameChatEnd(list)
+    }
+
+    func keepPlace(in list: UIScrollView?) {
+        guard list !== self.list else { return }
+        self.list = list
+        expectsEarlierLines = false
+        end = listEnd
+        // The offset moves in the same step as the size, so no frame shows
+        // another place, and a swipe goes on at its speed.
+        contentSize = list?.observe(\.contentSize, options: [.old, .new]) { [weak self] list, change in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.expectsEarlierLines, let old = change.oldValue?.height,
+                   let new = change.newValue?.height, new != old {
+                    self.expectsEarlierLines = false
+                    if new > old { self.moveDown(list, by: new - old) }
+                }
+                self.listChanged(list)
+            }
+        }
+        contentOffset = list?.observe(\.contentOffset) { [weak self] list, _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.movesWithEarlierLines else { return }
+                self.listChanged(list)
+            }
+        }
+    }
+
+    /// Earlier lines joined above the list. It goes down with them, and stays
+    /// as far from its end as it was: that is no move of the reader's, also
+    /// when the reader moved it in the same turn.
+    private func moveDown(_ list: UIScrollView, by height: CGFloat) {
+        movesWithEarlierLines = true
+        list.contentOffset.y += height
+        movesWithEarlierLines = false
+        end = end?.withEarlierLines(height)
+    }
+
+    private func listChanged(_ list: UIScrollView) {
+        if list.isDragging { isInteracting = true }
+        guard !isMoveDue else { return }
+        isMoveDue = true
+        DispatchQueue.main.async { [weak self] in self?.tellMove() }
+    }
+
+    private func tellMove() {
+        isMoveDue = false
+        let interacting = isInteracting
+        isInteracting = false
+        guard let new = listEnd, new != end else { return }
+        let old = end
+        end = new
+        // The list moves a moment after a turn or the keyboard, without the
+        // reader: Chat's own report of that can come too late.
+        if let old, !old.hasSameContainer(as: new) { listWasResized() }
+        moves.send(Move(old: old, end: new, isInteracting: interacting))
+    }
+}
+
+/// Where Chat's list is from its end, and the sizes that say where its end is.
+struct GameChatEnd: Equatable {
+    let isReached: Bool
+    /// How far the bottom of the list is above the end of its content.
+    let distance: CGFloat
+    private let containerSize: CGSize
+    private let contentInsets: UIEdgeInsets
+    private let contentHeight: CGFloat
+
+    /// A list that follows rests with its latest message at the bottom, the
+    /// 8 points of space below it short of its end.
+    init(offset: CGFloat, contentHeight: CGFloat, containerSize: CGSize, contentInsets: UIEdgeInsets) {
+        self.init(
+            distance: contentHeight - (offset + containerSize.height - contentInsets.bottom),
+            contentHeight: contentHeight, containerSize: containerSize, contentInsets: contentInsets
+        )
+    }
+
+    init(_ list: UIScrollView) {
+        self.init(
+            offset: list.contentOffset.y, contentHeight: list.contentSize.height,
+            containerSize: list.bounds.size, contentInsets: list.adjustedContentInset
+        )
+    }
+
+    private init(distance: CGFloat, contentHeight: CGFloat, containerSize: CGSize, contentInsets: UIEdgeInsets) {
+        self.distance = distance
+        self.contentHeight = contentHeight
+        self.containerSize = containerSize
+        self.contentInsets = contentInsets
+        isReached = distance <= 10
+    }
+
+    /// The same place, with earlier lines `height` tall above it.
+    func withEarlierLines(_ height: CGFloat) -> Self {
+        Self(distance: distance, contentHeight: contentHeight + height, containerSize: containerSize, contentInsets: contentInsets)
+    }
+
+    func hasSameSizes(as other: Self) -> Bool {
+        hasSameContainer(as: other) && contentHeight == other.contentHeight
+    }
+
+    /// The size of the list and the space at its edges, which a turn and the
+    /// keyboard change.
+    func hasSameContainer(as other: Self) -> Bool {
+        containerSize == other.containerSize && contentInsets == other.contentInsets
+    }
+
+    /// Whether the reader brought the list here from `old`. New lines, the
+    /// keyboard and a turn move the end too, also while a swipe runs out, but
+    /// then a size changes. With the same sizes, only the reader can have
+    /// moved a list that has settled, also without a touch: with VoiceOver,
+    /// the status bar or the keys of a keyboard. Some systems report no
+    /// scroll phase for those. While the list settles, Chat moves it too, and
+    /// after a turn so does the list itself, a moment after its size. But a
+    /// list that settles only for new lines that it follows goes to its end
+    /// alone: away from it, any move is the reader's doing.
+    func isReadersMove(from old: Self?, interacting: Bool, settling: Bool, followsNewLines: Bool) -> Bool {
+        if interacting { return true }
+        guard let old, old.hasSameSizes(as: self) else { return false }
+        if followsNewLines && !isReached && distance > old.distance { return true }
+        return !settling
     }
 }

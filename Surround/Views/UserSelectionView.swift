@@ -55,7 +55,11 @@ struct SearchBar: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: UISearchBar, context: Context) {
-        uiView.text = text
+        // This runs at every redraw of the picker, also while someone selects
+        // or composes text in the bar.
+        if uiView.text != text {
+            uiView.text = text
+        }
     }
 }
 
@@ -196,13 +200,35 @@ struct UserSelectionView: View {
         }
     }
     
+    /// What the search bar writes. The search starts here, with the text, and
+    /// not in an `onChange`: SwiftUI runs a change action for at most two
+    /// changes between two renders and drops the others, so the last letters
+    /// of a name typed fast could go without a search, and the picker then
+    /// said that it found nobody.
+    private var typedText: Binding<String> {
+        Binding(get: { searchText }, set: { text in
+            searchText = text
+            search(text)
+        })
+    }
+
+    private func search(_ keyword: String) {
+        guard !keyword.isEmpty, searchRequestByKeyword[keyword] == nil else { return }
+        OpponentSearchLog.searchStarted(keyword)
+        searchRequestByKeyword[keyword] = ogs.searchByUsername(keyword: keyword).sink(receiveCompletion: { _ in
+            searchRequestByKeyword[keyword] = nil
+        }, receiveValue: { users in
+            searchResultByKeyword[keyword] = users
+        })
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // The picker's identifier marks the search bar and the friends
             // list, as it did from the stack. From the stack SwiftUI also
             // gave it to each search state below, where it would take the
             // place of the state's own identifier.
-            SearchBar(text: $searchText, placeholder: String(localized: "Search by user name"))
+            SearchBar(text: typedText, placeholder: String(localized: "Search by user name"))
                 .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.screenOpponentPicker)
             
             if searchText.count == 0 {
@@ -229,18 +255,6 @@ struct UserSelectionView: View {
             guard selection == nil else { return }
             if let rootSelection, navigation.selections[rootSelection.selection.id] != nil { return }
             rootSelection = navigation.registerRootPicker(user: user)
-        }
-        .onChange(of: searchText) { previous, keyword in
-            if keyword.count > 0 {
-                if searchRequestByKeyword[keyword] == nil {
-                    OpponentSearchLog.searchStarted(keyword, previous: previous)
-                    searchRequestByKeyword[keyword] = ogs.searchByUsername(keyword: keyword).sink(receiveCompletion: { _ in
-                        searchRequestByKeyword[keyword] = nil
-                    }, receiveValue: { users in
-                        searchResultByKeyword[keyword] = users
-                    })
-                }
-            }
         }
     }
 }
@@ -276,29 +290,27 @@ private struct OpponentSearchStateElement: View {
 
 /// One line at each search the picker starts, in UI-test runs only, under
 /// subsystem com.honganhkhoa.Surround, category OpponentSearch:
-/// `OPPONENT-SEARCH start #6 query="Bamboo" previous="Bambo"`. `#6` counts
-/// the searches this launch started; `previous` is the old value SwiftUI
-/// passed to the change action. A notice is a Default line: the simulator's
-/// log kept those for the whole of a CI step, but the app's Info lines only
-/// for about its last minute.
+/// `OPPONENT-SEARCH start #6 query="Bamboo"`. `#6` counts the searches this
+/// launch started. A notice is a Default line: the simulator's log kept
+/// those for the whole of a CI step, but the app's Info lines only for about
+/// its last minute.
 private enum OpponentSearchLog {
     #if DEBUG && MAIN_APP
     private static let log = Logger(subsystem: "com.honganhkhoa.Surround", category: "OpponentSearch")
     private static var starts = 0
     #endif
 
-    static func searchStarted(_ query: String, previous: String) {
+    static func searchStarted(_ query: String) {
         #if DEBUG && MAIN_APP
         guard SurroundUITestContract.isEnabled else { return }
         starts += 1
         let line = "OPPONENT-SEARCH start #\(starts) query=\(String(reflecting: query))"
-            + " previous=\(String(reflecting: previous))"
         log.notice("\(line, privacy: .public)")
         #endif
     }
 }
 
-#if DEBUG
+#if DEBUG && MAIN_APP
 #Preview("Opponent selection — Friends") {
     @Previewable @State var selectedUser: OGSUser? = OGSUser(
         username: "kata-bot",

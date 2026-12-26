@@ -218,8 +218,9 @@ final class ActivityPlaceRegistryTests: XCTestCase {
     }
 
     func testReleasingAScreensLifetimeRemovesItsRegistration() {
-        // A scene the system disconnects drops its views without onDisappear;
-        // its NavigationService, and this registry, return with the window.
+        // The views of a window that closes may go without onDisappear, some
+        // time after it; its NavigationService, and this registry, return
+        // with the window.
         let owner = UUID()
         registry.set(screen(ownGame, in: .home), for: owner)
         turns.run()
