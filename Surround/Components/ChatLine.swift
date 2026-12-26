@@ -25,6 +25,7 @@ struct ChatLine: View {
     var accessibilityIdentifier = ""
     var select: () -> Void = {}
     var openProfile: (() -> Void)?
+    var openInAnalysis: (() -> Void)?
 
     private var isThirdPerson: Bool {
         chatLine.isPlainTextBody && chatLine.body.hasPrefix("/me ")
@@ -305,6 +306,7 @@ struct ChatLine: View {
                             select()
                         }
                     }
+                    .variationActions(openInAnalysis)
                 }
                 if case .leading = horizontalAlignment {
                     Spacer()
@@ -315,6 +317,19 @@ struct ChatLine: View {
 }
 
 private extension View {
+    @ViewBuilder
+    func variationActions(_ open: (() -> Void)?) -> some View {
+        if let open {
+            contextMenu {
+                Button("Open in Analysis", systemImage: "arrow.triangle.branch", action: open)
+                    .accessibilityIdentifier("game.chat.openInAnalysis")
+            }
+            .accessibilityAction(named: Text("Open in Analysis"), open)
+        } else {
+            self
+        }
+    }
+
     @ViewBuilder
     func reviewAccessibilityLabel(reviewID: Int?) -> some View {
         if let reviewID {

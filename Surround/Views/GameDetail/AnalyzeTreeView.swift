@@ -58,7 +58,7 @@ struct AnalyzeTreeSlice: View {
             }
             .frame(maxWidth: .infinity)
         } else {
-            VStack {
+            VStack(spacing: metrics.mac ? 0 : nil) {
                 nodes.padding(.vertical, metrics.gap / 2)
                 Spacer()
             }
@@ -322,6 +322,9 @@ struct AnalyzeTreeView: View {
             if vertical {
                 verticalTree(in: geometry.size)
             } else {
+            #if targetEnvironment(macCatalyst)
+            bottomTree(in: geometry.size)
+            #else
             ScrollView(.vertical) {
                 VStack {
                     ScrollView(.horizontal, showsIndicators: true) {
@@ -384,6 +387,7 @@ struct AnalyzeTreeView: View {
                 recordBranchViewport(from: old, to: new)
             }
             .frame(height: geometry.size.height)
+            #endif
             }
         }
         // Slices overlap to connect branches; clip only the complete viewport
@@ -394,9 +398,74 @@ struct AnalyzeTreeView: View {
         .background(GameDetailAppearance.panel, ignoresSafeAreaEdges: [])
     }
 
+    #if targetEnvironment(macCatalyst)
+    /// A short strip has no thumbnail row. Pin the move numbers above the
+    /// branches when a deep variation scrolls the stones underneath them.
+    private func bottomTree(in size: CGSize) -> some View {
+        let metrics = AnalyzeTreeMetrics.layout(vertical: false)
+        let height = metrics.contentBreadth(viewport: size.height, lastLevel: game.moveTree.maxLevel)
+        return ScrollView(.vertical) {
+            ScrollViewReader { scrollView in
+                ScrollView(.horizontal, showsIndicators: true) {
+                    LazyHStack(alignment: .top, spacing: 0) {
+                        ForEach(Array(game.moveTree.moveNumberRange), id: \.self) { number in
+                            VStack(spacing: 0) {
+                                Text(verbatim: "\(number)")
+                                    .font(.subheadline.monospacedDigit())
+                                    .fontWeight(number % 5 == 0 ? .bold : .regular)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.6)
+                                    .frame(width: metrics.cell, height: metrics.gutter)
+                                    .background {
+                                        if branchViewport.minY > 0 {
+                                            Rectangle().fill(GameDetailAppearance.panel)
+                                                .padding(.top, -metrics.inset)
+                                        }
+                                    }
+                                    .offset(y: max(0, branchViewport.minY))
+                                    .zIndex(1)
+                                AnalyzeTreeSlice(moveTree: game.moveTree, lastMoveNumber: number,
+                                                 selectedPosition: $selectedPosition,
+                                                 onSelectedBranchFrameChange: { frame in
+                                                     selectedBranchFrame = frame
+                                                     revealSelectedBranchIfNeeded()
+                                                 })
+                                    .background {
+                                        if number > 0 && number % 5 == 0 {
+                                            Rectangle().fill(GameDetailAppearance.panelBorder)
+                                                .frame(width: 0.5)
+                                                .padding(.top, metrics.cell)
+                                        }
+                                    }
+                            }
+                            .frame(width: metrics.cell)
+                            .zIndex(-Double(number))
+                            .id(number)
+                        }
+                        Color.clear.frame(width: 36)
+                    }
+                    .padding(.vertical, metrics.inset)
+                    .padding(.horizontal, 10)
+                    .task(id: scrollRequest(in: size)) {
+                        await restoreSelection(scrollRequest(in: size), in: scrollView)
+                    }
+                }
+                .frame(width: size.width, height: height)
+                .coordinateSpace(name: "analysisBranchContent")
+                .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameAnalyzeTreeScroll)
+            }
+        }
+        .scrollPosition($branchScrollPosition)
+        .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { old, new in
+            recordBranchViewport(from: old, to: new)
+        }
+        .frame(height: size.height)
+    }
+    #endif
+
     private func verticalTree(in size: CGSize) -> some View {
         let metrics = AnalyzeTreeMetrics.layout(vertical: true)
-        let contentWidth = metrics.contentWidth(viewport: size.width, lastLevel: game.moveTree.maxLevel)
+        let contentWidth = metrics.contentBreadth(viewport: size.width, lastLevel: game.moveTree.maxLevel)
         return ScrollView(.horizontal) {
             ScrollViewReader { scrollView in
                 ScrollView(.vertical, showsIndicators: true) {

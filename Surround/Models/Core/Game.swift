@@ -1606,6 +1606,32 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         if chatUnreadCount != unread { chatUnreadCount = unread }
     }
 
+    /// A context menu can outlive a chat replay, a block or an undo. Only
+    /// open the exact preview that is still visible, on its original game.
+    /// Importing a line never goes through the game's live move path.
+    func openChatVariationInAnalysis(_ line: OGSChatLine) -> BoardPosition? {
+        guard analysisAvailable, let variation = line.variation,
+              visibleChatLog.contains(where: {
+                  $0.id == line.id && $0.variation?.position === variation.position
+                      && $0.variationData == line.variationData
+              }),
+              positionByLastMoveNumber[variation.basePosition.lastMoveNumber] === variation.basePosition,
+              moveTree.contains(variation.basePosition) else { return nil }
+
+        // Replay into detached positions first. A rules change must never
+        // leave the legal prefix of a now-illegal message in the tree.
+        var previous = variation.basePosition
+        var path = [BoardPosition]()
+        for move in variation.moves {
+            guard let next = try? position(after: move, from: previous) else { return nil }
+            path.append(next)
+            previous = next
+        }
+        guard previous.hasTheSamePosition(with: variation.position),
+              previous.nextToMove == variation.position.nextToMove else { return nil }
+        return moveTree.registerAnalysisLine(path, from: variation.basePosition)
+    }
+
     func addChatLine(_ line: OGSChatLine) {
         var line = line
         if let variationData = line.variationData {

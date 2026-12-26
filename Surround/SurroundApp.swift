@@ -71,6 +71,7 @@ struct SurroundApp: App {
         // View > Activity, the keyboard's way to the window's Activity.
         .commands {
             ActivityMenuCommands()
+            MacGameLayoutCommands()
             MacWindowCommands()
         }
         #endif

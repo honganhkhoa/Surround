@@ -149,6 +149,7 @@
 		88BE592C613B468E9DAD8659 /* GameDetailPlayers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 292944E5B1A442AC8C833A38 /* GameDetailPlayers.swift */; };
 		F4E4877913C442CEA3C94995 /* MacGameClockViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D812DED937DD43FDB7AD5DEB /* MacGameClockViews.swift */; };
 		F1D34F72F9264970B531073F /* MacGameModeButtons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64959CC10F41427CAE6DCE85 /* MacGameModeButtons.swift */; };
+		4A8DB17BC181477095C2E366 /* MacGameLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7129F1DA8CC74CD7A633A5EF /* MacGameLayout.swift */; };
 		8B5F21EBE5A5494DBCB11929 /* ChatSessionStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0982EB6654F4DB084896E94 /* ChatSessionStateTests.swift */; };
 		91F3C27239326B704A6E6AD2 /* OGSBetaGamePlayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86971D4A49F43DD2EDD4BFE4 /* OGSBetaGamePlayTests.swift */; };
 		96BD71A30B7D334BB8E64426 /* SurroundThemeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C0AD3E8262AC421242AB561 /* SurroundThemeTests.swift */; };
@@ -689,6 +690,7 @@
 		292944E5B1A442AC8C833A38 /* GameDetailPlayers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameDetailPlayers.swift; sourceTree = "<group>"; };
 		D812DED937DD43FDB7AD5DEB /* MacGameClockViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacGameClockViews.swift; sourceTree = "<group>"; };
 		64959CC10F41427CAE6DCE85 /* MacGameModeButtons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacGameModeButtons.swift; sourceTree = "<group>"; };
+		7129F1DA8CC74CD7A633A5EF /* MacGameLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacGameLayout.swift; sourceTree = "<group>"; };
 		2D47C715776FC36B7BE5DB53 /* TerritoryScorer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerritoryScorer.swift; sourceTree = "<group>"; };
 		30129213567E4FB69263A42F /* FinishedGameSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FinishedGameSummary.swift; sourceTree = "<group>"; };
 		32BAA4C15ECA2AB4863BC091 /* goscorer.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = goscorer.js; sourceTree = "<group>"; };
@@ -1559,6 +1561,7 @@
 				292944E5B1A442AC8C833A38 /* GameDetailPlayers.swift */,
 				D812DED937DD43FDB7AD5DEB /* MacGameClockViews.swift */,
 				64959CC10F41427CAE6DCE85 /* MacGameModeButtons.swift */,
+				7129F1DA8CC74CD7A633A5EF /* MacGameLayout.swift */,
 				4C16B1C83F38A637972CA7A3 /* GameDetailTheme.swift */,
 				EF2611210000000000000001 /* ReefLight.swift */,
 				EC2611260000000000000001 /* GoldenCrumbScene.swift */,
@@ -2013,6 +2016,7 @@
 				88BE592C613B468E9DAD8659 /* GameDetailPlayers.swift in Sources */,
 				F4E4877913C442CEA3C94995 /* MacGameClockViews.swift in Sources */,
 				F1D34F72F9264970B531073F /* MacGameModeButtons.swift in Sources */,
+				4A8DB17BC181477095C2E366 /* MacGameLayout.swift in Sources */,
 				A0F800AD9C00B59EA66EFD40 /* GameDetailTheme.swift in Sources */,
 				7E57000220261129000000A2 /* ThemeStore.swift in Sources */,
 				7E57003220261130000000D2 /* DemoGame.swift in Sources */,

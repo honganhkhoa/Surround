@@ -86,6 +86,12 @@ struct GameDetailView: View {
     @State private var hasRestoredChatPanel = false
     @AppStorage(SettingKey<Bool>.regularGameChatVisible.name, store: userDefaults)
     private var regularGameChatVisible = SettingKey<Bool>.regularGameChatVisible.defaultValue
+    #if targetEnvironment(macCatalyst)
+    @AppStorage(MacGameArrangement.preferencesKey, store: userDefaults)
+    private var macArrangement = MacGameArrangement.chatRight
+    #else
+    private var macArrangement: MacGameArrangement { .chatRight }
+    #endif
     @State private var showsCompactChatBoard = true
     @State private var variationShareDraft: VariationShareDraft?
     @State private var selectedChatChannel = OGSChatSendChannel.main
@@ -865,6 +871,7 @@ struct GameDetailView: View {
                         || (zenMode && compactLandscape && verticalToolbarOutsideZen),
                     connection: connection,
                     restoresChatPanel: restoresChatPanel,
+                    macArrangement: macArrangement.relative(to: layoutDirection),
                     attachedKeyboardVisible: effectiveAttachedKeyboardVisible,
                     keyboardOverlap: keyboardOverlap(),
                     interaction: $interaction,
@@ -977,7 +984,7 @@ struct GameDetailView: View {
         measuredContent
         #if targetEnvironment(macCatalyst)
         .macGameWindow(minimumGameWidth: MacGamePanels(
-            chat: interaction.isChatVisible, analysis: interaction.isAnalyzing
+            chat: interaction.isChatVisible, analysis: interaction.isAnalyzing, arrangement: macArrangement
         ).minimumWidth)
         #endif
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
@@ -1508,6 +1515,11 @@ extension EnvironmentValues {
 /// Navigation owns these items, including their Liquid Glass, safe-area insets,
 /// native vertical placement, and overflow. Game content never imitates a bar.
 private struct GameToolbarLayout: ViewModifier {
+    #if targetEnvironment(macCatalyst)
+    @AppStorage(MacGameArrangement.preferencesKey, store: userDefaults)
+    private var macArrangement = MacGameArrangement.chatRight
+    @State private var showsGameLayout = false
+    #endif
     @Environment(\.openPlayerProfile) private var openPlayerProfile
     @Environment(\.surroundTheme) private var theme
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
@@ -1621,6 +1633,29 @@ private struct GameToolbarLayout: ViewModifier {
         changePanel { interaction.setAnalyzing(selected) }
     }
 
+    #if targetEnvironment(macCatalyst)
+    private var gameLayout: MacGameLayoutTarget {
+        MacGameLayoutTarget(panels: Binding {
+            MacGamePanels(chat: chatIsPresented, analysis: analyzingIsPresented, arrangement: macArrangement)
+        } set: { updated in
+            if updated.arrangement != macArrangement { macArrangement = updated.arrangement }
+            if updated.chat != chatIsPresented { setChatVisible(updated.chat) }
+            if updated.analysis != analyzingIsPresented { setAnalyzing(updated.analysis) }
+        }, playback: !game.analysisAvailable)
+    }
+
+    private var layoutButton: some View {
+        Button { showsGameLayout.toggle() } label: {
+            Label("Game Layout", systemImage: "rectangle.split.3x1")
+        }
+        .help("Game Layout")
+        .accessibilityIdentifier("game.layout")
+        .popover(isPresented: $showsGameLayout) {
+            MacGameLayoutPopover(target: gameLayout)
+        }
+    }
+    #endif
+
     private func changePanel(_ change: () -> Void) {
         #if targetEnvironment(macCatalyst)
         // Catalyst already animates a window that grows to its new minimum.
@@ -1720,6 +1755,7 @@ private struct GameToolbarLayout: ViewModifier {
             }
             // Zen from Analyze shows the live game; leaving restores the analysis.
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameZenEnter)
+            .help("Zen mode")
             .surroundUITestZenShortcut()
         }
     }
@@ -1730,6 +1766,7 @@ private struct GameToolbarLayout: ViewModifier {
                 .modifier(GameToolbarMinimumTouchTarget())
         }
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameOptions)
+        .help("Options")
     }
 
     private var flowingInkButton: some View {
@@ -1769,6 +1806,9 @@ private struct GameToolbarLayout: ViewModifier {
     }
 
     @ViewBuilder private var utilityButtons: some View {
+        #if targetEnvironment(macCatalyst)
+        layoutButton
+        #endif
         utilityModeButton
         optionsButton
     }
@@ -2262,6 +2302,10 @@ private struct GameToolbarLayout: ViewModifier {
         // draws the bar, so the control is there from the bar's first frame.
         let control = gameControlBarState()
         return content
+            #if targetEnvironment(macCatalyst)
+            .focusedSceneValue(\.macGameLayout, gameControl.isOnScreen && !zenMode && !showSettings
+                               && ogs.superchatCover == nil ? gameLayout : nil)
+            #endif
             // SwiftUI also places custom principal content in its title
             // slot. Remove only an unused slot, preserving clocks, the
             // connection status and player identity when they occupy it.

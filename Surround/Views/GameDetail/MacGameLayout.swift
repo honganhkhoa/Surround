@@ -1,0 +1,159 @@
+//
+//  MacGameLayout.swift
+//  Surround
+//
+
+#if targetEnvironment(macCatalyst)
+import SwiftUI
+
+/// The menu and popover use the same binding as the toolbar. Only a visible
+/// game publishes it, so a hidden tab or a Settings window has no target.
+struct MacGameLayoutTarget {
+    let panels: Binding<MacGamePanels>
+    let playback: Bool
+
+    func reset() {
+        panels.wrappedValue = MacGamePanels(chat: true, analysis: false)
+    }
+
+    var bottom: Binding<Bool> {
+        Binding(
+            get: { panels.wrappedValue.analysisPlace == .bottom },
+            set: { show in
+                var updated = panels.wrappedValue
+                updated.analysisPlace = show ? .bottom : (updated.arrangement.chatOnLeft ? .right : .left)
+                panels.wrappedValue = updated
+            }
+        )
+    }
+}
+
+extension FocusedValues {
+    @Entry var macGameLayout: MacGameLayoutTarget?
+}
+
+struct MacGameLayoutCommands: Commands {
+    @FocusedValue(\.macGameLayout) private var target
+
+    var body: some Commands {
+        CommandGroup(after: .sidebar) {
+            Divider()
+            Toggle("Chat", isOn: target?.panels.chat ?? .constant(false))
+                .keyboardShortcut("c", modifiers: [.command, .option])
+                .disabled(target == nil)
+            Toggle(target?.playback == true ? "Playback" : "Analysis",
+                   isOn: target?.panels.analysis ?? .constant(false))
+                .keyboardShortcut("a", modifiers: [.command, .option])
+                .disabled(target == nil)
+            Button("Swap Chat and Analysis") {
+                target?.panels.wrappedValue.swap()
+            }
+            .disabled(target?.panels.wrappedValue.canSwap != true)
+            Toggle("Analysis Along the Bottom", isOn: target?.bottom ?? .constant(false))
+                .disabled(target == nil)
+            Button("Reset Game Layout") { target?.reset() }
+                .disabled(target == nil)
+        }
+    }
+}
+
+struct MacGameLayoutPopover: View {
+    let target: MacGameLayoutTarget
+
+    private var analysisTitle: LocalizedStringKey {
+        target.playback ? "Playback" : "Analysis"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Game Layout")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            preview
+            picker("Chat", selection: target.panels.chatPlace, allowsBottom: false)
+                .accessibilityIdentifier("game.layout.chat")
+            picker(analysisTitle, selection: target.panels.analysisPlace, allowsBottom: true)
+                .accessibilityIdentifier("game.layout.analysis")
+            Divider()
+            HStack(spacing: 16) {
+                Text("Panel positions apply to all games.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("Reset") { target.reset() }
+                    .accessibilityIdentifier("game.layout.reset")
+            }
+        }
+        .padding(16)
+        .frame(width: 344)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func picker(_ title: LocalizedStringKey, selection: Binding<MacGamePanels.Place>,
+                        allowsBottom: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).fontWeight(.medium)
+            Picker(title, selection: selection) {
+                Text("Left").tag(MacGamePanels.Place.left)
+                Text("Right").tag(MacGamePanels.Place.right)
+                if allowsBottom {
+                    Text("Bottom").tag(MacGamePanels.Place.bottom)
+                }
+                Text("Hidden").tag(MacGamePanels.Place.hidden)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+        }
+    }
+
+    private var preview: some View {
+        HStack(spacing: 6) {
+            slot(.left)
+            VStack(spacing: 6) {
+                Canvas { context, size in
+                    let step = size.width / 9
+                    let first = step / 2, last = size.width - first
+                    var path = Path()
+                    for index in 0..<9 {
+                        let offset = first + CGFloat(index) * step
+                        path.move(to: CGPoint(x: first, y: offset))
+                        path.addLine(to: CGPoint(x: last, y: offset))
+                        path.move(to: CGPoint(x: offset, y: first))
+                        path.addLine(to: CGPoint(x: offset, y: last))
+                    }
+                    context.stroke(path, with: .color(.black.opacity(0.7)), lineWidth: 0.75)
+                }
+                .frame(width: 108, height: 108)
+                .background(Color(red: 0.91, green: 0.73, blue: 0.44), in: RoundedRectangle(cornerRadius: 5))
+                slot(.bottom).frame(height: 24)
+            }
+            .frame(width: 140)
+            slot(.right)
+        }
+        .frame(height: 138)
+        .environment(\.layoutDirection, .leftToRight)
+        .accessibilityHidden(true)
+    }
+
+    private func slot(_ place: MacGamePanels.Place) -> some View {
+        let panels = target.panels.wrappedValue
+        let occupied = panels.chatPlace == place || panels.analysisPlace == place
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return shape.fill(occupied ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.05))
+            .overlay {
+                shape.strokeBorder(occupied ? Color.accentColor : Color.secondary.opacity(0.3))
+            }
+            .overlay {
+                if occupied {
+                    Text(panels.chatPlace == place ? "Chat" : analysisTitle)
+                        .font(.caption.weight(.medium))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .minimumScaleFactor(0.7)
+                        .padding(.horizontal, 4)
+                }
+            }
+    }
+}
+#endif

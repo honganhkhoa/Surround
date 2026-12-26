@@ -11,8 +11,18 @@ import Combine
 #if targetEnvironment(macCatalyst)
 private struct MacGamePanelHeading: ViewModifier {
     let title: LocalizedStringKey
+    var side = true
 
+    @ViewBuilder
     func body(content: Content) -> some View {
+        if side {
+            titled(content)
+        } else {
+            content
+        }
+    }
+
+    private func titled(_ content: Content) -> some View {
         VStack(spacing: 0) {
             Text(title)
                 .font(.headline)
@@ -44,6 +54,7 @@ struct SingleGameView: View {
     @ObservedObject var connection = ConnectionStatusSource.neverOffline
     /// A remembered Chat panel opens once Game Detail has measured its width.
     var restoresChatPanel = false
+    var macArrangement: MacGameArrangement = .chatRight
 
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject private var stackRouter: StackRouter
@@ -478,6 +489,26 @@ struct SingleGameView: View {
         withAnimation {
             zenMode = false
             displayedPanel = .analyze
+        }
+    }
+
+    private var openChatVariation: ((OGSChatLine) -> Void)? {
+        guard Self.isCatalyst || UIDevice.current.userInterfaceIdiom == .pad,
+              game.analysisAvailable else { return nil }
+        return { line in
+            guard isChatRouteActive, showsChatPanel, let variation = line.variation,
+                  let position = game.openChatVariationInAnalysis(line) else { return }
+            chatSession.dismissInput()
+            resetAnalyzeBoardTool()
+            analysisEstimate.clear()
+            gameControlState.endOwnEstimate(of: game)
+            // Keep the reader's existing annotations when a line is shared
+            // again. Bring in marks on any points they haven't edited.
+            if !variation.markups.isEmpty {
+                analyzeMarkupsByPosition[ObjectIdentifier(position), default: [:]]
+                    .merge(variation.markups) { existing, _ in existing }
+            }
+            analysisPositionSelection.wrappedValue = position
         }
     }
 
@@ -928,7 +959,8 @@ struct SingleGameView: View {
                 showsComposer: false,
                 onInteraction: chatInteractionOccurred,
                 onVariationShared: finishVariationSharing,
-                onCancelVariationSharing: cancelVariationSharing)
+                onCancelVariationSharing: cancelVariationSharing,
+                openInAnalysis: openChatVariation)
             .background(GameDetailAppearance.panel)
             #if DEBUG && MAIN_APP
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
@@ -975,11 +1007,41 @@ struct SingleGameView: View {
         AnalyzeTreeView(game: game, selectedPosition: analysisPositionSelection,
                         vertical: plan.verticalAnalysisTree)
             #if targetEnvironment(macCatalyst)
-            .modifier(MacGamePanelHeading(title: game.analysisAvailable ? "Analysis" : "Playback"))
+            .id(plan.verticalAnalysisTree)
+            .modifier(MacGamePanelHeading(title: game.analysisAvailable ? "Analysis" : "Playback",
+                                          side: plan.verticalAnalysisTree))
             #else
             .background(GameDetailAppearance.panel, in: RoundedRectangle(cornerRadius: 12))
             .clipShape(RoundedRectangle(cornerRadius: 12))
             #endif
+    }
+
+    @ViewBuilder private func analysisTools(plan: GameDetailLayoutPlan) -> some View {
+        #if targetEnvironment(macCatalyst)
+        if usesMacLayout && !plan.verticalAnalysisTree {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(game.analysisAvailable ? "Analysis" : "Playback")
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    if let position = analyticsPosition {
+                        Text("Move \(position.lastMoveNumber)")
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, GameChatMetrics.horizontalInset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                analyzeControlBar(verticalTree: false)
+            }
+            .background(GameDetailAppearance.panel)
+            .overlay(alignment: .trailing) { Divider() }
+        } else {
+            analyzeControlBar(verticalTree: plan.verticalAnalysisTree)
+        }
+        #else
+        analyzeControlBar(verticalTree: plan.verticalAnalysisTree)
+        #endif
     }
 
     /// The display's fold across the game's content, divided or not (Book and
@@ -1070,7 +1132,7 @@ struct SingleGameView: View {
             columnDetail: columnDetail(fullCards: true), compactColumnDetail: columnDetail(fullCards: false),
             chromeBandTop: chromeBandTop, boardDepth: boardDepthPlacement,
             alignsPlayerChipsToGrid: theme == .reefLight,
-            usesMacLayout: usesMacLayout)
+            usesMacLayout: usesMacLayout, macArrangement: macArrangement)
     }
 
     /// How the board draws inside its slot. Every board this screen shows has the game's size.
@@ -1161,7 +1223,7 @@ struct SingleGameView: View {
                 }
                 GameDetailPanelSlot(slot: .analysisControls, plan: plan, isShown: showsAnalysisPanel,
                                     transition: analysisTransition, leavesAtOnce: zenMode) {
-                    analyzeControlBar(verticalTree: plan.verticalAnalysisTree)
+                    analysisTools(plan: plan)
                         .modifier(SummitMistAtmosphereExclusion())
                 }
                 GameDetailInformationCard(game: game)

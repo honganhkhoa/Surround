@@ -347,6 +347,57 @@ final class GameReplayTests: XCTestCase {
         XCTAssertEqual(variation.nonDuplicatingMoveCoordinatesByLabel[2], [2, 1])
     }
 
+    func testOpeningChatAnalysisReusesMainAndLocalPrefixesWithoutPlaying() throws {
+        let game = Game(width: 5, height: 5, blackName: "black", whiteName: "white", gameId: .OGS(92))
+        let first = try game.makeMove(move: .placeStone(0, 0))
+        let live = try game.makeMove(move: .placeStone(1, 1))
+        let prefix = try game.makeMove(move: .placeStone(2, 2), fromAnalyticsPosition: first)
+        game.addChatLine(try decodeAnalysisChatLine(name: "Shared", from: 0, moves: "aacc..dd"))
+        let line = try XCTUnwrap(game.visibleChatLog.last)
+        let preview = try XCTUnwrap(line.variation)
+        let previewParent = preview.position.previousPosition
+        var movesPlayed = 0
+        let subscription = game.moveApplied.sink { _ in movesPlayed += 1 }
+        defer { subscription.cancel() }
+
+        let tip = try XCTUnwrap(game.openChatVariationInAnalysis(line))
+        XCTAssertTrue(game.moveTree.contains(tip))
+        XCTAssertFalse(tip === preview.position)
+        XCTAssertTrue(tip.previousPosition?.previousPosition === prefix)
+        XCTAssertTrue(preview.position.previousPosition === previewParent, "The chat preview stays independent.")
+        XCTAssertTrue(tip.hasTheSamePosition(with: preview.position))
+        XCTAssertEqual(game.moveTree.variation(to: tip)?.moves, [.placeStone(2, 2), .pass, .placeStone(3, 3)])
+        XCTAssertFalse(game.moveTree.isConditionalMovePosition(tip))
+        let count = game.moveTree.indexByBoardPosition.count
+        XCTAssertTrue(game.openChatVariationInAnalysis(line) === tip)
+        XCTAssertEqual(game.moveTree.indexByBoardPosition.count, count)
+        XCTAssertTrue(game.currentPosition === live)
+        XCTAssertEqual(game.positionByLastMoveNumber.count, 3)
+        XCTAssertTrue(game.positionByLastMoveNumber[2] === live)
+        XCTAssertEqual(movesPlayed, 0)
+    }
+
+    func testChatAnalysisRejectsReplacedOrUndoneLinesAndKeepsMarksOnlyMessages() throws {
+        let game = Game(width: 5, height: 5, blackName: "black", whiteName: "white", gameId: .OGS(93))
+        let live = try game.makeMove(move: .placeStone(0, 0))
+        var marks = try decodeAnalysisChatLine(name: "Marks", from: 1, moves: "")
+        marks.variationData?.marks = ["triangle": "bb"]
+        game.addChatLine(marks)
+        let message = try XCTUnwrap(game.visibleChatLog.last)
+        XCTAssertTrue(game.openChatVariationInAnalysis(message) === live)
+        XCTAssertEqual(message.variation?.markups[BoardPoint(row: 1, column: 1)]?.shapes, [.triangle])
+        game.addChatLine(try decodeAnalysisChatLine(name: "Line", from: 1, moves: "bbcc"))
+        let old = try XCTUnwrap(game.visibleChatLog.last)
+        game.addChatLine(try decodeAnalysisChatLine(name: "Line", from: 1, moves: "ddee"))
+        let replacement = try XCTUnwrap(game.visibleChatLog.last)
+        XCTAssertEqual(old.id, replacement.id)
+        XCTAssertNil(game.openChatVariationInAnalysis(old))
+        game.undoLastMoves(count: 1)
+        XCTAssertNil(game.openChatVariationInAnalysis(replacement))
+        XCTAssertEqual(game.moveTree.indexByBoardPosition.count, 2)
+        XCTAssertTrue(game.currentPosition === game.initialPosition)
+    }
+
     func testChatAnalysisReconstructionUsesSelfCaptureRuleAndKeepsMalformedLinesVisible() throws {
         var gameData = try loadGameFixture(id: 25_076_729)
         gameData.gameId = 246
@@ -375,6 +426,10 @@ final class GameReplayTests: XCTestCase {
         let selfCaptureVariation = try XCTUnwrap(selfCaptureLine.variation)
         XCTAssertEqual(selfCaptureVariation.moves, [.placeStone(1, 1)])
         XCTAssertEqual(selfCaptureVariation.position[1, 1], .empty)
+        let opened = try XCTUnwrap(selfCaptureGame.openChatVariationInAnalysis(selfCaptureLine))
+        XCTAssertEqual(opened[1, 1], .empty)
+        XCTAssertEqual(opened.lastMoveNumber, 1)
+        XCTAssertEqual(selfCaptureGame.currentPosition.lastMoveNumber, 0)
 
         selfCaptureGame.addChatLine(
             try decodeAnalysisChatLine(
@@ -387,6 +442,7 @@ final class GameReplayTests: XCTestCase {
         XCTAssertEqual(malformedLine.body, "Out of bounds")
         XCTAssertNotNil(malformedLine.variationData)
         XCTAssertNil(malformedLine.variation)
+        XCTAssertNil(selfCaptureGame.openChatVariationInAnalysis(malformedLine))
 
         gameData.allowSelfCapture = false
         let standardGame = Game(ogsGame: gameData)

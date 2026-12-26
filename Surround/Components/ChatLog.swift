@@ -120,6 +120,7 @@ private struct ChatLogRowView: View, Equatable {
     let isLineSelected: Bool
     let selectMove: (Int) -> Void
     let selectLine: (OGSChatLine) -> Void
+    let openInAnalysis: ((OGSChatLine) -> Void)?
     /// From the transcript's environment: each pass of the game screen sets a
     /// new closure there, which would build every row that reads it again.
     let openProfile: ((OGSUser) -> Void)?
@@ -130,6 +131,7 @@ private struct ChatLogRowView: View, Equatable {
             && lhs.hidesRank == rhs.hidesRank
             && lhs.isMoveSelected == rhs.isMoveSelected
             && lhs.isLineSelected == rhs.isLineSelected
+            && (lhs.openInAnalysis == nil) == (rhs.openInAnalysis == nil)
             && (lhs.openProfile == nil) == (rhs.openProfile == nil)
             && lhs.row.looksLike(rhs.row)
     }
@@ -189,6 +191,9 @@ private struct ChatLogRowView: View, Equatable {
                 },
                 openProfile: openProfile.map { action in
                     { action(row.chatLine.user) }
+                },
+                openInAnalysis: openInAnalysis.map { action in
+                    { action(row.chatLine) }
                 }
             )
             Spacer().frame(height: 2)
@@ -209,6 +214,7 @@ struct ChatLog: View {
     var onInteraction: () -> Void = {}
     var onVariationShared: () -> Void = {}
     var onCancelVariationSharing: () -> Void = {}
+    var openInAnalysis: ((OGSChatLine) -> Void)?
     
     @State private var isVisible = false
     @State private var visibleLineIDs: Set<OGSChatLine.ID> = []
@@ -489,6 +495,7 @@ struct ChatLog: View {
                 isLineSelected: target == .chatLine(row.chatLine.id),
                 selectMove: toggleMoveSelection,
                 selectLine: toggleChatLineSelection,
+                openInAnalysis: row.chatLine.variation == nil ? nil : openInAnalysis,
                 openProfile: openPlayerProfile
             )
             .equatable()

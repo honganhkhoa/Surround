@@ -37,16 +37,77 @@ enum GameDetailClockStyle {
     }
 }
 
-/// Side panels use the same width when sizing the scene and laying out the game.
-/// The 400 pt minimum is a board slot, before any theme's shadow insets.
-struct MacGamePanels {
-    let chat: Bool
-    let analysis: Bool
+/// Shared between games. Visibility belongs to the current route, so remembering
+/// a bottom tree never puts a new game in Analysis.
+enum MacGameArrangement: String, CaseIterable {
+    case chatRight, chatLeft, chatRightTreeBelow, chatLeftTreeBelow
 
+    static let preferencesKey = "macGameArrangement"
+
+    var chatOnLeft: Bool { self == .chatLeft || self == .chatLeftTreeBelow }
+    var treeBelow: Bool { self == .chatRightTreeBelow || self == .chatLeftTreeBelow }
+
+    init(chatOnLeft: Bool, treeBelow: Bool) {
+        if treeBelow { self = chatOnLeft ? .chatLeftTreeBelow : .chatRightTreeBelow }
+        else { self = chatOnLeft ? .chatLeft : .chatRight }
+    }
+
+    /// The choices in the popover name physical edges. SwiftUI mirrors the
+    /// layout's coordinates when the app reads from right to left.
+    func relative(to direction: LayoutDirection) -> Self {
+        Self(chatOnLeft: chatOnLeft != (direction == .rightToLeft), treeBelow: treeBelow)
+    }
+}
+
+/// One source for the window minimum, the board's free area and the layout
+/// controls. When the panels are on the sides, they are always opposite.
+struct MacGamePanels: Equatable {
+    enum Place: Hashable { case left, right, bottom, hidden }
+
+    var chat: Bool
+    var analysis: Bool
+    var arrangement: MacGameArrangement = .chatRight
+
+    var chatPlace: Place {
+        get { chat ? (arrangement.chatOnLeft ? .left : .right) : .hidden }
+        set {
+            guard newValue != .bottom else { return }
+            chat = newValue != .hidden
+            if chat {
+                arrangement = .init(chatOnLeft: newValue == .left, treeBelow: arrangement.treeBelow)
+            }
+        }
+    }
+
+    var analysisPlace: Place {
+        get {
+            guard analysis else { return .hidden }
+            if arrangement.treeBelow { return .bottom }
+            return arrangement.chatOnLeft ? .right : .left
+        }
+        set {
+            analysis = newValue != .hidden
+            guard analysis else { return }
+            let left = newValue == .bottom ? arrangement.chatOnLeft : newValue == .right
+            arrangement = .init(chatOnLeft: left, treeBelow: newValue == .bottom)
+        }
+    }
+
+    var canSwap: Bool { chat && analysis && !arrangement.treeBelow }
+    mutating func swap() {
+        guard canSwap else { return }
+        chatPlace = arrangement.chatOnLeft ? .right : .left
+    }
+
+    // The board slot, before any theme's shadow insets.
     static let boardMinimum: CGFloat = 400
     static let inset: CGFloat = 16
-    var leading: CGFloat { analysis ? 250 : 0 }
-    var trailing: CGFloat { chat ? 280 : 0 }
+    static let treeWidth: CGFloat = 250
+    static let chatWidth: CGFloat = 280
+    private var treeWidth: CGFloat { analysis && !arrangement.treeBelow ? Self.treeWidth : 0 }
+    private var chatWidth: CGFloat { chat ? Self.chatWidth : 0 }
+    var leading: CGFloat { arrangement.chatOnLeft ? chatWidth : treeWidth }
+    var trailing: CGFloat { arrangement.chatOnLeft ? treeWidth : chatWidth }
     var minimumWidth: CGFloat { leading + trailing + Self.boardMinimum + 2 * Self.inset }
 }
 
@@ -54,10 +115,11 @@ struct MacGamePanels {
 /// On Mac the entire cell is clickable, including the gap around the stone.
 struct AnalyzeTreeMetrics {
     let mac: Bool
+    var horizontal = false
 
     static func layout(vertical: Bool) -> Self {
         #if targetEnvironment(macCatalyst)
-        Self(mac: vertical)
+        Self(mac: true, horizontal: !vertical)
         #else
         Self(mac: false)
         #endif
@@ -79,12 +141,12 @@ struct AnalyzeTreeMetrics {
     }
 
     // Seven 28 pt columns fit beside the move numbers in the 250 pt panel.
-    var inset: CGFloat { mac ? 9 : 10 }
+    var inset: CGFloat { mac ? (horizontal ? 2 : 9) : 10 }
     var numberWidth: CGFloat { 30 }
     var numberGap: CGFloat { mac ? 6 : 10 }
-    var gutter: CGFloat { numberWidth + numberGap }
+    var gutter: CGFloat { horizontal ? 24 : numberWidth + numberGap }
     var margins: CGFloat { 2 * inset + gutter }
-    func contentWidth(viewport: CGFloat, lastLevel: Int) -> CGFloat {
+    func contentBreadth(viewport: CGFloat, lastLevel: Int) -> CGFloat {
         max(viewport, margins + gap + branchSpan(lastLevel))
     }
 
@@ -194,7 +256,7 @@ struct GameDetailLayoutPlan {
          compactColumnDetail: GameDetailColumnDetailLayouts = .init(),
          chromeBandTop: CGFloat? = nil,
          boardDepth: BoardDepthPlacement? = nil, alignsPlayerChipsToGrid: Bool = false,
-         usesMacLayout: Bool = false) {
+         usesMacLayout: Bool = false, macArrangement: MacGameArrangement = .chatRight) {
         // The phone and iPad layouts share a single panel.
         let analyze = analyze && !zen
         let chat = chat && !zen && (!analyze || usesMacLayout)
@@ -339,7 +401,7 @@ struct GameDetailLayoutPlan {
         // Only an active Book fold splits the scene. Open is one canvas.
         let split = division
         if usesMacLayout {
-            layoutMac(size: size, panels: MacGamePanels(chat: chat, analysis: analyze),
+            layoutMac(size: size, panels: MacGamePanels(chat: chat, analysis: analyze, arrangement: macArrangement),
                       zen: zen, boardDepth: boardDepth)
         } else if let split, split.minX < width, split.minY < height,
            split.maxX >= 0, split.maxY >= 0 {
@@ -1061,37 +1123,53 @@ struct GameDetailLayoutPlan {
                                     boardDepth: BoardDepthPlacement?) {
         let inset = MacGamePanels.inset
         let width = max(0, size.width - panels.leading - panels.trailing - 2 * inset)
-        let top: CGFloat = zen ? 16 : 66
-        let bottom: CGFloat = 66
-        let side = max(0, min(width, size.height - top - bottom))
+        let below = panels.analysisPlace == .bottom
+        // Fit two complete branch rows at 600 pt. Compress the gaps around
+        // the 44 pt player and 52 pt action before shrinking the board.
+        let strip = below ? min(140, max(96, size.height - MacGamePanels.boardMinimum - 132)) : 0
+        let height = max(0, size.height - strip)
+        let band = min(66, max(52, (height - MacGamePanels.boardMinimum) / 2))
+        let top: CGFloat = zen ? 16 : band
+        let bottom = band
+        let side = max(0, min(width, height - top - bottom))
         let spare = width - side
         let clockWidth = min(220, spare - inset)
         clocksInHeader = clockWidth < 176
         let columnWidth = clocksInHeader ? 0 : clockWidth + inset
         let groupX = panels.leading + inset + (spare - columnWidth) / 2
-        let board = CGRect(x: groupX + columnWidth, y: top + (size.height - top - bottom - side) / 2,
+        let chatOnLeft = panels.arrangement.chatOnLeft
+        let board = CGRect(x: groupX + (chatOnLeft ? 0 : columnWidth), y: top + (height - top - bottom - side) / 2,
                            width: side, height: side)
         frames[.board] = board
         let drawn = boardDepth?.visibleBoard(in: board) ?? board
         if !zen {
-            frames[.opponent] = CGRect(x: drawn.minX, y: board.minY - 54, width: drawn.width, height: 44)
+            let playerGap = min(10, (band - 44) / 2)
+            frames[.opponent] = CGRect(x: drawn.minX, y: board.minY - 44 - playerGap, width: drawn.width, height: 44)
         }
-        frames[.actions] = CGRect(x: drawn.minX, y: board.maxY + 6, width: drawn.width, height: 52)
+        let actionGap = min(6, (band - 52) / 2)
+        frames[.actions] = CGRect(x: drawn.minX, y: board.maxY + actionGap, width: drawn.width, height: 52)
         if !clocksInHeader {
             stackedClocks = true
             let cardHeight: CGFloat = clockWidth < fullClockFooterWidth ? 110 : GameDetailClockStyle.full.cardHeight
             let pairHeight = 2 * cardHeight * fullClockScale + 8
-            frames[.clocks] = CGRect(x: groupX, y: board.midY - pairHeight / 2,
+            frames[.clocks] = CGRect(x: chatOnLeft ? board.maxX + inset : groupX, y: board.midY - pairHeight / 2,
                                      width: clockWidth, height: pairHeight)
         }
-        // The common layout pass splits off the composer and the tree controls.
-        if panels.analysis {
+        // The bottom strip puts the controls beside the tree. The common
+        // pass splits them off below a side tree and reserves the composer.
+        if below {
+            let span = max(0, size.width - panels.leading - panels.trailing)
+            let controls = min(MacGamePanels.treeWidth, span)
+            frames[.analysisControls] = CGRect(x: panels.leading, y: height, width: controls, height: strip)
+            frames[.analysis] = CGRect(x: panels.leading + controls, y: height, width: span - controls, height: strip)
+        } else if panels.analysis {
             verticalAnalysisTree = true
-            frames[.analysis] = CGRect(x: 0, y: 0, width: panels.leading, height: size.height)
+            frames[.analysis] = CGRect(x: chatOnLeft ? size.width - panels.trailing : 0, y: 0,
+                                       width: MacGamePanels.treeWidth, height: size.height)
         }
         if panels.chat {
-            frames[.chat] = CGRect(x: size.width - panels.trailing, y: 0,
-                                   width: panels.trailing, height: size.height)
+            frames[.chat] = CGRect(x: chatOnLeft ? 0 : size.width - panels.trailing, y: 0,
+                                   width: MacGamePanels.chatWidth, height: size.height)
         }
     }
 

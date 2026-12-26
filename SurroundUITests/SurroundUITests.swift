@@ -1472,6 +1472,97 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
     }
 
+    func testMacGameLayoutMovesPanelsAndRemembersPositions() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1200, height: 760))
+        let window = mainWindow(app)
+        let view = app.menuBars.menuBarItems["View"].firstMatch
+        let live = element(id.homeGame(Contract.fixtureGameID), in: app, matching: .button)
+        func viewCommand(_ name: String, enabled: Bool = true, line: UInt = #line) {
+            view.click()
+            let item = view.menuItems[name].firstMatch
+            XCTAssertTrue(item.exists(within: 5), name, line: line)
+            XCTAssertEqual(item.isEnabled, enabled, name, line: line)
+            if enabled { item.click() }
+            else { app.typeKey(.escape, modifierFlags: []) }
+        }
+        viewCommand("Reset Game Layout", enabled: false)
+        click(live, name: "Play")
+        let board = element(id.gameBoard, in: app)
+        let chat = element(id.gameChatLog, in: app)
+        let tree = window.descendants(matching: .any).matching(identifier: id.gameAnalyzeTreeScroll).firstMatch
+        viewCommand("Swap Chat and Analysis", enabled: false)
+        app.typeKey("a", modifierFlags: [.command, .option])
+        XCTAssertTrue(tree.exists(within: 5))
+        viewCommand("Swap Chat and Analysis")
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            chat.frame.maxX <= board.frame.minX && board.frame.maxX <= tree.frame.minX
+        })
+        keepWindowScreenshots("Game – Chat on the left", in: app)
+        let layout = macToolbarItem("Game Layout", identifier: "game.layout", in: window)
+        click(layout, name: "Choose panel positions")
+        let bottom = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == 'Bottom' OR title == 'Bottom'")).firstMatch
+        click(bottom, name: "Put Analysis below the board")
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            tree.frame.minY >= board.frame.maxY && chat.frame.maxX <= board.frame.minX
+        })
+        keepWindowScreenshots("Game – Panel choices", in: app)
+        app.typeKey(.escape, modifierFlags: [])
+        let clock = element("game.clock.black", in: app)
+        XCTAssertGreaterThanOrEqual(clock.frame.minX, board.frame.maxX)
+        XCTAssertEqual(board.frame.width, 488, accuracy: 2)
+        keepWindowScreenshots("Game – Analysis below", in: app)
+        resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
+        XCTAssertGreaterThanOrEqual(board.frame.width, 399)
+        XCTAssertTrue(chat.exists && tree.exists)
+        XCTAssertLessThanOrEqual(board.frame.maxY, tree.frame.minY)
+        keepWindowScreenshots("Game – Analysis below at the minimum", in: app)
+        goBack(in: app)
+        element(id.screenHome, in: app)
+        click(live, name: "Reopen game")
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            chat.exists && board.exists && chat.frame.maxX <= board.frame.minX && !tree.exists
+        }, "The next game remembers where Chat is. Analysis waits for a request.")
+        setGameAnalyzing(true, in: app)
+        XCTAssertGreaterThanOrEqual(tree.frame.minY, board.frame.maxY)
+        viewCommand("Reset Game Layout")
+        XCTAssertTrue(pollUntil(timeout: 8) { !tree.exists && board.frame.maxX <= chat.frame.minX })
+    }
+
+    func testMacChatVariationOpensInAnalysisOnlyOnRequest() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.gameChat.rawValue,
+        ], size: CGSize(width: 1200, height: 760), screen: id.gameBoard)
+        let board = element(id.gameBoard, in: app)
+        let original = board.value as? String
+        let messageID = id.gameChatLine("app-store-chat-variation")
+        let message = revealChatItem(messageID, in: app, matching: .button)
+        let controls = app.descendants(matching: .any).matching(identifier: id.gameAnalyzeControlBar).firstMatch
+        click(message, name: "Preview the variation")
+        assertSelected(messageID, in: app)
+        XCTAssertFalse(controls.exists)
+        let preview = board.value as? String
+        XCTAssertTrue(preview?.hasPrefix("variation:91:ii-hh-hi-cq") == true)
+        message.rightClick()
+        let open = app.menuItems["Open in Analysis"].firstMatch
+        XCTAssertTrue(open.exists(within: 5))
+        open.click()
+        XCTAssertTrue(controls.exists(within: 5))
+        assertNotSelected(messageID, in: app)
+        XCTAssertEqual(board.value as? String, preview)
+        let tip = id.gameAnalysisPosition(baseMoveNumber: 91, movePath: ["ii", "hh", "hi", "cq"])
+        assertSelected(tip, in: app)
+        keepWindowScreenshots("Game – Shared variation in Analysis", in: app)
+        setGameAnalyzing(false, in: app)
+        XCTAssertEqual(board.value as? String, original)
+        XCTAssertTrue(message.exists)
+    }
+
     func testMacGameModeButtons() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

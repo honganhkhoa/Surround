@@ -14,7 +14,7 @@ struct MacGameModeLayout {
         self.conditional = conditional
         let step = Self.height + Self.spacing
         let extra = windowWidth - CatalystDesktopWindowMetrics.minimumWidth
-        let needed = (conditional ? step : 0) + (flowingInk ? step : 0)
+        let needed = step + (conditional ? step : 0) + (flowingInk ? step : 0)
         if extra >= needed {
             (analysisWidth, chatWidth) = (96, 76)
         } else if extra + step >= needed {

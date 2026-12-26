@@ -563,6 +563,23 @@ class MoveTree: ObservableObject {
         )
     }
 
+    /// A complete, detached replay. Reattach each move to the canonical
+    /// prefix returned by registration, including a shared pass or a move
+    /// that has since become part of the actual game.
+    func registerAnalysisLine(_ path: [BoardPosition], from base: BoardPosition) -> BoardPosition? {
+        guard contains(base) else { return nil }
+        guard !path.isEmpty else { return base }
+        objectWillChange.send()
+        var previous = base
+        for candidate in path {
+            candidate.previousPosition = previous
+            previous = register(newPosition: candidate, fromPosition: previous, source: .analysis,
+                                mainBranch: false, recalculatesLevels: false)
+        }
+        calculateLevels()
+        return previous
+    }
+
     /// Reconciles conditional paths into canonical move-tree nodes.
     ///
     /// Existing identical projections are reused without replay. Each changed
