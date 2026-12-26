@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import Combine
 #if MAIN_APP
 import UIKit
 #endif
@@ -30,7 +31,7 @@ extension AppRoute {
 /// The application routes once. Each scene owns the navigation that carries
 /// out a route, including its presentation dismissal and superchat hold.
 @MainActor
-final class AppWindowCoordinator {
+final class AppWindowCoordinator: ObservableObject {
     private struct Entry {
         let owner: UUID
         weak var navigation: NavigationService?
@@ -42,6 +43,18 @@ final class AppWindowCoordinator {
     private var entries: [UUID: Entry] = [:]
     private var openings: [GameWindowID: GameWindowRequest] = [:]
     private(set) var waiting: AppRoute?
+    @Published private(set) var attachedGames: [UUID: GameWindowID] = [:]
+
+    /// A scene's SwiftUI content and its UIKit window can arrive in
+    /// either order. Publish the actual attachments outside UIKit layout
+    /// and coalesce stale disconnects using the current owners.
+    private func updateGameWindows() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let games = self.entries.compactMapValues { $0.navigation?.gameWindow }
+            if games != self.attachedGames { self.attachedGames = games }
+        }
+    }
 
     var frontmostNavigation: NavigationService? {
         guard let id = focus.frontmostWindow else { return nil }
@@ -56,6 +69,7 @@ final class AppWindowCoordinator {
     func connect(_ navigation: NavigationService, owner: UUID, activate: @escaping () -> Void) {
         entries = entries.filter { $0.value.navigation != nil }
         entries[navigation.announcerWindow] = Entry(owner: owner, navigation: navigation, activate: activate)
+        updateGameWindows()
         // Attachment runs in a UIKit layout pass. Defer the cold launch
         // until SwiftUI can publish navigation. A newer tap can replace it.
         if waiting != nil {
@@ -66,6 +80,7 @@ final class AppWindowCoordinator {
     func disconnect(_ window: UUID, owner: UUID) {
         guard let entry = entries[window], entry.owner == owner else { return }
         entries[window] = nil
+        updateGameWindows()
         entry.navigation?.windowClosed()
     }
 
@@ -91,10 +106,9 @@ final class AppWindowCoordinator {
     func request(_ opening: GameWindowRequest, launch: (GameWindowID) -> Void) {
         let id = opening.id, ticket = opening.ticket
         guard openings[id] == nil else { return }
-        if focusGame(id) {
-            opening.finish()
-            return
-        }
+        // An existing board may have its own study. Focus it, but never
+        // close the source without a recipient for this particular request.
+        if focusGame(id) { return }
         openings[id] = opening
         launch(id)
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in

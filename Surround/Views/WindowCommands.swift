@@ -83,11 +83,11 @@ private struct MainWindowRestoration: ViewModifier {
         if nav.gameWindow == nil && live {
             content
                 .environment(\.restoredMainWindow, restoring)
-                .environment(\.saveGameWindowMode) { id, mode in
+                .environment(\.saveGameWindowMode, GameModeRecorder(owner: stack) { id, mode in
                     guard checkedLaunch, let current, current.gameID == id else { return }
                     restoring = nil
                     record(current, mode: mode)
-                }
+                })
                 .onAppear(perform: restore)
                 .onChange(of: current) { _, location in
                     guard checkedLaunch, let location else { return }
@@ -231,6 +231,7 @@ struct WindowCommandHost: ViewModifier {
     @EnvironmentObject private var ogs: OGSService
     @State private var window = CommandWindow()
     @State private var published: WindowCommandTarget?
+    @ObservedObject private var coordinator = AppWindowCoordinator.shared
 
     private var state: WindowCommandState? {
         guard ogs.superchatCover == nil, nav.canUseWindowCommands else { return nil }
@@ -247,6 +248,7 @@ struct WindowCommandHost: ViewModifier {
             content
                 .modifier(MainWindowRestoration(stack: stack))
                 .modifier(GameLinkReceiver(window: window, presenter: window.gameLinks, stack: stack))
+                .environment(\.attachedGameWindows, coordinator.attachedGames)
                 .background { CommandWindowReader(target: window).frame(width: 0, height: 0) }
                 .focusedSceneValue(\.windowNavigation, published)
                 .onChange(of: state, initial: true) { _, new in

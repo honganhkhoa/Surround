@@ -71,6 +71,7 @@ struct SingleGameView: View {
     @Environment(\.appReviewCoordinator) private var appReviewCoordinator
     @Environment(\.gameToolbarActions) private var toolbarActions
     @Environment(\.initialWindowStudy) private var initialWindowStudy
+    @Environment(\.attachedGameWindows) private var attachedGameWindows
     @Environment(\.openWindow) private var openWindow
     @State private var didReceiveStudy = false
     @State private var isVisibleForAppReview = false
@@ -921,9 +922,10 @@ struct SingleGameView: View {
         guard AppWindowCoordinator.supportsGameWindows, navigation.gameWindow == nil,
               let id = game.ogsID, id > 0 else { return nil }
         let finish = navigation.moveCompletion(for: game, on: stackRouter, route: owningStackRoute)
-        return GameWindowActions(canMove: finish != nil && canLeavePage) { move in
+        let canMove = !attachedGameWindows.values.contains(.game(id)) && finish != nil && canLeavePage
+        return GameWindowActions(canMove: canMove) { move in
             guard isVisibleForAppReview, isChatRouteActive, ogs.superchatCover == nil,
-                  !move || (finish != nil && canLeavePage) else { return }
+                  !move || (canMove && canLeavePage) else { return }
             let mode = GameWindowMode(chat: interaction.isChatVisible, analysis: interaction.isAnalyzing, zen: zenMode)
             let study = GameWindowStudy(position: analyticsPosition, preferred: preferredNextPositionByPosition,
                                         markups: analyzeMarkupsByPosition)

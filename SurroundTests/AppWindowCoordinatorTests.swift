@@ -142,7 +142,33 @@ final class AppWindowCoordinatorTests: XCTestCase {
         XCTAssertNil(windows.opening(id, for: 5))
         windows.request(request) { _ in XCTFail("Game is already open") }
         XCTAssertEqual(activations, 1)
-        XCTAssertEqual(finishes, 2)
+        XCTAssertEqual(finishes, 1, "Focusing cannot consume a new study or pop its page.")
+    }
+
+    @MainActor
+    func testPublishedDestinationsTrackAttachmentAndIgnoreAStaleOwner() async {
+        let windows = AppWindowCoordinator(focus: .init())
+        let main = NavigationService()
+        let game = NavigationService(gameWindow: .game(17))
+        let old = UUID(), new = UUID()
+        let attached = expectation(description: "Game has its own window")
+        let closed = expectation(description: "Move is available again")
+        var changes = [[UUID: GameWindowID]]()
+        let observer = windows.$attachedGames.dropFirst().sink { current in
+            changes.append(current)
+            if current.isEmpty { closed.fulfill() } else { attached.fulfill() }
+        }
+        defer { observer.cancel() }
+        windows.connect(main, owner: UUID()) {}
+        windows.connect(game, owner: old) {}
+        windows.connect(game, owner: new) {}
+        windows.disconnect(game.announcerWindow, owner: old)
+        XCTAssertTrue(windows.attachedGames.isEmpty, "Layout must finish before notifying SwiftUI")
+        await fulfillment(of: [attached], timeout: 2)
+        XCTAssertEqual(windows.attachedGames, [game.announcerWindow: .game(17)])
+        windows.disconnect(game.announcerWindow, owner: new)
+        await fulfillment(of: [closed], timeout: 2)
+        XCTAssertEqual(changes, [[game.announcerWindow: .game(17)], [:]])
     }
 
     @MainActor

@@ -99,8 +99,16 @@ struct GameWindowActions {
     let open: (_ move: Bool) -> Void
 }
 
+struct MoveDemoWindow: Equatable {
+    let id: UUID
+    let perform: () -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    func callAsFunction() { perform() }
+}
+
 extension FocusedValues {
-    @Entry var moveDemoWindow: (() -> Void)?
+    @Entry var moveDemoWindow: MoveDemoWindow?
 }
 
 struct DemoWindowActions: ViewModifier {
@@ -108,7 +116,7 @@ struct DemoWindowActions: ViewModifier {
     let close: () -> Void
     @EnvironmentObject private var nav: NavigationService
     @Environment(\.openWindow) private var openWindow
-    @State private var action: (() -> Void)?
+    @State private var action: MoveDemoWindow?
 
     private func move() {
         guard nav.gameWindow == nil, nav.demoGames.presentation === presentation else { return }
@@ -124,7 +132,9 @@ struct DemoWindowActions: ViewModifier {
         if AppWindowCoordinator.supportsGameWindows, nav.gameWindow == nil {
             content
                 .focusedSceneValue(\.moveDemoWindow, action)
-                .onAppear { action = move }
+                .onChange(of: presentation.id, initial: true) { _, id in
+                    action = MoveDemoWindow(id: id, perform: move)
+                }
                 .onDisappear { action = nil }
                 #if !targetEnvironment(macCatalyst)
                 .toolbar {
@@ -141,9 +151,20 @@ struct DemoWindowActions: ViewModifier {
     }
 }
 
+/// The storage location belongs to one stack or dedicated scene. Its
+/// reference identity stays stable while clocks and game contents update.
+struct GameModeRecorder: Equatable {
+    let owner: AnyObject
+    let save: (Int, GameWindowMode) -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.owner === rhs.owner }
+    func callAsFunction(_ id: Int, _ mode: GameWindowMode) { save(id, mode) }
+}
+
 extension EnvironmentValues {
+    @Entry var attachedGameWindows: [UUID: GameWindowID] = [:]
     @Entry var initialWindowStudy: GameWindowStudy?
-    @Entry var saveGameWindowMode: ((Int, GameWindowMode) -> Void)?
+    @Entry var saveGameWindowMode: GameModeRecorder?
     @Entry var restoredMainWindow: MainWindowBookmark?
 }
 
@@ -152,6 +173,7 @@ extension EnvironmentValues {
 private struct DetachedBoard: View {
     let number: Int
     let account: Int?
+    @Environment(\.attachedGameWindows) private var attached
     @EnvironmentObject private var nav: NavigationService
     @EnvironmentObject private var ogs: OGSService
     @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
@@ -203,13 +225,13 @@ private struct DetachedBoard: View {
                                interaction: initialMode?.interaction ?? .forGame(),
                                hasRestoredChatPanel: initialMode != nil)
                     .environment(\.initialWindowStudy, study)
-                    .environment(\.saveGameWindowMode) { _, mode in
+                    .environment(\.saveGameWindowMode, GameModeRecorder(owner: nav) { _, mode in
                         savedMode = try? JSONEncoder().encode(mode)
-                    }
-                    .task {
+                    })
+                    .task(id: attached[nav.announcerWindow]) {
                         // The new root has appeared and acquired the same game
                         // before a successful Move releases the old page.
-                        guard let ticket else { return }
+                        guard attached[nav.announcerWindow] == id, let ticket else { return }
                         await Task.yield()
                         guard !Task.isCancelled, account == ogs.user?.id else { return }
                         AppWindowCoordinator.shared.confirm(id, ticket: ticket, in: nav, account: account)
@@ -237,6 +259,7 @@ private struct DetachedBoard: View {
 
 private struct DetachedDemo: View {
     let key: UUID
+    @Environment(\.attachedGameWindows) private var attached
     @Environment(\.dismissWindow) private var dismissWindow
     @EnvironmentObject private var nav: NavigationService
     @EnvironmentObject private var store: SurroundService
@@ -270,8 +293,8 @@ private struct DetachedDemo: View {
             }
             .background(DemoSceneRecorder(presentation: presentation, session: presentation.session,
                                           saved: $saved))
-            .task {
-                guard let ticket else { return }
+            .task(id: attached[nav.announcerWindow]) {
+                guard attached[nav.announcerWindow] == .demo(key), let ticket else { return }
                 await Task.yield()
                 guard !Task.isCancelled else { return }
                 AppWindowCoordinator.shared.confirm(.demo(key), ticket: ticket, in: nav, account: nil)
