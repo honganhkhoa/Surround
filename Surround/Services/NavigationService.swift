@@ -100,6 +100,10 @@ struct PendingGameOpen: Identifiable, Equatable {
     /// be fetched, so that the list can say so. The tab's own game stays. A
     /// link asks for that.
     let clearsItsTab: Bool
+    /// The game has come and waits for its tab to go
+    /// (`NavigationService.finishGameOpen(_:with:look:)`), so there is
+    /// nothing left to fetch.
+    fileprivate(set) var gameHasCome = false
 
     init(rootView: RootView, ogsGameID: Int, clearsItsTab: Bool = false, id: UUID = UUID()) {
         self.id = id
@@ -713,8 +717,13 @@ class NavigationService: ObservableObject {
         )?.url()
     }
 
+    /// Ends the open under way. With `id`, it ends only that open, and only
+    /// while its game has not come: a list asks for that once its fetch has
+    /// failed, and another fetch of the same open can have brought the game.
+    /// A window that closed and came back can have two: its old list's fetch
+    /// goes on, and its new list starts one.
     func clearPendingGameOpen(id: UUID? = nil) {
-        guard id == nil || pendingGameOpen?.id == id else { return }
+        guard id == nil || (pendingGameOpen?.id == id && pendingGameOpen?.gameHasCome == false) else { return }
         pendingGameOpen = nil
     }
 
@@ -897,8 +906,21 @@ class NavigationService: ObservableObject {
     /// something took its place meanwhile. Unlike a pick it leaves an open
     /// that waits, such as one held under a superchat's cover: that one came
     /// later, and runs in its turn.
-    func finishGameOpen(_ request: PendingGameOpen, with game: Game) {
+    ///
+    /// A tab that is being left takes no game until its screens have gone. As
+    /// a page that is pushed there comes into the window, UIKit lays out its
+    /// bar, and SwiftUI can update the page for that without the stack's
+    /// environment: the app then ends at the first `@EnvironmentObject` that
+    /// the page reads (`EnvironmentObject.error()`). Seen on iOS 18.6 and
+    /// 26.5; why the environment is gone isn't known. The wait also ends once
+    /// the person chooses the tab again, and after ten seconds.
+    func finishGameOpen(_ request: PendingGameOpen, with game: Game, look: Int = 1) {
         guard pendingGameOpen?.id == request.id else { return }
+        let isLeaving = rootView != request.rootView && stack(for: request.rootView).isOnScreen
+        if isLeaving, look < Self.longestClearing {
+            if pendingGameOpen?.gameHasCome == false { pendingGameOpen?.gameHasCome = true }
+            return looksAgain { [weak self] in self?.finishGameOpen(request, with: game, look: look + 1) }
+        }
         pendingGameOpen = nil
         guard let route = Self.gameRoute(of: request.rootView) else { return }
         // Home offers the picker of the user's games for a game still on.
@@ -906,6 +928,16 @@ class NavigationService: ObservableObject {
         // has no picker (`GameControlSwitch`).
         let showsCarousel = request.rootView != .home || game.gamePhase != .finished
         stack(for: request.rootView).put(.shown(game), showsCarousel: showsCarousel, at: route, .alone, by: .window)
+    }
+
+    /// The open whose game `tab`'s list has to find or fetch, until the game
+    /// has come. The lists follow this and not `pendingGameOpen`, which goes
+    /// on while the game waits for its tab to go: the person can be back just
+    /// before the window looks again, and the list, appearing again, would
+    /// fetch the game a second time.
+    func gameOpenToFetch(in tab: RootView) -> PendingGameOpen? {
+        guard let open = pendingGameOpen, open.rootView == tab, !open.gameHasCome else { return nil }
+        return open
     }
 
     // MARK: The person's own picks

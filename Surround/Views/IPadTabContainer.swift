@@ -678,7 +678,9 @@ struct IPadTabContainer: UIViewControllerRepresentable {
             let hostInsets = host.view.safeAreaInsets
             let available = isSidebarAvailable
             let visible = available && !controller.sidebar.isHidden
-            if visible && !controller.isTabBarHidden && !sidebarTransitionInProgress {
+            // In a turn the view has its new size a moment before UIKit closes or
+            // opens the sidebar for it, so a size counts once the turn is over.
+            if visible && !controller.isTabBarHidden && !sidebarTransitionInProgress && !controller.isTransitioningSize {
                 // Beside content, the host's leading inset makes room for it;
                 // an overlay leaves only the window's own edge.
                 let leading = rightToLeft ? hostInsets.right - physicalRight : hostInsets.left - physicalLeft
@@ -881,8 +883,12 @@ struct IPadTabContainer: UIViewControllerRepresentable {
         }
 
         /// After each turn or resize, a main-queue turn after its completion:
-        /// the sidebar has settled, and the window may be shorter or taller.
+        /// UIKit has closed or opened the sidebar for the window's new size,
+        /// so that size counts now, and the window may be shorter or taller.
+        /// The sidebar's own change ends while the window still turns, when no
+        /// size is noted, so `measureLayout()` looks here.
         private func sizeTransitionCompleted() {
+            measureLayout()
             seedSidebarRecord(reason: "transition", recomputes: false)
             scheduleSidebarCopy()
             readWindowForNowSection()
@@ -1125,6 +1131,14 @@ private final class IPadTabGroupContentController: UIViewController {
     override func viewWillDisappear(_ animated: Bool) { hasAppeared = false; super.viewWillDisappear(animated) }
 }
 
+private extension UIViewController {
+    /// The navigation controller that a tab's `NavigationStack` is drawn by.
+    var innerNavigationController: UINavigationController? {
+        if let controller = self as? UINavigationController { return controller }
+        return children.lazy.compactMap(\.innerNavigationController).first
+    }
+}
+
 @available(iOS 18.0, *)
 private final class IPadTabBarController: UITabBarController {
     var onHorizontalSizeClassChange: ((Bool) -> Void)?
@@ -1193,6 +1207,14 @@ private final class IPadTabBarController: UITabBarController {
     private func closeSidebarIfReopened() {
         guard isTabBarHidden, !sidebar.isHidden else { return }
         sidebar.isHidden = true
+        // As the app leaves the screen, iPadOS 18 lays it out in other sizes
+        // for the app switcher and opens the sidebar. Closed again, it left
+        // its room in the game's navigation bar until the bar was next laid
+        // out: Back would stand where the sidebar ended. Seen on 18.6. On
+        // 26.5 and 27.2 the sidebar stays closed as the app leaves.
+        if #unavailable(iOS 26) {
+            selectedViewController?.innerNavigationController?.navigationBar.setNeedsLayout()
+        }
     }
 }
 

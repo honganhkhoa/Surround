@@ -615,6 +615,16 @@ struct HomeView: View {
                                 .widgetRoutingRESTDelayNanoseconds
                         )
                     }
+                    // A link's finished game comes half a second after
+                    // another tab was chosen, while UIKit still takes Home
+                    // away. A test can't time that: its tap returns only once
+                    // the app rests.
+                    if SurroundUITestContract.simulatesWidgetDeepLinkRouting,
+                       let game = ogs.offlineUITestFinishedGames.first(where: { $0.ogsID == gameID }) {
+                        while nav.rootView == .home { try await Task.sleep(nanoseconds: 10_000_000) }
+                        try await Task.sleep(nanoseconds: 500_000_000)
+                        return game
+                    }
                     #endif
                     for try await game in ogs.getGameDetail(
                         gameID: gameID
@@ -644,7 +654,7 @@ struct HomeView: View {
                 openingGameRequestID = nil
             }
             guard !Task.isCancelled,
-                  nav.pendingGameOpen?.id == request.id else {
+                  nav.gameOpenToFetch(in: .home)?.id == request.id else {
                 return
             }
             failedGameOpen = request
@@ -1095,14 +1105,15 @@ struct HomeView: View {
         // iOS 27.2 while a popover is still closing; a Task starts after it.
         // Home's reappearance runs this again: an open still under way
         // carries on, and one that failed starts over, so its alert shows.
-        .onChange(of: nav.pendingGameOpen?.id, initial: true) {
-            let request = nav.pendingGameOpen?.rootView == .home ? nav.pendingGameOpen : nil
+        .onChange(of: nav.gameOpenToFetch(in: .home)?.id, initial: true) {
+            let request = nav.gameOpenToFetch(in: .home)
             if let request, request.id == pendingGameOpenTask?.requestID { return }
             pendingGameOpenTask?.task.cancel()
             pendingGameOpenTask = nil
             guard let request else {
-                // A later open took its place, so a failure whose alert has
-                // not come up, as under Home's own game, never shows.
+                // A later open took its place, or its game has come after
+                // all, so the alert of a failure goes. One that has not come
+                // up, as under Home's own game, never shows.
                 failedGameOpen = nil
                 return
             }

@@ -1260,7 +1260,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "The iPad tab sidebar only.")
         let id = SurroundUITestContract.AccessibilityID.self
         let gameID = SurroundUITestContract.fixtureGameID
-        let app = launchApp()
+        // Upright at first: the sidebar's place beside the list is then new to
+        // the app when the iPad turns.
+        let app = launchApp(orientation: .portrait)
         element(id.screenHome, in: app)
         let settingsRow = app.cells.matching(identifier: id.navigationSettings).firstMatch
         func visitGame(tapsOnBack: Int = 1) {
@@ -1282,13 +1284,37 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             // Let the sidebar finish any change before checking it.
             Thread.sleep(forTimeInterval: 1)
         }
-        func rotateToPortraitAndBack() {
-            XCUIDevice.shared.orientation = .portrait
-            Thread.sleep(forTimeInterval: 2)
-            XCUIDevice.shared.orientation = .landscapeLeft
-            Thread.sleep(forTimeInterval: 2)
+        func turn(to orientation: UIDeviceOrientation) {
+            // As the iPad turns, iPadOS can give a window the narrow size back
+            // that an earlier journey left it with (see `growWindowBack`). So
+            // the window settles first and fills the screen, and only then are
+            // its proportions checked. Its size tells that it has turned: for
+            // a moment the window from before can stand on the turned screen.
+            let before = windowFrame(in: app).size
+            var last: CGRect?
+            XCUIDevice.shared.orientation = orientation
+            _ = pollUntil(timeout: 10) {
+                let window = windowFrame(in: app)
+                defer { last = window }
+                return window.size != before && window == last
+            }
+            restoreFullSizeWindow(in: app)
+            turnWindow(to: orientation, in: app)
+            // Let the sidebar finish its change.
+            Thread.sleep(forTimeInterval: 1)
         }
-        XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Landscape opens with the sidebar shown")
+        // The sidebar can come a moment after the list: look for three seconds.
+        func sidebarStaysClosed() -> Bool { !pollUntil(timeout: 3) { iPadSidebarIsShown(in: app) } }
+        func rotateToPortraitAndBack() {
+            turn(to: .portrait)
+            // Upright the sidebar could only lie over Home. The first Back
+            // after a turn with the sidebar open once brought it there.
+            visitGame()
+            XCTAssertTrue(sidebarStaysClosed(), "Upright, leaving a game doesn't bring the sidebar over Home")
+            turn(to: .landscapeLeft)
+        }
+        turn(to: .landscapeLeft)
+        XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Sideways the sidebar shows beside the list")
         visitGame()
         XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Leaving a game brings the sidebar back")
         if #unavailable(iOS 26) {
@@ -1311,9 +1337,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let folded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: settingsRow)
         XCTAssertEqual(waitWithFinalCheck(for: [folded], timeout: 10), .completed)
         visitGame()
-        XCTAssertFalse(settingsRow.isHittable, "Leaving a game keeps the top tab bar the person chose")
+        XCTAssertTrue(sidebarStaysClosed(), "Leaving a game keeps the top tab bar the person chose")
         rotateToPortraitAndBack()
-        XCTAssertFalse(settingsRow.isHittable, "Rotating back to landscape keeps the top tab bar the person chose")
+        XCTAssertTrue(sidebarStaysClosed(), "Rotating back to landscape keeps the top tab bar the person chose")
         #endif
     }
 
@@ -6148,6 +6174,99 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         tapBackFromGame(to: "Active games", in: app)
         element(id.screenHome, in: app)
         XCTAssertFalse(history.exists, "Back leads to Home.")
+        #endif
+    }
+
+    /// As the app leaves the screen, iPadOS 18 opens the sidebar over a game
+    /// and the tab container closes it again: the game's bar must not keep
+    /// the sidebar's room. Added at the end: a test declared earlier moves
+    /// every journey after it to another part of CI's main tests.
+    func testIPadGameBarKeepsItsPlaceWhileTheAppIsAway() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("The Mac sidebar is always shown.")
+        #else
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "The iPad tab sidebar only.")
+        let id = SurroundUITestContract.AccessibilityID.self
+        let app = launchApp()
+        element(id.screenHome, in: app)
+        let settingsRow = app.cells.matching(identifier: id.navigationSettings).firstMatch
+        XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Landscape opens with the sidebar shown")
+        let sidebarEdge = settingsRow.frame.maxX
+        // The game's sidebar button stands near the start of its bar, left of
+        // where the sidebar's rows ended. One snapshot reads it: just after a
+        // push the page that leaves still lists a button of its own.
+        var buttonFrame: CGRect?
+        func barHasItsPlace() -> Bool {
+            guard !iPadSidebarIsShown(in: app) else { return false }
+            buttonFrame = nativeSidebarToggle(in: app).flatMap { listedSnapshot(of: $0)?.frame }
+            return buttonFrame.map { $0.minX < sidebarEdge } ?? false
+        }
+
+        tap(id.homeGamePlayerInfo(SurroundUITestContract.fixtureGameID), in: app)
+        element(id.gameBoard, in: app)
+        XCTAssertTrue(
+            pollUntil(timeout: 10, condition: barHasItsPlace),
+            "The sidebar closes over a game, whose sidebar button belongs left of \(sidebarEdge); it stood at \(String(describing: buttonFrame))"
+        )
+        // Let the sidebar finish its change.
+        Thread.sleep(forTimeInterval: 1)
+
+        XCUIDevice.shared.press(.home)
+        // On iPadOS 18 XCTest can go on reporting the app in the foreground
+        // under the Home Screen, so its state only paces this.
+        if !app.wait(for: .runningBackground, timeout: 4) {
+            XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
+            _ = app.wait(for: .runningBackground, timeout: 6)
+        }
+        // As the app leaves, iPadOS 18 lays it out in other sizes for the app
+        // switcher's pictures and opens the sidebar. That is over by then.
+        Thread.sleep(forTimeInterval: 3)
+        app.activate()
+        element(id.gameBoard, in: app)
+        XCTAssertTrue(
+            pollUntil(timeout: 10, condition: barHasItsPlace),
+            "The game's sidebar button belongs left of \(sidebarEdge), where the sidebar's rows ended; it stood at \(String(describing: buttonFrame))"
+        )
+
+        // Opened sideways, the app brings the sidebar back as the game goes.
+        tapBackFromGame(to: "Active games", in: app)
+        XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Leaving the game brings the sidebar back")
+        #endif
+    }
+
+    /// A link's game that has to be fetched can come just after another tab
+    /// was chosen, while UIKit still takes Home away. Pushed there at once,
+    /// it ended the app in most runs of this test on iOS 18.6 and 26.5 and
+    /// in none on 27.2; a run can also pass without the wait, by chance.
+    /// The app itself times the game (`HomeView`).
+    func testAGameThatComesAsHomeIsLeftShowsThereLater() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("iOS only: it hands a link over through the iOS system; on the Mac, links are checked by hand.")
+        #else
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.liveGameBannerNavigationLaunchArgument,
+            SurroundUITestContract.widgetDeepLinkRoutingLaunchArgument,
+        ], orientation: UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .landscapeLeft)
+        let id = SurroundUITestContract.AccessibilityID.self
+        let gameID = SurroundUITestContract.liveBannerHistoryGameID
+        element(id.screenHome, in: app)
+        XCUIDevice.shared.system.open(URL(string: "surround://home/\(gameID)")!)
+        let openingGame = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Opening game")).firstMatch
+        XCTAssertTrue(openingGame.exists(within: 10), "Home waits for the link's game")
+
+        selectMainNavigation(id.navigationPublicGames, in: app)
+        element(id.screenPublicGames, in: app)
+        // The game has come by then.
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertEqual(app.state, .runningForeground, "The game that came as Home was left ended the app")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: id.screenPublicGames).firstMatch.exists,
+                      "The window stays in the tab that the person chose")
+
+        selectMainNavigation(id.navigationHome, in: app)
+        element(id.gameDetail(gameID), in: app)
+        tapBackFromGame(to: "Active games", in: app)
+        element(id.screenHome, in: app)
         #endif
     }
 }

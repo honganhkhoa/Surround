@@ -50,13 +50,14 @@ derived_data_path="${derived_data_root%/}/Surround-iPhoneUITests-${simulator_id}
 
 readonly test_target="SurroundUITests"
 # The navigation step: the compact account journey, Messages' two, a link over
-# Game history, and the turns with a long chat open, which used to hang an
-# iPhone.
+# Game history, a link's game that comes as Home is left, and the turns with a
+# long chat open, which used to hang an iPhone.
 readonly navigation_test_cases=(
   ProfileUITests/testCompactAccountMenuPushesOwnProfileAndOpensSettings
   SurroundUITests/testMessagesNavigationIsHiddenWhenSignedOut
   SurroundUITests/testMessagesNavigationRemainsAvailableWithoutThreads
   SurroundUITests/testALinksGameTakesThePlaceOfGameHistory
+  SurroundUITests/testAGameThatComesAsHomeIsLeftShowsThereLater
   GameContinuityUITests/testALongChatKeepsItsPlaceAcrossNativeRotation
 )
 # The game control step: the own-game freeze regression and eight journeys of

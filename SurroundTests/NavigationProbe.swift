@@ -68,6 +68,9 @@ final class NavigationProbe {
     private var openFetches: [UUID: PendingGameOpen] = [:]
     /// The fetches Home and Public games started, by game.
     private var fetchesStarted: [Int: Int] = [:]
+    /// The open whose game could not be fetched, as Home's alert says, while
+    /// the alert is up.
+    private(set) var homesAlert: UUID?
 
     /// A window with Home selected, whose `tabs` SwiftUI has built, every
     /// one unless the test says otherwise. A covered window has something
@@ -166,8 +169,12 @@ final class NavigationProbe {
     func fail(_ gameID: Int) {
         for (id, open) in openFetches where open.ogsGameID == gameID {
             openFetches[id] = nil
-            // Home says so in an alert over its list and keeps the open.
-            if open.rootView != .home { window.clearPendingGameOpen(id: id) }
+            if open.rootView != .home {
+                window.clearPendingGameOpen(id: id)
+            } else if window.gameOpenToFetch(in: .home)?.id == id {
+                // Home says so in an alert over its list and keeps the open.
+                homesAlert = id
+            }
         }
         loads.fail(gameID)
         settleViews()
@@ -317,18 +324,17 @@ final class NavigationProbe {
 
     /// Home and Public games take up a game opened in their tab once. It
     /// must be fetched, and clears the screens over the list, if the open
-    /// says so, while it loads. A newer open, or none, ends the one before.
-    /// As the list appears again, an open under way carries on, and one
-    /// whose fetch failed starts over (c3e84ff4).
+    /// says so, while it loads. A newer open, or none to fetch, ends the
+    /// fetch before it and takes Home's alert away. As the list appears
+    /// again, an open under way carries on, and one whose fetch failed
+    /// starts over (c3e84ff4).
     private func takeUpOpen(in tab: RootView, listAppears: Bool) {
-        let open = window.pendingGameOpen?.rootView == tab ? window.pendingGameOpen : nil
-        guard let open else {
-            openTakenUp[tab] = nil
-            return
-        }
-        if openTakenUp[tab] == open.id, !listAppears || openFetches[open.id] != nil { return }
-        if let previous = openTakenUp[tab], previous != open.id { openFetches[previous] = nil }
-        openTakenUp[tab] = open.id
+        let open = window.gameOpenToFetch(in: tab)
+        if let open, openTakenUp[tab] == open.id, !listAppears || openFetches[open.id] != nil { return }
+        if let previous = openTakenUp[tab], previous != open?.id { openFetches[previous] = nil }
+        openTakenUp[tab] = open?.id
+        if tab == .home { homesAlert = nil }
+        guard let open else { return }
         window.stack(for: tab).clearTab(for: open)
         openFetches[open.id] = open
         fetchesStarted[open.ogsGameID, default: 0] += 1
