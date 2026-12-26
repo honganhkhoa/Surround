@@ -272,6 +272,14 @@ final class OGSServiceIsolationTests: XCTestCase {
         super.tearDown()
     }
 
+    #if targetEnvironment(simulator)
+    /// Apple gives a simulator tokens for the sandbox push service only, so a
+    /// registration that says "production" gets no push.
+    func testASimulatorRegistersForTheSandboxPushService() {
+        XCTAssertFalse(SurroundService.isProductionEnvironment())
+    }
+    #endif
+
     func testEnvironmentDerivesMatchingWebSocketOrigins() {
         XCTAssertEqual(OGSEnvironment.production.rootURL.absoluteString, "https://online-go.com")
         XCTAssertEqual(OGSEnvironment.production.websocketURL.absoluteString, "wss://online-go.com")
