@@ -1554,6 +1554,37 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 5) { home.exists && home.isHittable })
     }
 
+    func testMacBoardReadingDescribesThePendingStoneAndReturnsToTheLivePoint() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument],
+                            size: CGSize(width: 980, height: 660))
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Live board")
+        let board = element(id.gameBoard, in: app)
+        let original = try XCTUnwrap(board.value as? String)
+        XCTAssertEqual(board.label, "Go board")
+        XCTAssertTrue(original.contains("19 by 19"))
+        XCTAssertTrue(original.contains("last move at"))
+        let enter = macCommand("Game", "Enter Coordinate…", in: app)
+        enter.click()
+        let field = app.textFields["game.coordinate.field"].firstMatch
+        XCTAssertTrue(field.exists(within: 5))
+        field.typeText("a19")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            (board.value as? String)?.contains("pending stone at A19") == true
+        })
+        XCTAssertTrue(app.buttons["Submit move"].firstMatch.exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == original })
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            board.label == "Board preview" && board.value as? String != original
+        })
+    }
+
     func testMacCoordinateEntryCanOnlyStageALegalStone() throws {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

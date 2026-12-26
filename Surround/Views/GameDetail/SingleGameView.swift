@@ -448,7 +448,10 @@ struct SingleGameView: View {
 
     private var testBoardValue: String? {
         #if DEBUG && MAIN_APP
-        if SurroundUITestContract.isEnabled { return boardUITestAccessibilityValue }
+        if SurroundUITestContract.isEnabled,
+           !ProcessInfo.processInfo.arguments.contains(SurroundUITestContract.boardReadingLaunchArgument) {
+            return boardUITestAccessibilityValue
+        }
         #endif
         return nil
     }

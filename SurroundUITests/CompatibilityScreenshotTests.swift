@@ -717,7 +717,7 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
             for scene in scenes {
                 let name = "mac-accessibility-\(profile)-\(scene.rawValue)"
                 let app = launchApp(for: scene, catalystWindowSize: size, forceEnglishLocale: true,
-                                    accessibilityTraits: enhanced)
+                                    accessibilityTraits: enhanced, readsBoard: true)
                 defer { app.terminate() }
                 let window = stableAppWindow(in: app, requestedSize: size, captureName: name)
                 if enhanced {
@@ -894,7 +894,8 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
         useCatalystDefaultWindowSize: Bool = false,
         forceEnglishLocale: Bool = false,
         listingLocale: String? = nil,
-        accessibilityTraits: Bool = false
+        accessibilityTraits: Bool = false,
+        readsBoard: Bool = false
     ) -> XCUIApplication {
         setCaptureOrientation()
 
@@ -907,6 +908,9 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
             "-AppleInterfaceStyle",
             "Light",
         ]
+        if readsBoard {
+            launchArguments.append(SurroundUITestContract.boardReadingLaunchArgument)
+        }
         if accessibilityTraits {
             launchArguments += [
                 SurroundUITestContract.catalystAccessibilityLaunchArgument,
