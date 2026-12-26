@@ -1,0 +1,111 @@
+//
+//  MacSheetControls.swift
+//  Surround
+//
+
+#if targetEnvironment(macCatalyst)
+import SwiftUI
+
+/// Propose the final size on the first pass, before Catalyst tries to fit
+/// the navigation stack's scroll view. Keep a solid surface under empty
+/// spaces so the entire sheet accepts scroll-wheel events.
+private struct MacSheetSize: PresentationSizing {
+    let width: CGFloat
+    let height: CGFloat
+
+    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
+        ProposedViewSize(width: width, height: height)
+    }
+}
+
+extension View {
+    func macSheetSize(width: CGFloat, height: CGFloat) -> some View {
+        frame(width: width, height: height)
+            .background(Color(uiColor: .systemBackground))
+            .presentationBackground(.clear)
+            .presentationSizing(MacSheetSize(width: width, height: height))
+            .presentationBackgroundInteraction(.disabled)
+    }
+
+    func macFormRow() -> some View {
+        frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            .padding(.horizontal, 12)
+    }
+}
+
+struct MacFormGroup<Rows: View>: View {
+    @ViewBuilder let rows: () -> Rows
+
+    var body: some View {
+        let border = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            rows()
+        }
+        .background(Color(.secondarySystemBackground), in: border)
+        .overlay { border.strokeBorder(Color(.separator), lineWidth: 0.5).allowsHitTesting(false) }
+    }
+}
+
+/// A persistent button row outside the form's scrolling viewport.
+struct MacSheetFooter<Leading: View, Actions: View>: View {
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 10) {
+                leading()
+                Spacer(minLength: 0)
+                HStack(spacing: 8) { actions() }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .controlSize(.regular)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .frame(minHeight: 56)
+        }
+    }
+}
+
+/// SwiftUI's .checkbox is macOS-only. UISwitch provides the native
+/// checkbox, including its tappable title, in Catalyst's Mac idiom.
+struct MacCheckbox: UIViewRepresentable {
+    let title: String
+    @Binding var isOn: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    final class Coordinator: NSObject {
+        var binding: Binding<Bool>
+
+        init(binding: Binding<Bool>) { self.binding = binding }
+
+        @objc func changed(_ sender: UISwitch) {
+            guard sender.isEnabled, binding.wrappedValue != sender.isOn else { return }
+            binding.wrappedValue = sender.isOn
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(binding: $isOn) }
+
+    func makeUIView(context: Context) -> UISwitch {
+        let control = UISwitch()
+        control.preferredStyle = .checkbox
+        control.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+        control.setContentHuggingPriority(.required, for: .horizontal)
+        control.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return control
+    }
+
+    func updateUIView(_ control: UISwitch, context: Context) {
+        context.coordinator.binding = $isOn
+        if control.title != title { control.title = title }
+        control.isEnabled = enabled
+        if control.isOn != isOn { control.setOn(isOn, animated: false) }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISwitch, context: Context) -> CGSize? {
+        uiView.intrinsicContentSize
+    }
+}
+#endif

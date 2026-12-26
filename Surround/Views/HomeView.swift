@@ -1226,6 +1226,9 @@ struct HomeView: View {
                             .flatMap { $0.isNewGame ? $0 : nil }
                     ))
                     #endif
+                    #if targetEnvironment(macCatalyst)
+                    .toolbar(.hidden, for: .navigationBar)
+                    #else
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button(action: { nav.home.showingNewGameView = false }) {
@@ -1237,16 +1240,22 @@ struct HomeView: View {
                             )
                         }
                     }
+                    #endif
                     .environmentObject(ogs)
                     .environmentObject(nav)
             }
             .takesNavigation(of: nav)
+            #if targetEnvironment(macCatalyst)
+            .macSheetSize(width: 640, height: 560)
+            #else
             .presentationSizing(.page)
+            #endif
         }
         .sheet(isPresented: $nav.home.showingPreferredSettings) {
             AppNavigationStack {
                 PreferredSettingsView(startsCreatingNewSetting: preferredSettingsStartsWithNewSetting)
                     .navigationTitle("Preferred Settings")
+                    #if !targetEnvironment(macCatalyst)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button(action: { nav.home.showingPreferredSettings = false }) {
@@ -1254,10 +1263,14 @@ struct HomeView: View {
                             }
                         }
                     }
+                    #endif
                     .environmentObject(ogs)
                     .environmentObject(nav)
             }
             .takesNavigation(of: nav)
+            #if targetEnvironment(macCatalyst)
+            .macSheetSize(width: 640, height: 560)
+            #endif
         }
         .sheet(isPresented: $nav.home.showingSettings) {
             AppNavigationStack {

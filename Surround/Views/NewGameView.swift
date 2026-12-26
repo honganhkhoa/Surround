@@ -271,6 +271,44 @@ struct NewGameView: View {
     }
     
     var newGameOptionsPicker: some View {
+        #if targetEnvironment(macCatalyst)
+        VStack(spacing: 12) {
+            Text("New Game").font(.headline).accessibilityAddTraits(.isHeader)
+            Picker("New game option", selection: $newGameOption) {
+                Text("Quick Match").tag(NewGameOption.quickMatch)
+                Text("Open Challenges").tag(NewGameOption.openChallenges)
+                Text("Custom").tag(NewGameOption.custom)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 430)
+            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.newGameOptionPicker)
+            if displayedWaitingGames > 0 || ogs.pendingRengoGames > 0 {
+                HStack(spacing: 18) {
+                    if displayedWaitingGames > 0 {
+                        NavigationLink(value: StackRoute.waitingGames) {
+                            Text(displayedWaitingGames == 1
+                                 ? String(localized: "Searching for a game")
+                                 : String(localized: "Searching for \(displayedWaitingGames) games"))
+                        }
+                        .accessibilityHint("Show active searches")
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchWaitingBanner)
+                    }
+                    if ogs.pendingRengoGames > 0 {
+                        NavigationLink(value: StackRoute.waitingGames) {
+                            Text("\(ogs.pendingRengoGames) pending Rengo games ")
+                        }
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.newGameRengoWaiting)
+                    }
+                }
+                .buttonStyle(.borderless)
+            }
+        }
+        .padding(.top, 16)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity)
+        #else
         let eligibleRengoChallengesCount = ogs.eligibleOpenChallengeById.values.filter { $0.rengo }.count
         let eligibleOpenChallengesCount = ogs.eligibleOpenChallengeById.count
         
@@ -370,6 +408,7 @@ struct NewGameView: View {
             }
         }
         .padding(.horizontal, 18)
+        #endif
     }
     
     var body: some View {
@@ -401,7 +440,9 @@ struct NewGameView: View {
                 )
             } else {
                 newGameOptionsPicker
+                    #if !targetEnvironment(macCatalyst)
                     .background(Color(.systemGray6).shadow(radius: 2))
+                    #endif
 
                 if newGameOption == .custom {
                     CustomGameForm(draft: customGameDraft, onChooseOpponent: {
@@ -411,6 +452,17 @@ struct NewGameView: View {
                     OpenChallengesForm(
                         eligibleOpenChallenges: eligibleOpenChallenges
                     )
+                    #if targetEnvironment(macCatalyst)
+                    MacSheetFooter {
+                        if eligibleOpenChallenges.isEmpty {
+                            Text("There are currently no open challenges.").foregroundStyle(.secondary)
+                        }
+                    } actions: {
+                        Button("Done") { nav.home.showingNewGameView = false }
+                            .keyboardShortcut(.cancelAction)
+                            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.newGameClose)
+                    }
+                    #endif
                 }
             }
         }

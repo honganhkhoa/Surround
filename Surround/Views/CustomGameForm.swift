@@ -29,6 +29,9 @@ struct CustomGameForm: View {
     private let onChallengeCreated: (() -> Void)?
     private let onChooseOpponent: (() -> Void)?
     @StateObject private var draft: ChallengeDraft
+    #if targetEnvironment(macCatalyst)
+    @FocusState private var editingName: Bool
+    #endif
 
     init(
         initialChallenge: OGSChallengeTemplate? = nil,
@@ -489,6 +492,9 @@ struct CustomGameForm: View {
                 Text("Game name:")
                     .font(.subheadline)
                 TextField(defaultGameName, text: $draft.gameName)
+                    #if targetEnvironment(macCatalyst)
+                    .focused($editingName)
+                    #endif
                     .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.customGameName)
                     .submitLabel(.done)
                     .textFieldStyle(.roundedBorder)
@@ -590,7 +596,7 @@ struct CustomGameForm: View {
     }
     
     func createChallenge() {
-        if draft.isOpen || draft.opponent != nil {
+        if challengeCreatingCancellable == nil, draft.isOpen || draft.opponent != nil {
             self.challengeCreatingCancellable = ogs.sendChallenge(opponent: draft.isOpen ? nil : draft.opponent, challenge: draft.challenge).sink(
                 receiveCompletion: { _ in
                     self.challengeCreatingCancellable = nil
@@ -664,7 +670,9 @@ struct CustomGameForm: View {
             gameSpeedOptions
             rulesOptions
             otherOptions
+            #if !targetEnvironment(macCatalyst)
             actionButton
+            #endif
             if !isPreferredSettingMode {
                 previewSection
             }
@@ -677,6 +685,52 @@ struct CustomGameForm: View {
         .padding()
     }
 
+    #if targetEnvironment(macCatalyst)
+    private var macSubmitTitle: LocalizedStringKey {
+        if isPreferredSettingMode { return "Save" }
+        return isRematchMode || !draft.isOpen ? "Send challenge" : "Create challenge"
+    }
+
+    private var macActions: some View {
+        let submitting = challengeCreatingCancellable != nil || editPreferredSettingCancellable != nil
+            || createPreferredSettingCancellable != nil
+        let inNewGame = isChallengeCreationMode && !isRematchMode && onChallengeCreated == nil
+        return MacSheetFooter {
+            if submitting {
+                ProgressView().controlSize(.small)
+            } else if createButtonDisabled {
+                Text("You need to choose an opponent or make the challenge open.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } actions: {
+            Button("Cancel") {
+                if inNewGame { nav.home.showingNewGameView = false } else { dismiss() }
+            }
+            .keyboardShortcut(.cancelAction)
+            .accessibilityIdentifier(inNewGame ? SurroundUITestContract.AccessibilityID.newGameClose : "customGame.cancel")
+            Button(macSubmitTitle) {
+                guard !submitting, !createButtonDisabled else { return }
+                if isEditingPreferredSetting {
+                    saveEditedPreferredSetting()
+                } else if isCreatingPreferredSetting {
+                    createPreferredSetting()
+                } else {
+                    createChallenge()
+                }
+            }
+            .disabled(createButtonDisabled)
+            .buttonStyle(.borderedProminent)
+            // A profile's Challenge page is pushed in the main window.
+            // Limit Return to a sheet, outside the game-name editor.
+            .keyboardShortcut(editingName || onChallengeCreated != nil ? nil : .defaultAction)
+            .accessibilityIdentifier("customGame.submit")
+        }
+        .disabled(submitting)
+    }
+    #endif
+
     var body: some View {
         VStack(spacing: 0) {
             if isPreferredSettingMode {
@@ -688,6 +742,9 @@ struct CustomGameForm: View {
                 scrollContent
             }
             .scrollDismissesKeyboard(.interactively)
+            #if targetEnvironment(macCatalyst)
+            macActions
+            #endif
         }
         .modifier(ChangeHandlersBase(
             challenge: $draft.challenge,
@@ -729,6 +786,7 @@ struct CustomGameForm: View {
                 }
             }
         }
+        #if !targetEnvironment(macCatalyst)
         .toolbar {
             if isPreferredSettingMode {
                 ToolbarItem(placement: .confirmationAction) {
@@ -741,6 +799,10 @@ struct CustomGameForm: View {
                 }
             }
         }
+        #endif
+        #if targetEnvironment(macCatalyst)
+        .accessibilityElement(children: .contain)
+        #endif
         .accessibilityIdentifier(
             SurroundUITestContract.AccessibilityID.screenCustomGame
         )

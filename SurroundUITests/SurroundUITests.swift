@@ -1783,6 +1783,41 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         checkTitleBar()
     }
 
+    func testMacNewGameUsesNativeSelectionsAndKeepsSearchActionsSeparate() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([], size: CGSize(width: 900, height: 600))
+        tap(id.homeNewGame, in: app)
+        let recap = element(id.quickMatchRecap, in: app)
+        let find = element(id.quickMatchFind, in: app, matching: .button)
+        let close = macNewGameClose(in: app)
+        let nine = element(id.quickMatchBoardSize(9), in: app)
+        let rapid = element(id.quickMatchSpeed("rapid"), in: app)
+        XCTAssertEqual(close.frame.midY, find.frame.midY, accuracy: 3)
+        XCTAssertLessThan(close.frame.midX, find.frame.midX)
+        XCTAssertGreaterThan(find.frame.minY, rapid.frame.maxY)
+        XCTAssertTrue(find.isEnabled)
+        click(nine, name: "Deselect the only board size")
+        XCTAssertTrue(pollUntil(timeout: 5) { !find.isEnabled })
+        click(nine, name: "Select 9 by 9")
+        click(rapid, name: "Deselect the only speed")
+        XCTAssertTrue(pollUntil(timeout: 5) { !find.isEnabled })
+        click(rapid, name: "Select Rapid")
+        XCTAssertTrue(pollUntil(timeout: 5) { find.isEnabled && recap.label.contains("Rapid") })
+        keepWindowScreenshots("New Game at minimum window size", in: app)
+
+        app.typeKey(.return, modifierFlags: [])
+        let searching = element(id.quickMatchSearching, in: app)
+        element(id.quickMatchCancel, in: app, matching: .button)
+        XCTAssertFalse(rapid.isEnabled)
+        XCTAssertFalse(nine.isEnabled)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(searching.exists, "Return must not withdraw the search.")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitForAbsence(recap, timeout: stateSettleTimeout))
+        element(id.screenHome, in: app)
+    }
+
     func testMacHomeNewGameAndPreferredSettings() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

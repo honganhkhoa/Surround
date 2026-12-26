@@ -221,6 +221,22 @@ struct PreferredSettingsView: View {
                     .navigationBarTitleDisplayMode(.inline)
                 }
             }
+            #if targetEnvironment(macCatalyst)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                MacSheetFooter {
+                    Button("New Setting…", systemImage: "plus") {
+                        creatingNewPreferredSetting = true
+                    }
+                    .accessibilityIdentifier("preferredSettings.create")
+                } actions: {
+                    Button("Done") { nav.home.showingPreferredSettings = false }
+                        .keyboardShortcut(.defaultAction)
+                        .accessibilityIdentifier("preferredSettings.done")
+                }
+                .background(.background)
+            }
+            #else
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(action: {
@@ -230,6 +246,7 @@ struct PreferredSettingsView: View {
                     }
                 }
             }
+            #endif
     }
 }
 

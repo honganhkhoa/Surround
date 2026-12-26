@@ -213,6 +213,7 @@ private struct RematchChallengeSheet: View {
             )
             .navigationTitle("Rematch")
             .navigationBarTitleDisplayMode(.inline)
+            #if !targetEnvironment(macCatalyst)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
@@ -220,7 +221,11 @@ private struct RematchChallengeSheet: View {
                     }
                 }
             }
+            #endif
         }
+        #if targetEnvironment(macCatalyst)
+        .macSheetSize(width: 640, height: 560)
+        #endif
     }
 }
 

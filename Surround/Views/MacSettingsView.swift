@@ -21,18 +21,7 @@ struct MacBrowserSheet<Content: View>: View {
     let close: () -> Void
     @ViewBuilder let content: () -> Content
 
-    // Catalyst can present the navigation stack before its scroll view
-    // finishes fitting. Give the sheet its final size from the outset.
-    private struct Sizing: PresentationSizing {
-        let side: CGFloat = 600
-
-        func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
-            ProposedViewSize(width: side, height: side)
-        }
-    }
-
     var body: some View {
-        let sizing = Sizing()
         VStack(spacing: 0) {
             AppNavigationStack { content() }
             Divider()
@@ -42,14 +31,7 @@ struct MacBrowserSheet<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding()
         }
-        .frame(width: sizing.side, height: sizing.side)
-        // Give the sheet its own opaque surface. With the default
-        // presentation background, Catalyst drops wheel events over
-        // the spaces between theme tiles.
-        .background(Color(uiColor: .systemBackground))
-        .presentationBackground(.clear)
-        .presentationSizing(sizing)
-        .presentationBackgroundInteraction(.disabled)
+        .macSheetSize(width: 600, height: 600)
     }
 }
 
