@@ -5759,7 +5759,7 @@ final class SurroundThemeTests: XCTestCase {
                 -> (pixels: [UInt8], width: Int, height: Int) {
                 var material = appearance
                 if untinted { material.stoneImages?.tint = .white }
-                return try nativeMaterialPixels(ZStack(alignment: .topLeading) {
+                let room = ZStack(alignment: .topLeading) {
                     Color(red: 0.48, green: 0.48, blue: 0.48)
                     if light && !lightAboveBoards {
                         ChristmasKeepsakesWindowLight(size: scene, scheme: scheme)
@@ -5800,7 +5800,15 @@ final class SurroundThemeTests: XCTestCase {
                 .environment(\.surroundTheme, .christmasKeepsakes)
                 .environment(\.boardAppearance, material)
                 .environment(\.colorScheme, scheme)
-                .environment(\.displayScale, 3))
+                .environment(\.displayScale, 3)
+                #if targetEnvironment(macCatalyst)
+                // On Catalyst two snapshots of the same unlit scene can
+                // differ by a channel unit. Own the buffer for this exact
+                // comparison, retaining the 3x scale and wrong-layer control.
+                return try nativeMaterialPixelsUsingDirectContext(room)
+                #else
+                return try nativeMaterialPixels(room)
+                #endif
             }
             let baseline = try render(light: false)
             let lit = try render(light: true)
