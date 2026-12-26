@@ -54,6 +54,8 @@ enum SurroundUITestContract {
         "--surround-catalyst-window-size"
     static let catalystDefaultWindowSizeLaunchArgument =
         "--surround-catalyst-default-window-size"
+    static let catalystAccessibilityLaunchArgument =
+        "--surround-catalyst-accessibility-traits"
     static let appStoreScreenshotWidgetProofTokenLaunchArgument =
         "--surround-app-store-screenshot-widget-proof-token"
     static let screenshotWidgetFixtureCleanupLaunchArgument =

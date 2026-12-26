@@ -716,6 +716,12 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
             effectiveGeometryObservation?.invalidate()
             effectiveGeometryObservation = nil
             ownsWindowScene = false
+            // This view exists only in the offline Debug fixture. Apply
+            // traits to that window and leave system preferences alone.
+            if requestsAccessibilityTraits, let window {
+                window.traitOverrides.accessibilityContrast = .high
+                window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+            }
             updateAccessibilityGeometry()
             guard let windowScene = window?.windowScene else { return }
 
@@ -982,14 +988,22 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
             let presentation = window?.windowScene?.isFullScreen == true
                 ? "full-screen"
                 : "windowed"
-            let geometryComponents = [
+            var geometryComponents = [
                 contentGeometry,
                 "window-\(windowGeometry)",
                 "system-\(systemGeometry)",
                 presentation,
             ]
+            if requestsAccessibilityTraits, traitCollection.accessibilityContrast == .high,
+               traitCollection.preferredContentSizeCategory == .accessibilityExtraLarge {
+                geometryComponents.append("high-contrast-ax3")
+            }
             accessibilityValue = geometryComponents.joined(separator: "|")
         }
+
+        private let requestsAccessibilityTraits = ProcessInfo.processInfo.arguments.contains(
+            SurroundUITestContract.catalystAccessibilityLaunchArgument
+        )
 
         private func formattedGeometry(_ size: CGSize?) -> String {
             guard let size else { return "unavailable" }

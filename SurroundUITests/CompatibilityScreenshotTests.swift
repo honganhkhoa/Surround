@@ -699,6 +699,61 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
     }
 
     #if targetEnvironment(macCatalyst)
+    /// The Mac audit includes system-owned controls. Keep all findings
+    /// and their windows for review. In strict mode also fail the run at
+    /// the end so every scene gets a report even if Home has an issue.
+    func testMacAccessibilityReview() throws {
+        guard let mode = ProcessInfo.processInfo.environment["SURROUND_MAC_ACCESSIBILITY_REVIEW"] else {
+            throw XCTSkip("Set SURROUND_MAC_ACCESSIBILITY_REVIEW to report or strict for a desktop review.")
+        }
+        guard ["report", "strict"].contains(mode) else { return XCTFail("Expected report or strict.") }
+        let size = CGSize(width: 900, height: 600)
+        let scenes: [SurroundUITestContract.CompatibilityScene] = [
+            .home, .activeGameBoard, .gameAnalysis, .publicGames, .messagesInbox,
+        ]
+        var total = 0
+        for enhanced in [false, true] {
+            let profile = enhanced ? "dark-high-contrast-ax3" : "light"
+            for scene in scenes {
+                let name = "mac-accessibility-\(profile)-\(scene.rawValue)"
+                let app = launchApp(for: scene, catalystWindowSize: size, forceEnglishLocale: true,
+                                    accessibilityTraits: enhanced)
+                defer { app.terminate() }
+                let window = stableAppWindow(in: app, requestedSize: size, captureName: name)
+                if enhanced {
+                    let traits = catalystWindowGeometryProbe(in: window).value as? String
+                    XCTAssertTrue(traits?.hasSuffix("|high-contrast-ax3") == true,
+                                  "The fixture must confirm the larger text and contrast traits.")
+                }
+                let capture = XCTAttachment(screenshot: window.screenshot(), quality: .original)
+                capture.name = name
+                capture.lifetime = .keepAlways
+                add(capture)
+
+                var issues = [[String: String]]()
+                try app.performAccessibilityAudit { issue in
+                    var record = ["summary": issue.compactDescription, "detail": issue.detailedDescription,
+                                  "type": String(issue.auditType.rawValue)]
+                    if let element = issue.element, element.exists {
+                        record["identifier"] = element.identifier
+                        record["label"] = element.label
+                        record["frame"] = String(describing: element.frame)
+                    }
+                    issues.append(record)
+                    return true
+                }
+                let report = try JSONSerialization.data(withJSONObject: issues, options: [.prettyPrinted, .sortedKeys])
+                let attachment = XCTAttachment(data: report, uniformTypeIdentifier: "public.json")
+                attachment.name = "\(name)-issues"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+                print("\(name) \(issues.count) findings")
+                total += issues.count
+            }
+        }
+        if mode == "strict" { XCTAssertEqual(total, 0, "See the audit reports attached to this run.") }
+    }
+
     /// An opt-in native screenshot pilot. Keep the 36-window compatibility
     /// matrix independent of the locale, file names and store dimensions.
     func testMacNativeListingScreenshots() throws {
@@ -838,7 +893,8 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
         catalystWindowSize: CGSize? = nil,
         useCatalystDefaultWindowSize: Bool = false,
         forceEnglishLocale: Bool = false,
-        listingLocale: String? = nil
+        listingLocale: String? = nil,
+        accessibilityTraits: Bool = false
     ) -> XCUIApplication {
         setCaptureOrientation()
 
@@ -851,6 +907,12 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
             "-AppleInterfaceStyle",
             "Light",
         ]
+        if accessibilityTraits {
+            launchArguments += [
+                SurroundUITestContract.catalystAccessibilityLaunchArgument,
+                SurroundUITestContract.appearanceLaunchArgument, "dark",
+            ]
+        }
         if let listingLocale {
             launchArguments += [
                 "-AppleLanguages", "(\(listingLocale))",
