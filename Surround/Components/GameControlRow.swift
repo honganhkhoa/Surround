@@ -243,19 +243,26 @@ struct GamePlayControls {
     let hasPreview: Bool
     let endPreview: () -> Void
 
+    var blocked: Bool { state.blocksGameActions || ogs.hasPendingMove(in: game) }
+
+    // A realtime move and the clock's new current player arrive separately.
+    var canPlay: Bool {
+        game.isUserTurn && game.userStoneColor == game.currentPosition.nextToMove
+    }
+
     var availability: GamePlayAvailability {
         let accepts = game.userStoneColor.map {
             game.gamePhase == .stoneRemoval && game.removedStonesAccepted[$0] != game.currentPosition.removedStones
         } ?? false
         return GamePlayAvailability(
             isPlaying: game.isUserPlaying && (game.gamePhase == .play || game.gamePhase == .stoneRemoval),
-            turn: game.isUserTurn, inPlay: game.gamePhase == .play,
+            turn: canPlay, inPlay: game.gamePhase == .play,
             handicapPlacement: game.gameData?.freeHandicapPlacement == true
                 && game.currentPosition.lastMoveNumber < (game.gameData?.handicap ?? 0),
             canCancel: game.canBeCancelled, canUndo: game.undoable, hasUndoRequest: game.hasCurrentUndoRequest,
             needsScoreAcceptance: accepts, allowsEstimate: !(game.isUserPlaying && game.gameData?.disableAnalysis == true),
             connected: ogs.socketStatus == .connected,
-            blocked: state.blocksGameActions || state.confirmation != nil || state.rematchPresentation != nil
+            blocked: blocked || state.confirmation != nil || state.rematchPresentation != nil
                 || state.coordinateRequest != nil,
             preview: analysis || hasPreview || game.currentPosition.estimatedScores != nil,
             pending: pendingMove.wrappedValue
@@ -268,7 +275,10 @@ struct GamePlayControls {
     }
 
     func submit(_ move: Move) {
-        guard !state.blocksGameActions, ogs.socketStatus == .connected else { return }
+        guard !blocked, canPlay, !game.hasCurrentUndoRequest, ogs.socketStatus == .connected,
+              case .placeStone = move, pendingMove.wrappedValue == move,
+              let placed = pendingPosition.wrappedValue, placed.previousPosition === game.currentPosition,
+              placed.lastMove == move else { return }
         let moveBinding = pendingMove, positionBinding = pendingPosition
         state.submitMove(move, game: game, using: ogs, reviewCoordinator: appReviewCoordinator) {
             moveBinding.wrappedValue = nil
@@ -277,14 +287,14 @@ struct GamePlayControls {
     }
 
     func estimate() {
-        guard !state.blocksGameActions else { return }
+        guard !blocked else { return }
         endPreview()
         clear()
         state.estimateTerritory(game: game, using: ogs)
     }
 
     func confirm(_ kind: GameControlConfirmation.Kind) {
-        guard !state.blocksGameActions, ogs.socketStatus == .connected, kind.applies(to: game) else { return }
+        guard !blocked, ogs.socketStatus == .connected, kind.applies(to: game) else { return }
         state.confirm(kind, gameID: game.ID, accountID: ogs.user?.id)
     }
 
@@ -299,10 +309,7 @@ struct GamePlayControls {
                 gameID: game.ID, accountID: account, position: game.currentPosition,
                 allowsSelfCapture: game.gameData?.allowSelfCapture ?? false)
         case .submit:
-            guard let move = pendingMove.wrappedValue, case .placeStone = move,
-                  let placed = pendingPosition.wrappedValue, placed.previousPosition === game.currentPosition,
-                  placed.lastMove == move else { return }
-            submit(move)
+            if let move = pendingMove.wrappedValue { submit(move) }
         case .clear: clear()
         case .pass: confirm(.pass)
         case .cancel: confirm(.cancel)
@@ -354,7 +361,7 @@ struct GameControlRow: View {
     @Setting(.autoSubmitForCorrespondenceGames) var autoSubmitForCorrespondenceGames: Bool
 
     private var blocksGameActions: Bool {
-        state.blocksGameActions || ogs.socketStatus != .connected
+        controls.blocked || ogs.socketStatus != .connected
     }
 
     /// An action that needs the connection: disabled at once while the
@@ -517,7 +524,7 @@ struct GameControlRow: View {
                     }
                     Button(action: { controls.estimate() }) {
                         Label("Estimate score", systemImage: "dot.squareshape.split.2x2")
-                    }.disabled(state.blocksGameActions || (
+                    }.disabled(controls.blocked || (
                         game.isUserPlaying
                         && (game.gameData?.disableAnalysis ?? false)
                     ))
@@ -662,9 +669,9 @@ struct GameControlRow: View {
                 // The persistent recovery banner owns Refresh; normal scoring
                 // actions stay unavailable until a fresh snapshot arrives.
                 EmptyView()
-            } else if !state.isBusy {
+            } else if !state.isBusy && !ogs.hasPendingMove(in: game) {
                 if let userColor = game.userStoneColor {
-                    let isUserTurnToPlay = game.gamePhase == .play && game.isUserTurn
+                    let isUserTurnToPlay = controls.canPlay
                     let userNeedsToAcceptStoneRemoval =
                         game.isUserPlaying
                         && game.gamePhase == .stoneRemoval
@@ -851,6 +858,7 @@ struct GameControlPresentation: ViewModifier {
     private var coordinateStillApplies: Bool {
         guard let request = state.coordinateRequest else { return true }
         return showsLivePosition && request.matches(game, account: ogs.user?.id)
+            && !ogs.hasPendingMove(in: game)
             && state.matches(gameID: game.ID, accountID: ogs.user?.id)
             && !state.blocksGameActions && state.confirmation == nil && state.rematchPresentation == nil
             && pendingMove.wrappedValue == nil && ogs.socketStatus == .connected && ogs.superchatCover == nil
@@ -864,7 +872,7 @@ struct GameControlPresentation: ViewModifier {
     /// Once a move, a phase change or the result rules its action out, it
     /// closes, and an answer already on its way is dropped.
     private var confirmationStillApplies: Bool {
-        state.confirmation.map { $0.kind.applies(to: game) } ?? true
+        state.confirmation.map { !ogs.hasPendingMove(in: game) && $0.kind.applies(to: game) } ?? true
     }
 
     private func confirmationAlert(
@@ -908,7 +916,7 @@ struct GameControlPresentation: ViewModifier {
               state.matches(
                 gameID: confirmation.gameID,
                 accountID: confirmation.accountID
-              ), !state.blocksGameActions, ogs.socketStatus == .connected,
+              ), !state.blocksGameActions, !ogs.hasPendingMove(in: game), ogs.socketStatus == .connected,
               confirmation.kind.applies(to: game) else { return }
         switch confirmation.kind {
         case .pass:

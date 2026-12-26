@@ -201,7 +201,7 @@ struct SingleGameView: View {
         Binding(
             get: { stoneRemovalSelectedPoints },
             set: { points in
-                guard !gameControlState.blocksGameActions else { return }
+                guard !blocksLiveGameActions else { return }
                 stoneRemovalSelectedPoints = points
                 // A board commit is an action even when the same group remains
                 // selected after an unconfirmed request and explicit refresh.
@@ -333,7 +333,7 @@ struct SingleGameView: View {
     private var displayedChatItem: ChatLogSelection? {
         guard !zenMode else { return nil }
         if let hoveredChatItem, showsChatPanel, isChatRouteActive,
-           !analysisEstimate.isActive, !gameControlState.blocksGameActions,
+           !analysisEstimate.isActive, !blocksLiveGameActions,
            game.currentPosition.estimatedScores == nil,
            gameControlState.confirmation == nil {
             return hoveredChatItem
@@ -406,8 +406,9 @@ struct SingleGameView: View {
                 BoardView(
                     boardPosition: game.currentPosition,
                     showsCoordinate: showsBoardCoordinates,
-                    playable: game.isUserTurn && !gameControlState.blocksGameActions && ogs.socketStatus == .connected,
-                    stoneRemovable: game.isUserPlaying && game.gamePhase == .stoneRemoval && !gameControlState.blocksGameActions && ogs.socketStatus == .connected,
+                    playable: game.isUserTurn && game.userStoneColor == game.currentPosition.nextToMove
+                        && !blocksLiveGameActions && ogs.socketStatus == .connected,
+                    stoneRemovable: game.isUserPlaying && game.gamePhase == .stoneRemoval && !blocksLiveGameActions && ogs.socketStatus == .connected,
                     stoneRemovalOption: stoneRemovalOption,
                     newMove: $pendingMove,
                     newPosition: $pendingPosition,
@@ -870,7 +871,7 @@ struct SingleGameView: View {
     /// keeps: never from what a layout drew.
     private var connectionPlacement: GameConnectionPlacement {
         GameConnectionPlacement(GameConnectionPlacement.Input(
-            game: game, blocksActions: gameControlState.blocksGameActions, panel: interaction.panel,
+            game: game, blocksActions: blocksLiveGameActions, panel: interaction.panel,
             restoresChatPanel: restoresChatPanel, showsChatPreview: showsChatPreview,
             isVerticalToolbar: isVerticalToolbar, isZen: zenMode, isCatalyst: Self.isCatalyst
         ))
@@ -910,10 +911,14 @@ struct SingleGameView: View {
         actionRow()
     }
 
+    private var blocksLiveGameActions: Bool {
+        gameControlState.blocksGameActions || ogs.hasPendingMove(in: game)
+    }
+
     private var canLeavePage: Bool {
         pendingMove == nil && analyticsPendingMove == nil && stoneRemovalSelectedPoints.isEmpty
             && !chatSession.hasUnsentDraft && !chatSession.isSending && variationShareDraft.wrappedValue == nil
-            && !gameControlState.blocksGameActions && !conditionalMoveRequest.isBusy
+            && !blocksLiveGameActions && !conditionalMoveRequest.isBusy
             && gameControlState.confirmation == nil && gameControlState.rematchPresentation == nil
             && gameControlState.coordinateRequest == nil
     }
@@ -1273,7 +1278,7 @@ struct SingleGameView: View {
                                     showsCurrentPlayerOnly: plan.showsCurrentPlayerClockOnly,
                                     fullCardScale: plan.fullClockScale,
                                     showsRoleNames: plan.hidesIdentity && !zenMode && dynamicTypeSize.isAccessibilitySize,
-                                    blocksGameActions: gameControlState.blocksGameActions,
+                                    blocksGameActions: blocksLiveGameActions,
                                     showsStatus: true, connection: clockConnection)
                     .gameDetailSlot(.clocks, plan: plan)
                 recoveryBanner

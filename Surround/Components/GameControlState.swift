@@ -71,7 +71,7 @@ struct GameControlConfirmation: Identifiable {
 
         func applies(to game: Game) -> Bool {
             switch self {
-            case .pass: return game.gamePhase == .play && game.isUserTurn
+            case .pass: return game.isUserTurn && game.userStoneColor == game.currentPosition.nextToMove
             case .resume: return game.isUserPlaying && game.gamePhase == .stoneRemoval
             case .resign: return game.isUserPlaying && game.gamePhase != .finished && !game.canBeCancelled
             case .cancel: return game.isUserPlaying && game.canBeCancelled
@@ -316,6 +316,10 @@ final class GameControlState: ObservableObject {
         reviewCoordinator: AppReviewCoordinator?,
         onConfirmed: @escaping () -> Void
     ) -> Bool {
+        guard !ogs.hasPendingMove(in: game) else { return false }
+        if game.gameData != nil, ogs.socketStatus == .connected {
+            guard game.isUserTurn, game.userStoneColor == game.currentPosition.nextToMove else { return false }
+        }
         let userID = ogs.user?.id
         let submittedPosition = game.currentPosition
         let expectedMoveNumber = submittedPosition.lastMoveNumber + 1
@@ -341,10 +345,9 @@ final class GameControlState: ObservableObject {
                 }
                 let submission = ogs.submitMove(move: move, forGame: game)
                 answer = submission
-                return submission
-                    .zip(game.$currentPosition.filter {
-                        $0.lastMoveNumber != submittedPosition.lastMoveNumber
-                    }.setFailureType(to: Error.self))
+                return submission.zip(ogs.positionAfterSubmission(
+                    in: game, from: submittedPosition.lastMoveNumber
+                ))
             },
             receiveValue: { _, confirmedPosition in
                 if let reviewSubmission {

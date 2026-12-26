@@ -975,6 +975,21 @@ class OGSService: ObservableObject {
         [Int: PendingConditionalMoveSubmission]()
     @Published private(set) var conditionalMoveSubmissionGameIDs = Set<Int>()
 
+    /// All windows on this account share the same live turn. Neither a
+    /// cancelled view subscription nor an acknowledgement by itself means
+    /// the board is ready for another move.
+    private final class PendingMoveSubmission {
+        let id = UUID()
+        let fromMoveNumber: Int
+        var waitingForSnapshot = false
+        var timeout: DispatchWorkItem?
+
+        init(fromMoveNumber: Int) { self.fromMoveNumber = fromMoveNumber }
+        deinit { timeout?.cancel() }
+    }
+    private struct MoveAlreadySubmitted: Error {}
+    @Published private var pendingMoveSubmissions = [Int: PendingMoveSubmission]()
+
     /// Account-scoped configuration, session metadata, caches, and read state.
     let preferences: UserDefaults
     private let remoteSettingStore: OGSRemoteSetting
@@ -1877,6 +1892,11 @@ class OGSService: ObservableObject {
     private func onWebsocketServerEvent(name eventName: String, data: Any?) {
         switch eventName {
         case "surround/socketClosed":
+            // Reconnecting restores a snapshot for each desired game.
+            for pending in pendingMoveSubmissions.values {
+                pending.timeout?.cancel()
+                pending.waitingForSnapshot = true
+            }
             receivesGameCount = false
             publicGameQuery = nil
             publicGameLoad = .idle
@@ -2209,6 +2229,10 @@ class OGSService: ObservableObject {
                 // is incomplete. Finish transport recovery so later move gaps
                 // can recover independently of these missing player records.
                 finishGameResynchronization(gameID: ogsGameId)
+                if let pending = pendingMoveSubmissions[ogsGameId],
+                   pending.waitingForSnapshot || connectedGame.currentPosition.lastMoveNumber != pending.fromMoveNumber {
+                    pendingMoveSubmissions[ogsGameId] = nil
+                }
                 if self.activeGames[ogsGameId] != nil {
                     preferences[.latestOGSOverviewOutdated] = true
                 }
@@ -2246,6 +2270,7 @@ class OGSService: ObservableObject {
                 try connectedGame.makeMove(
                     move: column == -1 ? .pass : .placeStone(row, column)
                 )
+                finishSubmittedMove(gameID: ogsGameId)
             } catch {
                 requestGameResynchronization(
                     gameID: ogsGameId,
@@ -2316,6 +2341,7 @@ class OGSService: ObservableObject {
             }
             let moveCount = OGSUndoRequest.positiveMoveCount(from: data) ?? undoRequest.moveCount
             connectedGame.undoLastMoves(count: moveCount)
+            finishSubmittedMove(gameID: ogsGameId)
         case "undo_requested":
             if let data, let undoRequest = OGSUndoRequest(payload: data) {
                 connectedGame.undoRequest = undoRequest
@@ -2342,6 +2368,7 @@ class OGSService: ObservableObject {
         case "phase":
             if let phase = OGSGamePhase(rawValue: data as? String ?? "") {
                 connectedGame.gamePhase = phase
+                if phase != .play { finishSubmittedMove(gameID: ogsGameId) }
                 failConditionalMoveSubmissionIfStale(
                     gameID: ogsGameId,
                     game: connectedGame
@@ -4153,6 +4180,7 @@ class OGSService: ObservableObject {
     /// Invalidates all model and chat subscriptions owned by the previous
     /// authentication context. This must run before closing the socket.
     private func invalidateAllGameConnections() {
+        pendingMoveSubmissions.removeAll()
         failAllConditionalMoveSubmissions(
             with: OGSServiceError.conditionalMovesUpdateInterrupted
         )
@@ -4208,6 +4236,7 @@ class OGSService: ObservableObject {
         // callback that follows will then see the remaining owners, if any.
         if desired.chatByOwner.isEmpty {
             desiredGameConnections[gameID] = nil
+            finishSubmittedMove(gameID: gameID)
             unresolvedRengoPlayersAfterSnapshot[gameID] = nil
             finishGameResynchronization(gameID: gameID)
             gameDetailCancellable.removeValue(forKey: gameID)?.cancel()
@@ -4677,6 +4706,40 @@ class OGSService: ObservableObject {
         submission.promise(result)
     }
 
+    func hasPendingMove(in game: Game) -> Bool {
+        guard let id = game.ogsID else { return false }
+        return pendingMoveSubmissions[id] != nil
+    }
+
+    private func finishSubmittedMove(gameID: Int, id: UUID? = nil) {
+        guard let pending = pendingMoveSubmissions[gameID], id == nil || id == pending.id else { return }
+        pendingMoveSubmissions[gameID] = nil
+    }
+
+    /// A successful acknowledgement can arrive without a move event.
+    /// A fresh realtime snapshot settles that wait even if the game did
+    /// not advance. Cached overviews assigning gameData cannot do that.
+    func positionAfterSubmission(in game: Game, from moveNumber: Int) -> AnyPublisher<BoardPosition, Error> {
+        let recovered = authoritativeGameSnapshots
+            .filter { [weak self] in $0 === game && self?.hasPendingMove(in: game) == false }
+            .map { $0.currentPosition }
+        let ended = authoritativeGamePhases
+            .filter { $0.game === game && $0.phase != .play }
+            .map { $0.game.currentPosition }
+        return game.$currentPosition.filter { $0.lastMoveNumber != moveNumber }
+            .merge(with: recovered, ended)
+            .prefix(1).setFailureType(to: Error.self).eraseToAnyPublisher()
+    }
+
+    private func recoverSubmittedMove(gameID: Int, id: UUID) {
+        guard let pending = pendingMoveSubmissions[gameID], pending.id == id,
+              !pending.waitingForSnapshot else { return }
+        pending.waitingForSnapshot = true
+        // The next connection already requests a fresh board.
+        guard ogsWebsocket.opened else { return }
+        requestGameResynchronization(gameID: gameID, reason: "waiting for a submitted move")
+    }
+
     func submitMove(move: Move, forGame game: Game) -> AnyPublisher<Void, Error> {
         return Future<Void, Error> { promise in
             #if DEBUG && MAIN_APP
@@ -4692,16 +4755,36 @@ class OGSService: ObservableObject {
                 promise(.failure(OGSServiceError.invalidJSON))
                 return
             }
-            self.ogsWebsocket.emit(command: "game/move", data: ["game_id": gameId, "move": move.toOGSString()]) { _, error in
+            guard self.pendingMoveSubmissions[gameId] == nil else {
+                promise(.failure(MoveAlreadySubmitted()))
+                return
+            }
+            let pending = PendingMoveSubmission(fromMoveNumber: game.currentPosition.lastMoveNumber)
+            let id = pending.id
+            if self.desiredGameConnections[gameId] != nil, self.socketStatus == .connected {
+                self.pendingMoveSubmissions[gameId] = pending
+            }
+            self.ogsWebsocket.emit(command: "game/move", data: ["game_id": gameId, "move": move.toOGSString()]) { [weak self] _, error in
                 if let error {
                     if error["not_sent"] == nil, error["encoding"] == nil,
                        error["connection"] != nil || error["timeout"] != nil {
+                        self?.recoverSubmittedMove(gameID: gameId, id: id)
                         promise(.failure(OGSMoveUnansweredError()))
                         return
                     }
+                    self?.finishSubmittedMove(gameID: gameId, id: id)
                     let message = error.map { "\($0.key): \($0.value)" }.joined(separator: ", ")
                     promise(.failure(OGSServiceError.loginError(error: message)))
                 } else {
+                    if let self, let pending = self.pendingMoveSubmissions[gameId], pending.id == id,
+                       !pending.waitingForSnapshot {
+                        let timeout = DispatchWorkItem { [weak self] in
+                            self?.recoverSubmittedMove(gameID: gameId, id: id)
+                        }
+                        pending.timeout = timeout
+                        DispatchQueue.main.asyncAfter(deadline: .now() + self.gameResynchronizationTimeout,
+                                                      execute: timeout)
+                    }
                     promise(.success(()))
                 }
             }

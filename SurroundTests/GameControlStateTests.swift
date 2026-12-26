@@ -40,12 +40,14 @@ final class GameControlStateTests: XCTestCase {
         var latency = 0.0
         var moves: [Any?] = []
         var moveCallbacks: [OGSWebsocketResultCallback] = []
+        var onGameConnect: (() -> Void)?
 
         func connect() {}
         func close() {}
         func reconnectIfNeeded() {}
         func closeThenReconnect() {}
         func emit(command: String, data: Any?, resultCallback: OGSWebsocketResultCallback?) {
+            if command == "game/connect" { onGameConnect?() }
             guard command == "game/move" else { return }
             moves.append(data)
             if let resultCallback { moveCallbacks.append(resultCallback) }
@@ -1265,6 +1267,148 @@ final class GameControlStateTests: XCTestCase {
     }
 
     @MainActor
+    func testTwoWindowsShareOneSubmissionUntilTheMoveArrives() throws {
+        let (game, service, socket) = try liveMoveFixture()
+        let gameID = try XCTUnwrap(game.ogsID)
+        let haptics = HapticsRecorder()
+        let first = GameControlState(haptics: haptics)
+        let second = GameControlState(haptics: haptics)
+
+        XCTAssertTrue(first.submitMove(.placeStone(1, 2), game: game, using: service, reviewCoordinator: nil) {})
+        XCTAssertTrue(service.hasPendingMove(in: game))
+        XCTAssertFalse(second.submitMove(.placeStone(3, 4), game: game, using: service, reviewCoordinator: nil) {})
+        XCTAssertFalse(second.isBusy)
+        XCTAssertEqual(haptics.events, ["commit"])
+
+        first.updateContext(gameID: .OGS(999), accountID: service.user?.id)
+        try XCTUnwrap(socket.moveCallbacks.first)(nil, nil)
+        drainMainQueue()
+        XCTAssertTrue(service.hasPendingMove(in: game), "The acknowledgement precedes the board")
+        XCTAssertFalse(second.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        XCTAssertEqual(socket.moves.count, 1)
+        socket.deliver("game/\(gameID)/move", ["move_number": 1, "move": [2, 1, 1_000]] as [String: Any])
+        XCTAssertFalse(service.hasPendingMove(in: game))
+        XCTAssertFalse(GameControlConfirmation.Kind.pass.applies(to: game), "The clock still says Black")
+        XCTAssertFalse(second.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        XCTAssertEqual(socket.moves.count, 1)
+    }
+
+    @MainActor
+    func testSocketReconnectCannotSendASecondMoveBeforeItsSnapshot() throws {
+        let payload = try liveGamePayload()
+        let (game, service, socket) = try openWindow(on: payload)
+        let id = try XCTUnwrap(game.ogsID)
+        let answer = service.submitMove(move: .pass, forGame: game)
+        XCTAssertTrue(service.hasPendingMove(in: game))
+        socket.opened = false
+        socket.deliver("surround/socketClosed", nil)
+        try XCTUnwrap(socket.moveCallbacks.first)(nil, ["connection": "closed"])
+        socket.opened = true
+        socket.deliver("surround/socketOpened", nil)
+        var rejected = false
+        let duplicate = service.submitMove(move: .placeStone(3, 4), forGame: game)
+            .sink(receiveCompletion: { if case .failure = $0 { rejected = true } },
+                  receiveValue: { XCTFail("A second move went out on a stale board") })
+        XCTAssertTrue(rejected)
+        XCTAssertTrue(service.hasPendingMove(in: game))
+        socket.deliver("game/\(id)/gamedata", payload)
+        XCTAssertFalse(service.hasPendingMove(in: game))
+        XCTAssertEqual(socket.moves.count, 1)
+        withExtendedLifetime((answer, duplicate)) {}
+    }
+
+    @MainActor
+    func testMoveRefusalReleasesJustThatGameForAnotherWindow() throws {
+        let (game, service, socket) = try liveMoveFixture()
+        var data = try XCTUnwrap(game.gameData)
+        data.gameId += 1
+        let other = Game(ogsGame: data)
+        other.ogs = service
+        service.connect(to: other, owner: .explicit(UUID()))
+        let first = GameControlState()
+        let second = GameControlState()
+        XCTAssertTrue(first.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        XCTAssertTrue(second.submitMove(.pass, game: other, using: service, reviewCoordinator: nil) {})
+        let third = GameControlState()
+        XCTAssertFalse(third.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        XCTAssertEqual(socket.moves.count, 2)
+        try XCTUnwrap(socket.moveCallbacks.first)(nil, ["error": "refused"])
+        drainMainQueue()
+        XCTAssertFalse(service.hasPendingMove(in: game))
+        XCTAssertTrue(service.hasPendingMove(in: other))
+        XCTAssertTrue(third.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        XCTAssertEqual(socket.moves.count, 3)
+        for answer in socket.moveCallbacks.dropFirst() { answer(nil, ["not_sent": "disconnected"]) }
+        drainMainQueue()
+        XCTAssertFalse(service.hasPendingMove(in: game))
+        XCTAssertFalse(service.hasPendingMove(in: other))
+    }
+
+    @MainActor
+    func testEarlierMoveAnswerDoesNotUnlockTheNextTurn() throws {
+        let (game, service, socket) = try liveMoveFixture()
+        let id = try XCTUnwrap(game.ogsID)
+        let first = GameControlState()
+        let second = GameControlState()
+        XCTAssertTrue(first.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        let answer = try XCTUnwrap(socket.moveCallbacks.first)
+        socket.deliver("game/\(id)/move", ["move_number": 1, "move": [-1, -1, 1_000]] as [String: Any])
+        socket.deliver("game/\(id)/move", ["move_number": 2, "move": [4, 4, 1_100]] as [String: Any])
+        XCTAssertTrue(second.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        answer(nil, ["connection": "closed"])
+        drainMainQueue()
+        XCTAssertTrue(service.hasPendingMove(in: game))
+        XCTAssertFalse(first.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        XCTAssertEqual(socket.moves.count, 2)
+        try XCTUnwrap(socket.moveCallbacks.last)(nil, ["error": "refused"])
+    }
+
+    @MainActor
+    func testMissingMoveEchoRequestsABoardAndNeverResubmits() throws {
+        let payload = try liveGamePayload()
+        let (game, service, socket) = try openWindow(on: payload, recoveryTimeout: 0.05)
+        let id = try XCTUnwrap(game.ogsID)
+        let first = GameControlState()
+        let reconnect = expectation(description: "Targeted game refresh after the acknowledgement")
+        socket.onGameConnect = { reconnect.fulfill() }
+        XCTAssertTrue(first.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        try XCTUnwrap(socket.moveCallbacks.first)(nil, nil)
+        socket.deliver("game/\(id)/gamedata", payload)
+        drainMainQueue()
+        XCTAssertTrue(first.isBusy, "An earlier snapshot did not answer that submission")
+        wait(for: [reconnect], timeout: 2)
+        XCTAssertTrue(service.hasPendingMove(in: game))
+        game.gameData = try XCTUnwrap(game.gameData)
+        XCTAssertTrue(service.hasPendingMove(in: game), "An overview cannot settle a missing echo")
+        socket.deliver("game/\(id)/gamedata", payload)
+        drainMainQueue()
+        XCTAssertFalse(first.isBusy)
+        XCTAssertFalse(service.hasPendingMove(in: game))
+        XCTAssertEqual(socket.moves.count, 1)
+    }
+
+    @MainActor
+    func testMoveTimeoutBlocksRetryUntilTheAuthoritativeBoardArrives() throws {
+        let payload = try liveGamePayload()
+        let (game, service, socket) = try openWindow(on: payload)
+        let id = try XCTUnwrap(game.ogsID)
+        let first = GameControlState()
+        let second = GameControlState()
+        XCTAssertTrue(first.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        try XCTUnwrap(socket.moveCallbacks.first)(nil, ["timeout": "no response"])
+        drainMainQueue()
+        XCTAssertFalse(first.isBusy)
+        XCTAssertTrue(service.hasPendingMove(in: game))
+        XCTAssertFalse(second.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        socket.deliver("game/\(id)/gamedata", ["not": "a game"])
+        XCTAssertTrue(service.hasPendingMove(in: game))
+        socket.deliver("game/\(id)/gamedata", payload)
+        XCTAssertTrue(second.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        XCTAssertEqual(socket.moves.count, 2)
+        try XCTUnwrap(socket.moveCallbacks.last)(nil, ["not_sent": "offline"])
+    }
+
+    @MainActor
     func testSubmittedStoneSoundsAtCommitAndItsEchoPlaysNothing() throws {
         let (game, service, socket) = try liveMoveFixture()
         let sounds = SoundCounter()
@@ -1853,10 +1997,11 @@ final class GameControlStateTests: XCTestCase {
         return payload
     }
 
-    /// One window on the game: its own service and socket, as each scene
-    /// has, signed in as Black, with its own model of the game.
+    /// An independent service signed in as Black. Actual app windows now
+    /// share the service, but separate sessions must still work in isolation.
     @MainActor
-    private func openWindow(on payload: [String: Any]) throws -> (Game, OGSService, MoveSocket) {
+    private func openWindow(on payload: [String: Any], recoveryTimeout: TimeInterval = 15)
+        throws -> (Game, OGSService, MoveSocket) {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let game = Game(ogsGame: try decoder.decode(
@@ -1878,7 +2023,7 @@ final class GameControlStateTests: XCTestCase {
             environment: OGSEnvironment(rootURL: URL(string: "https://ogs.test")!),
             httpClient: OGSOfflineRejectingHTTPClient(), preferences: preferences,
             ogsWebsocket: socket, connectsAutomatically: false,
-            installsObservers: false, initialState: initial
+            installsObservers: false, gameResynchronizationTimeout: recoveryTimeout, initialState: initial
         )
         game.ogs = service
         service.connect(to: game, owner: .explicit(UUID()))
