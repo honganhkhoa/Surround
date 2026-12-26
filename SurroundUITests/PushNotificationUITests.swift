@@ -23,8 +23,6 @@ final class PushNotificationUITests: SurroundJourneyUITestCase {
         let body: String
     }
 
-    /// The companion server's own text for this one lacks the full stop, so
-    /// the banner shows whether the extension ran.
     private let timeRunningOut = Push(
         kind: "timeRunningOut", gameID: 900_000_101, otherGameID: 900_000_102,
         title: "Time running out", body: "You have 12 hours to make your move in the game with Juniper."
@@ -82,6 +80,10 @@ final class PushNotificationUITests: SurroundJourneyUITestCase {
     private func receiveAndOpen(_ push: Push, in app: XCUIApplication) throws {
         let answer = try ask("send", kind: push.kind)
         XCTAssertEqual(answer["apnsStatuses"] as? [Int], [200], "Apple must take exactly one push: \(answer)")
+        // The server's own text can be word for word the extension's, so the
+        // runner changes what it sends. Otherwise a banner proves nothing here.
+        let sent = try XCTUnwrap((answer["sentBodies"] as? [String])?.first, "The runner must tell the text it sent: \(answer)")
+        XCTAssertFalse(sent.contains(push.body), "The text that was sent must differ from the extension's: \(sent)")
 
         let banner = springboard.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", push.title, push.body)).firstMatch

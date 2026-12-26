@@ -54,8 +54,8 @@ class SurroundService: NSObject, ObservableObject {
     }
     
 //    static let sgsRoot = "http://192.168.1.118:8000"
-    #if DEBUG && targetEnvironment(simulator)
-    static let sgsRoot = LocalPushTestServers.companion?.absoluteString ?? "https://surround.honganhkhoa.com"
+    #if DEBUG && targetEnvironment(simulator) && !OGS_BETA
+    static let sgsRoot = LocalPushTestServers.saved.companion?.absoluteString ?? "https://surround.honganhkhoa.com"
     #else
     static let sgsRoot = "https://surround.honganhkhoa.com"
     #endif

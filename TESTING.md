@@ -424,7 +424,7 @@ On iOS 27 a SwiftUI `Menu` item wrapped in a `Section` loses its accessibility i
 
 `PushNotificationUITests` follows a real push through a simulator: the app registers with a companion server on the same Mac, that server sends through Apple's sandbox, the notification service extension rewrites the text, and a tap on the banner opens the game, from the background and from a closed app. It skips unless `TEST_RUNNER_SURROUND_PUSH_TEST_SERVER` names its server, so CI never runs it: hosted simulators cannot reach Apple's push service. The runner that starts the servers and holds the push key is not part of this repository.
 
-It launches the app without `--surround-ui-testing`, because the offline run leaves notifications out. Instead, a Debug simulator build reads the addresses of a stand-in for OGS and of the companion server from the app group (`LocalPushTestServers` in `OGSService.swift`), so the extension and a launch from a banner use them too. Only `http://127.0.0.1:<port>` is accepted. Build with signing on: `CODE_SIGNING_ALLOWED=NO` leaves out the entitlements for push and the app group.
+It launches the app without `--surround-ui-testing`, because the offline run leaves notifications out. Instead, a Debug simulator build reads the addresses of a stand-in for OGS and of the companion server from the app group (`LocalPushTestServers` in `OGSService.swift`), so the extension and a launch from a banner use them too. Only `http://127.0.0.1:<port>` is accepted. The two count only together: if one is missing or refused, the app uses the real OGS and no companion service, so nothing is registered. Build with signing on: `CODE_SIGNING_ALLOWED=NO` leaves out the entitlements for push and the app group.
 
 ### Opt-in animation-stall diagnostics
 
