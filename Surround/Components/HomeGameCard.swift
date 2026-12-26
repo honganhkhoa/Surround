@@ -124,6 +124,18 @@ struct HomeGameFacts {
         clock(color).chipTimeLeft
     }
 
+    #if targetEnvironment(macCatalyst)
+    /// The game switcher and Home show the same deadline. Keep seconds
+    /// for live clocks. Never round a correspondence deadline up.
+    func macClockText(_ color: StoneColor, live: Bool) -> String {
+        guard let left = chipTimeLeft(color) else { return chipTime(color) }
+        let time = GameControlClock(timeLeft: left)
+        if live || time.seconds < 60 { return time.text }
+        let precision = time.seconds >= 86_400 ? 3600 : 60
+        return durationString(seconds: time.seconds / precision * precision)
+    }
+    #endif
+
     /// Overtime keeps its periods or stones beside the time; the main time
     /// needs no note, since the line under the name says what follows it.
     func chipDetail(_ color: StoneColor) -> String? {
@@ -789,15 +801,6 @@ struct MacHomeGameCard: View {
         return facts.clock(.black).isToMove ? .black : .white
     }
 
-    private func clockText(_ color: StoneColor) -> String {
-        guard let left = facts.chipTimeLeft(color) else { return facts.chipTime(color) }
-        let time = GameControlClock(timeLeft: left)
-        if style == .live || time.seconds < 60 { return time.text }
-        // Keep days and hours, or hours and minutes. Never round up a deadline.
-        let precision = time.seconds >= 86_400 ? 3600 : 60
-        return durationString(seconds: time.seconds / precision * precision)
-    }
-
     private func clock(_ color: StoneColor) -> some View {
         let state = facts.clock(color)
         let low = color == facts.userColor && (style == .live ? liveLowTime : facts.userLowOnTime)
@@ -810,7 +813,7 @@ struct MacHomeGameCard: View {
             if warning {
                 Image(systemName: "exclamationmark.circle").font(.caption)
             }
-            Text(verbatim: clockText(color))
+            Text(verbatim: facts.macClockText(color, live: style == .live))
                 .font(.system(size: style == .live ? 16 : 14, weight: .semibold))
                 .monospacedDigit()
             if let detail = facts.chipDetail(color) {

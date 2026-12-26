@@ -1529,6 +1529,15 @@ extension EnvironmentValues {
 /// native vertical placement, and overflow. Game content never imitates a bar.
 private struct GameToolbarLayout: ViewModifier {
     #if targetEnvironment(macCatalyst)
+    @FocusedValue(\.gameCommands) private var focusedGame
+    @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
+    private var nextTurn: Game? {
+        guard nav.gameWindow == nil, ogs.isLoggedIn, let next = ogs.turnCycle(from: game.ogsID).next else {
+            return nil
+        }
+        return ogs.activeGames[next]
+    }
+
     @AppStorage(MacGameArrangement.preferencesKey, store: userDefaults)
     private var macArrangement = MacGameArrangement.chatRight
     @State private var showsGameLayout = false
@@ -2300,16 +2309,21 @@ private struct GameToolbarLayout: ViewModifier {
     /// Wide windows and the Mac: modes, the control and utilities at the top.
     @ToolbarContentBuilder private func wideControlItems(_ slot: GameActiveGamesSlot) -> some ToolbarContent {
         #if targetEnvironment(macCatalyst)
+        let turn = nextTurn
+        let protectsStone = focusedGame?.protectsStone(in: nav) == true
         let layout = MacGameModeLayout(windowWidth: windowWidth, conditional: showsConditionalMoves,
-                                       flowingInk: SurroundTheme.current(storedID: gameThemeID).isFlowingInk)
+                                       flowingInk: SurroundTheme.current(storedID: gameThemeID).isFlowingInk,
+                                       hasNext: turn != nil)
         ToolbarItem(placement: .topBarTrailing) {
             // Native toolbar conversion strips the label insets and substitutes
             // the system tint. Keep the three buttons in one hosted item.
             MacToolbarControls {
-                MacGameModeButtons(game: game, layout: layout, isAnalyzing: analyzingIsPresented,
+                MacGameModeButtons(game: game, layout: layout, nextTurn: turn,
+                                   protectsStone: protectsStone, isAnalyzing: analyzingIsPresented,
                                    showsChat: chatIsPresented, setAnalyzing: setAnalyzing,
                                    setChatVisible: setChatVisible) { selectedConditionalVariation = $0 }
                     .environment(\.surroundTheme, theme)
+                    .environment(\.surroundAllowsRemoteActivity, allowsRemoteActivity)
                     .environmentObject(ogs)
                     .environmentObject(nav)
             }

@@ -1454,6 +1454,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(items.matching(identifier: id.gameAnalyzeControlBar).firstMatch.exists)
         XCTAssertFalse(items.matching(identifier: id.gameSidebarToggle).firstMatch.exists)
         XCTAssertFalse(items.matching(identifier: id.gameNext).firstMatch.exists)
+        XCTAssertFalse(items.matching(identifier: "game.mac.nextTurn").firstMatch.exists)
         XCTAssertFalse(macCommand("Go", "Next Game That Needs You", in: app).isEnabled)
         app.typeKey(.escape, modifierFlags: [])
         app.typeKey(.rightArrow, modifierFlags: [])
@@ -1527,6 +1528,38 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(app.menuItems["Copy Game Link"].firstMatch.exists(within: 5))
         XCTAssertTrue(app.menuItems["Share…"].firstMatch.exists)
         app.typeKey(.escape, modifierFlags: [])
+    }
+
+    func testMacToolbarShowsTheNextTurnWithoutTakingClockSpace() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        let live = id.gameDetail(Contract.fixtureGameID)
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Live game")
+        element(live, in: app)
+        let turn = element("game.mac.nextTurn", in: app)
+        let tools = gameAnalyzeControl(in: app)
+        let full = try XCTUnwrap(turn.value as? String)
+        XCTAssertFalse(full.isEmpty)
+        XCTAssertGreaterThanOrEqual(turn.frame.width, 170)
+        XCTAssertLessThanOrEqual(turn.frame.maxX, tools.frame.minX)
+        keepWindowScreenshots("Next turn with opponent and time", in: app)
+
+        for (width, buttonWidth) in [(1100, 105), (900, 36)] {
+            resizeMacWindow(toContent: CGSize(width: width, height: 600), in: app)
+            XCTAssertTrue(pollUntil(timeout: 5) { abs(turn.frame.width - CGFloat(buttonWidth)) <= 3 })
+            let white = element("game.clock.white", in: app)
+            XCTAssertLessThanOrEqual(turn.frame.maxX, tools.frame.minX)
+            if width == 900 {
+                XCTAssertLessThanOrEqual(white.frame.maxX, turn.frame.minX)
+                XCTAssertEqual(white.frame.midY, turn.frame.midY, accuracy: 6)
+            }
+            keepWindowScreenshots("Next turn at \(width)", in: app)
+        }
+        click(turn, name: "Next game that needs you")
+        element(id.gameDetail(Contract.homeStatesLowTimeGameID), in: app)
+        app.typeKey(.tab, modifierFlags: [.shift, .control])
+        element(live, in: app)
     }
 
     func testMacWindowShortcutsPreserveTheSelectedTabsAndCycleThroughTurns() {
@@ -1835,8 +1868,16 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         a19.click()
         XCTAssertTrue(submit.isEnabled)
         XCTAssertEqual(board.value as? String, live)
+        let next = element("game.mac.nextTurn", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { !next.isEnabled })
+        XCTAssertFalse(macCommand("Go", "Next Game That Needs You", in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey(.tab, modifierFlags: [.control, .shift])
+        XCTAssertTrue(submit.isEnabled)
+        XCTAssertEqual(board.value as? String, live)
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(pass.exists(within: 5))
+        XCTAssertTrue(pollUntil(timeout: 5) { next.isEnabled })
         XCTAssertEqual(board.value as? String, live)
 
         app.typeKey("a", modifierFlags: [.command, .option])

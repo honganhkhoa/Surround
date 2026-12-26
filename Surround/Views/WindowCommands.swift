@@ -155,9 +155,20 @@ extension OGSService {
             + sortedActiveCorrespondenceGamesOnUserTurn
             + unclassifiedActiveGames.filter { isOnUserTurn(game: $0) }
     }
+
+    func turnCycle(from current: Int?) -> GameTurnCycle {
+        GameTurnCycle(waiting: gamesNeedingAction.compactMap(\.ogsID), current: current)
+    }
 }
 
 extension NavigationService {
+    func visitTurn(_ id: Int, using ogs: OGSService) {
+        guard gameWindow == nil, canUseWindowCommands, ogs.isLoggedIn,
+              ogs.superchatCover == nil, let game = ogs.activeGames[id],
+              ogs.isOnUserTurn(game: game) else { return }
+        visitTurn(game)
+    }
+
     var canUseWindowCommands: Bool {
         #if targetEnvironment(macCatalyst)
         canPresentMacSheet
@@ -205,9 +216,8 @@ struct WindowCommandTarget {
     }
 
     func turn(_ id: Int?) {
-        guard isCurrent, nav.gameWindow == nil, let id, ogs.isLoggedIn,
-              let game = ogs.activeGames[id], ogs.isOnUserTurn(game: game) else { return }
-        nav.visitTurn(game)
+        guard isCurrent, let id else { return }
+        nav.visitTurn(id, using: ogs)
     }
 
     func pop() {
@@ -264,8 +274,7 @@ struct WindowCommandHost: ViewModifier {
         guard ogs.superchatCover == nil, nav.canUseWindowCommands else { return nil }
         let current = stack.path.last.flatMap { stack.pages[$0]?.gameID }
         let signedInMain = nav.gameWindow == nil && ogs.isLoggedIn
-        let turns = GameTurnCycle(waiting: signedInMain ? ogs.gamesNeedingAction.compactMap(\.ogsID) : [],
-                                  current: current)
+        let turns = signedInMain ? ogs.turnCycle(from: current) : GameTurnCycle(waiting: [], current: nil)
         return WindowCommandState(root: nav.rootView, signedIn: ogs.isLoggedIn, top: stack.path.last,
                                   turns: turns, accountID: ogs.user?.id)
     }
@@ -287,14 +296,27 @@ struct WindowCommandHost: ViewModifier {
     }
 }
 
+extension PublishedGameCommands {
+    /// Turn cycling replaces the current board. Keep an unsubmitted
+    /// stone in place even while a menu still has the previous snapshot.
+    func protectsStone(in nav: NavigationService) -> Bool {
+        target.nav === nav && (selection.pending != nil || target.controls.pendingMove.wrappedValue != nil)
+    }
+}
+
 /// The shortcuts match the sidebar order. Signed-out destinations remain
 /// discoverable in the menu, with their commands disabled.
 struct WindowNavigationCommands: Commands {
     @FocusedValue(\.windowNavigation) private var target
+    @FocusedValue(\.gameCommands) private var game
     @FocusedValue(\.windowDismiss) private var dismiss
     @FocusedBinding(\.homeLayout) private var layout
 
     private var onMainWindow: Bool { target != nil && target?.nav.gameWindow == nil }
+    private var hasPendingStone: Bool {
+        guard let target else { return false }
+        return game?.protectsStone(in: target.nav) == true
+    }
     private var signedInMain: Bool { onMainWindow && target?.state.signedIn == true }
     private var onHome: Bool { target?.state.root == .home && target?.state.top == nil && signedInMain && layout != nil }
 
@@ -341,12 +363,16 @@ struct WindowNavigationCommands: Commands {
             Button("Web Version") { target?.select(.browser) }.keyboardShortcut("5")
                 .disabled(!onMainWindow)
             Divider()
-            Button("Next Game That Needs You") { target?.turn(target?.state.turns.next) }
-                .keyboardShortcut(.tab, modifiers: .control)
-                .disabled(target?.state.turns.next == nil)
-            Button("Previous Game That Needs You") { target?.turn(target?.state.turns.previous) }
-                .keyboardShortcut(.tab, modifiers: [.control, .shift])
-                .disabled(target?.state.turns.previous == nil)
+            Button("Next Game That Needs You") {
+                if !hasPendingStone { target?.turn(target?.state.turns.next) }
+            }
+            .keyboardShortcut(.tab, modifiers: .control)
+            .disabled(hasPendingStone || target?.state.turns.next == nil)
+            Button("Previous Game That Needs You") {
+                if !hasPendingStone { target?.turn(target?.state.turns.previous) }
+            }
+            .keyboardShortcut(.tab, modifiers: [.control, .shift])
+            .disabled(hasPendingStone || target?.state.turns.previous == nil)
         }
     }
 

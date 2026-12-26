@@ -7,28 +7,96 @@ struct MacGameModeLayout {
     static let height: CGFloat = 36
     static let spacing: CGFloat = 8
     let conditional: Bool
+    let nextWidth: CGFloat
     let analysisWidth: CGFloat
     let chatWidth: CGFloat
 
-    init(windowWidth: CGFloat, conditional: Bool, flowingInk: Bool) {
+    init(windowWidth: CGFloat, conditional: Bool, flowingInk: Bool, hasNext: Bool) {
         self.conditional = conditional
         let step = Self.height + Self.spacing
         let extra = windowWidth - CatalystDesktopWindowMetrics.minimumWidth
-        let needed = step + (conditional ? step : 0) + (flowingInk ? step : 0)
+        let space = extra - (conditional ? step : 0) - (flowingInk ? step : 0)
+        // At the tightest widths the extra toolbar items use all the
+        // space. Activity and the Go shortcuts still reach every game.
+        let offersNext = hasNext && space >= 0
+        let remaining = space - (offersNext ? step : 0)
         // When both panels open, the window may be growing from 900
         // to 962 pt as Catalyst measures the toolbar. Keep the shorter
         // text buttons through that transition to avoid a second row.
-        if extra >= needed + 32 {
+        if remaining >= step + 32 {
             (analysisWidth, chatWidth) = (96, 76)
-        } else if extra + step >= needed {
+        } else if remaining >= 0 {
             (analysisWidth, chatWidth) = (74, 54)
         } else {
             (analysisWidth, chatWidth) = (Self.height, Self.height)
         }
+        // Keep a fixed slot as the clock ticks and the next opponent
+        // changes. A smaller slot shows just the avatar and stone.
+        let available = space - (analysisWidth == 96 ? step : 0) - Self.spacing
+        if !offersNext { nextWidth = 0 }
+        else if available >= 176 { nextWidth = 176 }
+        else if available >= 105 { nextWidth = 105 }
+        else { nextWidth = Self.height }
     }
 
     var width: CGFloat {
         analysisWidth + chatWidth + Self.spacing + (conditional ? Self.height + Self.spacing : 0)
+            + (nextWidth > 0 ? nextWidth + Self.spacing : 0)
+    }
+}
+
+/// One click visits the same turn as Control-Tab. Keep the separate
+/// Activity button for challenges, the full list and other live games.
+private struct MacNextTurnButton: View {
+    @ObservedObject var game: Game
+    let width: CGFloat
+    let current: Int?
+    @Environment(\.isEnabled) private var isEnabled
+    @EnvironmentObject private var ogs: OGSService
+    @EnvironmentObject private var nav: NavigationService
+
+    var body: some View {
+        let facts = HomeGameFacts(game: game, user: ogs.user, isConnected: ogs.socketStatus == .connected)
+        let name = facts.opponent?.username ?? game.gameName ?? String(localized: "Game")
+        let time = facts.macClockText(facts.bottomColor, live: game.resolvedSpeed?.isRealtime == true)
+        Button {
+            guard let id = game.ogsID, id == ogs.turnCycle(from: current).next else { return }
+            nav.visitTurn(id, using: ogs)
+        } label: {
+            HStack(spacing: 7) {
+                Group {
+                    if let player = facts.opponent {
+                        MessageAvatar(user: player, size: 24)
+                    } else {
+                        Image(systemName: "person.circle.fill").frame(width: 24, height: 24)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    Circle()
+                        .fill(facts.topColor == .black ? Color.black : .white)
+                        .overlay { Circle().strokeBorder(facts.topColor == .black ? .white : .black) }
+                        .frame(width: 11, height: 11)
+                        .offset(x: 2, y: 2)
+                }
+                if width > MacGameModeLayout.height {
+                    if width >= 176 {
+                        Text(verbatim: name).truncationMode(.tail)
+                    }
+                    Text(verbatim: time)
+                        .font(.system(size: 12, weight: .semibold))
+                        .monospacedDigit()
+                        .minimumScaleFactor(0.9)
+                        .layoutPriority(1)
+                }
+            }
+            .padding(.horizontal, width == MacGameModeLayout.height ? 0 : 8)
+        }
+        .buttonStyle(MacGameModeButtonStyle(width: width))
+        .accessibilityLabel(Text("Next Game That Needs You"))
+        .accessibilityValue(Text(verbatim: "\(name), \(time)"))
+        .accessibilityIdentifier("game.mac.nextTurn")
+        .help(isEnabled ? Text("\(Text("Next Game That Needs You")) (⌃Tab) · \(name), \(time)")
+                         : Text("Clear or submit your move before switching games."))
     }
 }
 
@@ -36,6 +104,8 @@ struct MacGameModeButtons: View {
     private typealias ID = SurroundUITestContract.AccessibilityID
     @ObservedObject var game: Game
     let layout: MacGameModeLayout
+    let nextTurn: Game?
+    let protectsStone: Bool
     let isAnalyzing: Bool
     let showsChat: Bool
     let setAnalyzing: (Bool) -> Void
@@ -46,6 +116,11 @@ struct MacGameModeButtons: View {
 
     var body: some View {
         HStack(spacing: MacGameModeLayout.spacing) {
+            if let nextTurn, layout.nextWidth > 0 {
+                MacNextTurnButton(game: nextTurn, width: layout.nextWidth, current: game.ogsID)
+                    .disabled(protectsStone)
+                    .opacity(protectsStone ? 0.55 : 1)
+            }
             if layout.conditional {
                 ConditionalMovesButton(game: game, context: .gameDetail, usesToolbarStyle: true,
                                        onSelect: selectVariation)
