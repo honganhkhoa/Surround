@@ -1641,6 +1641,81 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         }
     }
 
+    func testMacDroppingAGameOpensTheSourceAndFileCanKeepACopy() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let source = element(id.homeGame(Contract.fixtureGameID), in: app, matching: .button)
+        let target = element(id.homeGame(Contract.homeStatesLowTimeGameID), in: app, matching: .button)
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        source.coordinate(withNormalizedOffset: center).click(
+            forDuration: 0.3, thenDragTo: target.coordinate(withNormalizedOffset: center)
+        )
+        let copies = scenes.containing(.any, identifier: id.gameDetail(Contract.fixtureGameID))
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && copies.count == 1 })
+        XCTAssertFalse(scenes.containing(.any, identifier: id.gameDetail(Contract.homeStatesLowTimeGameID))
+            .firstMatch.exists)
+        let action = macCommand("File", "Open Game in New Window", in: app)
+        XCTAssertTrue(action.isEnabled)
+        action.click()
+        XCTAssertTrue(pollUntil(timeout: 12) { scenes.count == 2 && copies.count == 2 })
+        XCTAssertFalse(macCommand("File", "Open Game in New Window", in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && copies.count == 1 })
+        app.typeKey("[", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 5) { source.exists && target.exists && copies.count == 0 })
+    }
+
+    func testMacGameLinksFocusAnExistingStudyAndReleaseClosedWindows() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let first = Contract.fixtureGameID
+        let second = Contract.homeStatesLowTimeGameID
+        let row = element(id.homeGame(first), in: app, matching: .button)
+        let home = scenes.containing(.any, identifier: id.homeGame(first)).firstMatch
+        let live = scenes.containing(.any, identifier: id.gameDetail(first)).firstMatch
+        let slower = scenes.containing(.any, identifier: id.gameDetail(second)).firstMatch
+        func openLink(_ number: Int, line: UInt = #line) {
+            app.typeKey("o", modifierFlags: [.command])
+            let field = app.textFields["game.link.input"].firstMatch
+            XCTAssertTrue(field.exists(within: 5), line: line)
+            field.typeText("https://online-go.com/game/\(number)")
+            click(app.buttons["game.link.open"].firstMatch, name: "Follow link to \(number)", line: line)
+            XCTAssertTrue(pollUntil(timeout: 5) { !field.exists }, line: line)
+        }
+
+        row.rightClick()
+        let open = requiredMenuButton(id.gameMenuWindow(first), title: "Open in New Window", in: app)
+        open.click()
+        XCTAssertTrue(pollUntil(timeout: 12) { scenes.count == 2 && home.exists && live.exists })
+        app.typeKey("a", modifierFlags: [.command, .option])
+        let study = live.descendants(matching: .any).matching(identifier: id.gameAnalyzeControlBar).firstMatch
+        XCTAssertTrue(study.exists(within: 5))
+        openLink(second)
+        XCTAssertTrue(pollUntil(timeout: 12) { scenes.count == 3 && home.exists && study.exists && slower.exists })
+        XCTAssertFalse(macCommand("Go", "Next Game That Needs You", in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        keepWindowScreenshots("Two live game windows and Home", in: app)
+
+        // An action after following the link must reach the original
+        // study. A count of three by itself would also pass a no-op.
+        openLink(first)
+        app.typeKey("a", modifierFlags: [.command, .option])
+        XCTAssertTrue(pollUntil(timeout: 5) { scenes.count == 3 && live.exists && !study.exists })
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 2 && home.exists && slower.exists && !live.exists })
+        openLink(first)
+        XCTAssertTrue(pollUntil(timeout: 12) { scenes.count == 3 && home.exists && live.exists && slower.exists })
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 2 && slower.exists && !live.exists })
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && home.exists })
+    }
+
     func testMacGameKeysRespectThePendingStoneAndChatFocus() throws {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
