@@ -1641,6 +1641,63 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         }
     }
 
+    func testMacNewWindowStartsAtHomeAndLeavesTheOtherGameAlone() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let live = scenes.containing(.any, identifier: id.gameDetail(Contract.fixtureGameID))
+        let other = scenes.containing(.any, identifier: id.gameDetail(Contract.homeStatesLowTimeGameID))
+        app.typeKey(.tab, modifierFlags: [.control])
+        XCTAssertTrue(live.firstMatch.exists(within: 5))
+        app.typeKey("n", modifierFlags: [.shift, .command])
+        XCTAssertTrue(pollUntil(timeout: 12) {
+            scenes.count == 2 && live.count == 1 &&
+                scenes.containing(.any, identifier: id.homeGame(Contract.fixtureGameID)).firstMatch.exists
+        })
+        app.typeKey(.tab, modifierFlags: [.control])
+        XCTAssertTrue(pollUntil(timeout: 5) { live.count == 2 })
+        app.typeKey(.tab, modifierFlags: [.control])
+        XCTAssertTrue(pollUntil(timeout: 5) { other.count == 1 && live.count == 1 })
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && live.count == 1 && other.count == 0 })
+    }
+
+    func testMacReplayingTheMainBookmarkRestoresPanelsButKeepsChatDraftsPrivate() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument, Contract.replayMainWindowLaunchArgument],
+                            size: CGSize(width: 1180, height: 760))
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let games = scenes.containing(.any, identifier: id.gameDetail(Contract.fixtureGameID))
+        let studies = scenes.containing(.any, identifier: id.gameAnalyzeControlBar)
+        let inputs = app.textFields.matching(identifier: id.gameChatInput)
+        let draft = "Only in the first window"
+        let original = inputs.matching(NSPredicate(format: "value == %@", draft))
+        app.typeKey(.tab, modifierFlags: [.control])
+        XCTAssertTrue(games.firstMatch.exists(within: 5))
+        app.typeKey("a", modifierFlags: [.command, .option])
+        XCTAssertTrue(studies.firstMatch.exists(within: 5))
+        app.typeKey("l", modifierFlags: [.command, .option])
+        XCTAssertTrue(inputs.firstMatch.exists(within: 5))
+        app.typeText(draft)
+        XCTAssertTrue(original.firstMatch.exists(within: 5))
+
+        // Reopen the encoded destination through the normal restoration
+        // reader. Drafts belong to the original window and stay there.
+        app.typeKey("n", modifierFlags: [.shift, .command])
+        XCTAssertTrue(pollUntil(timeout: 12) {
+            scenes.count == 2 && games.count == 2 && studies.count == 2 && inputs.count == 2
+        })
+        XCTAssertEqual(original.count, 1)
+        keepWindowScreenshots("Restored panels with an empty composer", in: app)
+        app.typeKey("2", modifierFlags: [.command])
+        element(id.screenPublicGames, in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { games.count == 1 && original.count == 1 })
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && studies.count == 1 && original.count == 1 })
+    }
+
     func testMacDroppingAGameOpensTheSourceAndFileCanKeepACopy() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

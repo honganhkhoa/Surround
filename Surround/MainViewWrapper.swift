@@ -755,7 +755,7 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
                 case .freshDefault:
                     accessibilityIdentifier = SurroundUITestContract
                         .AccessibilityID.catalystFreshWindowGeometry
-                case .primary:
+                case .primary, .additional:
                     break
                 }
 
@@ -764,10 +764,11 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
                     OfflineUITestWindowCoordinator.openFreshDefaultScene(
                         from: windowScene
                     )
-                } else {
+                } else if claim != .additional {
                     for session in UIApplication.shared.openSessions
                         where session.persistentIdentifier
                             != windowScene.session.persistentIdentifier
+                            && OfflineUITestWindowCoordinator.isBootstrap(session)
                             && !MacSettingsWindow.shared.owns(session) {
                         UIApplication.shared.requestSceneSessionDestruction(
                             session,
@@ -1041,11 +1042,21 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
 private enum OfflineUITestWindowCoordinator {
     enum Claim: Equatable {
         case primary
+        case additional
         case freshDefault
         case rejected
     }
 
     private static var claimedSessionIdentifier: String?
+    private static var launchSessions = Set<String>()
+
+    /// Discard stale restored scenes once. A new main or game window
+    /// opened during the journey is deliberately part of the test.
+    static func isBootstrap(_ session: UISceneSession) -> Bool {
+        launchSessions.contains(session.persistentIdentifier)
+            || defaultSizeBootstrapSessionIdentifiers.contains(session.persistentIdentifier)
+    }
+
     private static var defaultSizeBootstrapSessionIdentifier: String?
     private static var defaultSizeBootstrapSessionIdentifiers = Set<String>()
     private static var freshDefaultRequestStarted = false
@@ -1084,13 +1095,12 @@ private enum OfflineUITestWindowCoordinator {
             return .primary
         }
         if let claimedSessionIdentifier {
-            return claimedSessionIdentifier == sessionIdentifier
-                ? .primary
-                : .rejected
-        } else {
-            claimedSessionIdentifier = sessionIdentifier
-            return .primary
+            if claimedSessionIdentifier == sessionIdentifier { return .primary }
+            return isBootstrap(windowScene.session) ? .rejected : .additional
         }
+        launchSessions = Set(UIApplication.shared.openSessions.map(\.persistentIdentifier))
+        claimedSessionIdentifier = sessionIdentifier
+        return .primary
     }
 
     static func openFreshDefaultScene(from bootstrapScene: UIWindowScene) {
