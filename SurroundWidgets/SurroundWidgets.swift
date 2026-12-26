@@ -38,7 +38,7 @@ class Provider: TimelineProvider {
 #endif
 
     var isLoggedIn: Bool {
-        return userDefaults[.ogsUIConfig]?.csrfToken != nil && userDefaults[.ogsSessionId] != nil
+        OverviewAccount(userDefaults) != nil
     }
     
     var notLoggedInEntry: CorrespondenceGamesEntry {
@@ -180,15 +180,32 @@ class Provider: TimelineProvider {
         }
 #endif
 
+        guard let account = OverviewAccount(userDefaults) else {
+            completion(Timeline(entries: [notLoggedInEntry], policy: .after(Date().addingTimeInterval(15 * 60))))
+            return
+        }
+
+        func deliver(_ entry: CorrespondenceGamesEntry) {
+            let stillSignedIn = OverviewAccount(userDefaults) == account
+            let safeEntry = stillSignedIn ? entry : self.notLoggedInEntry
+            let refresh = Date().addingTimeInterval(stillSignedIn ? 15 * 60 : 60)
+            completion(Timeline(entries: [safeEntry], policy: .after(refresh)))
+        }
+        func deliverFailure() {
+            deliver(CorrespondenceGamesEntry(
+                date: Date(),
+                noGamesMessage: String(localized: "Failed to load your correspondence games.", comment: "Correspondence Games Widget error")
+            ))
+        }
+
         if !(userDefaults[.latestOGSOverviewOutdated] ?? false) {
             if let lastOverviewUpdate = userDefaults[.latestOGSOverviewTime] {
                 let currentDate = Date()
                 if currentDate.timeIntervalSince(lastOverviewUpdate) < 60 && isLoggedIn {
                     if let overviewData = userDefaults[.latestOGSOverview] {
                         if let data = try? JSONSerialization.jsonObject(with: overviewData) as? [String: Any] {
-                            if let entry = getEntry(fromOverviewJSON: data) {
-                                let nextReloadDate = currentDate.advanced(by: 15 * 60)
-                                completion(Timeline(entries: [entry], policy: .after(nextReloadDate)))
+                            if let entry = getEntry(fromOverviewJSON: data, userID: account.playerID) {
+                                deliver(entry)
                                 return
                             }
                         }
@@ -199,6 +216,10 @@ class Provider: TimelineProvider {
         
         overviewLoadingCancellable = SurroundService.shared.getOGSOverview().catch { error in
             return Future<[String: Any], Error> { promise in
+                guard OverviewAccount(userDefaults) == account else {
+                    promise(.failure(OGSServiceError.notLoggedIn))
+                    return
+                }
                 if let csrfToken = userDefaults[.ogsCsrfCookie] ?? userDefaults[.ogsUIConfig]?.csrfToken, let sessionId = userDefaults[.ogsSessionId] {
                     let ogsDomain = URL(string: OGSService.ogsRoot)!.host!
                     let csrfCookie = HTTPCookie(properties: [.name: "csrftoken", .value: csrfToken, .domain: ogsDomain, .path: "/"])
@@ -229,41 +250,34 @@ class Provider: TimelineProvider {
             }.eraseToAnyPublisher()
         }.sink(receiveCompletion: { result in
             if case .failure(let error) = result {
-                let currentDate = Date()
-                let nextReloadDate = currentDate.advanced(by: 15 * 60)
-
                 if case OGSServiceError.notLoggedIn = error {
-                    completion(Timeline(entries: [self.notLoggedInEntry], policy: .after(nextReloadDate)))
+                    deliver(self.notLoggedInEntry)
                 } else {
-                    let entry = CorrespondenceGamesEntry(
-                        date: currentDate,
-                        noGamesMessage: String(localized: "Failed to load your correspondence games.", comment: "Correspondence Games Widget error")
-                    )
-                    completion(Timeline(entries: [entry], policy: .after(nextReloadDate)))
+                    deliverFailure()
                 }
             }
         }, receiveValue: { overviewValue in
-            let overviewData = try? JSONSerialization.data(withJSONObject: overviewValue)
-            let currentDate = Date()
-            let nextReloadDate = currentDate.advanced(by: 15 * 60)
-
-            if let oldOverviewData = userDefaults[.latestOGSOverview], let overviewData = overviewData {
-                SurroundNotificationService.shared.scheduleNotificationsIfNecessary(withOldOverviewData: oldOverviewData, newOverviewData: overviewData, completionHandler: { _ in
-                    if let entry = self.getEntry(fromOverviewJSON: overviewValue) {
-                        completion(Timeline(entries: [entry], policy: .after(nextReloadDate)))
-                    }
-                })
-                userDefaults.updateLatestOGSOverview(overviewData: overviewData)
+            guard OverviewAccount(userDefaults) == account else {
+                deliver(self.notLoggedInEntry)
                 return
-            } else {
-                if let overviewData = overviewData {
-                    userDefaults.updateLatestOGSOverview(overviewData: overviewData)
-                }
-                if let entry = self.getEntry(fromOverviewJSON: overviewValue) {
-                    completion(Timeline(entries: [entry], policy: .after(nextReloadDate)))
-                    return
-                }
             }
+            guard let entry = self.getEntry(fromOverviewJSON: overviewValue, userID: account.playerID),
+                  let overviewData = try? JSONSerialization.data(withJSONObject: overviewValue) else {
+                // Malformed responses must still complete the timeline. Keep
+                // the last valid snapshot for the app and its deep links.
+                deliverFailure()
+                return
+            }
+            let oldSnapshot = userDefaults[.latestOGSOverview]
+            if let oldSnapshot {
+                SurroundNotificationService.shared.scheduleNotificationsIfNecessary(
+                    withOldOverviewData: oldSnapshot, newOverviewData: overviewData
+                ) { _ in deliver(entry) }
+            }
+            if OverviewAccount(userDefaults) == account {
+                userDefaults.updateLatestOGSOverview(overviewData: overviewData)
+            }
+            if oldSnapshot == nil { deliver(entry) }
         })
     }
 }

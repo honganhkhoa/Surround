@@ -196,7 +196,28 @@ extension UserDefaults {
 }
 #endif
 
+/// Shared with the app extensions. An account ID alone cannot distinguish
+/// signing out and signing back in as the same player. Keep only this
+/// non-secret generation in pending tasks, never a copy of the credentials.
+struct OverviewAccount: Equatable {
+    let playerID: Int
+    private let generation: String?
+
+    init?(_ preferences: UserDefaults) {
+        guard let config = preferences[.ogsUIConfig],
+              config.user.id > 0, config.user.anonymous != true,
+              (preferences[.ogsCsrfCookie] ?? config.csrfToken) != nil,
+              preferences[.ogsSessionId] != nil else { return nil }
+        playerID = config.user.id
+        generation = preferences[.overviewLogin]
+    }
+}
+
 extension SettingKey {
+    static var overviewLogin: SettingKey<String> {
+        .init(name: "overviewLogin")
+    }
+
 #if DEBUG
     static var appStoreScreenshotWidgetFixture: SettingKey<AppStoreScreenshotWidgetFixture> {
         return .init(name: "appStoreScreenshotWidgetFixture", encoded: true)
@@ -326,6 +347,11 @@ extension SettingKey {
         return .init(name: "sgsAccessToken")
     }
     
+    /// The environment originally used to create this registration.
+    static var sgsProductionPush: SettingKey<Bool> {
+        .init(name: "sgsProductionPush")
+    }
+
     static var cachedOGSGames: SettingKey<[Int: Data]> {
         return .init(name: "cachedOGSGames", encoded: true, defaultValue: [Int: Data]())
     }

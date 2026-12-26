@@ -66,6 +66,27 @@ final class OGSServiceIsolationTests: XCTestCase {
         }
     }
 
+    func testWidgetLoginSurvivesConfigRefreshButNotLogoutOrAnotherSignIn() throws {
+        let service = makeService(
+            environment: OGSEnvironment(rootURL: URL(string: "https://ogs.test")!),
+            httpClient: makeHTTPClient(responseUsername: "unused"),
+            label: "widget-login"
+        )
+        XCTAssertNil(OverviewAccount(service.preferences))
+        try signInForPrivateMessageTest(service, userID: 14)
+        let original = try XCTUnwrap(OverviewAccount(service.preferences))
+        XCTAssertEqual(original.playerID, 14)
+        service.ogsUIConfig = try makeUIConfig(jwt: "updated", userID: 14)
+        XCTAssertEqual(OverviewAccount(service.preferences), original)
+        service.logout()
+        XCTAssertNil(OverviewAccount(service.preferences))
+        try signInForPrivateMessageTest(service, userID: 14)
+        let next = try XCTUnwrap(OverviewAccount(service.preferences))
+        XCTAssertNotEqual(next, original)
+        try signInForPrivateMessageTest(service, userID: 15)
+        XCTAssertNotEqual(OverviewAccount(service.preferences), next)
+    }
+
     /// Runs a superchat store's re-send deadlines only when the test advances it.
     private final class ManualScheduler: OGSWebsocketScheduling {
         private final class Cancellation: Cancellable {
@@ -118,6 +139,10 @@ final class OGSServiceIsolationTests: XCTestCase {
         static var gameDetailStopped: (() -> Void)?
         static var gameDetailReleased: (() -> Void)?
         static var gameHistoryBody: Data?
+        static var delayedAccountResponse: (
+            path: String, status: Int, body: Data, gate: DispatchSemaphore,
+            started: () -> Void, released: () -> Void
+        )?
 
         private let deliveryLock = NSRecursiveLock()
         private var isStopped = false
@@ -168,8 +193,19 @@ final class OGSServiceIsolationTests: XCTestCase {
                 }
             case "/api/v1/ui/friends":
                 body = Data(#"{"friends":[]}"#.utf8)
-            case "/api/v1/ui/overview":
-                body = Data("{}".utf8)
+            case "/api/v1/ui/overview", "/api/v1/ui/config":
+                Self.lock.lock()
+                if let reply = Self.delayedAccountResponse, reply.path == path {
+                    statusCode = reply.status
+                    body = reply.body
+                    responseGate = reply.gate
+                    responseStarted = reply.started
+                    responseReleased = reply.released
+                    Self.delayedAccountResponse = nil
+                } else {
+                    body = Data("{}".utf8)
+                }
+                Self.lock.unlock()
             case _ where path.hasPrefix("/api/v1/players/")
                 && path.hasSuffix("/game_history"):
                 Self.lock.lock()
@@ -261,6 +297,7 @@ final class OGSServiceIsolationTests: XCTestCase {
         StubURLProtocol.gameDetailStopped = nil
         StubURLProtocol.gameDetailReleased = nil
         StubURLProtocol.gameHistoryBody = nil
+        StubURLProtocol.delayedAccountResponse = nil
         StubURLProtocol.lock.unlock()
     }
     override func tearDown() {
@@ -276,9 +313,168 @@ final class OGSServiceIsolationTests: XCTestCase {
     /// Apple gives a simulator tokens for the sandbox push service only, so a
     /// registration that says "production" gets no push.
     func testASimulatorRegistersForTheSandboxPushService() {
-        XCTAssertFalse(SurroundService.isProductionEnvironment())
+        XCTAssertEqual(SurroundService.isProductionEnvironment(), false)
     }
     #endif
+
+    func testMacPushRegistrationReadsTheSignedEnvironmentWithoutGuessing() {
+        XCTAssertEqual(SurroundService.productionPush(mac: "development", iOS: "development"), false)
+        XCTAssertEqual(SurroundService.productionPush(mac: "development", iOS: nil), false)
+        XCTAssertEqual(SurroundService.productionPush(mac: "production", iOS: nil), true)
+        XCTAssertEqual(SurroundService.productionPush(mac: "development", iOS: "production"), false)
+        XCTAssertEqual(SurroundService.productionPush(mac: nil, iOS: "development"), false)
+        XCTAssertEqual(SurroundService.productionPush(mac: nil, iOS: "production"), true)
+        XCTAssertNil(SurroundService.productionPush(mac: nil, iOS: nil))
+        XCTAssertNil(SurroundService.productionPush(mac: "unknown", iOS: "production"))
+    }
+
+    func testOverlappingPushRegistrationsSerializeAndKeepOnlyTheNewestToken() throws {
+        var queue = PushRegistrationQueue()
+        let first = try XCTUnwrap(queue.begin(Data([1])))
+        XCTAssertNil(queue.begin(Data([2])))
+        XCTAssertNil(queue.begin(Data([3])))
+        XCTAssertTrue(queue.accepts(first))
+        XCTAssertNil(queue.finish(UUID()))
+        let next = try XCTUnwrap(queue.finish(first))
+        XCTAssertEqual(next, Data([3]))
+        let second = try XCTUnwrap(queue.begin(next))
+        XCTAssertFalse(queue.accepts(first))
+        XCTAssertTrue(queue.accepts(second))
+        XCTAssertNil(queue.finish(first))
+        XCTAssertTrue(queue.accepts(second))
+        XCTAssertNil(queue.finish(second))
+        XCTAssertFalse(queue.accepts(second))
+    }
+
+    func testLogoutSuppressesTheActiveReplyAndDropsItsPendingRegistration() throws {
+        var queue = PushRegistrationQueue()
+        let old = try XCTUnwrap(queue.begin(Data([1])))
+        XCTAssertNil(queue.begin(Data([2])))
+        queue.invalidate()
+        XCTAssertFalse(queue.accepts(old))
+        XCTAssertNil(queue.finish(old))
+        let active = try XCTUnwrap(queue.begin(Data([3])))
+        queue.invalidate()
+        XCTAssertNil(queue.begin(Data([4])))
+        XCTAssertFalse(queue.accepts(active))
+        XCTAssertEqual(queue.finish(active), Data([4]))
+        let current = try XCTUnwrap(queue.begin(Data([4])))
+        XCTAssertTrue(queue.accepts(current))
+    }
+
+    func testOnlyMismatchedPushRegistrationsAreReplaced() {
+        for catalyst in [true, false] {
+            for production in [true, false] {
+                XCTAssertFalse(SurroundService.shouldReplacePushRegistration(
+                    saved: production, production: production, catalyst: catalyst
+                ))
+                XCTAssertTrue(SurroundService.shouldReplacePushRegistration(
+                    saved: !production, production: production, catalyst: catalyst
+                ))
+                XCTAssertEqual(SurroundService.shouldReplacePushRegistration(
+                    saved: nil, production: production, catalyst: catalyst
+                ), catalyst && !production)
+            }
+        }
+    }
+
+    private func withDelayedAccountReply(
+        path: String = "/api/v1/ui/overview", status: Int = 200,
+        body: Data = Data(#"{"active_games":[]}"#.utf8),
+        start: (OGSService) -> Void, whileWaiting: (OGSService) throws -> Void
+    ) throws -> OGSService {
+        let service = makeService(
+            environment: OGSEnvironment(rootURL: URL(string: "https://ogs.test")!),
+            httpClient: makeHTTPClient(responseUsername: "unused"),
+            label: "account-reply"
+        )
+        try signInForPrivateMessageTest(service, userID: 5)
+        let started = expectation(description: "Request left for player 5")
+        let released = expectation(description: "Old response delivered")
+        let gate = DispatchSemaphore(value: 0)
+        StubURLProtocol.lock.lock()
+        StubURLProtocol.delayedAccountResponse = (path, status, body, gate, { started.fulfill() }, { released.fulfill() })
+        StubURLProtocol.lock.unlock()
+        start(service)
+        wait(for: [started], timeout: 5)
+        do {
+            defer { gate.signal() }
+            try whileWaiting(service)
+        }
+        wait(for: [released], timeout: 5)
+        return service
+    }
+
+    func testAnOldOverviewCannotRepopulateAnotherPlayersCache() throws {
+        let finished = expectation(description: "Discarded previous player's refresh")
+        let service = try withDelayedAccountReply { service in
+            service.refreshOverviewFromOGS().sink(receiveCompletion: { result in
+                guard case .failure(OGSServiceError.staleAuthenticationContext) = result else {
+                    XCTFail("Expected a stale request")
+                    finished.fulfill()
+                    return
+                }
+                finished.fulfill()
+            }, receiveValue: { XCTFail("Applied a stale overview") }).store(in: &self.cancellables)
+        } whileWaiting: { service in
+            service.preferences.updateLatestOGSOverview(overviewData: Data("old".utf8))
+            service.preferences[.cachedOGSGames] = [11: Data("old game".utf8)]
+            try self.signInForPrivateMessageTest(service, userID: 9)
+        }
+        wait(for: [finished], timeout: 5)
+        XCTAssertEqual(service.user?.id, 9)
+        XCTAssertNil(service.preferences[.latestOGSOverview])
+        XCTAssertNil(service.preferences[.latestOGSOverviewTime])
+        XCTAssertTrue(service.preferences[.cachedOGSGames]?.isEmpty ?? true)
+        XCTAssertEqual(service.appliedOverviewCount, 0)
+    }
+
+    func testAForbiddenOverviewCannotLogOutTheNextAccount() throws {
+        let finished = expectation(description: "Background task ended exactly once")
+        finished.assertForOverFulfill = true
+        let service = try withDelayedAccountReply(status: 403) { service in
+            service.loadOverview { finished.fulfill() }
+        } whileWaiting: { service in
+            try self.signInForPrivateMessageTest(service, userID: 9)
+        }
+        wait(for: [finished], timeout: 5)
+        drainMainQueue()
+        XCTAssertFalse(service.isLoadingOverview)
+        XCTAssertEqual(service.user?.id, 9)
+        XCTAssertEqual(service.appliedOverviewCount, 0)
+    }
+
+    func testASupersededOverviewStillReleasesBothWindows() throws {
+        let first = expectation(description: "First window completed")
+        let second = expectation(description: "Second window completed")
+        first.assertForOverFulfill = true
+        second.assertForOverFulfill = true
+        let service = try withDelayedAccountReply { service in
+            service.loadOverview { first.fulfill() }
+        } whileWaiting: { service in
+            service.loadOverview { second.fulfill() }
+        }
+        wait(for: [first, second], timeout: 5)
+        XCTAssertEqual(service.user?.id, 5)
+        XCTAssertEqual(service.appliedOverviewCount, 1)
+        XCTAssertFalse(service.isLoadingOverview)
+    }
+
+    func testALateConfigCannotReinstateTheSignedOutPlayer() throws {
+        let finished = expectation(description: "Rejected stale configuration")
+        let config = Data(#"{"csrf_token":"test","user_jwt":"test","user":{"username":"old","id":5,"anonymous":false}}"#.utf8)
+        let service = try withDelayedAccountReply(path: "/api/v1/ui/config", body: config) { service in
+            service.fetchUIConfig().sink(receiveCompletion: { result in
+                if case .failure(OGSServiceError.staleAuthenticationContext) = result { finished.fulfill() }
+            }, receiveValue: { _ in XCTFail("Reinstated old player") }).store(in: &self.cancellables)
+        } whileWaiting: { service in
+            service.logout()
+        }
+        wait(for: [finished], timeout: 5)
+        XCTAssertNil(service.user)
+        XCTAssertNil(service.ogsUIConfig)
+        XCTAssertFalse(service.isLoggedIn)
+    }
 
     func testEnvironmentDerivesMatchingWebSocketOrigins() {
         XCTAssertEqual(OGSEnvironment.production.rootURL.absoluteString, "https://online-go.com")

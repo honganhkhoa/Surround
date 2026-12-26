@@ -70,4 +70,35 @@ final class AccountSessionTests: XCTestCase {
         session.ogs.user = OGSUser(username: "new", id: 213)
         XCTAssertTrue(messages.path.isEmpty)
     }
+
+    func testForegroundNoticesNeverCompeteWithActivityOrTheGameBeingPlayed() throws {
+        let turn = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 123))
+        func notice(_ focused: GameWindowID?, enabled: Bool = true) -> MacGameNotice {
+            .init(route: turn, focusedGame: focused, notificationsEnabled: enabled)
+        }
+        XCTAssertEqual(notice(nil), .quiet)
+        XCTAssertEqual(notice(.game(123)), .quiet)
+        XCTAssertEqual(notice(.game(124)), .banner)
+        XCTAssertEqual(notice(.demo(UUID())), .banner)
+        XCTAssertEqual(notice(.game(124), enabled: false), .quiet)
+        XCTAssertEqual(MacGameNotice(route: nil, focusedGame: .game(124), notificationsEnabled: true), .quiet)
+    }
+
+    @MainActor
+    func testWindowFocusForNoticesDoesNotFollowABackgroundGameOrSelectAnotherScene() {
+        let focus = AppAnnouncerWindowRegistry()
+        let hub = AppWindowCoordinator(focus: focus)
+        let game = NavigationService(gameWindow: .game(42))
+        let home = NavigationService()
+        let first = UUID(), second = UUID()
+        hub.connect(game, owner: first) { XCTFail("Receiving a push must not activate any window") }
+        hub.connect(home, owner: second) { XCTFail("Receiving a push must not activate any window") }
+        focus.update(game.announcerWindow, owner: first, activation: .active, focused: true)
+        XCTAssertTrue(hub.frontmostNavigation === game)
+        focus.update(home.announcerWindow, owner: second, activation: .active, focused: true)
+        XCTAssertTrue(hub.frontmostNavigation === home)
+        focus.update(game.announcerWindow, owner: first, activation: .background)
+        hub.disconnect(home.announcerWindow, owner: second)
+        XCTAssertNil(hub.frontmostNavigation)
+    }
 }

@@ -37,7 +37,8 @@ class SurroundNotificationService {
     }
     
     func scheduleNotification(title: String, message: String, game: Game, setting: SettingKey<Bool>) {
-        guard userDefaults[setting] == true else {
+        guard userDefaults[.notificationEnabled] == true, userDefaults[setting] == true,
+              let gameID = game.ogsID, gameID > 0 else {
             return
         }
 
@@ -63,7 +64,7 @@ class SurroundNotificationService {
         content.sound = .default
         content.userInfo = [
             "rootView": RootView.home.rawValue,
-            "ogsGameId": game.ogsID!,
+            "ogsGameId": gameID,
             "notificationCategory": setting.mainName
         ]
 
@@ -149,9 +150,9 @@ class SurroundNotificationService {
     }
     
     func scheduleGameEndNotificationIfNecessary(oldGame: Game, completionHandler: ((Bool) -> Void)? = nil) {
-        if let ogsId = oldGame.ogsID {
+        if let ogsId = oldGame.ogsID, let account = OverviewAccount(userDefaults) {
             AF.request("\(OGSService.ogsRoot)/api/v1/games/\(ogsId)").responseJSON { response in
-                if case .success = response.result {
+                if case .success = response.result, OverviewAccount(userDefaults) == account {
                     if let data = response.value as? [String: Any] {
                         if let gameData = data["gamedata"] as? [String: Any] {
                             let decoder = DictionaryDecoder()

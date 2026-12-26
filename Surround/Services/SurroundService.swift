@@ -9,6 +9,9 @@ import Foundation
 import Alamofire
 import Combine
 import StoreKit
+#if targetEnvironment(macCatalyst)
+import Security
+#endif
 #if MAIN_APP
 import UIKit
 #endif
@@ -29,6 +32,42 @@ struct SupporterProduct: Identifiable {
     }
 
     var tierNumber: String { Self.tierNumber(ofProductID: id) }
+}
+
+/// Registering without an existing login replaces the server's previous
+/// login for this device. Serialize writes even if two windows request a
+/// token together, and retain only the latest request while one is running.
+struct PushRegistrationQueue {
+    private var active: UUID?
+    private var cancelled = false
+    private var pending: Data?
+
+    mutating func begin(_ token: Data) -> UUID? {
+        guard active == nil else {
+            pending = token
+            return nil
+        }
+        let id = UUID()
+        active = id
+        cancelled = false
+        return id
+    }
+
+    func accepts(_ id: UUID) -> Bool { active == id && !cancelled }
+
+    mutating func invalidate() {
+        // A reply can still arrive after logout. Wait for it before
+        // registering a subsequent account, but never adopt its login.
+        cancelled = true
+        pending = nil
+    }
+
+    mutating func finish(_ id: UUID) -> Data? {
+        guard active == id else { return nil }
+        active = nil
+        defer { pending = nil }
+        return pending
+    }
 }
 
 class SurroundService: NSObject, ObservableObject {
@@ -106,13 +145,32 @@ class SurroundService: NSObject, ObservableObject {
         }
     }
     
+    /// Use the signed Mac value first. Some builds also carry the iOS
+    /// spelling. Never register a token with a guessed environment.
+    static func productionPush(mac: String?, iOS: String?) -> Bool? {
+        switch mac ?? iOS {
+        case "production": true
+        case "development": false
+        default: nil
+        }
+    }
+
     /// Whether this build's push token belongs to Apple's production push
     /// service. The companion server sends to the service named here.
-    static func isProductionEnvironment() -> Bool {
+    static func isProductionEnvironment() -> Bool? {
         #if targetEnvironment(simulator)
         // A simulator build has no embedded profile to read, and Apple gives
         // simulators tokens for the sandbox push service only.
         return false
+        #elseif targetEnvironment(macCatalyst)
+        // A Catalyst bundle has no embedded.mobileprovision. Read the
+        // entitlement signed into this process, including in TestFlight.
+        guard let task = SecTaskCreateFromSelf(nil) else { return nil }
+        func entitlement(_ key: String) -> String? {
+            SecTaskCopyValueForEntitlement(task, key as CFString, nil) as? String
+        }
+        return productionPush(mac: entitlement("com.apple.developer.aps-environment"),
+                              iOS: entitlement("aps-environment"))
         #else
         if let provisionPath = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision") {
             if let provisionData = try? Data(contentsOf: URL(fileURLWithPath: provisionPath)) {
@@ -159,18 +217,44 @@ class SurroundService: NSObject, ObservableObject {
         return ""
     }
     
+    /// The server preserves the environment on authenticated updates.
+    /// Legacy Catalyst clients always registered as production. Keep their
+    /// registration until a corrected replacement has succeeded.
+    static func shouldReplacePushRegistration(saved: Bool?, production: Bool, catalyst: Bool) -> Bool {
+        if let saved { return saved != production }
+        return catalyst && !production
+    }
+
+    private var registrations = PushRegistrationQueue()
+
     func registerDeviceIfLoggedIn(pushToken: Data) {
         guard allowsRemoteActivity else { return }
         guard Self.isAvailableForCurrentOGSEnvironment else { return }
+        guard userDefaults[.notificationEnabled] == true,
+              let production = Self.isProductionEnvironment() else { return }
 
         if let uiconfig = userDefaults[.ogsUIConfig],
            let ogsSessionId = userDefaults[.ogsSessionId],
            let ogsCsrfToken = uiconfig.csrfToken {
             let ogsUserId = uiconfig.user.id
             let ogsUsername = uiconfig.user.username
+            guard let requestID = registrations.begin(pushToken) else { return }
+            func finish() {
+                if let latest = self.registrations.finish(requestID) {
+                    self.registerDeviceIfLoggedIn(pushToken: latest)
+                }
+            }
+            let previous = userDefaults[.sgsAccessToken]
+            let replacing = Self.shouldReplacePushRegistration(
+                saved: userDefaults[.sgsProductionPush], production: production,
+                catalyst: ProcessInfo.processInfo.isMacCatalystApp
+            )
             var headers = HTTPHeaders()
-            if let accessToken = userDefaults[.sgsAccessToken] {
-                headers = [.authorization(accessToken)]
+            if let previous, !replacing { headers = [.authorization(previous)] }
+            func stillCurrent() -> Bool {
+                self.registrations.accepts(requestID) &&
+                    userDefaults[.ogsUIConfig]?.user.id == ogsUserId &&
+                    userDefaults[.ogsSessionId] == ogsSessionId
             }
             let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-1"
             let pushSettings = getPushSettingsString()
@@ -180,7 +264,7 @@ class SurroundService: NSObject, ObservableObject {
                 "ogsCsrfToken": ogsCsrfToken,
                 "ogsSessionId": ogsSessionId,
                 "pushToken": pushToken.map { String(format: "%02hhx", $0) }.joined(),
-                "production": Self.isProductionEnvironment(),
+                "production": production,
                 "version": version,
                 "pushSettings": pushSettings,
                 "deviceModelIdentifier": self.deviceModelIdentifier()
@@ -188,26 +272,44 @@ class SurroundService: NSObject, ObservableObject {
             if let ogsCsrfCookie = userDefaults[.ogsCsrfCookie] {
                 parameters["ogsCsrfCookie"] = ogsCsrfCookie
             }
-            Task {
+            Task { @MainActor in
                 var parametersWithStoreKit2Data = parameters
                 if let renewalInfo = await self.supporterRenewalInfoJSONString() {
                     parametersWithStoreKit2Data["renewalInfo"] = renewalInfo
                 }
+                guard stillCurrent(), userDefaults[.notificationEnabled] == true else { finish(); return }
                 AF.request(
                     "\(self.sgsRoot)/register",
                     method: .post,
                     parameters: parametersWithStoreKit2Data,
                     headers: headers
                 ).validate().responseJSON { response in
+                    defer { finish() }
                     switch response.result {
                     case .success:
                         if let responseData = response.value as? [String: Any] {
+                            guard stillCurrent() else {
+                                // A newly created login must not survive a logout
+                                // while the server was responding to this request.
+                                if let issued = responseData["accessToken"] as? String,
+                                   userDefaults[.sgsAccessToken] != issued {
+                                    self.revokeRegistration(issued)
+                                }
+                                return
+                            }
                             if let accessToken = responseData["accessToken"] as? String {
                                 userDefaults[.sgsAccessToken] = accessToken
+                                if replacing, let previous, previous != accessToken {
+                                    self.revokeRegistration(previous)
+                                }
+                                if userDefaults[.notificationEnabled] != true {
+                                    self.setPushEnabled(enabled: false)
+                                }
                                 if let receiptData = parametersWithStoreKit2Data["receiptData"] as? String {
                                     userDefaults[.lastSentReceiptData] = receiptData
                                 }
                             }
+                            userDefaults[.sgsProductionPush] = production
                             if let supporterExpiryTimestamp = responseData["supporterExpires"] as? Double {
                                 userDefaults[.supporterProductExpiryDate] = Date(timeIntervalSince1970: supporterExpiryTimestamp)
                             }
@@ -224,17 +326,21 @@ class SurroundService: NSObject, ObservableObject {
         guard allowsRemoteActivity else { return }
         guard Self.isAvailableForCurrentOGSEnvironment else { return }
 
-        if let accessToken = userDefaults[.sgsAccessToken] {
-            AF.request(
-                "\(self.sgsRoot)/unregister",
-                method: .post,
-                headers: [.authorization(accessToken)]
-            ).validate().responseJSON(completionHandler: { _ in
-                
-            })
-        }
+        registrations.invalidate()
+        let previous = userDefaults[.sgsAccessToken]
+        userDefaults.reset(.sgsAccessToken)
+        userDefaults.reset(.sgsProductionPush)
+        if let previous { revokeRegistration(previous) }
     }
-    
+
+    private func revokeRegistration(_ accessToken: String) {
+        AF.request(
+            "\(sgsRoot)/unregister",
+            method: .post,
+            headers: [.authorization(accessToken)]
+        ).validate().response { _ in }
+    }
+
     func setPushEnabled(enabled: Bool) {
         guard allowsRemoteActivity else { return }
         guard Self.isAvailableForCurrentOGSEnvironment else { return }
@@ -263,6 +369,10 @@ class SurroundService: NSObject, ObservableObject {
                 .eraseToAnyPublisher()
         }
 
+        guard let account = OverviewAccount(userDefaults) else {
+            return Fail(error: SurroundServiceError.notLoggedIn).eraseToAnyPublisher()
+        }
+
         return Future<[String: Any], Error> { promise in
             if let accessToken = userDefaults[.sgsAccessToken] {
                 AF.request(
@@ -270,6 +380,10 @@ class SurroundService: NSObject, ObservableObject {
                     parameters: ["allows_cache": allowsCache],
                     headers: [.authorization(accessToken)]
                 ).validate().responseData(completionHandler: { response in
+                    guard OverviewAccount(userDefaults) == account else {
+                        promise(.failure(SurroundServiceError.notLoggedIn))
+                        return
+                    }
                     if case .failure(let error) = response.result {
                         promise(.failure(error))
                         return

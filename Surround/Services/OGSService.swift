@@ -2434,6 +2434,13 @@ class OGSService: ObservableObject {
                     preferences.reset(.lastSeenPrivateMessageByOGSUserId)
                 }
                 advanceAuthenticationGeneration()
+                // A fresh identity cannot reuse the previous player's widget,
+                // game snapshot, registration or in-flight overview.
+                endOverviewLoad()
+                clearOverviewCache()
+                if enablesAppSideEffects {
+                    SurroundService.shared.unregisterDevice()
+                }
                 resetFriendships()
                 resetBlockedPlayers()
                 automatchAvailabilitySubscribed = false
@@ -2467,6 +2474,7 @@ class OGSService: ObservableObject {
                 // finished-game or chat subscriptions under the new identity.
                 invalidateAllGameConnections()
                 activeGames.removeAll()
+                sortActiveGames(activeGames: activeGames.values)
                 #if MAIN_APP || TESTING
                 // The socket no longer speaks for the previous account, so its
                 // wait can't show that a superchat ended. Ended before the
@@ -2489,6 +2497,12 @@ class OGSService: ObservableObject {
             // list that window may have stored since this one followed it.
             followBlockedPlayersAccount(reloadsStoredList: user?.id != previousUserID)
             if accountIdentityChanged {
+                if enablesAppSideEffects {
+                    WidgetCenter.shared.reloadAllTimelines()
+                    #if MAIN_APP
+                    UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+                    #endif
+                }
                 NotificationCenter.default.post(
                     name: Self.privateMessageAccountChanged,
                     object: preferences,
@@ -2586,21 +2600,29 @@ class OGSService: ObservableObject {
     }
     #endif
 
-    func logout() {
-        self.ogsUIConfig = nil
-        if enablesAppSideEffects {
-            SurroundService.shared.unregisterDevice()
-        }
-        if enablesAppSideEffects {
-            remoteSettingStore.resetAllSettings()
-        }
-        
-        preferences.reset(.ogsSessionId)
-        preferences.reset(.ogsCsrfCookie)
+    private func clearOverviewCache() {
+        preferences[.overviewLogin] = UUID().uuidString
         preferences.reset(.latestOGSOverview)
         preferences.reset(.latestOGSOverviewTime)
         preferences.reset(.latestOGSOverviewOutdated)
         preferences.reset(.cachedOGSGames)
+    }
+
+    func logout() {
+        if ogsUIConfig == nil {
+            // Also invalidate requests made while establishing a session.
+            advanceAuthenticationGeneration()
+            endOverviewLoad()
+            clearOverviewCache()
+            if enablesAppSideEffects { SurroundService.shared.unregisterDevice() }
+        }
+        self.ogsUIConfig = nil
+        if enablesAppSideEffects {
+            remoteSettingStore.resetAllSettings()
+        }
+
+        preferences.reset(.ogsSessionId)
+        preferences.reset(.ogsCsrfCookie)
         preferences.reset(.lastSeenChatIdByOGSGameId)
         preferences.reset(.lastAutomatchEntry)
         preferences.reset(.lastQuickMatchDraft)
@@ -2610,6 +2632,7 @@ class OGSService: ObservableObject {
     }
     
     func fetchUIConfig() -> AnyPublisher<OGSUIConfig, Error> {
+        let requestAccount = authenticationGeneration
         let jsonDecoder = JSONDecoder()
         jsonDecoder.keyDecodingStrategy = .convertFromSnakeCase
         return Future<Data, Error> { promise in
@@ -2621,7 +2644,10 @@ class OGSService: ObservableObject {
                     promise(.failure(error))
                 }
             }
-        }.decode(type: OGSUIConfig.self, decoder: jsonDecoder).receive(on: RunLoop.main).map({ config in
+        }.decode(type: OGSUIConfig.self, decoder: jsonDecoder).receive(on: RunLoop.main).tryMap({ config in
+            guard self.authenticationGeneration == requestAccount else {
+                throw OGSServiceError.staleAuthenticationContext
+            }
             if config.user.anonymous == false {
                 self.ogsUIConfig = config
             }
@@ -2937,7 +2963,22 @@ class OGSService: ObservableObject {
         }
     }
     
-    var overviewLoadingCancellable: AnyCancellable?
+    private var overviewLoadingCancellable: AnyCancellable?
+    private var overviewRequestID: UUID?
+    private var overviewCompletions: [() -> Void] = []
+
+    /// A new load supersedes the network request. Each scene still gets
+    /// its completion, including a background task waiting to end.
+    private func endOverviewLoad() {
+        guard overviewRequestID != nil else { return }
+        let completions = overviewCompletions
+        overviewCompletions.removeAll()
+        overviewRequestID = nil
+        overviewLoadingCancellable = nil
+        isLoadingOverview = false
+        DispatchQueue.main.async { completions.forEach { $0() } }
+    }
+
     private func fetchOverviewDirectlyFromOGS() -> AnyPublisher<[String: Any], Error> {
         Future<[String: Any], Error> { promise in
             self.httpClient.session.request("\(self.ogsRoot)/api/v1/ui/overview").validate().responseData { response in
@@ -2975,9 +3016,13 @@ class OGSService: ObservableObject {
     /// observable so cleanup cannot mistake an unavailable OGS backend for an
     /// empty artifact list.
     func refreshOverviewFromOGS() -> AnyPublisher<Void, Error> {
-        fetchOverviewDirectlyFromOGS()
+        let requestAccount = authenticationGeneration
+        return fetchOverviewDirectlyFromOGS()
             .receive(on: RunLoop.main)
-            .map { overview in
+            .tryMap { overview in
+                guard self.authenticationGeneration == requestAccount else {
+                    throw OGSServiceError.staleAuthenticationContext
+                }
                 self.applyOverview(overview)
             }
             .eraseToAnyPublisher()
@@ -2992,29 +3037,36 @@ class OGSService: ObservableObject {
         self.fetchFriends()
         self.fetchBlockedPlayers()
         
+        let requestID = UUID()
+        let requestAccount = authenticationGeneration
+        overviewRequestID = requestID
+        if let finishCallback { overviewCompletions.append(finishCallback) }
         isLoadingOverview = true
         let overviewPublisher: AnyPublisher<[String: Any], Error>
         if usesSurroundOverviewService {
             overviewPublisher = SurroundService.shared.getOGSOverview(allowsCache: allowsCache)
-                .catch { _ in self.fetchOverviewDirectlyFromOGS() }
+                .catch { _ -> AnyPublisher<[String: Any], Error> in
+                    guard self.authenticationGeneration == requestAccount else {
+                        return Fail(error: OGSServiceError.staleAuthenticationContext).eraseToAnyPublisher()
+                    }
+                    return self.fetchOverviewDirectlyFromOGS()
+                }
                 .eraseToAnyPublisher()
         } else {
             overviewPublisher = fetchOverviewDirectlyFromOGS()
         }
 
         overviewLoadingCancellable = overviewPublisher.receive(on: RunLoop.main).sink(receiveCompletion: { result in
-            self.isLoadingOverview = false
-            self.overviewLoadingCancellable = nil
+            guard self.overviewRequestID == requestID, self.authenticationGeneration == requestAccount else { return }
+            self.endOverviewLoad()
             if case .failure(let error) = result {
                 print(error)
                 if let error = error as? AFError, case .responseValidationFailed(.unacceptableStatusCode(403)) = error {
                     self.logout()
                 }
             }
-            if let finishCallback = finishCallback {
-                finishCallback()
-            }
         }, receiveValue: { overviewValue in
+            guard self.overviewRequestID == requestID, self.authenticationGeneration == requestAccount else { return }
             self.applyOverview(overviewValue)
         })
     }

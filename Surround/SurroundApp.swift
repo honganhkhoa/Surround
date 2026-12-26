@@ -491,13 +491,30 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         SurroundService.shared.registerDeviceIfLoggedIn(pushToken: deviceToken)
     }
     
+    #if targetEnvironment(macCatalyst)
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        guard !SurroundUITestContract.isEnabled else { completionHandler([]); return }
+        let route = AppRoute(notification: notification.request.content.userInfo)
+        DispatchQueue.main.async {
+            let navigation = AppWindowCoordinator.shared.frontmostNavigation
+            let notice = MacGameNotice(route: route, focusedGame: navigation?.gameWindow,
+                                       notificationsEnabled: userDefaults[.notificationEnabled] == true)
+            // The shared account owns the current Dock badge and sounds.
+            // Only a click can switch windows or navigate away.
+            completionHandler(notice == .banner ? [.banner, .list] : [])
+        }
+    }
+    #endif
+
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         guard !SurroundUITestContract.isEnabled else {
             completionHandler()
             return
         }
         
-        guard let route = AppRoute(notification: response.notification.request.content.userInfo) else {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let route = AppRoute(notification: response.notification.request.content.userInfo) else {
             completionHandler()
             return
         }
