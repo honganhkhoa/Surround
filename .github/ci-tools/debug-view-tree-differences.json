@@ -30,7 +30,7 @@
     },
     {
       "file": "Surround/MainViewWrapper.swift",
-      "where": "LiveMainWindow.body",
+      "where": "LiveAccountWindow.body",
       "class": "modifier",
       "starts": ".onAppear { BetaSimulatorLoginBridge.startIfRequested(service",
       "digest": "e77c4d01ae29",
@@ -38,7 +38,7 @@
     },
     {
       "file": "Surround/MainViewWrapper.swift",
-      "where": "LiveMainWindow.body",
+      "where": "LiveAccountWindow.body",
       "class": "modifier",
       "starts": ".overlay(alignment: .top)",
       "digest": "8b6f9e1b49db",
@@ -50,7 +50,7 @@
       "class": "view",
       "starts": "if let previewDependencies { previewRootView(using:",
       "parts": 2,
-      "digest": "5f14d5ad10ce",
+      "digest": "1db6b3b4eccb",
       "purpose": "The offline UI-test root, or a preview's root, in place of the production root."
     },
     {

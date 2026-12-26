@@ -10,6 +10,7 @@ import UIKit
 
 /// Stable identity for a game scene. A demo has no server ID.
 enum GameWindowID: Codable, Hashable {
+    static let groupID = "game"
     case game(Int)
     case demo(UUID)
 }
@@ -39,6 +40,7 @@ final class AppWindowCoordinator {
     private let focus: AppAnnouncerWindowRegistry
     private let requestMain: () -> Void
     private var entries: [UUID: Entry] = [:]
+    private var openings: [GameWindowID: GameWindowRequest] = [:]
     private(set) var waiting: AppRoute?
 
     init(focus: AppAnnouncerWindowRegistry, requestMain: @escaping () -> Void = {}) {
@@ -76,6 +78,40 @@ final class AppWindowCoordinator {
         guard let existing = preferred({ $0.gameWindow == id }) else { return false }
         existing.activate()
         return true
+    }
+
+    /// One open per key, including the time between requesting a scene
+    /// and UIKit actually attaching its window. The timeout only releases
+    /// the handoff. It can never carry out a delayed Back.
+    func request(_ opening: GameWindowRequest, launch: (GameWindowID) -> Void) {
+        let id = opening.id, ticket = opening.ticket
+        guard openings[id] == nil else { return }
+        if focusGame(id) {
+            opening.finish()
+            return
+        }
+        openings[id] = opening
+        launch(id)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            self?.cancel(id, ticket: ticket)
+        }
+    }
+
+    func opening(_ id: GameWindowID, for account: Int?) -> GameWindowRequest? {
+        guard let opening = openings[id], opening.belongs(to: account) else { return nil }
+        return opening
+    }
+
+    func cancel(_ id: GameWindowID, ticket: UUID) {
+        guard openings[id]?.ticket == ticket else { return }
+        openings[id] = nil
+    }
+
+    func confirm(_ id: GameWindowID, ticket: UUID, in window: NavigationService, account: Int?) {
+        guard window.gameWindow == id, entries[window.announcerWindow]?.navigation === window,
+              let opening = opening(id, for: account), opening.ticket == ticket else { return }
+        openings[id] = nil
+        opening.finish()
     }
 
     @discardableResult
@@ -118,9 +154,17 @@ extension AppWindowCoordinator {
     }
 
     func connect(_ navigation: NavigationService, owner: UUID, window: UIWindow) {
+        if let id = navigation.gameWindow, let scene = window.windowScene,
+           let existing = preferred({ $0.gameWindow == id && $0 !== navigation }) {
+            existing.activate()
+            UIApplication.shared.requestSceneSessionDestruction(scene.session, options: nil)
+            return
+        }
+        let windowID = navigation.announcerWindow
         connect(navigation, owner: owner) { [weak window] in
             guard let window, let scene = window.windowScene, scene.activationState != .unattached,
-                  !window.isKeyWindow || scene.activationState != .foregroundActive else { return }
+                  !window.isKeyWindow || scene.activationState != .foregroundActive ||
+                  AppAnnouncer.windows.frontmostWindow != windowID else { return }
             UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(session: scene.session))
         }
     }

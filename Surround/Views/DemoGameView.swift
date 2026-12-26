@@ -32,10 +32,10 @@ final class DemoGameSession: ObservableObject {
     /// The stone on its way to the board: its game and its commit's id.
     private var commitInFlight: (game: Game, id: UUID)?
 
-    init() {
+    init(restoredGame: Game? = nil) {
         // The payload is the app's own; if it ever stops decoding, an empty
         // board still lets the demo open.
-        game = (try? DemoGame.makeGame())
+        game = restoredGame ?? (try? DemoGame.makeGame())
             ?? Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(-1))
     }
 
@@ -45,9 +45,17 @@ final class DemoGameSession: ObservableObject {
     /// Starts the clock, or lets it go on after a pause. The turn continues
     /// from where it stopped: time on another screen is not counted, and
     /// time already used is not given back.
-    func start(voiceCountdown: @escaping () -> Bool) {
-        guard timer == nil else { return }
-        if let clock = game.clock {
+    func start(owner: UUID, voiceCountdown: @escaping () -> Bool) {
+        guard timerOwner != owner else { return }
+        // A window move can attach the new host before the old one
+        // disappears. Only the newest host controls this same clock.
+        if timerOwner != nil {
+            timer?.cancel()
+            silence()
+        }
+        let resuming = timerOwner == nil
+        timerOwner = owner
+        if resuming, let clock = game.clock {
             if let pausedAt {
                 game.clock = DemoGame.resumed(clock, afterPause: Date().timeIntervalSince(pausedAt))
             } else {
@@ -57,12 +65,22 @@ final class DemoGameSession: ObservableObject {
         }
         pausedAt = nil
         timer = TimeUtilities.shared.timer.receive(on: RunLoop.main).sink { [weak self] _ in
-            Task { @MainActor in self?.tick(speaks: voiceCountdown()) }
+            Task { @MainActor in
+                guard self?.timerOwner == owner else { return }
+                self?.tick(speaks: voiceCountdown())
+            }
         }
     }
 
-    func stop() {
-        guard timer != nil else { return }
+    private var timerOwner: UUID?
+
+    func lostFocus(owner: UUID) {
+        if timerOwner == owner { silence() }
+    }
+
+    func stop(owner: UUID) {
+        guard timerOwner == owner else { return }
+        timerOwner = nil
         timer?.cancel()
         timer = nil
         pausedAt = Date()
@@ -172,15 +190,19 @@ final class DemoGameSession: ObservableObject {
 /// that must outlive the view that draws it.
 @MainActor
 final class DemoGamePresentation: ObservableObject, Identifiable {
+    let id: UUID
     let store: SurroundService
-    let session = DemoGameSession()
+    let session: DemoGameSession
     @Published var tab: DemoTrayTab
     @Published var choice: DemoThemeChoice
 
     /// - Parameter initialTheme: The theme the demo opens in: the one whose
     ///   page offered it, or the person's own from Settings. It is shown,
     ///   locked or not, and nothing is saved by opening.
-    init(initialTheme: SurroundTheme, tab: DemoTrayTab, store: SurroundService) {
+    init(initialTheme: SurroundTheme, tab: DemoTrayTab, store: SurroundService,
+         id: UUID = UUID(), restoredGame: Game? = nil) {
+        self.id = id
+        session = DemoGameSession(restoredGame: restoredGame)
         self.store = store
         self.tab = tab
         let saved = SurroundTheme.current(storedID: userDefaults[.gameTheme] ?? SurroundTheme.standard.rawValue)
@@ -487,15 +509,15 @@ struct DemoGameView: View {
     @ObservedObject var presentation: DemoGamePresentation
     @ObservedObject var store: SurroundService
     @ObservedObject private var session: DemoGameSession
+    @State private var clockOwner = UUID()
     /// Closes the demo for good, as its Back does.
     let close: () -> Void
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
     private var themeID = SurroundTheme.standard.rawValue
     @ObservedObject private var preferences = userDefaults
     @StateObject private var stoneSoundPlayer = StonePlacementSoundPlayer()
-    #if targetEnvironment(macCatalyst)
     @EnvironmentObject private var navigation: NavigationService
-    #else
+    #if !targetEnvironment(macCatalyst)
     @State private var unlockPage: SurroundTheme?
     @State private var showingSupporter = false
     #endif
@@ -560,6 +582,13 @@ struct DemoGameView: View {
         #endif
     }
 
+    private func startClock() {
+        let window = navigation.announcerWindow
+        session.start(owner: clockOwner) {
+            AppAnnouncer.windows.frontmostWindow == window && Setting(.voiceCountdown).wrappedValue
+        }
+    }
+
     private var screen: some View {
             DemoGameContent(
                 session: session, game: session.game, worn: worn, saved: saved, isTrying: isTrying,
@@ -571,6 +600,7 @@ struct DemoGameView: View {
             )
             .navigationTitle(Text("Demo game", comment: "Title of the screen with a local game for trying themes and gameplay settings"))
             .navigationBarTitleDisplayMode(.inline)
+            .modifier(DemoWindowActions(presentation: presentation, close: close))
             #if targetEnvironment(macCatalyst)
             .macGameWindow(minimumGameWidth: MacDemoGameLayout.minimumWidth)
             #else
@@ -594,11 +624,14 @@ struct DemoGameView: View {
             .onAppear {
                 isVisible = true
                 stoneSoundPlayer.prepare(theme: worn, enabled: playsStoneSounds)
-                session.start { Setting(.voiceCountdown).wrappedValue }
+                startClock()
+            }
+            .onReceive(AppAnnouncer.windows.frontmostChanges) { front in
+                if front != navigation.announcerWindow { session.lostFocus(owner: clockOwner) }
             }
             .onDisappear {
                 isVisible = false
-                session.stop()
+                session.stop(owner: clockOwner)
                 stoneSoundPlayer.reset()
             }
             .surroundTheme(worn)
@@ -608,9 +641,9 @@ struct DemoGameView: View {
             .onChange(of: navigation.macStore != nil, initial: true) { _, covered in
                 guard isVisible else { return }
                 if covered {
-                    session.stop()
+                    session.stop(owner: clockOwner)
                 } else {
-                    session.start { Setting(.voiceCountdown).wrappedValue }
+                    startClock()
                 }
             }
             #else

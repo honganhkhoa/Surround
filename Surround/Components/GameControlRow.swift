@@ -340,6 +340,7 @@ struct GameControlRow: View {
     var chatPreview: GameBoardShowing?
     var endChatPreview: () -> Void = {}
     var previewOnly = false
+    var windowActions: GameWindowActions?
 
     @Setting(.autoSubmitForLiveGames) var autoSubmitForLiveGames: Bool
     @Setting(.autoSubmitForCorrespondenceGames) var autoSubmitForCorrespondenceGames: Bool
@@ -570,6 +571,13 @@ struct GameControlRow: View {
             }
             if let id = game.ogsID, id > 0, let url = game.ogsURL {
                 Section {
+                    if let windowActions {
+                        Button { windowActions.open(true) } label: {
+                            Label("Move Game to New Window", systemImage: "macwindow.badge.plus")
+                        }
+                        .disabled(!windowActions.canMove)
+                        .accessibilityIdentifier("game.menu.moveWindow")
+                    }
                     Button(action: { SystemPlatformServices.shared.open(url) }) {
                         Label("Open in browser", systemImage: "safari")
                     }

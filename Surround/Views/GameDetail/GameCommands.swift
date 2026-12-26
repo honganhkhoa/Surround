@@ -44,6 +44,8 @@ struct GameCommandTarget {
         let coordinates: Bool
         let editing: Bool
         let canEstimateAnalysis: Bool
+        let canOpenWindow: Bool
+        let canMoveWindow: Bool
     }
 
     let nav: NavigationService
@@ -54,6 +56,7 @@ struct GameCommandTarget {
     let setCoordinates: (Bool) -> Void
     let estimateAnalysis: () -> Void
     let isVisible: () -> Bool
+    let windowActions: GameWindowActions?
 
     var selection: Selection {
         let game = controls.game
@@ -67,7 +70,8 @@ struct GameCommandTarget {
                          steps: steps, preview: controls.hasPreview, analysis: toolbar.analysis,
                          playback: !game.analysisAvailable, chat: toolbar.chat, zen: toolbar.zen,
                          coordinates: coordinates, editing: session.wantsInputFocus,
-                         canEstimateAnalysis: analysis?.selectedPosition != nil && game.analysisAvailable)
+                         canEstimateAnalysis: analysis?.selectedPosition != nil && game.analysisAvailable,
+                         canOpenWindow: windowActions != nil, canMoveWindow: windowActions?.canMove == true)
     }
     let coordinates: Bool
 
@@ -125,6 +129,7 @@ struct GameCommandFocus: ViewModifier {
 struct GameCommands: Commands {
     @FocusedValue(\.windowNavigation) private var scene
     @FocusedValue(\.gameCommands) private var game
+    @FocusedValue(\.moveDemoWindow) private var moveDemo
 
     private var selection: GameCommandTarget.Selection? {
         guard let scene, let game, game.target.nav === scene.nav,
@@ -166,6 +171,20 @@ struct GameCommands: Commands {
     }
 
     var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button("Open Game in New Window") { run { $0.windowActions?.open(false) } }
+                .disabled(selection?.canOpenWindow != true)
+        }
+        CommandGroup(after: .windowArrangement) {
+            Button("Move Game to New Window") {
+                if let moveDemo, scene?.isCurrent == true {
+                    moveDemo()
+                } else {
+                    run { $0.windowActions?.open(true) }
+                }
+            }
+            .disabled(selection?.canMoveWindow != true && (moveDemo == nil || scene == nil))
+        }
         CommandGroup(after: .sidebar) {
             Divider()
             Toggle("Chat", isOn: toggled(\.chat) { $0.toolbar.setChat($1) })

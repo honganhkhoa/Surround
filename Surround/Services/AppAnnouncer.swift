@@ -10,6 +10,7 @@
 //  AppAnnouncer+System.swift, outside the unit-test target.
 //
 
+import Combine
 import Foundation
 
 /// Something to say or feel, on behalf of one window.
@@ -265,6 +266,11 @@ protocol AppAnnouncerSceneStates: AnyObject {
 /// The app's windows, as their anchors report them.
 final class AppAnnouncerWindowRegistry: AppAnnouncerSceneStates {
     private(set) var windows = AppAnnouncerWindows()
+    private let focus = CurrentValueSubject<UUID?, Never>(nil)
+
+    /// A clock must stop speaking as soon as its window loses focus,
+    /// even when that game's next clock update is seconds away.
+    var frontmostChanges: AnyPublisher<UUID?, Never> { focus.eraseToAnyPublisher() }
 
     func update(
         _ window: UUID,
@@ -273,10 +279,12 @@ final class AppAnnouncerWindowRegistry: AppAnnouncerSceneStates {
         focused: Bool = false
     ) {
         windows.update(window, owner: owner, activation: activation, focused: focused)
+        if focus.value != frontmostWindow { focus.send(frontmostWindow) }
     }
 
     func remove(_ window: UUID, owner: UUID) {
         windows.remove(window, owner: owner)
+        if focus.value != frontmostWindow { focus.send(frontmostWindow) }
     }
 
     var frontmostWindow: UUID? { windows.frontmost }

@@ -1115,6 +1115,10 @@ enum SurroundUITestContract {
             "game.menu.open.\(gameID)"
         }
 
+        static func gameMenuWindow(_ gameID: Int) -> String {
+            "game.menu.window.\(gameID)"
+        }
+
         static func gameMenuBrowser(_ gameID: Int) -> String {
             "game.menu.browser.\(gameID)"
         }

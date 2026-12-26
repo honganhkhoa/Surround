@@ -820,11 +820,48 @@ class NavigationService: ObservableObject {
 
     /// Notifications and incoming links share the same cover and replay rules.
     func handleExternal(_ route: AppRoute) {
+        hasReceivedExternalRoute = true
         if let hold = navigationHold, hold.isCovered {
             heldTap = (hold.nextTicket(), route)
             return
         }
         handle(route: route)
+    }
+
+    /// An incoming request always takes precedence over scene restoration,
+    /// including one that already selected its tab before the root appeared.
+    private(set) var hasReceivedExternalRoute = false
+
+    /// Replaying a scene does not compete for the focus of another
+    /// window. A delivered or queued URL/notification wins even on Home.
+    @discardableResult
+    func restoreMainWindow(_ bookmark: MainWindowBookmark, account: Int?, hasWaitingRoute: Bool) -> Bool {
+        guard gameWindow == nil, rootView == .home, stack(for: .home).path.isEmpty,
+              !hasReceivedExternalRoute, !hasWaitingRoute, pendingGameOpen == nil, heldTap == nil,
+              let route = bookmark.route(for: account) else { return false }
+        if let id = route.ogsGameID {
+            guard id > 0 else { return false }
+            requestGameOpen(route)
+        } else {
+            select(route.rootView)
+        }
+        return true
+    }
+
+    /// Capture the particular page as well as the game. A switch to a
+    /// different game can reuse Home's route while a scene is opening.
+    @MainActor
+    func moveCompletion(for game: Game, on stack: StackRouter, route: StackRoute?) -> (() -> Void)? {
+        guard gameWindow == nil, let route, stack.isOnTop(route),
+              let page = stack.pages[route], page.game === game else { return nil }
+        let ticket = page.ticket
+        let tab = rootView
+        return { [weak self, weak stack, weak game] in
+            guard let self, let stack, let game, self.rootView == tab, stack.isActive,
+                  stack.isOnTop(route), stack.pages[route]?.ticket == ticket,
+                  stack.pages[route]?.game === game else { return }
+            stack.remove(route)
+        }
     }
 
     /// A link's, a notification's or a widget's route. Every tab goes back

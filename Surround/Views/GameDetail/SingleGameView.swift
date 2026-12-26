@@ -70,6 +70,9 @@ struct SingleGameView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.appReviewCoordinator) private var appReviewCoordinator
     @Environment(\.gameToolbarActions) private var toolbarActions
+    @Environment(\.initialWindowStudy) private var initialWindowStudy
+    @Environment(\.openWindow) private var openWindow
+    @State private var didReceiveStudy = false
     @State private var isVisibleForAppReview = false
     @State private var reviewObservationOwnerID = UUID()
     @State private var observedReviewGameID: Int?
@@ -892,12 +895,37 @@ struct SingleGameView: View {
                                                                           socket: ogs.socketStatus),
                        chatPreview: chatPreviewShowing,
                        endChatPreview: clearChatPreview,
-                       previewOnly: showsAnalysisPanel)
+                       previewOnly: showsAnalysisPanel, windowActions: windowActions)
     }
 
 
     private var gameActions: GameControlRow {
         actionRow()
+    }
+
+    private var canLeavePage: Bool {
+        pendingMove == nil && analyticsPendingMove == nil && stoneRemovalSelectedPoints.isEmpty
+            && !chatSession.hasUnsentDraft && !chatSession.isSending && variationShareDraft.wrappedValue == nil
+            && !gameControlState.blocksGameActions && !conditionalMoveRequest.isBusy
+            && gameControlState.confirmation == nil && gameControlState.rematchPresentation == nil
+    }
+
+    private var windowActions: GameWindowActions? {
+        guard AppWindowCoordinator.supportsGameWindows, navigation.gameWindow == nil,
+              let id = game.ogsID, id > 0 else { return nil }
+        let finish = navigation.moveCompletion(for: game, on: stackRouter, route: owningStackRoute)
+        return GameWindowActions(canMove: finish != nil && canLeavePage) { move in
+            guard isVisibleForAppReview, isChatRouteActive, ogs.superchatCover == nil,
+                  !move || (finish != nil && canLeavePage) else { return }
+            let mode = GameWindowMode(chat: interaction.isChatVisible, analysis: interaction.isAnalyzing, zen: zenMode)
+            let study = GameWindowStudy(position: analyticsPosition, preferred: preferredNextPositionByPosition,
+                                        markups: analyzeMarkupsByPosition)
+            guard let request = GameWindowRequest(game: game, mode: mode, study: study, accountID: ogs.user?.id,
+                                                  finish: {
+                if move && canLeavePage { finish?() }
+            }) else { return }
+            AppWindowCoordinator.shared.show(request, using: openWindow)
+        }
     }
 
     private var commandTarget: GameCommandTarget? {
@@ -914,6 +942,7 @@ struct SingleGameView: View {
             setCoordinates: { showsBoardCoordinates = $0 },
             estimateAnalysis: estimateSelectedPosition,
             isVisible: { isVisibleForAppReview && isChatRouteActive },
+            windowActions: windowActions,
             coordinates: showsBoardCoordinates
         )
     }
@@ -1409,8 +1438,14 @@ struct SingleGameView: View {
             tellChatWhetherItShows()
             isVisibleForAppReview = true
             stoneSoundPlayer.prepare(theme: theme, enabled: soundOnStonePlacement)
+            if let initialWindowStudy, !didReceiveStudy {
+                didReceiveStudy = true
+                analyticsPosition = initialWindowStudy.position
+                preferredNextPositionByPosition = initialWindowStudy.preferred
+                analyzeMarkupsByPosition = initialWindowStudy.markups
+            }
             #if DEBUG && MAIN_APP
-            if !hasAppliedUITestScene {
+            if !hasAppliedUITestScene, navigation.gameWindow == nil {
                 hasAppliedUITestScene = true
                 OGSService.beginPreviewOpening(game, pendingMove: $pendingMove,
                                                pendingPosition: $pendingPosition, zen: $zenMode)

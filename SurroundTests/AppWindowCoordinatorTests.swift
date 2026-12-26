@@ -3,6 +3,7 @@
 //  SurroundTests
 //
 
+import Combine
 import XCTest
 
 final class AppWindowCoordinatorTests: XCTestCase {
@@ -112,5 +113,180 @@ final class AppWindowCoordinatorTests: XCTestCase {
         XCTAssertNil(released)
         windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 51)))
         XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 51)
+    }
+
+    @MainActor
+    func testOnlyTheAttachedWindowCanCompleteAMoveOnceForTheOpeningAccount() throws {
+        let windows = AppWindowCoordinator(focus: .init())
+        let game = NavigationProbe.game(23)
+        let id = GameWindowID.game(23)
+        var opened = [GameWindowID](), finishes = 0, activations = 0
+        let request = try XCTUnwrap(GameWindowRequest(game: game, accountID: 5) { finishes += 1 })
+        windows.request(request) { opened.append($0) }
+        windows.request(request) { opened.append($0) }
+        XCTAssertEqual(opened, [id])
+        guard case let .game(received, _)? = windows.opening(id, for: 5)?.content else {
+            return XCTFail("The in-memory board was lost")
+        }
+        XCTAssertTrue(received === game)
+        XCTAssertNil(windows.opening(id, for: 6))
+        let destination = NavigationService(gameWindow: id)
+        windows.confirm(id, ticket: request.ticket, in: destination, account: 5)
+        windows.connect(destination, owner: UUID()) { activations += 1 }
+        windows.confirm(id, ticket: UUID(), in: destination, account: 5)
+        windows.confirm(id, ticket: request.ticket, in: destination, account: 6)
+        XCTAssertEqual(finishes, 0)
+        windows.confirm(id, ticket: request.ticket, in: destination, account: 5)
+        windows.confirm(id, ticket: request.ticket, in: destination, account: 5)
+        XCTAssertEqual(finishes, 1)
+        XCTAssertNil(windows.opening(id, for: 5))
+        windows.request(request) { _ in XCTFail("Game is already open") }
+        XCTAssertEqual(activations, 1)
+        XCTAssertEqual(finishes, 2)
+    }
+
+    @MainActor
+    func testDelayedWindowDoesNotPopANewerHomeSelectionOrADifferentTab() throws {
+        let source = NavigationService()
+        let stack = source.stack(for: .home)
+        source.hostAppeared(UUID(), of: stack, inSelectedTab: true)
+        let first = NavigationProbe.game(701), second = NavigationProbe.game(702)
+        source.showHomeGame(first)
+        let finish = try XCTUnwrap(source.moveCompletion(for: first, on: stack, route: .homeGame))
+        source.showHomeGame(second)
+        finish()
+        XCTAssertTrue(stack.pages[.homeGame]?.game === second)
+        let move = try XCTUnwrap(source.moveCompletion(for: second, on: stack, route: .homeGame))
+        source.select(.publicGames)
+        move()
+        XCTAssertTrue(stack.pages[.homeGame]?.game === second)
+        source.select(.home)
+        source.hostAppeared(UUID(), of: stack, inSelectedTab: true)
+        let latest = try XCTUnwrap(source.moveCompletion(for: second, on: stack, route: .homeGame))
+        latest()
+        XCTAssertTrue(stack.path.isEmpty)
+        XCTAssertNil(stack.pages[.homeGame])
+    }
+
+    @MainActor
+    func testDemoHandoffKeepsTheLivePresentationAndCancellationDoesNotCloseItsSource() throws {
+        let windows = AppWindowCoordinator(focus: .init())
+        let source = DemoGameCoordinator()
+        let board = NSObject()
+        source.open(board)
+        let key = UUID()
+        let show = { @MainActor in GameWindowRequest(demo: board, id: key) { source.close(board) } }
+        let cancelled = show()
+        windows.request(cancelled) { XCTAssertEqual($0, .demo(key)) }
+        windows.cancel(.demo(key), ticket: cancelled.ticket)
+        XCTAssertNil(windows.opening(.demo(key), for: nil))
+        XCTAssertTrue(source.presentation === board)
+        let retry = show()
+        windows.request(retry) { XCTAssertEqual($0, .demo(key)) }
+        windows.cancel(.demo(key), ticket: cancelled.ticket)
+        guard case .demo(let received, let live)? = windows.opening(.demo(key), for: 1)?.content else {
+            return XCTFail("The first timeout cancelled a retry")
+        }
+        XCTAssertTrue(live === board)
+        XCTAssertEqual(received, key)
+        let destination = NavigationService(gameWindow: .demo(key))
+        windows.connect(destination, owner: UUID()) {}
+        destination.demoGames.open(live)
+        windows.confirm(.demo(key), ticket: retry.ticket, in: destination, account: nil)
+        XCTAssertNil(source.presentation)
+        XCTAssertTrue(destination.demoGames.presentation === board)
+    }
+
+    func testWindowModeRestoresOnlySupportedPanelsAndWindowKeysNeverOverlap() throws {
+        let id = UUID()
+        for key in [GameWindowID.game(11), .demo(id)] {
+            XCTAssertEqual(try JSONDecoder().decode(GameWindowID.self, from: JSONEncoder().encode(key)), key)
+        }
+        let mode = GameWindowMode(chat: true, analysis: true, zen: false)
+        XCTAssertEqual(try JSONDecoder().decode(GameWindowMode.self, from: JSONEncoder().encode(mode)), mode)
+        let restored = mode.interaction
+        XCTAssertTrue(restored.isAnalyzing)
+        XCTAssertEqual(restored.isChatVisible, restored.allowsConcurrentPanels)
+        XCTAssertNotEqual(GameWindowID.demo(id), .demo(UUID()))
+    }
+
+    func testDemoSnapshotRestoresOnlyItsOwnLocalStonesAndTrial() throws {
+        let demo = try DemoGame.makeGame()
+        try demo.makeMove(move: .placeStone(1, 2))
+        let key = UUID()
+        let snapshot = DemoWindowSnapshot(id: key, position: demo.currentPosition,
+                                          theme: "frostPine", tray: "gameplay")
+        let restored = try JSONDecoder().decode(DemoWindowSnapshot.self,
+                                                from: JSONEncoder().encode(snapshot))
+        let game = try XCTUnwrap(restored.game(for: key))
+        XCTAssertEqual(restored, snapshot)
+        XCTAssertNil(restored.game(for: UUID()))
+        XCTAssertEqual(game.currentPosition.board, demo.currentPosition.board)
+        XCTAssertEqual(game.currentPosition.lastMove, .placeStone(1, 2))
+        XCTAssertEqual(game.currentPosition.nextToMove, demo.currentPosition.nextToMove)
+        let cleared = try DemoGame.makeGame(moves: [])
+        let empty = DemoWindowSnapshot(id: key, position: cleared.currentPosition, theme: nil, tray: "theme")
+        XCTAssertEqual(empty.game(for: key)?.currentPosition.lastMoveNumber, 0)
+    }
+
+    func testSpeechFollowsFocusAndStopsOnceWhenTheLastWindowLeaves() {
+        let registry = AppAnnouncerWindowRegistry()
+        let first = UUID(), second = UUID(), a = UUID(), b = UUID()
+        var heard = [UUID?]()
+        let subscription = registry.frontmostChanges.sink { heard.append($0) }
+        registry.update(first, owner: a, activation: .active, focused: true)
+        registry.update(first, owner: a, activation: .active, focused: true)
+        registry.update(second, owner: b, activation: .active, focused: true)
+        registry.remove(first, owner: UUID())
+        registry.update(second, owner: b, activation: .background)
+        registry.remove(first, owner: a)
+        registry.remove(second, owner: b)
+        subscription.cancel()
+        XCTAssertEqual(heard, [nil, first, second, first, nil])
+    }
+
+    @MainActor
+    func testRelaunchRestoresTheMainGameForItsOwnAccountOnly() throws {
+        let mode = GameWindowMode(chat: true, analysis: false, zen: true)
+        let saved = MainWindowBookmark(root: .publicGames, accountID: 5, gameID: 8, panels: mode)
+        let bookmark = try JSONDecoder().decode(MainWindowBookmark.self, from: JSONEncoder().encode(saved))
+        XCTAssertEqual(bookmark, saved)
+        XCTAssertEqual(bookmark.mode(for: 8, tab: .publicGames), mode)
+        XCTAssertNil(bookmark.mode(for: 8, tab: .home))
+        XCTAssertNil(bookmark.mode(for: 42, tab: .publicGames))
+        let main = NavigationService()
+        XCTAssertFalse(main.restoreMainWindow(bookmark, account: nil, hasWaitingRoute: false))
+        XCTAssertFalse(main.restoreMainWindow(bookmark, account: 7, hasWaitingRoute: false))
+        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertTrue(main.restoreMainWindow(bookmark, account: 5, hasWaitingRoute: false))
+        XCTAssertEqual(main.rootView, .publicGames)
+        XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 8)
+        XCTAssertFalse(main.restoreMainWindow(bookmark, account: 5, hasWaitingRoute: false))
+        let game = NavigationService(gameWindow: .game(100))
+        XCTAssertFalse(game.restoreMainWindow(bookmark, account: 5, hasWaitingRoute: false))
+        XCTAssertNil(game.pendingGameOpen)
+    }
+
+    @MainActor
+    func testNoBookmarkCanOverruleAnIncomingRequestOrANewerPick() throws {
+        let bookmark = MainWindowBookmark(root: .home, accountID: 1, gameID: 5)
+        let main = NavigationService()
+        XCTAssertFalse(main.restoreMainWindow(bookmark, account: 1, hasWaitingRoute: true))
+        main.handleExternal(try XCTUnwrap(AppRoute(rootView: .home)))
+        XCTAssertFalse(main.restoreMainWindow(bookmark, account: 1, hasWaitingRoute: false))
+        XCTAssertNil(main.pendingGameOpen)
+        let early = NavigationService()
+        XCTAssertTrue(early.restoreMainWindow(bookmark, account: 1, hasWaitingRoute: false))
+        early.handleExternal(try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 7)))
+        XCTAssertEqual(early.pendingGameOpen?.ogsGameID, 7)
+        let selected = NavigationService()
+        selected.showHomeGame(NavigationProbe.game(9))
+        XCTAssertFalse(selected.restoreMainWindow(bookmark, account: 1, hasWaitingRoute: false))
+        XCTAssertEqual(selected.homesGame?.ogsID, 9)
+        for root in [RootView.settings, .about, .forums, .browser, .privateMessages, .profile] {
+            XCTAssertNil(MainWindowBookmark(root: root, accountID: nil, gameID: nil).route(for: nil))
+        }
+        XCTAssertNil(MainWindowBookmark(root: .home, accountID: 1, gameID: -1).route(for: 1))
+        XCTAssertNil(MainWindowBookmark(root: .privateMessages, accountID: 1, gameID: 33).route(for: 1))
     }
 }

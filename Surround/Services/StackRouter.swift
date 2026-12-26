@@ -1757,6 +1757,7 @@ private struct StackHost<Content: View>: View {
 private struct GameRouteScreen: View {
     @EnvironmentObject private var nav: NavigationService
     @EnvironmentObject private var navigation: StackRouter
+    @Environment(\.restoredMainWindow) private var restore
     let route: StackRoute
     /// What the route's page showed last.
     @State private var shownLast: Shown?
@@ -1803,10 +1804,12 @@ private struct GameRouteScreen: View {
         Group {
             switch shown.form {
             case .game:
+                let mode = restore?.mode(for: shown.gameID, tab: navigation.tabRoot)
                 GameDetailView(currentGame: Binding(
                     get: { navigation.pages[route]?.game },
                     set: { navigation.updateShownGame($0, at: route) }
-                ), allowsActiveGamesCarousel: shown.showsCarousel)
+                ), allowsActiveGamesCarousel: shown.showsCarousel, zenMode: mode?.zen ?? false,
+                   interaction: mode?.interaction ?? .forGame(), hasRestoredChatPanel: mode != nil)
             case .failed:
                 ContentUnavailableView {
                     Label("Unable to load game", systemImage: "squareshape.split.3x3")

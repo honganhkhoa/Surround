@@ -9,6 +9,15 @@ import SwiftUI
 import Combine
 
 struct MainViewWrapper: View {
+    private let gameWindow: GameWindowID?
+
+    init(gameWindow: GameWindowID? = nil) {
+        self.gameWindow = gameWindow
+        #if DEBUG && MAIN_APP
+        previewDependencies = nil
+        #endif
+    }
+
     #if DEBUG && MAIN_APP
     private struct PreviewDependencies {
         let ogs: OGSService
@@ -18,15 +27,12 @@ struct MainViewWrapper: View {
 
     private let previewDependencies: PreviewDependencies?
 
-    init() {
-        previewDependencies = nil
-    }
-
     init(
         previewOGS: OGSService,
         previewSGS: SurroundService,
         previewNavigation: NavigationService
     ) {
+        gameWindow = nil
         previewDependencies = PreviewDependencies(
             ogs: previewOGS,
             sgs: previewSGS,
@@ -41,12 +47,12 @@ struct MainViewWrapper: View {
         if let previewDependencies {
             previewRootView(using: previewDependencies)
         } else if SurroundUITestContract.isEnabled {
-            OfflineUITestRootView()
+            OfflineUITestRootView(gameWindow: gameWindow)
         } else {
-            LiveMainWindow()
+            LiveAccountWindow(gameWindow: gameWindow)
         }
         #else
-        LiveMainWindow()
+        LiveAccountWindow(gameWindow: gameWindow)
         #endif
     }
 
@@ -67,22 +73,30 @@ struct MainViewWrapper: View {
     #endif
 }
 
-private struct LiveMainWindow: View {
-    @StateObject private var window = AccountWindow()
+private struct LiveAccountWindow: View {
+    @StateObject private var window: AccountWindow
     @Environment(\.scenePhase) private var scenePhase
+
+    init(gameWindow: GameWindowID?) {
+        _window = StateObject(wrappedValue: AccountWindow(gameWindow: gameWindow))
+    }
 
     var body: some View {
         let ogs = window.ogs
         let nav = window.navigation
         let sgs = SurroundService.shared
         return Group {
-            #if OGS_BETA
-            MainView()
-            #else
-            AppReviewScene {
+            if let id = nav.gameWindow {
+                DetachedGameWindow(id: id)
+            } else {
+                #if OGS_BETA
                 MainView()
+                #else
+                AppReviewScene {
+                    MainView()
+                }
+                #endif
             }
-            #endif
         }
             .modifier(SuperchatCoverMount(ogs: ogs, nav: nav, store: .shared))
             // The window's connection source, width class and shape, around
@@ -141,7 +155,9 @@ private struct OfflineUITestRootView: View {
         preparedService = OGSService.offlineUITestInstance()
     }
 
-    init() {
+    /// Offline scenes share the same account and boards, just as live
+    /// scenes do. A restored game never falls through to LiveAccount.
+    private static let sharedService: OGSService = {
         let ogs: OGSService
         if SurroundUITestContract.testsAppReviewPresentation {
             guard var gameData = TestData.Ongoing19x19wBot2.gameData else {
@@ -180,17 +196,22 @@ private struct OfflineUITestRootView: View {
         } else {
             ogs = OGSService.offlineUITestInstance()
         }
+        return ogs
+    }()
+
+    init(gameWindow: GameWindowID?) {
+        let ogs = Self.sharedService
         let sgs = SurroundService.offlineUITestInstance
-        let nav = NavigationService()
+        let nav = NavigationService(gameWindow: gameWindow)
         nav.attach(ogs)
-        let compatibilityScene = SurroundUITestContract.compatibilityScene
+        let compatibilityScene = gameWindow == nil ? SurroundUITestContract.compatibilityScene : nil
 
         if let compatibilityScene {
             sgs.initializeProductsForPreview()
             nav.configureForCompatibilityScreenshot(compatibilityScene)
         }
         let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains(SurroundUITestContract.demoGameLaunchArgument) {
+        if gameWindow == nil, arguments.contains(SurroundUITestContract.demoGameLaunchArgument) {
             // On the theme the argument names, or else on the person's own.
             let named = SurroundTheme.uiTesting(named: SurroundUITestContract.demoGameLaunchArgument, in: arguments)
             nav.demoGames.open(on: named ?? SurroundTheme.current(
@@ -217,7 +238,9 @@ private struct OfflineUITestRootView: View {
 
     var body: some View {
         Group {
-            if let reviewCoordinator {
+            if let id = nav.gameWindow {
+                DetachedGameWindow(id: id)
+            } else if let reviewCoordinator {
                 AppReviewScene(coordinator: reviewCoordinator) {
                     MainView(allowsRemoteActivity: false)
                 }
@@ -242,7 +265,9 @@ private struct OfflineUITestRootView: View {
                 }
             }
             #if targetEnvironment(macCatalyst)
-            .background(CatalystUITestWindowPositioner())
+            .background {
+                if nav.gameWindow == nil { CatalystUITestWindowPositioner() }
+            }
             #endif
     }
 }

@@ -16,8 +16,8 @@ final class AccountSession {
         self.ogs = ogs
     }
 
-    func makeNavigation() -> NavigationService {
-        let navigation = NavigationService()
+    func makeNavigation(gameWindow: GameWindowID? = nil) -> NavigationService {
+        let navigation = NavigationService(gameWindow: gameWindow)
         navigation.attach(ogs)
         return navigation
     }

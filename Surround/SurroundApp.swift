@@ -90,6 +90,24 @@ struct SurroundApp: App {
         .commands { SuperchatDebugMenu() }
         #endif
 
+        WindowGroup("Game", id: GameWindowID.groupID, for: GameWindowID.self) { selection in
+            if let id = selection.wrappedValue {
+                MainViewWrapper(gameWindow: id)
+                    .id(id)
+                    #if targetEnvironment(macCatalyst)
+                    .modifier(CatalystMainWindow(detached: true))
+                    #endif
+                    .modifier(WholeAppThemeAppearance())
+                    .modifier(FixtureColorScheme(colorScheme: Self.fixtureColorScheme))
+            }
+        }
+        #if targetEnvironment(macCatalyst)
+        .defaultSize(width: 900, height: CatalystDesktopWindowMetrics.defaultWindowHeight)
+        .windowResizability(.contentMinSize)
+        #endif
+        .commandsRemoved()
+        .handlesExternalEvents(matching: [])
+
         #if targetEnvironment(macCatalyst)
         WindowGroup(id: MacSettingsWindow.id, for: UUID.self) { request in
             MacSettingsRoot(request: request.wrappedValue)
@@ -166,14 +184,21 @@ struct FixtureColorScheme: ViewModifier {
 /// The same root that establishes the window's ordinary content minimum
 /// raises it while a game needs room for its board and open panels.
 private struct CatalystMainWindow: ViewModifier {
-    @StateObject private var gameWindow = CatalystGameWindow()
+    @StateObject private var gameWindow: CatalystGameWindow
+    private let idealWidth: CGFloat
+
+    init(detached: Bool = false) {
+        let minimum: CGFloat = detached ? 760 : CatalystDesktopWindowMetrics.minimumWidth
+        _gameWindow = StateObject(wrappedValue: CatalystGameWindow(baseWidth: minimum))
+        idealWidth = detached ? 900 : CatalystDesktopWindowMetrics.defaultContentWidth
+    }
 
     func body(content: Content) -> some View {
         content
             .environment(\.catalystGameWindow, gameWindow)
             .frame(
                 minWidth: gameWindow.minimumWidth,
-                idealWidth: max(gameWindow.minimumWidth, CatalystDesktopWindowMetrics.defaultContentWidth),
+                idealWidth: max(gameWindow.minimumWidth, idealWidth),
                 maxWidth: .infinity,
                 minHeight: CatalystDesktopWindowMetrics.minimumHeight,
                 idealHeight: CatalystDesktopWindowMetrics.defaultContentHeight,
@@ -187,11 +212,17 @@ extension EnvironmentValues {
     @Entry var catalystGameWindow: CatalystGameWindow?
 }
 
-/// Owned by one main window. The Now section supplies that window's tab
+/// Owned by one window. In a main window the Now section supplies its tab
 /// controller when it installs the sidebar, including after a sign-in change.
 @MainActor
 final class CatalystGameWindow: ObservableObject {
-    @Published private(set) var minimumWidth = CatalystDesktopWindowMetrics.minimumWidth
+    private let baseWidth: CGFloat
+    @Published private(set) var minimumWidth: CGFloat
+
+    init(baseWidth: CGFloat = CatalystDesktopWindowMetrics.minimumWidth) {
+        self.baseWidth = baseWidth
+        minimumWidth = baseWidth
+    }
     private weak var tabs: UITabBarController?
     private var sidebarWasHidden: Bool?
     private var visibleRoute: UUID?
@@ -238,14 +269,14 @@ final class CatalystGameWindow: ObservableObject {
         visibleRoute = nil
         if let sidebarWasHidden { tabs?.sidebar.isHidden = sidebarWasHidden }
         sidebarWasHidden = nil
-        minimumWidth = CatalystDesktopWindowMetrics.minimumWidth
+        minimumWidth = baseWidth
     }
 
     private func updateMinimum() {
         // The sidebar is tiled on the Mac. Its bottom bar spans the column,
         // even when there are no Now rows. Read it again after a toggle.
         let sidebarWidth = tabs?.sidebar.isHidden == false ? (tabs?.sidebar.bottomBarView?.bounds.width ?? 0) : 0
-        let width = max(CatalystDesktopWindowMetrics.minimumWidth, gameWidth + sidebarWidth)
+        let width = max(baseWidth, gameWidth + sidebarWidth)
         guard minimumWidth != width else { return }
         // The scene uses contentMinSize. Let Catalyst apply the new width
         // without issuing a second resize during the toolbar transition.

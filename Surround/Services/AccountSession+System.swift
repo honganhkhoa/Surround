@@ -106,10 +106,10 @@ final class AccountWindow: ObservableObject {
     let navigation: NavigationService
     private let lifetime = ViewLifetime()
 
-    init() {
+    init(gameWindow: GameWindowID? = nil) {
         let account = LiveAccount.shared
         ogs = account.session.ogs
-        navigation = account.session.makeNavigation()
+        navigation = account.session.makeNavigation(gameWindow: gameWindow)
         navigation.holdNavigationWhileCovered(by: ogs, store: .shared)
         let id = navigation.announcerWindow
         let close = { account.update(window: id, phase: nil) }

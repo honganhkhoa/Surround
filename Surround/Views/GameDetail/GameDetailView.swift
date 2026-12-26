@@ -84,7 +84,11 @@ struct GameDetailView: View {
     @State private var hasActiveVerticalDisplayDivision = false
     @State var zenMode = false
     @State var interaction = GameDetailInteraction.forGame()
-    @State private var hasRestoredChatPanel = false
+    @State var hasRestoredChatPanel = false
+    @Environment(\.saveGameWindowMode) private var saveWindowMode
+    private var windowMode: GameWindowMode {
+        GameWindowMode(chat: interaction.isChatVisible, analysis: interaction.isAnalyzing, zen: zenMode)
+    }
     @AppStorage(SettingKey<Bool>.regularGameChatVisible.name, store: userDefaults)
     private var regularGameChatVisible = SettingKey<Bool>.regularGameChatVisible.defaultValue
     #if targetEnvironment(macCatalyst)
@@ -140,6 +144,7 @@ struct GameDetailView: View {
     /// root, which shows its own game; through Home elsewhere. The chip, the
     /// picker, the popover's live rows and Next all come here.
     private func showGame(_ game: Game) {
+        guard nav.gameWindow == nil else { return }
         gameControlSwitch.perform(game, on: owningStackRoute, in: stackRouter, navigation: nav,
                                   animation: { change in withAnimation { change() } }) { next in
             currentGame = next
@@ -859,7 +864,7 @@ struct GameDetailView: View {
                 SingleGameView(
                     compact: compact,
                     game: currentGame,
-                    goToNextGame: goToNextGame,
+                    goToNextGame: nav.gameWindow == nil ? goToNextGame : nil,
                     horizontal: horizontal,
                     zenMode: $zenMode,
                     zenBoardCenterY: windowGeometry.map { $0.windowFrame.midY - $0.contentFrame.minY },
@@ -992,6 +997,9 @@ struct GameDetailView: View {
             contentWidth = width
             restoreChatPanelIfNeeded(contentWidth: width)
         }
+        .onChange(of: windowMode, initial: true) { _, mode in
+            if let id = currentGame?.ogsID { saveWindowMode?(id, mode) }
+        }
         .onChange(of: interaction) { oldValue, newValue in
             guard hasRestoredChatPanel, !compactLayout,
                   oldValue.analysisResetRevision == newValue.analysisResetRevision,
@@ -1056,7 +1064,11 @@ struct GameDetailView: View {
                 }
             }
         }
-        if currentGame.gamePhase == .stoneRemoval {
+        if nav.gameWindow != nil {
+            if !currentGame.isUserPlaying || title.isEmpty {
+                title = "\(currentGame.blackName) vs \(currentGame.whiteName)"
+            }
+        } else if currentGame.gamePhase == .stoneRemoval {
             title = String(localized: "Stone removal")
         } else if currentGame.gamePhase == .finished {
             title = String(localized: "Game over")
@@ -2150,7 +2162,8 @@ private struct GameToolbarLayout: ViewModifier {
         let placement = arrangement.activeGamesPlacement(compact: compact, navigationBarHidden: navigationBarHidden)
         let input = gameControlInput()
         let allowsPicker = gameControl.switchRule.allowsPicker
-        let value = GameControlSlot(input, context: gameControlContext(allowsPicker: allowsPicker))
+        let value = nav.gameWindow == nil
+            ? GameControlSlot(input, context: gameControlContext(allowsPicker: allowsPicker)) : nil
         let isOpen = gameControl.isPopoverOpen
         // While its popover is open the control stays, in its last state,
         // even when nothing waits any more.

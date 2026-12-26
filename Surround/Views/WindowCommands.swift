@@ -28,6 +28,77 @@ final class CommandWindow {
     }
 }
 
+/// System scene storage is separate for each main window. The route is
+/// captured only from the selected stack. A covered window or an incoming
+/// open cannot be displaced by its launch state.
+private struct MainWindowRestoration: ViewModifier {
+    @ObservedObject var stack: StackRouter
+    @EnvironmentObject private var nav: NavigationService
+    @EnvironmentObject private var ogs: OGSService
+    @Environment(\.surroundAllowsRemoteActivity) private var live
+    @SceneStorage("mainWindow.bookmark") private var saved: Data?
+    @State private var checkedLaunch = false
+    @State private var restoring: MainWindowBookmark?
+    @State private var last: MainWindowBookmark?
+
+    private var current: MainWindowBookmark? {
+        guard stack.tabRoot == nav.rootView, nav.pendingGameOpen == nil, nav.heldTap == nil else { return nil }
+        let id: Int?
+        switch stack.path.last {
+        case .homeGame, .publicGame: id = stack.path.last.flatMap { stack.pages[$0]?.gameID }
+        default: id = nil
+        }
+        return MainWindowBookmark(root: nav.rootView, accountID: ogs.user?.id, gameID: id)
+    }
+
+    private func record(_ location: MainWindowBookmark, mode: GameWindowMode? = nil) {
+        guard let tab = RootView(rawValue: location.root), location.route(for: ogs.user?.id) != nil else {
+            last = nil
+            saved = nil
+            return
+        }
+        let prior = last?.accountID == location.accountID ? last?.mode(for: location.gameID, tab: tab) : nil
+        let updated = MainWindowBookmark(root: tab, accountID: location.accountID, gameID: location.gameID,
+                                         panels: mode ?? prior)
+        guard updated != last else { return }
+        last = updated
+        saved = try? JSONEncoder().encode(updated)
+    }
+
+    private func restore() {
+        guard !checkedLaunch else { return }
+        checkedLaunch = true
+        if let saved, let bookmark = try? JSONDecoder().decode(MainWindowBookmark.self, from: saved),
+           nav.restoreMainWindow(bookmark, account: ogs.user?.id,
+                                 hasWaitingRoute: AppWindowCoordinator.shared.waiting != nil) {
+            last = bookmark
+            if bookmark.gameID != nil { restoring = bookmark }
+        } else if let current {
+            record(current)
+        }
+    }
+
+    func body(content: Content) -> some View {
+        if nav.gameWindow == nil && live {
+            content
+                .environment(\.restoredMainWindow, restoring)
+                .environment(\.saveGameWindowMode) { id, mode in
+                    guard checkedLaunch, let current, current.gameID == id else { return }
+                    restoring = nil
+                    record(current, mode: mode)
+                }
+                .onAppear(perform: restore)
+                .onChange(of: current) { _, location in
+                    guard checkedLaunch, let location else { return }
+                    if restoring?.gameID != location.gameID || restoring?.root != location.root { restoring = nil }
+                    record(location)
+                }
+        } else {
+            content
+        }
+    }
+}
+
 private struct CommandWindowReader: UIViewRepresentable {
     let target: CommandWindow
 
@@ -95,18 +166,18 @@ struct WindowCommandTarget {
     }
 
     func select(_ destination: RootView) {
-        guard isCurrent else { return }
+        guard isCurrent, nav.gameWindow == nil else { return }
         if destination == .privateMessages || destination == .profile, !ogs.isLoggedIn { return }
         nav.chooseWindowDestination(destination)
     }
 
     func newGame() {
-        guard isCurrent, ogs.isLoggedIn else { return }
+        guard isCurrent, nav.gameWindow == nil, ogs.isLoggedIn else { return }
         nav.beginNewGame()
     }
 
     func turn(_ id: Int?) {
-        guard isCurrent, let id, ogs.isLoggedIn,
+        guard isCurrent, nav.gameWindow == nil, let id, ogs.isLoggedIn,
               let game = ogs.activeGames[id], ogs.isOnUserTurn(game: game) else { return }
         nav.visitTurn(game)
     }
@@ -163,15 +234,17 @@ struct WindowCommandHost: ViewModifier {
     private var state: WindowCommandState? {
         guard ogs.superchatCover == nil, nav.canUseWindowCommands else { return nil }
         let current = stack.path.last.flatMap { stack.pages[$0]?.gameID }
-        let turns = GameTurnCycle(waiting: ogs.isLoggedIn ? ogs.gamesNeedingAction.compactMap(\.ogsID) : [],
+        let signedInMain = nav.gameWindow == nil && ogs.isLoggedIn
+        let turns = GameTurnCycle(waiting: signedInMain ? ogs.gamesNeedingAction.compactMap(\.ogsID) : [],
                                   current: current)
-        return WindowCommandState(root: nav.rootView, signedIn: ogs.isLoggedIn, top: stack.path.last,
+        return WindowCommandState(root: nav.rootView, signedIn: signedInMain, top: stack.path.last,
                                   turns: turns, accountID: ogs.user?.id)
     }
 
     func body(content: Content) -> some View {
         if Self.isSupported {
             content
+                .modifier(MainWindowRestoration(stack: stack))
                 .background { CommandWindowReader(target: window).frame(width: 0, height: 0) }
                 .focusedSceneValue(\.windowNavigation, published)
                 .onChange(of: state, initial: true) { _, new in
@@ -191,6 +264,7 @@ struct WindowNavigationCommands: Commands {
     @FocusedBinding(\.homeLayout) private var layout
 
     private var signedIn: Bool { target?.state.signedIn == true }
+    private var onMainWindow: Bool { target != nil && target?.nav.gameWindow == nil }
     private var onHome: Bool { target?.state.root == .home && target?.state.top == nil && signedIn && layout != nil }
 
     var body: some Commands {
@@ -220,15 +294,15 @@ struct WindowNavigationCommands: Commands {
             .disabled(target == nil || (dismiss == nil && target?.state.top == nil))
             Divider()
             Button("Home") { target?.select(.home) }.keyboardShortcut("1")
-                .disabled(target == nil)
+                .disabled(!onMainWindow)
             Button("Public Games") { target?.select(.publicGames) }.keyboardShortcut("2")
-                .disabled(target == nil)
+                .disabled(!onMainWindow)
             Button("Messages") { target?.select(.privateMessages) }.keyboardShortcut("3")
                 .disabled(!signedIn)
             Button("Profile") { target?.select(.profile) }.keyboardShortcut("4")
                 .disabled(!signedIn)
             Button("Web Version") { target?.select(.browser) }.keyboardShortcut("5")
-                .disabled(target == nil)
+                .disabled(!onMainWindow)
             Divider()
             Button("Next Game That Needs You") { target?.turn(target?.state.turns.next) }
                 .keyboardShortcut(.tab, modifiers: .control)

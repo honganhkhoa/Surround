@@ -2299,6 +2299,8 @@ private struct GameDetailInformationContent: View {
 struct GameDetailVoiceCountdown: ViewModifier {
     @ObservedObject var game: Game
     @EnvironmentObject private var ogs: OGSService
+    @EnvironmentObject private var navigation: NavigationService
+    private var inFront: Bool { AppAnnouncer.windows.frontmostWindow == navigation.announcerWindow }
     @Setting(.voiceCountdown) private var voiceCountdown: Bool
     @StateObject private var announcer = VoiceCountdownAnnouncer()
     // A screen pushed over the game, or another tab, keeps this view and its
@@ -2313,6 +2315,7 @@ struct GameDetailVoiceCountdown: ViewModifier {
                 updateSpeaker()
             }
             .onChange(of: voiceCountdown) { _, _ in updateSpeaker() }
+            .onReceive(AppAnnouncer.windows.frontmostChanges) { _ in updateSpeaker() }
             .onChange(of: game.ID) { _, _ in announcer.stop(); updateSpeaker() }
             .onChange(of: game.isUserPlaying) { _, _ in updateSpeaker() }
             .onChange(of: ogs.socketStatus) { _, status in
@@ -2324,13 +2327,13 @@ struct GameDetailVoiceCountdown: ViewModifier {
             }
             .onReceive(game.$clock) { clock in
                 // Judge the delivered clock: the game still holds the last one.
-                guard isVisible, voiceCountdown, ogs.socketStatus == .connected else { return }
+                guard isVisible, inFront, voiceCountdown, ogs.socketStatus == .connected else { return }
                 announcer.clockChanged(to: clock, in: game, userID: ogs.user?.id)
             }
     }
 
     private func updateSpeaker() {
-        if isVisible && voiceCountdown && game.isUserPlaying {
+        if isVisible && inFront && voiceCountdown && game.isUserPlaying {
             announcer.prepare()
         } else {
             announcer.stop()

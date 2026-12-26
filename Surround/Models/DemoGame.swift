@@ -247,6 +247,8 @@ struct DemoGamePresenter: Equatable {
 /// presents it again, with the same game.
 @MainActor
 final class DemoGameHosts<Opening: AnyObject>: ObservableObject {
+    typealias Presentation = Opening
+
     @Published private(set) var presentation: Opening?
     @Published private(set) var hosts: [DemoGamePresenter] = []
 

@@ -310,6 +310,7 @@ struct GameRowOpenActions: View {
                 Label("Open", systemImage: "arrow.up.forward.app")
             }
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameMenuOpen(id))
+            OpenGameWindowButton(game: game)
             if let url = game.ogsURL {
                 Button { SystemPlatformServices.shared.open(url) } label: {
                     Label("Open in browser", systemImage: "safari")

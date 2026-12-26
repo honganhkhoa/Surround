@@ -193,9 +193,11 @@
 		AA9100032026122000000003 /* UserSelectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC92008125CE5BE400C14433 /* UserSelectionView.swift */; };
 		AA9100042026122000000004 /* URLImage in Frameworks */ = {isa = PBXBuildFile; productRef = AA9100052026122000000005 /* URLImage */; };
 		AB0A00012026110900000001 /* AppAnnouncer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0A00022026110900000002 /* AppAnnouncer.swift */; };
+		C7554F3CC2934464846E4A29 /* GameWindowRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4060610007C44325BA7773FA /* GameWindowRequest.swift */; };
 		79EB6FCF255B4AA5BAB0BC0E /* AppWindowCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A48E55D634064F92809C2A3A /* AppWindowCoordinator.swift */; };
 		D057F0D8463C415FB8CCACE9 /* AccountSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1871331055649A39525885F /* AccountSession.swift */; };
 		AB0A00032026110900000003 /* AppAnnouncer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0A00022026110900000002 /* AppAnnouncer.swift */; };
+		FC639AAF21124AB783A8FF4D /* GameWindowRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4060610007C44325BA7773FA /* GameWindowRequest.swift */; };
 		56BE687CDD3A43DA9DA58272 /* AppWindowCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A48E55D634064F92809C2A3A /* AppWindowCoordinator.swift */; };
 		9904122D46F9483484CC914A /* AccountSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1871331055649A39525885F /* AccountSession.swift */; };
 		AB0A00042026110900000004 /* AppAnnouncerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0A00052026110900000005 /* AppAnnouncerTests.swift */; };
@@ -297,6 +299,7 @@
 		BC08721825E791A9006CA8B9 /* OGSAutomatchEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC08721425E7919F006CA8B9 /* OGSAutomatchEntry.swift */; };
 		BC0F1C40252451B300E3E66B /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0F1C3F252451B300E3E66B /* SettingsView.swift */; };
 		24B011AB21ED4973A6CA7C02 /* MacHomeToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61014D89257742A3B8E6972B /* MacHomeToolbar.swift */; };
+		E511F37CB3CF4194BC142AEC /* DetachedGameWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A31FF11D4C54B4AA2463BBC /* DetachedGameWindow.swift */; };
 		09E5186FD92D447BBFA199D6 /* WindowCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10A3903657D54CA08AAC64B9 /* WindowCommands.swift */; };
 		32A9E04B0937420D91D4FAAC /* MacStoreSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54C2F47BDC804059A7052304 /* MacStoreSheet.swift */; };
 		C03B20C7E8504C0B9638820F /* MacSheetControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = D89FA47FDBD347F397D32075 /* MacSheetControls.swift */; };
@@ -825,6 +828,7 @@
 		AA9000014000000000000001 /* BoardMarkup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardMarkup.swift; sourceTree = "<group>"; };
 		AA9100012026122000000001 /* OpponentSearchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpponentSearchTests.swift; sourceTree = "<group>"; };
 		AB0A00022026110900000002 /* AppAnnouncer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAnnouncer.swift; sourceTree = "<group>"; };
+		4060610007C44325BA7773FA /* GameWindowRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameWindowRequest.swift; sourceTree = "<group>"; };
 		A48E55D634064F92809C2A3A /* AppWindowCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppWindowCoordinator.swift; sourceTree = "<group>"; };
 		C1871331055649A39525885F /* AccountSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSession.swift; sourceTree = "<group>"; };
 		AB0A00052026110900000005 /* AppAnnouncerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAnnouncerTests.swift; sourceTree = "<group>"; };
@@ -912,6 +916,7 @@
 		BC08721425E7919F006CA8B9 /* OGSAutomatchEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OGSAutomatchEntry.swift; sourceTree = "<group>"; };
 		BC0F1C3F252451B300E3E66B /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		61014D89257742A3B8E6972B /* MacHomeToolbar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacHomeToolbar.swift; sourceTree = "<group>"; };
+		9A31FF11D4C54B4AA2463BBC /* DetachedGameWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetachedGameWindow.swift; sourceTree = "<group>"; };
 		10A3903657D54CA08AAC64B9 /* WindowCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowCommands.swift; sourceTree = "<group>"; };
 		54C2F47BDC804059A7052304 /* MacStoreSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacStoreSheet.swift; sourceTree = "<group>"; };
 		D89FA47FDBD347F397D32075 /* MacSheetControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSheetControls.swift; sourceTree = "<group>"; };
@@ -1385,6 +1390,7 @@
 				BCA4904124E3FCC1002F4336 /* ThirdPartyLoginView.swift */,
 				BC0F1C3F252451B300E3E66B /* SettingsView.swift */,
 				61014D89257742A3B8E6972B /* MacHomeToolbar.swift */,
+				9A31FF11D4C54B4AA2463BBC /* DetachedGameWindow.swift */,
 				10A3903657D54CA08AAC64B9 /* WindowCommands.swift */,
 				54C2F47BDC804059A7052304 /* MacStoreSheet.swift */,
 				D89FA47FDBD347F397D32075 /* MacSheetControls.swift */,
@@ -1539,6 +1545,7 @@
 				D90700092026090700000009 /* AppReviewGameActivity.swift */,
 				AE3000023A00000000000002 /* PlatformServices.swift */,
 				AB0A00022026110900000002 /* AppAnnouncer.swift */,
+				4060610007C44325BA7773FA /* GameWindowRequest.swift */,
 				A48E55D634064F92809C2A3A /* AppWindowCoordinator.swift */,
 				C1871331055649A39525885F /* AccountSession.swift */,
 				AB0A00072026110900000007 /* AppAnnouncer+System.swift */,
@@ -2112,6 +2119,7 @@
 				5C2E00072026111100000007 /* SuperchatStore+System.swift in Sources */,
 				C5A7000C202611090000000C /* ConnectionStatusProbe.swift in Sources */,
 				AB0A00012026110900000001 /* AppAnnouncer.swift in Sources */,
+				C7554F3CC2934464846E4A29 /* GameWindowRequest.swift in Sources */,
 				79EB6FCF255B4AA5BAB0BC0E /* AppWindowCoordinator.swift in Sources */,
 				D057F0D8463C415FB8CCACE9 /* AccountSession.swift in Sources */,
 				AB0A00062026110900000006 /* AppAnnouncer+System.swift in Sources */,
@@ -2179,6 +2187,7 @@
 				BC4F7D4D25CEA69D0075C080 /* RulesPickerView.swift in Sources */,
 				BC0F1C40252451B300E3E66B /* SettingsView.swift in Sources */,
 				24B011AB21ED4973A6CA7C02 /* MacHomeToolbar.swift in Sources */,
+				E511F37CB3CF4194BC142AEC /* DetachedGameWindow.swift in Sources */,
 				09E5186FD92D447BBFA199D6 /* WindowCommands.swift in Sources */,
 				32A9E04B0937420D91D4FAAC /* MacStoreSheet.swift in Sources */,
 				C03B20C7E8504C0B9638820F /* MacSheetControls.swift in Sources */,
@@ -2312,6 +2321,7 @@
 				C5A700062026110900000006 /* ConnectionStatusSource.swift in Sources */,
 				C5A7000A202611090000000A /* ConnectionStatusModelTests.swift in Sources */,
 				AB0A00032026110900000003 /* AppAnnouncer.swift in Sources */,
+				FC639AAF21124AB783A8FF4D /* GameWindowRequest.swift in Sources */,
 				56BE687CDD3A43DA9DA58272 /* AppWindowCoordinator.swift in Sources */,
 				9904122D46F9483484CC914A /* AccountSession.swift in Sources */,
 				AB0A00042026110900000004 /* AppAnnouncerTests.swift in Sources */,
