@@ -190,6 +190,28 @@ struct TimeControlAdjustmentSteppers: View {
     }
 }
 
+struct GameSpeedEstimate: View {
+    let speed: TimeControlSpeed
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { contents }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 4) { contents }
+        }
+        .font(.subheadline)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.customGameEstimatedSpeed)
+    }
+
+    @ViewBuilder
+    private var contents: some View {
+        Label("Estimated speed on this board", systemImage: "info.circle")
+        Text(verbatim: speed.localizedString()).bold()
+    }
+}
+
 struct TimeSystemPickerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var draft: ChallengeDraft
@@ -248,6 +270,9 @@ struct TimeSystemPickerView: View {
                                     timeControlSpeed: speed
                                 )
                                 clock.wrappedValue.system.descriptionText
+                                if let estimate = draft.differentEstimatedSpeed {
+                                    GameSpeedEstimate(speed: estimate)
+                                }
                             }
                             .font(.subheadline)
                             .padding(.horizontal)

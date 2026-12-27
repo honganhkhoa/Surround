@@ -162,6 +162,14 @@ final class ChallengeDraft: ObservableObject, Identifiable {
         clock(for: finalTimeControlSpeed)
     }
 
+    /// OGS estimates pace from both the clock and the number of intersections.
+    /// Keep the chosen settings and surface the estimate only if it differs.
+    var differentEstimatedSpeed: TimeControlSpeed? {
+        let selected = finalTimeControlSpeed == .rapid ? .live : finalTimeControlSpeed
+        let estimate = finalTimeControl.inferredSpeed(boardWidth: boardWidth, boardHeight: boardHeight)
+        return estimate == selected ? nil : estimate
+    }
+
     func clock(for speed: TimeControlSpeed) -> TimeControl {
         clocks[speed] ?? speed.defaultTimeOptions[0].timeControlObject
     }

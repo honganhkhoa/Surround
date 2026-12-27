@@ -305,6 +305,10 @@ struct CustomGameForm: View {
                 .font(.subheadline)
                 .leadingAlignedInScrollView()
             Spacer().frame(height: 10)
+            if let estimate = draft.differentEstimatedSpeed {
+                GameSpeedEstimate(speed: estimate)
+                Spacer().frame(height: 10)
+            }
             if draft.finalTimeControl.system != draft.finalTimeControlSpeed.defaultTimeOptions[0] {
                 Button(action: revertToStandardTimeSetting) {
                     Text("Revert to standard time setting.")

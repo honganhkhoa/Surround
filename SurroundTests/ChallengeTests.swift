@@ -551,6 +551,22 @@ final class ChallengeTests: XCTestCase {
                        .Fischer(initialTime: 360, timeIncrement: 420, maxTime: 420))
     }
 
+    func testEffectiveClockSpeedHintFollowsTheBoardWithoutChangingTheChoice() {
+        let draft = ChallengeDraft()
+        draft.isBlitz = true
+        draft.selectClock(.Absolute(totalTime: 300))
+        XCTAssertNil(draft.differentEstimatedSpeed)
+        draft.setSizeStep(0, for: .width, standard: true)
+        XCTAssertEqual(draft.differentEstimatedSpeed, .live)
+        XCTAssertEqual(draft.finalTimeControlSpeed, .blitz)
+        XCTAssertEqual(draft.challenge.game.timeControl.system, .Absolute(totalTime: 300))
+        draft.setSizeStep(1, for: .height, standard: true)
+        XCTAssertNil(draft.differentEstimatedSpeed)
+        draft.timeControlSpeed = .correspondence
+        draft.selectClock(.None)
+        XCTAssertNil(draft.differentEstimatedSpeed)
+    }
+
     func testEditorDetectsUntaggedCorrespondenceClocksWithoutRewritingTheTag() throws {
         var setting = ChallengeDraft.defaultChallengeTemplate
         let clock = TimeControlSpeed.correspondence.defaultTimeOptions[0].timeControlObject

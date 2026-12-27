@@ -1183,6 +1183,7 @@ enum SurroundUITestContract {
         static let rulesKomi = "rules.komi"
         static let customGameBoardSize = "customGame.boardSize"
         static let customGameSpeed = "customGame.speed"
+        static let customGameEstimatedSpeed = "customGame.estimatedSpeed"
         static let customGameOpponentMode = "customGame.opponent-mode"
         static let customGameOpponent = "customGame.opponent"
 
