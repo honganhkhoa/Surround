@@ -645,7 +645,7 @@ private struct MessagesConversationRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: peer.username)
                     .font(.subheadline.weight(isUnread ? .bold : .semibold))
-                    .foregroundStyle(peer.uiColor)
+                    .foregroundStyle(peer.nameLabelColor)
                     .lineLimit(1)
                 Text(verbatim: lastMessage.content.message)
                     .font(.subheadline.weight(isUnread ? .semibold : .regular))
@@ -956,7 +956,7 @@ struct MessagesConversationView: View {
         Button { navigation.openProfile(peer) } label: {
             VStack(alignment: isPane ? .leading : .center, spacing: 2) {
                 Text(verbatim: peer.username).font(.headline)
-                    .foregroundStyle(peer.uiColor).lineLimit(1)
+                    .foregroundStyle(peer.nameLabelColor).lineLimit(1)
                 if let peerSubtitle {
                     peerSubtitle.font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }

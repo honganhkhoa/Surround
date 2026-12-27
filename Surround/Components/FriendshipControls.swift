@@ -351,7 +351,7 @@ struct FriendRequestCard: View {
             .frame(width: 40, height: 40)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: user.usernameAndRank).bold().foregroundStyle(user.uiColor)
+                Text(verbatim: user.usernameAndRank).bold().foregroundStyle(user.nameLabelColor)
                 if let created = invitation.created {
                     Text(created, format: .relative(presentation: .named))
                         .font(.subheadline).foregroundStyle(.secondary)

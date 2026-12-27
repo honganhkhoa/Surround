@@ -84,7 +84,7 @@ struct SettingsView: View {
                                 }
                                 Text(verbatim: user.usernameAndRank(hidesRank: hidesRank))
                                     .font(.title3)
-                                    .foregroundStyle(user.uiColor)
+                                    .foregroundStyle(user.nameLabelColor)
                                 Spacer()
                                 Image(systemName: "chevron.forward")
                                     .foregroundStyle(.secondary)

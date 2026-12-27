@@ -104,7 +104,7 @@ struct RengoPlayerCard: View {
                 if !Setting(.hidesRank).wrappedValue {
                     Text(verbatim: "[\(player.formattedRank)]")
                         .font(.caption).bold()
-                        .foregroundColor(player.uiColor)
+                        .foregroundColor(player.nameLabelColor)
                 }
             } else {
                 ProgressView()

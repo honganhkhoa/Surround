@@ -2,12 +2,7 @@ import SwiftUI
 
 private func gameDetailProfileColor(_ player: OGSUser?, dark: Bool) -> Color {
     guard let player else { return .secondary }
-    if !dark, !player.isOGSModerator, !player.isOGSAdmin {
-        if player.isOGSProfessional { return Color(red: 15 / 255, green: 107 / 255, blue: 51 / 255) }
-        if player.isOGSSupporter { return Color(red: 153 / 255, green: 71 / 255, blue: 8 / 255) }
-    }
-    let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
-    return Color(uiColor: UIColor(player.uiColor).resolvedColor(with: traits))
+    return SurroundTheme.standard.roleColor(for: player, on: dark ? .black : .white)
 }
 
 /// The neutral Game Detail surfaces follow the theme, and in the standard

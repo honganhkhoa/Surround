@@ -99,7 +99,7 @@ struct UserSelectionView: View {
                             Text(verbatim: "[\(user.formattedRank)]").font(.subheadline)
                         }
                     }
-                    .foregroundColor(user.uiColor)
+                    .foregroundColor(user.nameLabelColor)
                     Spacer()
                     if user.id == selectedUser?.id {
                         Image(systemName: "checkmark")

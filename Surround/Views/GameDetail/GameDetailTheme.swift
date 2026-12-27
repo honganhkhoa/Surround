@@ -3193,8 +3193,37 @@ extension SurroundTheme {
         // The surface decides the role variant even in the opposite system
         // appearance, just as a white stone remains white in Dark Mode.
         let traits = UITraitCollection(userInterfaceStyle: surface == .black ? .dark : .light)
-        return Color(uiColor: UIColor(player.uiColor).resolvedColor(with: traits))
+        return Color(uiColor: UIColor(player.nameLabelColor).resolvedColor(with: traits))
     }
+}
+
+extension OGSUser {
+    /// OGS role hues for small text. On Mac the system tints can wash out
+    /// against a pale avatar or a stone chip, especially at higher contrast.
+    var nameLabelColor: Color {
+        #if targetEnvironment(macCatalyst)
+        if isOGSModerator || isOGSAdmin { return Self.moderatorLabel }
+        if isOGSProfessional { return Self.professionalLabel }
+        if isOGSSupporter { return Self.supporterLabel }
+        if isBot == true || uiClass?.contains("bot") == true { return Self.botLabel }
+        return Self.playerLabel
+        #else
+        return uiColor
+        #endif
+    }
+
+    #if targetEnvironment(macCatalyst)
+    private static let moderatorLabel = nameColor(0x7431A3, 0xDAA0FF)
+    private static let professionalLabel = nameColor(0x0F6B33, 0x64DB8E)
+    private static let supporterLabel = nameColor(0x994708, 0xFFAF58)
+    private static let botLabel = nameColor(0x52565E, 0xC0C2CA)
+    private static let playerLabel = nameColor(0x0054A6, 0x78C5FF)
+
+    private static func nameColor(_ light: UInt32, _ dark: UInt32) -> Color {
+        let day = UIColor(Color(themeHex: light)), night = UIColor(Color(themeHex: dark))
+        return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? night : day })
+    }
+    #endif
 }
 
 // MARK: - Paper Blossoms

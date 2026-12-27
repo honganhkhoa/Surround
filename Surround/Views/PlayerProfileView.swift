@@ -420,7 +420,7 @@ private struct PlayerProfileIdentity: View {
                 return Color(red: 0.60, green: 0.28, blue: 0.03)
             }
         }
-        return user.uiColor
+        return user.nameLabelColor
     }
 
     var body: some View {

@@ -287,7 +287,7 @@ struct CustomGameForm: View {
                         Text(verbatim: "[\(opponent.formattedRank)]").font(.subheadline)
                     }
                 }
-                .foregroundColor(opponent.uiColor)
+                .foregroundColor(opponent.nameLabelColor)
             } else {
                 HStack(spacing: 4) {
                     Text("Select your opponent ")

@@ -67,7 +67,7 @@ struct PrivateMessageLine: View {
                     if showsSenderName {
                         Text(message.from.username)
                             .font(.caption2.weight(.semibold))
-                            .foregroundColor(message.from.uiColor)
+                            .foregroundColor(message.from.nameLabelColor)
                             .padding(.horizontal, 10)
                     }
                     Text(message.content.message)

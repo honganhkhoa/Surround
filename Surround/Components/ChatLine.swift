@@ -271,7 +271,7 @@ struct ChatLine: View {
                     if showUsername {
                         sender
                             .font(GameChatMetrics.captionFont).bold()
-                            .foregroundColor(chatLine.user.uiColor)
+                            .foregroundColor(chatLine.user.nameLabelColor)
                     }
                     VStack(alignment: horizontalAlignment, spacing: 2) {
                         channelBadge

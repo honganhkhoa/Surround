@@ -171,7 +171,7 @@ struct PlayerInfoLine: View {
             // On a theme's card, its role colors read as they do on Home.
             .foregroundColor(theme.hasScene
                 ? theme.roleColor(for: player, on: colorScheme == .dark ? .black : .white)
-                : player.uiColor)
+                : player.nameLabelColor)
         if navigationAccessibilityIdentifier.isEmpty {
             label
         } else {

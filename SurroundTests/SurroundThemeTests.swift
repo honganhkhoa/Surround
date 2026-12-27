@@ -2811,6 +2811,41 @@ final class SurroundThemeTests: XCTestCase {
 
     #if targetEnvironment(macCatalyst)
     @MainActor
+    func testMacPlayerRolesReadOnPanelsStoneChipsAndPaleAvatarTiles() {
+        let roles = ["player", "bot", "supporter", "professional", "moderator", "admin"]
+        let players = roles.map { OGSUser(username: $0, id: 42, uiClass: $0) }
+        let theme = SurroundTheme.standard
+        for style: UIUserInterfaceStyle in [.light, .dark] {
+            for level: UIAccessibilityContrast in [.normal, .high] {
+                let traits = UITraitCollection {
+                    $0.userInterfaceStyle = style
+                    $0.accessibilityContrast = level
+                }
+                func resolved(_ color: Color) -> Color {
+                    Color(uiColor: UIColor(color).resolvedColor(with: traits))
+                }
+                for player in players {
+                    let context = "\(player.username) \(style) \(level)"
+                    for panel in [theme.panel, Color(uiColor: .systemBackground), Color(uiColor: .systemGroupedBackground)] {
+                        XCTAssertGreaterThanOrEqual(contrast(resolved(player.nameLabelColor), resolved(panel)), 4.5, context)
+                    }
+                    for palette: SurroundTheme in [.standard, .nebulaPearl] {
+                        for stone: StoneColor in [.black, .white] {
+                            let name = resolved(palette.roleColor(for: player, on: stone))
+                            for chip in palette.identityChipColors(stone) {
+                                XCTAssertGreaterThanOrEqual(contrast(name, resolved(chip)), 4.5, "\(context) \(palette) \(stone)")
+                            }
+                        }
+                    }
+                    // A darker background than any of the five MessageAvatar tiles.
+                    let initial = resolved(theme.roleColor(for: player, on: .white))
+                    XCTAssertGreaterThanOrEqual(contrast(initial, Color(white: 0.86)), 4.5, context)
+                }
+            }
+        }
+    }
+
+    @MainActor
     func testMacWhiteLabelsKeepTheirContrastWhenTheSystemBrightensItsAccent() {
         for style: UIUserInterfaceStyle in [.light, .dark] {
             let scheme: ColorScheme = style == .dark ? .dark : .light

@@ -43,7 +43,7 @@ struct MessageAvatar: View {
         } placeholder: {
             Text(verbatim: String(user.username.prefix(1)).uppercased())
                 .font(.system(size: size * 0.4, weight: .semibold))
-                .foregroundStyle(user.uiColor)
+                .foregroundStyle(MessagesStyle.mac ? SurroundTheme.standard.roleColor(for: user, on: .white) : user.nameLabelColor)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(fallbackColor)
         }
@@ -112,7 +112,7 @@ struct MessagesRequestRow: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: invitation.fromUser.username)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(invitation.fromUser.uiColor)
+                            .foregroundStyle(invitation.fromUser.nameLabelColor)
                             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
                         HStack(spacing: 3) {
                             if preferences[.hidesRank] != true {
@@ -588,7 +588,7 @@ private struct MessagesSearchPlayerRow: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: user.username)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(user.uiColor)
+                            .foregroundStyle(user.nameLabelColor)
                             .lineLimit(1)
                         HStack(spacing: 3) {
                             if preferences[.hidesRank] != true { Text(verbatim: user.formattedRank) }
