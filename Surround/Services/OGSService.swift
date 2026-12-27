@@ -523,6 +523,9 @@ extension OGSServiceError: LocalizedError {
             return String(localized: "This variation cannot be shared right now")
         case .invalidVariation:
             return String(localized: "This variation is no longer available")
+        case .rengoUnavailable:
+            return String(localized: "Check your games and challenges before trying again.",
+                          comment: "An action on an existing challenge may already have started a game.")
         case .conditionalMovesUpdateUnavailable:
             return String(localized: "Conditional moves cannot be updated right now")
         case .conditionalMovesUpdateTimedOut:
