@@ -80,6 +80,34 @@ final class StackRouterTests: XCTestCase {
     }
 
     @MainActor
+    func testTurnCycleKeepsAStudyHiddenOnHomeUntilItsBoardIsInFront() throws {
+        let nav = NavigationService(), home = nav.stack(for: .home)
+        nav.visitTurn(NavigationProbe.game(41))
+        let ticket = try XCTUnwrap(home.pages[.homeGame]?.ticket)
+        let next = NavigationProbe.game(42)
+        home.reportGameEdit(.init(ticket: ticket, kind: .study), owner: UUID())
+        XCTAssertTrue(nav.canCycleTurns, "A visible study still offers the usual game switch")
+
+        nav.select(.publicGames)
+        XCTAssertFalse(nav.offersTurnCycle)
+        nav.visitTurn(next)
+        XCTAssertEqual(nav.rootView, .publicGames)
+        XCTAssertEqual(home.pages[.homeGame]?.ticket, ticket)
+
+        nav.select(.home)
+        home.openProfile(playerID: 101)
+        let top = try XCTUnwrap(home.path.last)
+        nav.visitTurn(next)
+        XCTAssertEqual(home.path.last, top)
+        XCTAssertEqual(home.pages[.homeGame]?.ticket, ticket)
+        nav.goBack(from: top, in: .home)
+        XCTAssertTrue(nav.canCycleTurns)
+        nav.visitTurn(next)
+        XCTAssertEqual(home.pages[.homeGame]?.gameID, 42)
+        XCTAssertFalse(nav.hasWorkToPreserve)
+    }
+
+    @MainActor
     func testTurnCycleKeepsAHomeChallengeDraftUnderTheOpponentPicker() throws {
         let nav = NavigationService(), home = nav.stack(for: .home)
         let next = NavigationProbe.game(42)

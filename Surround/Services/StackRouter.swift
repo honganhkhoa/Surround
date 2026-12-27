@@ -189,7 +189,10 @@ final class StackRouter: ObservableObject {
 
     private let edits = GameEdits()
     var hasStagedStone: Bool { edits.owners.values.contains { $0.kind == .stone } }
-    var hasStudy: Bool { edits.owners.values.contains { $0.kind == .study } }
+
+    func hasStudy(excluding visible: StackRoute? = nil) -> Bool {
+        edits.owners.values.contains { $0.kind == .study && $0.ticket.route != visible }
+    }
 
     var stagedGameOnTop: Int? {
         guard !edits.owners.isEmpty, let top = path.last, let page = pages[top],

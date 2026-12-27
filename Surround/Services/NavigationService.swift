@@ -374,7 +374,7 @@ class NavigationService: ObservableObject {
     /// sheets. Keep a local game and unsubmitted forms in their window.
     @MainActor
     var hasWorkToPreserve: Bool {
-        demoGames.presentation != nil || hasStagedStone || stacks.contains { $0.hasStudy || $0.hasChallengeDraft }
+        demoGames.presentation != nil || hasStagedStone || stacks.contains { $0.hasStudy() || $0.hasChallengeDraft }
     }
 
     /// Only switch tabs to reveal a staged board if it is still on top.
@@ -1150,7 +1150,10 @@ class NavigationService: ObservableObject {
         #if targetEnvironment(macCatalyst)
         guard !home.path.contains(.macDemo) else { return false }
         #endif
-        return gameWindow == nil && !home.hasChallengeDraft
+        // The player can leave the study in front of them. Never
+        // discard one under a profile or on a different tab.
+        let visible = rootView == .home ? home.path.last : nil
+        return gameWindow == nil && !home.hasChallengeDraft && !home.hasStudy(excluding: visible)
     }
 
     /// Keep the toolbar slot visible but disabled while staging a stone.
