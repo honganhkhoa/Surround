@@ -715,6 +715,18 @@ struct OGSChallengeTemplate: OGSChallenge, Encodable {
         case agaRanked
     }
     
+    /// Identify the exact setup before removing it. Many saved names already
+    /// include the dimensions, for example “Live 9×9”.
+    var preferredSettingSummary: String {
+        let name = game.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let size = "\(game.width)×\(game.height)"
+        let normalized = name.lowercased().replacingOccurrences(of: "x", with: "×")
+        let dimensions = normalized.split { !$0.isNumber && $0 != "×" }
+        let parts = [name, dimensions.contains(Substring(size)) ? "" : size,
+                     game.rules.fullName, game.timeControl.system.shortDescription]
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
     init(game: OGSChallengeTemplate.GameDetail) {
         self.game = game
     }

@@ -270,10 +270,7 @@ struct PreferredSettingsView: View {
                 Button("Remove", role: .destructive) { remove(setting) }
                 Button("Cancel", role: .cancel) {}
             } message: { setting in
-                let game = setting.game
-                let size = "\(game.width)×\(game.height)"
-                Text(verbatim: [game.name, size, game.timeControl.system.shortDescription]
-                    .filter { !$0.isEmpty }.joined(separator: " · "))
+                Text(verbatim: setting.preferredSettingSummary)
             }
             .onAppear {
                 seekGraph.appear(using: ogs, in: stackRouter)

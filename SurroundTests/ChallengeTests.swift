@@ -502,6 +502,23 @@ final class ChallengeTests: XCTestCase {
         XCTAssertEqual(draft.challenge.game.timeControl.pauseOnWeekends, false)
     }
 
+    func testPreferredSettingSummaryKeepsTheNameAndShowsTheSizeExactlyOnce() {
+        var setting = ChallengeDraft.defaultChallengeTemplate
+        setting.game.width = 9
+        setting.game.height = 9
+        setting.game.name = "  Live 9×9 "
+        let details = " · " + setting.game.rules.fullName + " · " + setting.game.timeControl.system.shortDescription
+        XCTAssertEqual(setting.preferredSettingSummary, "Live 9×9" + details)
+        setting.game.name = "9X9"
+        XCTAssertEqual(setting.preferredSettingSummary, "9X9" + details)
+        setting.game.name = "  "
+        XCTAssertEqual(setting.preferredSettingSummary, "9×9" + details)
+        setting.game.name = "Old 19×9"
+        XCTAssertEqual(setting.preferredSettingSummary, "Old 19×9 · 9×9" + details)
+        setting.game.height = 13
+        XCTAssertEqual(setting.preferredSettingSummary, "Old 19×9 · 9×13" + details)
+    }
+
     func testParsingChallengeTemplate() {
         let challengeTemplate = #"""
             {
