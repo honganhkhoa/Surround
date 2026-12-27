@@ -842,7 +842,14 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
     private func captureMacProfile(name: String, size: CGSize) {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
-        let app = launchMacFixture([Contract.profileContentLaunchArgument], size: size)
+        // Profile content adds ratings to both fixtures. Only the Home
+        // compatibility fixture contains this account's ten finished games.
+        let app = launchMacFixture([
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument,
+            Contract.CompatibilityScene.home.rawValue,
+            Contract.profileContentLaunchArgument,
+        ], size: size)
         defer { app.terminate() }
         let row = element(id.navigationProfile, in: app)
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
@@ -1480,7 +1487,9 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
         case .browser:
             expectedTitle = "Web version"
         case .activeGameBoard, .zenMode:
-            expectedTitle = "Tournament Game: Through the Years: Long Correspondence (59567) R:2 (CopperKoi vs JuniperStone)"
+            // A participant's game keeps the opponent and rank in the
+            // window title, including while Zen hides the game controls.
+            expectedTitle = "vs CopperKoi [4k]"
         default:
             XCTFail(
                 "No desktop window-title contract exists for \(scene.rawValue).",
