@@ -6276,6 +6276,45 @@ final class OGSServiceEventTests: XCTestCase {
         )
     }
 
+    func testChallengeTermsRejectMalformedKomiAndUnknownRulesInEveryFormat() throws {
+        let decoder = DictionaryDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let json = JSONDecoder()
+        json.keyDecodingStrategy = .convertFromSnakeCase
+        func check<T: OGSChallenge>(_ type: T.Type, _ row: [String: Any],
+                                    expected: Double?, valid: Bool) throws {
+            let data = try JSONSerialization.data(withJSONObject: row)
+            if valid {
+                XCTAssertEqual(try decoder.decode(type, from: row).game.komi, expected)
+                XCTAssertEqual(try json.decode(type, from: data).game.komi, expected)
+            } else {
+                XCTAssertThrowsError(try decoder.decode(type, from: row))
+                XCTAssertThrowsError(try json.decode(type, from: data))
+            }
+        }
+
+        let samples: [(Any?, String, Double?, Bool)] = [
+            (nil, "aga", nil, true), (NSNull(), "japanese", nil, true),
+            (5.5, "chinese", 5.5, true), ("-0.5", "nz", -0.5, true),
+            (" 7 ", "ing", 7, true), ("", "aga", nil, false),
+            ("invalid", "korean", nil, false), ("NaN", "aga", nil, false),
+            ("-inf", "aga", nil, false), (6.5, "unrecognized", nil, false),
+        ]
+        for (komi, rules, expected, valid) in samples {
+            var row = seekGraphChallengePayload(id: 5)
+            row["komi"] = komi
+            row["rules"] = rules
+            try check(OGSSeekgraphChallenge.self, row, expected: expected, valid: valid)
+            row["id"] = row["game_id"]
+            var envelope: [String: Any] = ["id": 5, "game": row, "challenger_color": "automatic"]
+            try check(OGSChallengeTemplate.self, envelope, expected: expected, valid: valid)
+            let clock = try XCTUnwrap(row["time_control_parameters"])
+            row["time_control_parameters"] = String(decoding: try JSONSerialization.data(withJSONObject: clock), as: UTF8.self)
+            envelope["game"] = row
+            try check(OGSDirectChallenge.self, envelope, expected: expected, valid: valid)
+        }
+    }
+
     func testSeekGraphReconnectReplacesThePreviousSnapshot() {
         let socket = FakeWebsocket()
         let service = makeService(socket: socket)

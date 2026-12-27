@@ -320,6 +320,24 @@ extension OGSChallengeGameDetail {
     }
 }
 
+private extension KeyedDecodingContainer {
+    /// The web form has also stored decimal strings. Reject an unreadable
+    /// challenge without changing its terms or losing other entries.
+    func challengeKomi(forKey key: Key) throws -> Double? {
+        let komi: Double?
+        if let text = try? decode(String.self, forKey: key) {
+            komi = Double(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        } else {
+            guard let number = try decodeIfPresent(Double.self, forKey: key) else { return nil }
+            komi = number
+        }
+        guard let komi, komi.isFinite else {
+            throw DecodingError.dataCorruptedError(forKey: key, in: self, debugDescription: "Invalid komi")
+        }
+        return komi
+    }
+}
+
 protocol OGSSubmittedChallenge: OGSChallenge, Identifiable {
     var id: Int { get set }
 }
@@ -373,20 +391,16 @@ struct OGSDirectChallenge: OGSSubmittedChallenge, Identifiable {
             height = try container.decode(Int.self, forKey: .height)
             ranked = try container.decode(Bool.self, forKey: .ranked)
             isPrivate = (try? container.decodeIfPresent(Bool.self, forKey: .isPrivate)) ?? false
-            if let komiString = try? container.decodeIfPresent(String.self, forKey: .komi) {
-                komi = Double(komiString)!
-            } else {
-                komi = try container.decodeIfPresent(Double.self, forKey: .komi)
-            }
+            komi = try container.challengeKomi(forKey: .komi)
             handicap = try container.decode(Int.self, forKey: .handicap)
             disableAnalysis = try container.decode(Bool.self, forKey: .disableAnalysis)
             name = try container.decode(String.self, forKey: .name)
-            rules = OGSRule(rawValue: try container.decode(String.self, forKey: .rules))!
+            rules = try container.decode(OGSRule.self, forKey: .rules)
 
             let timeControlParameters = try container.decode(String.self, forKey: .timeControlParameters)
             let jsonDecoder = JSONDecoder()
             jsonDecoder.keyDecodingStrategy = .convertFromSnakeCase
-            timeControl = try jsonDecoder.decode(TimeControl.self, from: timeControlParameters.data(using: .utf8)!)
+            timeControl = try jsonDecoder.decode(TimeControl.self, from: Data(timeControlParameters.utf8))
         }
     }
 
@@ -486,12 +500,7 @@ struct OGSSeekgraphChallenge: OGSSubmittedChallenge, Identifiable {
         challenger = OGSUser(username: username, id: userid, rank: userrank)
         challengerColor = StoneColor(rawValue: try container.decode(String.self, forKey: .challengerColor))
 
-        var komi: Double?
-        if let komiString = try? container.decodeIfPresent(String.self, forKey: .komi) {
-            komi = Double(komiString)!
-        } else {
-            komi = try container.decodeIfPresent(Double.self, forKey: .komi)
-        }
+        let komi = try container.challengeKomi(forKey: .komi)
 
         game = OGSSeekgraphChallenge.GameDetail(
             id: try container.decode(Int.self, forKey: .gameId),
@@ -502,7 +511,7 @@ struct OGSSeekgraphChallenge: OGSSubmittedChallenge, Identifiable {
             handicap: try container.decode(Int.self, forKey: .handicap),
             disableAnalysis: try container.decode(Bool.self, forKey: .disableAnalysis),
             name: try container.decode(String.self, forKey: .name),
-            rules: OGSRule(rawValue: try container.decode(String.self, forKey: .rules))!,
+            rules: try container.decode(OGSRule.self, forKey: .rules),
             timeControl: try container.decode(TimeControl.self, forKey: .timeControlParameters),
             minRank: try container.decodeIfPresent(Int.self, forKey: .minRank),
             maxRank: try container.decodeIfPresent(Int.self, forKey: .maxRank),
@@ -634,15 +643,7 @@ struct OGSChallengeTemplate: OGSChallenge, Encodable {
             height = try container.decode(Int.self, forKey: .height)
             ranked = try container.decode(Bool.self, forKey: .ranked)
             isPrivate = (try? container.decodeIfPresent(Bool.self, forKey: .isPrivate)) ?? false
-            // Older web setups saved the values from text inputs as strings.
-            if let text = try? container.decode(String.self, forKey: .komi) {
-                komi = Double(text)
-                guard komi?.isFinite == true else {
-                    throw DecodingError.dataCorruptedError(forKey: .komi, in: container, debugDescription: "Invalid komi")
-                }
-            } else {
-                komi = try container.decodeIfPresent(Double.self, forKey: .komi)
-            }
+            komi = try container.challengeKomi(forKey: .komi)
             komiAuto = try? container.decode(String.self, forKey: .komiAuto)
             disableAnalysis = try container.decode(Bool.self, forKey: .disableAnalysis)
             if let text = try? container.decode(String.self, forKey: .handicap), let number = Int(text) {
