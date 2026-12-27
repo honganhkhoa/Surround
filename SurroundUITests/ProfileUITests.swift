@@ -1547,9 +1547,13 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.AccessibilityID.profileRengoEntry(challengeID, playerID),
             title: "View Profile", in: app
         )
-        XCTAssertFalse(app.buttons["Move to White team"].exists)
-        XCTAssertFalse(app.menuItems["Move to White team"].exists,
-                       "A nonorganizer must not gain team-management actions.")
+        let ids = SurroundUITestContract.AccessibilityID.self
+        for (id, title) in [(ids.rengoMoveToBlack, "Move to Black team"),
+                            (ids.rengoMoveToWhite, "Move to White team"),
+                            (ids.rengoUnassign, "Unassign")] {
+            XCTAssertFalse(app.buttons[title].exists || app.menuItems[title].exists)
+            XCTAssertFalse(menuButton(id, title: title, in: app).exists, "A visitor should not see \(title).")
+        }
         tap(profileAction, description: "View the Rengo player's profile", in: app)
         returnFromChallengeProfile(username, in: app)
         element(menuID, in: app)

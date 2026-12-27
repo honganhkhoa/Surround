@@ -143,28 +143,31 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
             #endif
             tap(menu, description: "Open AmberKite’s team menu", in: app)
         }
-        func command(_ title: String) -> XCUIElement {
+        func command(_ id: String, _ title: String, required: Bool = false) -> XCUIElement {
             #if targetEnvironment(macCatalyst)
-            return app.menuItems[title].firstMatch
+            let item = app.menuItems.matching(
+                NSPredicate(format: "identifier == %@ OR title == %@ OR label == %@", id, title, title)
+            ).firstMatch
+            if required { XCTAssertTrue(item.exists(within: 10), title) }
+            return item
             #else
-            return menuButton(title, title: title, in: app)
+            if required { return requiredMenuButton(id, title: title, in: app) }
+            return menuButton(id, title: title, in: app)
             #endif
         }
 
         XCTAssertTrue(waitUntilDisabled(start), "Two assigned players are not enough to start.")
         openMenu(team: "Unassigned")
-        let black = command("Move to Black team")
-        XCTAssertTrue(black.exists(within: 10))
-        XCTAssertTrue(command("Move to White team").exists)
-        XCTAssertFalse(command("Unassign").exists)
+        let black = command(ID.rengoMoveToBlack, "Move to Black team", required: true)
+        XCTAssertTrue(command(ID.rengoMoveToWhite, "Move to White team", required: true).isEnabled)
+        XCTAssertFalse(command(ID.rengoUnassign, "Unassign").exists)
         tap(black, description: "Assign the third player", in: app)
         XCTAssertTrue(pollUntil(timeout: stateSettleTimeout) { start.exists && start.isEnabled })
         keepScreenshot("Rengo – organizer can start with three assigned players", in: app)
         openMenu(team: "Black")
-        let unassign = command("Unassign")
-        XCTAssertTrue(unassign.exists(within: 10))
-        XCTAssertFalse(command("Move to Black team").exists)
-        XCTAssertTrue(command("Move to White team").exists)
+        let unassign = command(ID.rengoUnassign, "Unassign", required: true)
+        XCTAssertFalse(command(ID.rengoMoveToBlack, "Move to Black team").exists)
+        XCTAssertTrue(command(ID.rengoMoveToWhite, "Move to White team", required: true).isEnabled)
         tap(unassign, description: "Return AmberKite to the waiting players", in: app)
         XCTAssertTrue(waitUntilDisabled(start))
         XCTAssertTrue(query(nominee, in: app).exists)

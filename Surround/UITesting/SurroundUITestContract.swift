@@ -1157,6 +1157,11 @@ enum SurroundUITestContract {
             "\(profileRengoMenuPrefix)\(challengeID).\(playerID)"
         }
 
+        // Only one player's menu is open at a time.
+        static let rengoMoveToBlack = "rengo.team.black"
+        static let rengoMoveToWhite = "rengo.team.white"
+        static let rengoUnassign = "rengo.team.unassign"
+
         static func profileMessageToolbarEntry(_ playerID: Int) -> String {
             "profile.entry.message-toolbar.\(playerID)"
         }

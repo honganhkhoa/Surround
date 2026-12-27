@@ -90,16 +90,19 @@ struct RengoPlayerCard: View {
                         Button(action: { assignPlayer(to: .black) }) {
                             Label("Move to Black team", systemImage: "arrow.up")
                         }
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.rengoMoveToBlack)
                     }
                     if color != .white {
                         Button(action: { assignPlayer(to: .white) }) {
                             Label("Move to White team", systemImage: color == nil ? "arrow.up" : "arrow.down")
                         }
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.rengoMoveToWhite)
                     }
                     if color != nil {
                         Button(action: { assignPlayer(to: nil) }) {
                             Label("Unassign", systemImage: "arrow.down")
                         }
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.rengoUnassign)
                     }
                 }
                 .disabled(request.isPending || teamChangePending)
