@@ -89,17 +89,23 @@ and choose **Open in New Window**. If that game already has a window,
 Surround brings it forward. To take your analysis with you and return the main
 window to its previous screen, choose **Window ▸ Move Game to New Window**.
 Finish any chat draft and submit or clear a pending stone first. A local
-demo can move with its trial theme and its unsubmitted stone.
+demo can move with its trial theme and its unsubmitted stone. If you
+switch tabs, return to the demo to move it. On Mac, **Settings ▸ Gameplay**
+can open a demo even after you close the last main window.
 
 If you have two views of a game, sending a move in either one pauses
 play in both until the server answers and the board catches up. If the
 connection drops, Surround checks the position before allowing a retry.
 
 On Mac and iPad with multiple windows enabled, a notification or widget
-link for a different game uses another window when you have a stone
-waiting for submission. This also works for games opened from a profile.
-If you switch tabs and open a link to that same board, Surround returns
-to the stone you placed.
+link can use another window to leave a pending stone, a local variation,
+board annotations, a demo or a challenge form in place. This also works
+for games opened from a profile. A link to your pending move or study
+can bring its tab back into view.
+
+Each window keeps a separate private message draft and reading position
+for each conversation. Within a window you can pick up the same draft
+from Messages or a profile. Signing out or switching accounts clears them.
 
 Use **File ▸ Copy Game Link**, **Share…**, or drag a game row to share
 its web address. Drop a game link into Surround or paste it in **File ▸

@@ -1253,6 +1253,10 @@ Check the following behaviors when reviewing a change to game windows.
 | Type in Chat, then use the arrow keys | The insertion point moves and the board stays put. Pass, resignation, cancellation and score acceptance require confirmation. |
 | Drag or paste a second game while one is open | The new game opens separately when supported. Otherwise ask before replacing the board. Ignore late drops after a change of selection or account. |
 | Stage a stone on Home or in a game opened from a profile, then follow a widget link | With multiple windows enabled, a link to the board at the top of another tab reveals it. A link to Home or to another game uses a different window. The stone stays pending. |
+| Start a variation or annotate a position. Open a link for another game, then one for this board | The study stays in its original tab. A different game can open separately. Returning to the study keeps the selected branch and marks. |
+| Leave a challenge form open on another tab, then open a Home widget link | On a multi-window system, the form and its values survive. When closing New Game, check that another window’s challenge list still updates. |
+| Leave a demo stone pending, then switch tabs | Move Game to New Window is unavailable on an empty tab. Returning to the demo restores the command. The new demo window retains the trial and pending stone, and cannot move again. |
+| Close the last main window while Mac Settings is open. Try a demo from Gameplay | A new main window presents the demo. Settings stays open. Returning from the demo reveals Home. |
 | Reopen the app with window restoration enabled | Restore the main destination for the matching account and each game’s panel mode. A pending notification takes priority. No online move is submitted or replayed. |
 
 ### Mac accessibility reports
@@ -1305,10 +1309,16 @@ installation that retains its data.
   clicking it should navigate. A tap focuses the dedicated game window
   first. On a multiwindow system, it next looks for a main window already
   showing that game, leaving the front window's unrelated board alone.
-  A matching board with a staged stone can be uncovered behind another
-  tab. Keep profiles and sheets over a staged board in place. Route other games
-  to the last focused main window without a staged stone, opening a new
-  window if needed. Check the same protection with a widget link.
+  A matching board with a staged stone or local study can be uncovered
+  behind another tab. Keep profiles and sheets over that board in place.
+  Route other games to a main window that can take them without losing
+  work. Open a new window if needed. Check the same protection with a
+  widget link, including when Settings is the last Mac window.
+- Start a private draft and scroll back in a conversation opened from a
+  game window’s player profile. Navigate away and back to check that
+  both survive. Sign out or switch accounts in a second window and then
+  return to the first account. Each window should start with an empty
+  composer and a fresh reading position.
 - Check signed development and distribution push environments, cold
   and warm opens, denied permission, Dock correspondence counts and the
   macOS widget after a move, logout and account switch. Mac uses plain
