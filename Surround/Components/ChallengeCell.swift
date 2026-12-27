@@ -64,68 +64,90 @@ struct RengoPlayerCard: View {
         request.perform(using: ogs, ogs.assignRengoTeam(challenge: challenge, player: player, color: newColor))
     }
 
+    private var playerMenu: some View {
+        Menu {
+            if player.id > 0, let openPlayerProfile {
+                Button {
+                    openPlayerProfile(player)
+                } label: {
+                    Text("View Profile")
+                    Text(verbatim: player.usernameAndRank)
+                    Image(systemName: "person.crop.circle")
+                }
+                .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileRengoEntry(challengeAccessibilityID, player.id))
+            } else {
+                Text(verbatim: player.usernameAndRank)
+            }
+            if canManageTeams {
+                Divider()
+                Group {
+                    if color != .black {
+                        Button(action: { assignPlayer(to: .black) }) {
+                            Label("Move to Black team", systemImage: "arrow.up")
+                        }
+                    }
+                    if color != .white {
+                        Button(action: { assignPlayer(to: .white) }) {
+                            Label("Move to White team", systemImage: color == nil ? "arrow.up" : "arrow.down")
+                        }
+                    }
+                    if color != nil {
+                        Button(action: { assignPlayer(to: nil) }) {
+                            Label("Unassign", systemImage: "arrow.down")
+                        }
+                    }
+                }
+                .disabled(request.isPending)
+                .requiresChallengeConnection()
+            }
+        } label: {
+            #if targetEnvironment(macCatalyst)
+            // Catalyst renders only the menu arrow for an arbitrary
+            // SwiftUI image hierarchy. Give the menu a native title.
+            Text(verbatim: player.usernameAndRank)
+            #else
+            avatar
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            #endif
+        }
+        .accessibilityLabel(Text(verbatim: player.usernameAndRank))
+        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileRengoMenu(challengeAccessibilityID, player.id))
+        #if targetEnvironment(macCatalyst)
+        .help(Text(verbatim: player.usernameAndRank))
+        .accessibilityValue(Text(verbatim: rengoTeamName(color)))
+        #endif
+    }
+
     var body: some View {
         HStack(spacing: 1) {
-            if canOpenProfile || canManageTeams {
-                Menu {
-                    if player.id > 0, let openPlayerProfile {
-                        Button {
-                            openPlayerProfile(player)
-                        } label: {
-                            Text("View Profile")
-                            Text(verbatim: player.usernameAndRank)
-                            Image(systemName: "person.crop.circle")
-                        }
-                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileRengoEntry(challengeAccessibilityID, player.id))
-                    } else {
-                        Text(verbatim: player.usernameAndRank)
-                    }
-                    if canManageTeams {
-                        Divider()
-                        Group {
-                            if color != .black {
-                                Button(action: { assignPlayer(to: .black) }) {
-                                    Label("Move to Black team", systemImage: "arrow.up")
-                                }
-                            }
-                            if color != .white {
-                                Button(action: { assignPlayer(to: .white) }) {
-                                    Label("Move to White team", systemImage: color == nil ? "arrow.up" : "arrow.down")
-                                }
-                            }
-                            if color != nil {
-                                Button(action: { assignPlayer(to: nil) }) {
-                                    Label("Unassign", systemImage: "arrow.down")
-                                }
-                            }
-                        }
-                        .disabled(request.isPending)
-                        .requiresChallengeConnection()
-                    }
-                } label: {
-                    #if targetEnvironment(macCatalyst)
-                    // Catalyst renders only the menu arrow for an arbitrary
-                    // SwiftUI image hierarchy. Give the menu a native title.
+            #if targetEnvironment(macCatalyst)
+            if canManageTeams {
+                playerMenu
+            } else if player.id > 0, let openPlayerProfile {
+                // A visitor has just one action. Keep the name visible
+                // and open the profile directly, as on a 1v1 card.
+                Button { openPlayerProfile(player) } label: {
                     Text(verbatim: player.usernameAndRank)
-                    #else
-                    avatar
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                    #endif
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
+                .buttonStyle(.bordered)
+                .help(Text("View \(player.username)’s profile"))
                 .accessibilityLabel(Text(verbatim: player.usernameAndRank))
-                .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileRengoMenu(challengeAccessibilityID, player.id))
-                #if targetEnvironment(macCatalyst)
-                .help(Text(verbatim: player.usernameAndRank))
                 .accessibilityValue(Text(verbatim: rengoTeamName(color)))
-                #endif
+                .accessibilityHint(Text("View Profile"))
+                .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileRengoEntry(challengeAccessibilityID, player.id))
             } else {
-                #if targetEnvironment(macCatalyst)
                 Text(verbatim: player.usernameAndRank)
-                #else
-                avatar
-                #endif
             }
+            #else
+            if canOpenProfile || canManageTeams {
+                playerMenu
+            } else {
+                avatar
+            }
+            #endif
             if !request.isPending {
                 #if !targetEnvironment(macCatalyst)
                 if !Setting(.hidesRank).wrappedValue {

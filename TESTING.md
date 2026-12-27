@@ -1130,7 +1130,7 @@ For a focused check of the Mac Home toolbar, replace the last argument above wit
 -only-testing:SurroundUITests/SurroundUITests/testPreferredSettingsMenuStartsFromSavedSetups
 ```
 
-For the challenge cards on Home and in New Game, run these offline journeys on Mac, iPad and iPhone.
+For challenge cards on Home and in New Game, run these offline journeys on iPad and iPhone. On Mac replace the last test with `-only-testing:SurroundUITests/ProfileUITests/testMacRengoPlayerNameOpensProfileWithoutTeamActions`.
 
 ```sh
 -only-testing:SurroundUITests/ActivityListUITests/testHomeChallengeActionsFollowTheConnectionWhileTheProfileStaysAvailable \
@@ -1148,6 +1148,8 @@ For the challenge cards on Home and in New Game, run these offline journeys on M
 - With VoiceOver, check that Accept and Join identify the right player,
   board and clock. On Mac, compare the tooltip with the spoken value. The
   profile entries must work independently of the challenge actions.
+- On Mac, a visitor clicks a player's name to open their profile. Only an organizer gets team assignment menus.
+  Back returns to the same category without joining the challenge.
 
 `ChallengeBehaviorTests` covers the information attached to each action.
 `OGSServiceEventTests` checks both formats of the seek graph, the removal

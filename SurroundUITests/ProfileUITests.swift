@@ -1491,6 +1491,30 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists)
     }
 
+    #if targetEnvironment(macCatalyst)
+    func testMacRengoPlayerNameOpensProfileWithoutTeamActions() {
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.compatibilityScreenshotLaunchArgument,
+            SurroundUITestContract.compatibilitySceneLaunchArgument,
+            SurroundUITestContract.CompatibilityScene.rengoOpenChallenges.rawValue,
+        ])
+        let playerID = 802_019
+        let challengeID = 92_019
+        let entry = SurroundUITestContract.AccessibilityID.profileRengoEntry(challengeID, playerID)
+        let menu = SurroundUITestContract.AccessibilityID.profileRengoMenu(challengeID, playerID)
+        let player = revealOpenChallenge(entry, in: app)
+        XCTAssertTrue(player.label.hasPrefix("AutumnCircle"))
+        XCTAssertEqual(player.value as? String, "Black")
+        XCTAssertGreaterThan(player.frame.width, 60, "The player button needs room for its name.")
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: menu).firstMatch.exists)
+        assertOpenChallengeAction("Join", host: "AutumnCircle", in: app)
+        keepScreenshot("Rengo – player names and team counts", in: app)
+        tap(player, description: "View AutumnCircle without joining", in: app)
+        returnFromChallengeProfile("AutumnCircle", in: app)
+        XCTAssertTrue(revealOpenChallenge(entry, in: app).isEnabled)
+        assertOpenChallengeAction("Join", host: "AutumnCircle", in: app)
+    }
+    #else
     func testRengoPlayerMenuOpensProfileForNonOrganizer() {
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
@@ -1515,26 +1539,14 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             return
         }
         let playerLabel = avatar.label
-        #if targetEnvironment(macCatalyst)
-        XCTAssertFalse(playerLabel.isEmpty)
-        XCTAssertTrue(["Black", "White", "Unassigned"].contains(avatar.value as? String ?? ""))
-        XCTAssertGreaterThan(avatar.frame.width, 60, "The player menu needs room for its visible name.")
-        #endif
         let username = playerLabel.range(of: " [", options: .backwards)
             .map { String(playerLabel[..<$0.lowerBound]) } ?? playerLabel
         assertOpenChallengeAction("Join", host: username, in: app)
         tap(avatar, description: "Open the Rengo player's menu", in: app)
-        #if targetEnvironment(macCatalyst)
-        // The native menu item uses its title in place of the SwiftUI ID.
-        let profileAction = app.menuItems["View Profile"].firstMatch
-        XCTAssertTrue(profileAction.exists(within: 5))
-        XCTAssertEqual(menuID, SurroundUITestContract.AccessibilityID.profileRengoMenu(challengeID, playerID))
-        #else
         let profileAction = requiredMenuButton(
             SurroundUITestContract.AccessibilityID.profileRengoEntry(challengeID, playerID),
             title: "View Profile", in: app
         )
-        #endif
         XCTAssertFalse(app.buttons["Move to White team"].exists)
         XCTAssertFalse(app.menuItems["Move to White team"].exists,
                        "A nonorganizer must not gain team-management actions.")
@@ -1542,6 +1554,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         returnFromChallengeProfile(username, in: app)
         element(menuID, in: app)
     }
+    #endif
 
     func testOwnProfileFromSettingsOffersAccountActions() {
         let app = launchApp(additionalLaunchArguments: [
