@@ -23,6 +23,56 @@ extension EnvironmentValues {
 
 extension FocusedValues {
     @Entry var gameCommands: PublishedGameCommands?
+    @Entry var demoBoard: DemoBoardSelection?
+}
+
+/// Local play only shares the three stone commands. Never expose server
+/// commands or reuse a game ID to address the demo: all demos have one ID.
+@MainActor
+struct DemoBoardSelection: Equatable {
+    let window: UUID
+    let demo: UUID
+    let position: ObjectIdentifier
+    let pending: ObjectIdentifier?
+    let actions: Set<GamePlayAction>
+
+    init(in nav: NavigationService, presentation: DemoGamePresentation) {
+        let session = presentation.session
+        window = nav.announcerWindow
+        demo = presentation.id
+        position = ObjectIdentifier(session.game.currentPosition)
+        pending = session.pendingPosition.map(ObjectIdentifier.init)
+        if session.canEnterCoordinate {
+            actions = [.enterCoordinate]
+        } else if session.pendingMove != nil, pending != nil, !session.isSubmitting, session.coordinateRequest == nil {
+            actions = [.submit, .clear]
+        } else {
+            actions = []
+        }
+    }
+
+    func belongs(to scene: WindowCommandTarget) -> Bool {
+        guard window == scene.nav.announcerWindow else { return false }
+        if let id = scene.nav.gameWindow { return id == .demo(demo) }
+        #if targetEnvironment(macCatalyst)
+        return scene.state.top == .macDemo
+        #else
+        return false
+        #endif
+    }
+
+    func play(_ action: GamePlayAction, in scene: WindowCommandTarget) {
+        guard belongs(to: scene), scene.isCurrent, !scene.window.isEditingText,
+              scene.stack.path.last == scene.state.top, actions.contains(action),
+              let opening = scene.nav.demoGames.presentation,
+              self == DemoBoardSelection(in: scene.nav, presentation: opening) else { return }
+        switch action {
+        case .enterCoordinate: opening.session.enterCoordinate()
+        case .submit: opening.session.submit()
+        case .clear: opening.session.undo()
+        default: break
+        }
+    }
 }
 
 @MainActor
@@ -159,9 +209,15 @@ struct GameCommands: Commands {
     @FocusedValue(\.windowNavigation) private var scene
     @FocusedValue(\.gameCommands) private var game
     @FocusedValue(\.moveDemoWindow) private var moveDemo
+    @FocusedValue(\.demoBoard) private var demo
+
+    private var localBoard: DemoBoardSelection? {
+        guard let scene, let demo, demo.belongs(to: scene) else { return nil }
+        return demo
+    }
 
     private var selection: GameCommandTarget.Selection? {
-        guard let scene, let game, game.target.nav === scene.nav,
+        guard localBoard == nil, let scene, let game, game.target.nav === scene.nav,
               scene.state.accountID == game.selection.account else { return nil }
         return game.selection
     }
@@ -192,12 +248,17 @@ struct GameCommands: Commands {
     }
 
     private func allows(_ action: GamePlayAction) -> Bool {
-        usingBoard && selection?.actions.contains(action) == true
+        if let localBoard { return localBoard.actions.contains(action) }
+        return usingBoard && selection?.actions.contains(action) == true
     }
 
     private func play(_ action: GamePlayAction) {
         guard allows(action) else { return }
-        run(needsBoardFocus: true) { $0.controls.perform(action) }
+        if let localBoard, let scene {
+            localBoard.play(action, in: scene)
+        } else {
+            run(needsBoardFocus: true) { $0.controls.perform(action) }
+        }
     }
 
     @ViewBuilder

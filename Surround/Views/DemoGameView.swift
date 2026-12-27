@@ -1155,7 +1155,7 @@ private struct DemoGameContent: View {
                 .labelStyle(.iconOnly)
                 .buttonStyle(.bordered)
                 .disabled(!session.canEnterCoordinate)
-                .help("Enter Coordinate…")
+                .help(Text("\(Text("Enter Coordinate…")) (\("⌘L"))"))
                 .accessibilityIdentifier("demo.coordinate")
             if !autoSubmits {
                 Button {
@@ -1165,7 +1165,7 @@ private struct DemoGameContent: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(session.pendingMove == nil || session.isSubmitting)
-                .help("Submit")
+                .help("Submit move (⌘↩)")
                 .accessibilityIdentifier(ID.demoSubmit)
             }
         }
@@ -1316,6 +1316,7 @@ private struct DemoGameContent: View {
         }
         .toolbar(removing: .title)
         .toolbar { macToolbar(layout) }
+        .focusedSceneValue(\.demoBoard, DemoBoardSelection(in: nav, presentation: presentation))
     }
     #endif
 
