@@ -1059,6 +1059,12 @@ xcrun xcresulttool export attachments \
 
 The four fixed profiles use logical UIKit root-content sizes of `900x600` (narrow), `1200x760` (default), `1440x760` (wide), and `1000x900` (tall). The test captures Home, Public Games, Messages, Profile, the browser, and the active game at each size. Eight more Home captures at `1200x760` cover the Now section with nothing waiting, a live turn, low time, a challenge, a search, several items, and two offline states. These use the Activity fixtures with their clock frozen. It opens Settings and About Surround from the app menu and captures each window once at its own size. Home and the active game also run in native full screen. That produces 36 screenshots. Window attachments include the Mac title bar, so their total raster dimensions are larger than the requested content size.
 
+The desktop Profile check combines `--surround-profile-content` with
+`--surround-compatibility-screenshots --surround-compatibility-scene home`.
+The Home fixture supplies the finished games. Check for ratings and game
+68301601 before capturing Profile. In the active game the participant sees
+the opponent and rank in the window title, including in Zen mode.
+
 The plan also runs a focused sizing contract without adding an attachment. It replaces the restored launch scene with a fresh `WindowGroup` scene and leaves the Debug geometry override disabled. The contract requires the SwiftUI root to settle at exactly `1200x760`, while `UIWindow.bounds`, `UIWindowScene.effectiveGeometry.systemFrame`, and XCTest's outer application-window frame must report the same settled outer size. The test then requests `800x500` and requires the usable root content to clamp to exactly `900x600`.
 
 Every launch uses the Debug-only offline fixture root, rejecting HTTP transport, and a no-op WebSocket, so the captures never contact OGS. The browser capture is intentionally the offline placeholder rather than live `WKWebView` content; verify the production browser separately during manual review. A passing run proves capture completeness, stable requested geometry and restoration, the fresh-window and minimum-size contracts, and the expected scene-specific window titles. It does not certify visual quality: review the exported images for clipping, excessive whitespace, weak hierarchy, and poor adaptive layout. Keep the result bundle and exported screenshot attachments together under the timestamped gitignored `.build/DesktopLayoutScreenshots-*` directory.
@@ -1123,6 +1129,30 @@ For a focused check of the Mac Home toolbar, replace the last argument above wit
 -only-testing:SurroundUITests/SurroundUITests/testMacHomeNewGameAndPreferredSettings \
 -only-testing:SurroundUITests/SurroundUITests/testPreferredSettingsMenuStartsFromSavedSetups
 ```
+
+For the shared form, run these selectors on iPad and iPhone.
+
+```sh
+-only-testing:SurroundUITests/SurroundUITests/testCustomGameKeepsColorAndKomiWhenReturningFromAdvancedRules \
+-only-testing:SurroundUITests/SurroundUITests/testPreferredSettingEditorRetainsRulesAcrossNavigation \
+-only-testing:SurroundUITests/SurroundUITests/testPreferredSettingRemovalAsksFirstAndKeepsUnconfirmedSettings \
+-only-testing:SurroundUITests/SurroundUITests/testQuickMatchCorrespondenceAllowsAnotherSearch
+```
+
+- Choose Random and then White in an unranked game. Change komi by half a
+  point in Advanced Rules. Go back and reopen the page. White and the new
+  komi should persist. Restoring standard komi hides the stepper.
+- Edit the first saved setup and choose AGA rules. The offline fixture
+  cannot confirm a save. Dismiss the error and check that AGA is still
+  selected and Save is available again.
+- Cancel removal of the first setup. Confirm a second attempt and dismiss
+  the offline error. Both setups must remain available.
+- In landscape on a short phone, tap a second board size once. The size
+  and speed choices should be side by side, below the search summary.
+
+`SurroundTests/OGSServiceIsolationTests` uses an injected socket to
+exercise concurrent edits, reconnects, stale responses, account changes
+and preservation of web settings when another entry changes.
 
 The layout journey checks that visiting All Themes clears the badge, switches to List, opens a game and returns to Home. One drag must take the window from `1200x760` to `900x600`. The Debug window positioner sets the launch size, then leaves live resizes to the user. The journey checks that the Home heading and actions stay in the window’s title bar after navigation, switching between List and Boards, and a second resize cycle. Its screenshots show both layouts in Dark Mode and the theme browser.
 

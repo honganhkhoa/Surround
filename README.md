@@ -98,6 +98,16 @@ Advanced time settings keep a duration from a saved setup or rematch
 until you change it. For example, for a 37-second period, decreasing
 chooses 35 seconds and increasing chooses 40.
 
+#### Saving a game setup
+
+In **Preferred Settings**, select the pencil to edit a setup. You can
+change the rules, time control and board without creating a challenge.
+The trash button asks you to confirm which setup to remove.
+
+If OGS can't confirm a save, your edits stay in the form. If a challenge
+couldn't be confirmed, check your challenges before trying again. It may
+already have gone through.
+
 #### Arranging the board on Mac
 
 Open Chat and Analysis together to compare a variation with the game.
