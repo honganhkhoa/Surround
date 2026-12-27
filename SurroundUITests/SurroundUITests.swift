@@ -1783,7 +1783,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
         let submit = element(id.demoSubmit, in: app)
         XCTAssertTrue(pollUntil(timeout: 5) { submit.isEnabled })
-        let action = macCommand("Window", "Move Game to New Window", in: app)
+        let move = "Move Game to New Window"
+        app.typeKey("2", modifierFlags: [.command])
+        element(id.screenPublicGames, in: app)
+        XCTAssertFalse(macCommand("Window", move, in: app).isEnabled, "The demo is on another tab.")
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey("1", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 5) { submit.exists && submit.isEnabled })
+        let action = macCommand("Window", move, in: app)
         XCTAssertTrue(action.isEnabled)
         action.click()
         let source = scenes.containing(.any, identifier: id.screenHome).firstMatch
@@ -1791,6 +1798,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 12) {
             scenes.count == 2 && source.exists && demo.exists && submit.exists && submit.isEnabled
         })
+        XCTAssertFalse(macCommand("Window", move, in: app).isEnabled, "A dedicated demo cannot move again.")
+        app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(element(id.demoCaption, in: app).label.contains("Your theme stays Classic"))
         XCTAssertEqual(board.value as? String, "move 10, black to play")
         click(submit, name: "Play the waiting stone in the local demo")

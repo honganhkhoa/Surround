@@ -230,6 +230,17 @@ struct GameCommands: Commands {
         return demo
     }
 
+    /// The demo stays alive when its tab is hidden. A retained menu
+    /// command can move only the presentation visible in this main window.
+    private var movableDemo: MoveDemoWindow? {
+        guard let scene, let moveDemo, scene.nav.gameWindow == nil,
+              scene.nav.demoGames.presentation?.id == moveDemo.id else { return nil }
+        #if targetEnvironment(macCatalyst)
+        guard localBoard?.demo == moveDemo.id, scene.stack.path.last == .macDemo else { return nil }
+        #endif
+        return moveDemo
+    }
+
     private var selection: GameCommandTarget.Selection? {
         guard localBoard == nil, let scene, let game, game.target.nav === scene.nav,
               scene.state.accountID == game.selection.account else { return nil }
@@ -303,13 +314,14 @@ struct GameCommands: Commands {
         }
         CommandGroup(after: .windowArrangement) {
             Button("Move Game to New Window") {
-                if let moveDemo, scene?.isCurrent == true {
-                    moveDemo()
+                if let movableDemo {
+                    guard scene?.isCurrent == true else { return }
+                    movableDemo()
                 } else {
                     run { $0.windowActions?.open(true) }
                 }
             }
-            .disabled(selection?.canMoveWindow != true && (moveDemo == nil || scene == nil))
+            .disabled(selection?.canMoveWindow != true && movableDemo == nil)
         }
         CommandGroup(after: .sidebar) {
             Divider()
