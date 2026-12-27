@@ -96,6 +96,7 @@ struct HomeView: View {
     /// Saved setups being sent from the star menu, one request each.
     @State private var preferredSettingRequests: [OGSChallengeTemplate: AnyCancellable] = [:]
     @State private var preferredSettingsStartsWithNewSetting = false
+    @State private var preferredSettingProblem: GameSetupProblem?
     
     init(previewGames: [Game] = []) {
         _recentFinishedGames = State(initialValue: previewGames)
@@ -961,7 +962,9 @@ struct HomeView: View {
 
     private func preferredSettingSubmission(for setting: OGSChallengeTemplate) -> (OGSUser?) -> Void {
         // A sent challenge shows up in Home's searching card; nothing to close.
-        preferredSettingChallengeSubmission(for: setting, using: ogs, requests: $preferredSettingRequests) {}
+        preferredSettingChallengeSubmission(
+            for: setting, using: ogs, requests: $preferredSettingRequests, problem: $preferredSettingProblem
+        ) {}
     }
 
     private func sendPreferredSetting(_ setting: OGSChallengeTemplate, to opponent: OGSUser?) {
@@ -1089,6 +1092,7 @@ struct HomeView: View {
                     )
             }
         }
+        .gameSetupProblem($preferredSettingProblem)
         .alert(
             "Unable to open game",
             isPresented: Binding(

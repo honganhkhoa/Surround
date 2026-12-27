@@ -426,24 +426,8 @@ struct CustomGameForm: View {
         return !draft.isOpen && draft.opponent == nil
     }
     
-    var isEditingPreferredSetting: Bool {
-        if case .editPreferredSetting = mode {
-            return true
-        }
-        return false
-    }
-    
-    var isCreatingPreferredSetting: Bool {
-        if case .createPreferredSetting = mode {
-            return true
-        }
-        return false
-    }
-    
-    var isPreferredSettingMode: Bool {
-        isEditingPreferredSetting || isCreatingPreferredSetting
-    }
-    
+    var isPreferredSettingMode: Bool { !isChallengeCreationMode }
+
     var isChallengeCreationMode: Bool {
         switch mode {
         case .createChallenge, .rematch:
@@ -460,17 +444,10 @@ struct CustomGameForm: View {
         return false
     }
     
-    var originalPreferredSetting: OGSChallengeTemplate? {
-        if case .editPreferredSetting(let original) = mode {
-            return original
-        }
-        return nil
-    }
-    
-    @State var challengeCreatingCancellable: AnyCancellable?
-    @State var createPreferredSettingCancellable: AnyCancellable?
-    @State var editPreferredSettingCancellable: AnyCancellable?
-    
+    @State private var challengeCreatingCancellable: AnyCancellable?
+    @State private var saveSettingCancellable: AnyCancellable?
+    @State private var problem: GameSetupProblem?
+
     var actionButton: some View {
         VStack(alignment: .leading) {
             if self.challengeCreatingCancellable != nil {
@@ -497,58 +474,47 @@ struct CustomGameForm: View {
     }
     
     func createChallenge() {
-        if challengeCreatingCancellable == nil, draft.isOpen || draft.opponent != nil {
-            self.challengeCreatingCancellable = ogs.sendChallenge(opponent: draft.isOpen ? nil : draft.opponent, challenge: draft.challenge).sink(
-                receiveCompletion: { _ in
-                    self.challengeCreatingCancellable = nil
-                }, receiveValue: { _ in
-                    if let onChallengeCreated {
-                        onChallengeCreated()
-                    } else if isRematchMode {
-                        dismiss()
-                    } else {
-                        nav.home.showingNewGameView = false
-                    }
-                })
-        }
-    }
-    
-    func saveEditedPreferredSetting() {
-        guard self.editPreferredSettingCancellable == nil else {
-            return
-        }
-        guard let originalPreferredSetting else {
-            return
-        }
-        
-        self.editPreferredSettingCancellable = ogs.replacePreferredGameSetting(
-            oldChallenge: originalPreferredSetting,
-            newChallenge: draft.challenge
-        ).sink(
-            receiveCompletion: { _ in
-                self.editPreferredSettingCancellable = nil
-            },
-            receiveValue: { _ in
-                dismiss()
-            }
+        guard challengeCreatingCancellable == nil, !createButtonDisabled else { return }
+        challengeCreatingCancellable = ogs.sendChallenge(
+            opponent: draft.isOpen ? nil : draft.opponent, challenge: draft.challenge
         )
+        .receive(on: DispatchQueue.main)
+        .sink(receiveCompletion: { completion in
+            challengeCreatingCancellable = nil
+            if case .failure = completion { problem = .challenge }
+        }, receiveValue: { _ in
+            if let onChallengeCreated {
+                onChallengeCreated()
+            } else if isRematchMode {
+                dismiss()
+            } else {
+                nav.home.showingNewGameView = false
+            }
+        })
     }
-    
-    func createPreferredSetting() {
-        guard self.createPreferredSettingCancellable == nil else {
+
+    private func savePreferredSetting() {
+        guard saveSettingCancellable == nil else { return }
+        let request: AnyPublisher<Void, Error>
+        switch mode {
+        case .editPreferredSetting(let original):
+            request = ogs.replacePreferredGameSetting(oldChallenge: original, newChallenge: draft.challenge)
+        case .createPreferredSetting:
+            request = ogs.addPreferredGameSetting(challenge: draft.challenge)
+        case .createChallenge, .rematch:
             return
         }
-        
-        self.createPreferredSettingCancellable = ogs.addPreferredGameSetting(challenge: draft.challenge).sink(
-            receiveCompletion: { _ in
-                self.createPreferredSettingCancellable = nil
-            },
-            receiveValue: { _ in
+        // An immediate failure or a no-op save may complete during sink.
+        // Store the subscription before the view handles that result.
+        saveSettingCancellable = request.receive(on: DispatchQueue.main)
+            .sink(receiveCompletion: { completion in
+                saveSettingCancellable = nil
+                if case .failure(let error) = completion { problem = .setting(error) }
+            }, receiveValue: { _ in
                 dismiss()
-            }
-        )
+            })
     }
-    
+
     @ViewBuilder
     var previewSection: some View {
         ChallengeCell(challenge: draft.challenge, hidePlayerDetails: isPreferredSettingMode)
@@ -593,8 +559,7 @@ struct CustomGameForm: View {
     }
 
     private var macActions: some View {
-        let submitting = challengeCreatingCancellable != nil || editPreferredSettingCancellable != nil
-            || createPreferredSettingCancellable != nil
+        let submitting = challengeCreatingCancellable != nil || saveSettingCancellable != nil
         let inNewGame = isChallengeCreationMode && !isRematchMode && onChallengeCreated == nil
         return MacSheetFooter {
             if submitting {
@@ -613,10 +578,8 @@ struct CustomGameForm: View {
             .accessibilityIdentifier(inNewGame ? SurroundUITestContract.AccessibilityID.newGameClose : "customGame.cancel")
             Button(macSubmitTitle) {
                 guard !submitting, !createButtonDisabled else { return }
-                if isEditingPreferredSetting {
-                    saveEditedPreferredSetting()
-                } else if isCreatingPreferredSetting {
-                    createPreferredSetting()
+                if isPreferredSettingMode {
+                    savePreferredSetting()
                 } else {
                     createChallenge()
                 }
@@ -642,11 +605,13 @@ struct CustomGameForm: View {
             ScrollView {
                 scrollContent
             }
+            .disabled(saveSettingCancellable != nil || challengeCreatingCancellable != nil)
             .scrollDismissesKeyboard(.interactively)
             #if targetEnvironment(macCatalyst)
             macActions
             #endif
         }
+        .gameSetupProblem($problem)
         .onAppear {
             if stackRouter.tabRoot == nil { stackRouter.formDraft = draft }
             if !isPreferredSettingMode {
@@ -657,10 +622,10 @@ struct CustomGameForm: View {
         .toolbar {
             if isPreferredSettingMode {
                 ToolbarItem(placement: .confirmationAction) {
-                    if self.editPreferredSettingCancellable != nil || self.createPreferredSettingCancellable != nil {
+                    if saveSettingCancellable != nil {
                         ProgressView()
                     } else {
-                        Button("Save", action: isEditingPreferredSetting ? saveEditedPreferredSetting : createPreferredSetting)
+                        Button("Save", action: savePreferredSetting)
                             .disabled(createButtonDisabled)
                     }
                 }

@@ -1217,6 +1217,44 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     }
     #endif
 
+    #if !targetEnvironment(macCatalyst)
+    func testPreferredSettingRemovalAsksFirstAndKeepsUnconfirmedSettings() {
+        let id = SurroundUITestContract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.compatibilityScreenshotLaunchArgument,
+            SurroundUITestContract.compatibilitySceneLaunchArgument,
+            SurroundUITestContract.CompatibilityScene.preferredSettings.rawValue,
+        ], orientation: .portrait)
+        element(id.screenPreferredSettings, in: app)
+        let trash = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label == %@", id.preferredSetting(0), "Remove preferred setting"
+        )).firstMatch
+        let confirmation = app.alerts["Remove this preferred setting?"].firstMatch
+        func askToRemove() {
+            XCTAssertTrue(trash.exists(within: 5))
+            scrollIntoTappableArea(trash, in: app)
+            tap(trash, description: "Request removal of the first setup", in: app)
+            XCTAssertTrue(confirmation.exists(within: 5))
+            XCTAssertTrue(confirmation.staticTexts.matching(
+                NSPredicate(format: "label CONTAINS %@", "Live 9×9")
+            ).firstMatch.exists)
+        }
+        askToRemove()
+        tap(confirmation.buttons["Cancel"], description: "Keep this setting", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { !confirmation.exists && trash.isHittable })
+        askToRemove()
+        keepScreenshot("Preferred Settings – confirm removal of one setup", in: app)
+        // This fixture has no authenticated storage socket. A rejected write
+        // leaves the list intact and the action available for another try.
+        tap(confirmation.buttons["Remove"], description: "Confirm removal in the offline fixture", in: app)
+        let problem = app.alerts["Couldn’t update preferred settings"].firstMatch
+        XCTAssertTrue(problem.exists(within: 5))
+        tap(problem.buttons["OK"], description: "Acknowledge failure", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { trash.isEnabled && trash.isHittable })
+        XCTAssertTrue(app.buttons.matching(identifier: id.preferredSetting(1)).firstMatch.exists)
+    }
+    #endif
+
     func testPreferredSettingEditorRetainsRulesAcrossNavigation() {
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
@@ -1226,7 +1264,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         element(SurroundUITestContract.AccessibilityID.screenPreferredSettings, in: app)
         let edit = app.buttons.matching(NSPredicate(
             format: "identifier == %@ AND label == %@",
-            SurroundUITestContract.AccessibilityID.preferredSetting(0), "Edit"
+            SurroundUITestContract.AccessibilityID.preferredSetting(0), "Edit preferred setting"
         )).firstMatch
         XCTAssertTrue(edit.exists(within: 10))
         scrollIntoTappableArea(edit, in: app)
@@ -1259,6 +1297,17 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(retainedRule.exists(within: 10),
                       "Returning from Advanced rules must preserve the existing editor draft's rule.")
         keepScreenshot("Preferred setting – edited rule retained after Back", in: app)
+
+        #if !targetEnvironment(macCatalyst)
+        let save = app.navigationBars["Edit preferred setting"].buttons["Save"].firstMatch
+        tap(save, description: "Try a save with no authenticated storage socket", in: app)
+        let problem = app.alerts["Couldn’t update preferred settings"].firstMatch
+        XCTAssertTrue(problem.exists(within: 5))
+        keepScreenshot("Preferred setting – offline save keeps the draft", in: app)
+        tap(problem.buttons["OK"], description: "Dismiss the offline warning", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { save.exists && save.isEnabled && save.isHittable })
+        XCTAssertTrue(retainedRule.exists, "The unsaved changes should still be in the editor.")
+        #endif
 
         navigateBack(from: "Edit preferred setting")
         element(SurroundUITestContract.AccessibilityID.screenPreferredSettings, in: app)
