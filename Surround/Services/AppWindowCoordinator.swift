@@ -255,7 +255,7 @@ final class AppWindowCoordinator: ObservableObject {
                 return
             }
             // A notification or a link that needs another window can use
-            // a visible copy or uncover the board with the pending stone.
+            // a visible copy or uncover a pending stone or local study.
             if let visible = preferred({ $0.displaysGame(id) }) {
                 visible.activate()
                 return

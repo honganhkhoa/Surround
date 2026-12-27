@@ -234,7 +234,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         front.showHomeGame(NavigationProbe.game(81))
         let home = front.stack(for: .home)
         let ticket = try XCTUnwrap(home.pages[.homeGame]?.ticket)
-        home.reportStagedStone(on: ticket, owner: UUID())
+        home.reportGameEdit(.init(ticket: ticket, kind: .stone), owner: UUID())
         front.select(.publicGames)
 
         windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 82)))
@@ -258,7 +258,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         windows.connect(front, owner: UUID()) { XCTFail("This window has an unfinished move") }
         front.showHomeGame(NavigationProbe.game(83))
         let home = front.stack(for: .home)
-        home.reportStagedStone(on: try XCTUnwrap(home.pages[.homeGame]?.ticket), owner: UUID())
+        home.reportGameEdit(.init(ticket: try XCTUnwrap(home.pages[.homeGame]?.ticket), kind: .stone), owner: UUID())
         front.home.showingNewGameView = true
         windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 83)))
         XCTAssertEqual(windows.waiting?.ogsGameID, 83, "Do not dismiss the form over the same game")
@@ -287,7 +287,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         receiver.showHomeGame(NavigationProbe.game(85))
         let home = receiver.stack(for: .home)
         let ticket = try XCTUnwrap(home.pages[.homeGame]?.ticket)
-        home.reportStagedStone(on: ticket, owner: UUID())
+        home.reportGameEdit(.init(ticket: ticket, kind: .stone), owner: UUID())
         receiver.select(.publicGames)
 
         let same = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 85)?.url())
@@ -323,7 +323,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         tab.openGame(NavigationProbe.game(93), using: main)
         let ticket = try XCTUnwrap(tab.pages[.game(93)]?.ticket)
         let owner = UUID()
-        tab.reportStagedStone(on: ticket, owner: owner)
+        tab.reportGameEdit(.init(ticket: ticket, kind: .stone), owner: owner)
         main.select(.home)
         let path = tab.path
         let same = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 93))
@@ -349,7 +349,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         XCTAssertEqual(windows.waiting, other)
         XCTAssertEqual(tab.path, path)
         XCTAssertTrue(main.hasStagedStone)
-        tab.reportStagedStone(on: nil, owner: owner)
+        tab.reportGameEdit(nil, owner: owner)
         XCTAssertFalse(main.hasStagedStone)
         windows.deliverWaitingRoute()
         XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 95)
@@ -364,7 +364,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         let tab = main.stack(for: .privateMessages)
         tab.openGame(NavigationProbe.game(96), using: main)
         let ticket = try XCTUnwrap(tab.pages[.game(96)]?.ticket)
-        tab.reportStagedStone(on: ticket, owner: UUID())
+        tab.reportGameEdit(.init(ticket: ticket, kind: .stone), owner: UUID())
         tab.openProfile(playerID: 102)
         let path = tab.path
         let route = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 96))
@@ -379,7 +379,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         let sheet = StackRouter()
         main.hostAppeared(UUID(), of: sheet, inSelectedTab: true)
         sheet.openGame(NavigationProbe.game(97), using: main)
-        sheet.reportStagedStone(on: try XCTUnwrap(sheet.pages[.game(97)]?.ticket), owner: UUID())
+        sheet.reportGameEdit(.init(ticket: try XCTUnwrap(sheet.pages[.game(97)]?.ticket), kind: .stone), owner: UUID())
         let list = try XCTUnwrap(AppRoute(rootView: .home))
         windows.open(list, from: main)
         XCTAssertEqual(windows.waiting, list)
@@ -483,7 +483,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         windows.connect(game, owner: UUID()) { XCTFail("This is a different game") }
         main.showHomeGame(NavigationProbe.game(88))
         let home = main.stack(for: .home)
-        home.reportStagedStone(on: try XCTUnwrap(home.pages[.homeGame]?.ticket), owner: UUID())
+        home.reportGameEdit(.init(ticket: try XCTUnwrap(home.pages[.homeGame]?.ticket), kind: .stone), owner: UUID())
         let route = try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 89))
         XCTAssertTrue(windows.handle(url: try XCTUnwrap(route.url()), from: game))
         XCTAssertEqual(requests, 1)
@@ -623,6 +623,53 @@ final class AppWindowCoordinatorTests: XCTestCase {
         XCTAssertNil(released)
         windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 51)))
         XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 51)
+    }
+
+    func testAnAnalysisBranchOrMarksOffScreenNeedProtectionButPlaybackDoesNot() throws {
+        let start = BoardPosition(width: 9, height: 9)
+        let tree = MoveTree(position: start)
+        let recorded = tree.register(newPosition: try start.makeMove(move: .placeStone(2, 2)),
+                                     fromPosition: start, mainBranch: true)
+        let variation = tree.register(newPosition: try start.makeMove(move: .placeStone(4, 4)),
+                                      fromPosition: start, mainBranch: false)
+        let playback = GameWindowStudy(position: recorded, preferred: [:], markups: [:])
+        let branch = GameWindowStudy(position: variation, preferred: [:], markups: [:])
+        let marks = [ObjectIdentifier(start): [BoardPoint(row: 0, column: 0): BoardMarkup(label: "A")]]
+        let annotated = GameWindowStudy(position: recorded, preferred: [:], markups: marks)
+        XCTAssertFalse(playback.hasEdits(in: tree))
+        XCTAssertTrue(branch.hasEdits(in: tree))
+        XCTAssertTrue(annotated.hasEdits(in: tree))
+        XCTAssertFalse(branch.hasEdits(in: MoveTree(position: start)), "A replaced game has its own tree")
+    }
+
+    @MainActor
+    func testALinkReturnsToTheLocalStudyAndOtherNotificationsUseASpareWindow() throws {
+        let windows = AppWindowCoordinator(focus: .init())
+        let main = NavigationService(), spare = NavigationService()
+        windows.connect(main, owner: UUID()) { XCTFail("Keep the study intact") }
+        windows.connect(spare, owner: UUID()) {}
+        main.showHomeGame(NavigationProbe.game(73))
+        let stack = main.stack(for: .home), owner = UUID()
+        let ticket = try XCTUnwrap(stack.pages[.homeGame]?.ticket)
+        stack.reportGameEdit(.init(ticket: ticket, kind: .study), owner: owner)
+        XCTAssertTrue(main.hasWorkToPreserve)
+        XCTAssertFalse(main.hasStagedHomeStone, "A variation is not an unplayed online stone")
+        main.select(.publicGames)
+        let same = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 73))
+        windows.open(same, from: main)
+        XCTAssertEqual(main.rootView, .home)
+        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertEqual(stack.pages[.homeGame]?.ticket, ticket)
+        let other = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 74))
+        windows.open(other, from: main)
+        XCTAssertEqual(spare.pendingGameOpen?.ogsGameID, 74)
+        XCTAssertFalse(main.hasReceivedExternalRoute)
+        stack.reportGameEdit(.init(ticket: ticket, kind: .stone), owner: owner)
+        XCTAssertTrue(main.hasStagedHomeStone)
+        stack.reportGameEdit(nil, owner: owner)
+        XCTAssertFalse(main.hasWorkToPreserve)
+        windows.open(other, from: main)
+        XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 74)
     }
 
     func testEditsWhileOpeningAStudyKeepTheSourcePage() {

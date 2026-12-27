@@ -374,7 +374,7 @@ class NavigationService: ObservableObject {
     /// sheets. Keep a local game and unsubmitted forms in their window.
     @MainActor
     var hasWorkToPreserve: Bool {
-        demoGames.presentation != nil || hasStagedStone || stacks.contains(where: \.hasChallengeDraft)
+        demoGames.presentation != nil || hasStagedStone || stacks.contains { $0.hasStudy || $0.hasChallengeDraft }
     }
 
     /// Only switch tabs to reveal a staged board if it is still on top.
@@ -566,7 +566,7 @@ class NavigationService: ObservableObject {
             .dropFirst()
             .sink { [weak self] _ in
                 guard let self else { return }
-                for stack in self.stacks { stack.forgetStagedStones() }
+                for stack in self.stacks { stack.forgetGameEdits() }
                 self.stack(for: .privateMessages).reset(preserving: nil)
                 self.stack(for: .profile).reset(preserving: nil)
                 self.loadPagesAgain()

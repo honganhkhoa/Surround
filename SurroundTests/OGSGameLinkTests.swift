@@ -58,7 +58,7 @@ final class OGSGameLinkTests: XCTestCase {
         main.showHomeGame(NavigationProbe.game(52))
         let home = main.stack(for: .home)
         let ticket = try XCTUnwrap(home.pages[.homeGame]?.ticket)
-        home.reportStagedStone(on: ticket, owner: UUID())
+        home.reportGameEdit(.init(ticket: ticket, kind: .stone), owner: UUID())
         main.select(.publicGames)
         pick(other)
         XCTAssertEqual(main.rootView, .publicGames)

@@ -59,6 +59,14 @@ struct GameWindowStudy: Equatable {
     let preferred: [ObjectIdentifier: BoardPosition]
     let markups: [ObjectIdentifier: BoardMarkups]
 
+    /// Marks on a different move still belong to this study. Stepping
+    /// through the recorded game, by itself, leaves no local work behind.
+    func hasEdits(in tree: MoveTree) -> Bool {
+        if !markups.isEmpty { return true }
+        guard let position else { return false }
+        return (tree.indexByBoardPosition[ObjectIdentifier(position)] ?? 0) > 0
+    }
+
     /// Identical stones in two branches do not make them interchangeable.
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.position === rhs.position && lhs.markups == rhs.markups

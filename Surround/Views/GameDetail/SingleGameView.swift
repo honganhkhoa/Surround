@@ -88,14 +88,15 @@ struct SingleGameView: View {
     #endif
     @State var pendingMove: Move? = nil
     @State var pendingPosition: BoardPosition? = nil
-    @State private var stoneOwner = UUID()
-    @StateObject private var stoneLifetime = ViewLifetime()
+    @State private var editOwner = UUID()
+    @StateObject private var editLifetime = ViewLifetime()
 
-    private var stagedPage: LoadTicket? {
-        guard pendingMove != nil, WindowCommandHost.isSupported,
+    private var gameEdit: StackRouter.GameEdit? {
+        guard WindowCommandHost.isSupported,
+              pendingMove != nil || currentGameVariationShareDraft.wrappedValue != nil || windowStudy.hasEdits(in: game.moveTree),
               let route = owningStackRoute, let page = stackRouter.pages[route],
               page.game?.ID == game.ID else { return nil }
-        return page.ticket
+        return .init(ticket: page.ticket, kind: pendingMove != nil ? .stone : .study)
     }
 
     @State var stoneRemovalSelectedPoints = Set<[Int]>()
@@ -1467,13 +1468,13 @@ struct SingleGameView: View {
 
     private var observedGameContent: some View {
         presentedGameContent
-        .onChange(of: stagedPage, initial: true) { _, page in
-            guard page != nil || stoneLifetime.release != nil else { return }
-            stackRouter.reportStagedStone(on: page, owner: stoneOwner)
-            if stoneLifetime.release == nil {
-                let stack = stackRouter, owner = stoneOwner
-                stoneLifetime.release = { [weak stack] in
-                    stack?.reportStagedStone(on: nil, owner: owner)
+        .onChange(of: gameEdit, initial: true) { _, edit in
+            guard edit != nil || editLifetime.release != nil else { return }
+            stackRouter.reportGameEdit(edit, owner: editOwner)
+            if editLifetime.release == nil {
+                let stack = stackRouter, owner = editOwner
+                editLifetime.release = { [weak stack] in
+                    stack?.reportGameEdit(nil, owner: owner)
                 }
             }
         }
@@ -1708,6 +1709,7 @@ struct SingleGameView: View {
             showingConditionalMoveSubmissionError = false
             clearChatPreview()
             analysisEstimate.clear()
+            analyzeMarkupsByPosition.removeAll()
             pendingMove = nil
             pendingPosition = nil
             stopReviewGameObservation()

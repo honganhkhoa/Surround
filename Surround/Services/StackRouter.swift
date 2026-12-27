@@ -167,38 +167,44 @@ final class StackRouter: ObservableObject {
     /// What each of the stack's game routes shows (`GamePage`). A page comes
     /// with its route and goes with it (`discardInactiveState()`).
     @Published private(set) var pages: [StackRoute: GamePage] = [:] {
-        didSet { stagedStones.discardReplacedPages(in: pages) }
+        didSet { edits.discardReplacedPages(in: pages) }
     }
 
-    /// Links can replace games on any tab, including one reached from a
-    /// profile. Track just the pages with pending stones without observing
-    /// hidden stacks or copying moves. Two views can briefly host one page.
-    @Observable fileprivate final class StagedStones {
-        var owners: [UUID: LoadTicket] = [:]
+    /// Two views can briefly host a page. Keep only the reason to avoid
+    /// replacing it, never a copy of a move, variation or annotation.
+    struct GameEdit: Equatable {
+        enum Kind { case stone, study }
+        let ticket: LoadTicket
+        let kind: Kind
+    }
+
+    @Observable fileprivate final class GameEdits {
+        var owners: [UUID: GameEdit] = [:]
 
         func discardReplacedPages(in pages: [StackRoute: GamePage]) {
-            let retained = owners.filter { pages[$0.value.route]?.ticket == $0.value }
+            let retained = owners.filter { pages[$0.value.ticket.route]?.ticket == $0.value.ticket }
             if retained.count != owners.count { owners = retained }
         }
     }
 
-    private let stagedStones = StagedStones()
-    var hasStagedStone: Bool { !stagedStones.owners.isEmpty }
+    private let edits = GameEdits()
+    var hasStagedStone: Bool { edits.owners.values.contains { $0.kind == .stone } }
+    var hasStudy: Bool { edits.owners.values.contains { $0.kind == .study } }
 
     var stagedGameOnTop: Int? {
-        guard hasStagedStone, let top = path.last, let page = pages[top],
-              stagedStones.owners.values.contains(page.ticket) else { return nil }
+        guard !edits.owners.isEmpty, let top = path.last, let page = pages[top],
+              edits.owners.values.contains(where: { $0.ticket == page.ticket }) else { return nil }
         return page.game?.ogsID
     }
 
-    func reportStagedStone(on ticket: LoadTicket?, owner: UUID) {
-        guard stagedStones.owners[owner] != ticket else { return }
-        if let ticket, pages[ticket.route]?.ticket != ticket { return }
-        stagedStones.owners[owner] = ticket
+    func reportGameEdit(_ edit: GameEdit?, owner: UUID) {
+        guard edits.owners[owner] != edit else { return }
+        if let ticket = edit?.ticket, pages[ticket.route]?.ticket != ticket { return }
+        edits.owners[owner] = edit
     }
 
-    func forgetStagedStones() {
-        if hasStagedStone { stagedStones.owners = [:] }
+    func forgetGameEdits() {
+        if !edits.owners.isEmpty { edits.owners = [:] }
     }
 
     /// The loads of the pages that show loading, by their tickets. A load
@@ -267,7 +273,7 @@ final class StackRouter: ObservableObject {
     /// history its list showed. A sheet that it shows again has a new stack.
     func windowClosed() {
         windowCloses.send()
-        forgetStagedStones()
+        forgetGameEdits()
         formDraft = nil
         hosts = [:]
         startOver()
