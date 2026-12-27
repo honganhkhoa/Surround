@@ -769,10 +769,8 @@ struct ChallengeCell<SettingActions: View>: View {
                                     ProgressView()
                                         .activityCardPending(activityCellActions)
                                 } else {
-                                    Button(action: { withdraw(challenge) }) {
-                                        Text("Withdraw")
-                                            .bold()
-                                            .foregroundColor(.red)
+                                    Button(role: .destructive, action: { withdraw(challenge) }) {
+                                        Text("Withdraw").bold()
                                     }
                                     .activityCardAction(activityCellActions, .withdraw)
                                 }
@@ -804,10 +802,8 @@ struct ChallengeCell<SettingActions: View>: View {
                                         .activityCardPending(activityCellActions)
                                 } else {
                                     HStack {
-                                        Button(action: { reject(challenge) }) {
-                                            Text("Reject")
-                                                .bold()
-                                                .foregroundColor(.red)
+                                        Button(role: .destructive, action: { reject(challenge) }) {
+                                            Text("Reject").bold()
                                         }
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)

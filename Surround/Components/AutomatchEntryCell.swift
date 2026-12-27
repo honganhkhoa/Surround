@@ -134,15 +134,13 @@ struct AutomatchEntryCell: View {
     }
 
     private var cancellationButton: some View {
-        Button(action: requestCancellation) {
+        Button(role: .destructive, action: requestCancellation) {
             HStack(spacing: 6) {
                 if isWithdrawing {
                     ProgressView()
                         .accessibilityHidden(true)
                 }
-                Text("Withdraw")
-                    .bold()
-                    .foregroundColor(.red)
+                Text("Withdraw").bold()
             }
         }
         .disabled(isWithdrawing)
