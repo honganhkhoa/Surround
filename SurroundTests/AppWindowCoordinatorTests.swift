@@ -260,6 +260,85 @@ final class AppWindowCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testProfileGameOnAnotherTabKeepsItsStoneWhenAWidgetOrNotificationOpens() throws {
+        var requests = 0, activations = 0
+        let windows = AppWindowCoordinator(focus: .init()) { _ in requests += 1 }
+        let main = NavigationService()
+        windows.connect(main, owner: UUID()) { activations += 1 }
+        main.select(.publicGames)
+        let tab = main.stack(for: .publicGames)
+        tab.openProfile(playerID: 101)
+        tab.openGame(NavigationProbe.game(93), using: main)
+        let ticket = try XCTUnwrap(tab.pages[.game(93)]?.ticket)
+        let owner = UUID()
+        tab.reportStagedStone(on: ticket, owner: owner)
+        main.select(.home)
+        let path = tab.path
+        let same = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 93))
+        XCTAssertEqual(main.placement(forGameLink: same), .staged(.publicGames))
+        XCTAssertTrue(windows.handle(url: try XCTUnwrap(same.url()), from: main))
+        XCTAssertEqual(main.rootView, .publicGames)
+        XCTAssertEqual(activations, 0)
+        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertEqual(tab.pages[.game(93)]?.ticket, ticket)
+
+        // A turn shortcut changes only Home and should still work there.
+        main.visitTurn(NavigationProbe.game(94))
+        XCTAssertEqual(main.rootView, .home)
+        XCTAssertEqual(main.stack(for: .home).pages[.homeGame]?.gameID, 94)
+        windows.open(same)
+        XCTAssertEqual(activations, 1)
+        XCTAssertEqual(main.rootView, .publicGames)
+        XCTAssertEqual(requests, 0)
+
+        let other = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 95))
+        windows.open(other)
+        XCTAssertEqual(requests, 1)
+        XCTAssertEqual(windows.waiting, other)
+        XCTAssertEqual(tab.path, path)
+        XCTAssertTrue(main.hasStagedStone)
+        tab.reportStagedStone(on: nil, owner: owner)
+        XCTAssertFalse(main.hasStagedStone)
+        windows.deliverWaitingRoute()
+        XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 95)
+    }
+
+    @MainActor
+    func testAProfileOverThePendingBoardOrAPresentedStackIsNeverDiscarded() throws {
+        var requests = 0
+        let windows = AppWindowCoordinator(focus: .init()) { _ in requests += 1 }
+        let main = NavigationService()
+        windows.connect(main, owner: UUID()) { XCTFail("The only main window is busy") }
+        let tab = main.stack(for: .privateMessages)
+        tab.openGame(NavigationProbe.game(96), using: main)
+        let ticket = try XCTUnwrap(tab.pages[.game(96)]?.ticket)
+        tab.reportStagedStone(on: ticket, owner: UUID())
+        tab.openProfile(playerID: 102)
+        let path = tab.path
+        let route = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 96))
+        windows.open(route)
+        XCTAssertEqual(requests, 1)
+        XCTAssertEqual(windows.waiting, route)
+        XCTAssertEqual(tab.path, path)
+        XCTAssertNil(main.stagedGameTab(96))
+        tab.reset(preserving: nil)
+        XCTAssertFalse(main.hasStagedStone)
+
+        let sheet = StackRouter()
+        main.hostAppeared(UUID(), of: sheet, inSelectedTab: true)
+        sheet.openGame(NavigationProbe.game(97), using: main)
+        sheet.reportStagedStone(on: try XCTUnwrap(sheet.pages[.game(97)]?.ticket), owner: UUID())
+        let list = try XCTUnwrap(AppRoute(rootView: .home))
+        windows.open(list, from: main)
+        XCTAssertEqual(windows.waiting, list)
+        XCTAssertEqual(sheet.stagedGameOnTop, 97)
+        XCTAssertTrue(main.hasStagedStone)
+        XCTAssertNil(main.stagedGameTab(97))
+        main.windowClosed()
+        XCTAssertFalse(main.hasStagedStone)
+    }
+
+    @MainActor
     func testLinkFromADedicatedWindowWaitsForASafeMainWindow() throws {
         var requests = 0
         let windows = AppWindowCoordinator(focus: .init()) { _ in requests += 1 }

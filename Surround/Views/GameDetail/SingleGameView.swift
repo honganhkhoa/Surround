@@ -91,8 +91,8 @@ struct SingleGameView: View {
     @State private var stoneOwner = UUID()
     @StateObject private var stoneLifetime = ViewLifetime()
 
-    private var stagedHomePage: LoadTicket? {
-        guard pendingMove != nil, WindowCommandHost.isSupported, stackRouter.tabRoot == .home,
+    private var stagedPage: LoadTicket? {
+        guard pendingMove != nil, WindowCommandHost.isSupported,
               let route = owningStackRoute, let page = stackRouter.pages[route],
               page.game?.ID == game.ID else { return nil }
         return page.ticket
@@ -1467,7 +1467,7 @@ struct SingleGameView: View {
 
     private var observedGameContent: some View {
         presentedGameContent
-        .onChange(of: stagedHomePage, initial: true) { _, page in
+        .onChange(of: stagedPage, initial: true) { _, page in
             guard page != nil || stoneLifetime.release != nil else { return }
             stackRouter.reportStagedStone(on: page, owner: stoneOwner)
             if stoneLifetime.release == nil {

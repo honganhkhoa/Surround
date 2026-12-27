@@ -100,7 +100,6 @@ final class StackRouter: ObservableObject {
     /// A tab's own stack, or with nil a sheet's, a cover's or a popover's.
     init(tab: RootView? = nil) {
         tabRoot = tab
-        stagedStones = tab == .home ? StagedStones() : nil
     }
 
     /// Compact presentation of Messages' selected root peer. Generic Profile
@@ -168,12 +167,12 @@ final class StackRouter: ObservableObject {
     /// What each of the stack's game routes shows (`GamePage`). A page comes
     /// with its route and goes with it (`discardInactiveState()`).
     @Published private(set) var pages: [StackRoute: GamePage] = [:] {
-        didSet { stagedStones?.discardReplacedPages(in: pages) }
+        didSet { stagedStones.discardReplacedPages(in: pages) }
     }
 
-    /// Next and Previous replace Home's game even from another tab. Watch
-    /// just its pending stones from there, without observing the hidden
-    /// stack or copying any moves. Two views can briefly host one page.
+    /// Links can replace games on any tab, including one reached from a
+    /// profile. Track just the pages with pending stones without observing
+    /// hidden stacks or copying moves. Two views can briefly host one page.
     @Observable fileprivate final class StagedStones {
         var owners: [UUID: LoadTicket] = [:]
 
@@ -183,17 +182,23 @@ final class StackRouter: ObservableObject {
         }
     }
 
-    private let stagedStones: StagedStones?
-    var hasStagedStone: Bool { stagedStones?.owners.isEmpty == false }
+    private let stagedStones = StagedStones()
+    var hasStagedStone: Bool { !stagedStones.owners.isEmpty }
+
+    var stagedGameOnTop: Int? {
+        guard hasStagedStone, let top = path.last, let page = pages[top],
+              stagedStones.owners.values.contains(page.ticket) else { return nil }
+        return page.game?.ogsID
+    }
 
     func reportStagedStone(on ticket: LoadTicket?, owner: UUID) {
-        guard let stagedStones, stagedStones.owners[owner] != ticket else { return }
+        guard stagedStones.owners[owner] != ticket else { return }
         if let ticket, pages[ticket.route]?.ticket != ticket { return }
         stagedStones.owners[owner] = ticket
     }
 
     func forgetStagedStones() {
-        if hasStagedStone { stagedStones?.owners = [:] }
+        if hasStagedStone { stagedStones.owners = [:] }
     }
 
     /// The loads of the pages that show loading, by their tickets. A load

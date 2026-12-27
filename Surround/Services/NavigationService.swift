@@ -345,14 +345,25 @@ class NavigationService: ObservableObject {
     }
 
     /// A notification can bring this board forward without reloading it.
-    /// Only a loaded page at the top of the requested tab qualifies.
+    /// Only a loaded page at the top of the selected tab qualifies.
     /// A failed load or obstructing sheet still needs routing.
     @MainActor
-    func displaysGame(_ id: Int, in tab: RootView? = nil) -> Bool {
+    func displaysGame(_ id: Int) -> Bool {
         guard gameWindow == nil, canRevealGame else { return false }
-        let selected = stack(for: tab ?? rootView)
+        let selected = stack(for: rootView)
         guard let top = selected.path.last else { return false }
         return selected.pages[top]?.game?.ogsID == id
+    }
+
+    /// An external route can reset every tab and dismiss presentations.
+    /// Only switch tabs to reveal a staged board if it is still on top.
+    var hasStagedStone: Bool { stacks.contains { $0.hasStagedStone } }
+
+    @MainActor
+    func stagedGameTab(_ id: Int) -> RootView? {
+        guard gameWindow == nil, canRevealGame else { return nil }
+        if stack(for: rootView).stagedGameOnTop == id { return rootView }
+        return RootView.allCases.first { stack(for: $0).stagedGameOnTop == id }
     }
     #endif
     /// Withdraws this scene's foreground claim on UIKit disconnect.
@@ -523,7 +534,7 @@ class NavigationService: ObservableObject {
             .dropFirst()
             .sink { [weak self] _ in
                 guard let self else { return }
-                self.stack(for: .home).forgetStagedStones()
+                for stack in self.stacks { stack.forgetStagedStones() }
                 self.stack(for: .privateMessages).reset(preserving: nil)
                 self.stack(for: .profile).reset(preserving: nil)
                 self.loadPagesAgain()
@@ -866,7 +877,7 @@ class NavigationService: ObservableObject {
 
     /// A drop or a pasted link is a local action. It must not reset every
     /// tab like a cold launch, or replace a board under a draft or study.
-    enum GameLinkPlacement: Equatable { case current, inTab, separate }
+    enum GameLinkPlacement: Equatable { case current, staged(RootView), inTab, separate }
 
     @MainActor
     func placement(forGameLink route: AppRoute) -> GameLinkPlacement {
@@ -874,6 +885,7 @@ class NavigationService: ObservableObject {
         if let gameWindow { return gameWindow == .game(id) ? .current : .separate }
         let selected = stack(for: rootView)
         if let top = selected.path.last, selected.pages[top]?.gameID == id { return .current }
+        if let tab = stagedGameTab(id) { return .staged(tab) }
         if pendingGameOpen != nil || demoGames.presentation != nil ||
             !selected.path.isEmpty || !stack(for: route.rootView).path.isEmpty {
             return .separate

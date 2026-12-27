@@ -153,6 +153,8 @@ struct GameLinkReceiver: ViewModifier {
         switch nav.placement(forGameLink: route) {
         case .current:
             break
+        case .staged(let tab):
+            nav.select(tab)
         case .inTab:
             nav.requestGameOpen(route)
         case .separate:

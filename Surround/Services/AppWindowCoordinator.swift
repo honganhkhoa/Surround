@@ -169,7 +169,7 @@ final class AppWindowCoordinator: ObservableObject {
             // These use their own windows and leave the tab stacks intact.
             if route.rootView == .settings || route.rootView == .about { return true }
             #endif
-            return !supportsMultipleScenes || !navigation.hasStagedHomeStone
+            return !supportsMultipleScenes || !navigation.hasStagedStone
         }
         if let source, canReceive(source) {
             // UIKit can deliver a URL before the window reader registers.
@@ -177,8 +177,8 @@ final class AppWindowCoordinator: ObservableObject {
             return
         }
         if supportsMultipleScenes, let id = route.ogsGameID {
-            if let source, source.hasStagedHomeStone, source.displaysGame(id, in: .home) {
-                source.select(.home)
+            if let source, let tab = source.stagedGameTab(id) {
+                source.select(tab)
                 return
             }
             // A notification or a link that needs another window can use
@@ -187,8 +187,9 @@ final class AppWindowCoordinator: ObservableObject {
                 visible.activate()
                 return
             }
-            if let staged = preferred({ $0.hasStagedHomeStone && $0.displaysGame(id, in: .home) }) {
-                staged.navigation?.select(.home)
+            if let staged = preferred({ $0.stagedGameTab(id) != nil }),
+               let navigation = staged.navigation, let tab = navigation.stagedGameTab(id) {
+                navigation.select(tab)
                 staged.activate()
                 return
             }
