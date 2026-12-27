@@ -1182,11 +1182,13 @@ device and multitasking mode that can create a second scene.
 
 ```sh
 -only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardOpensAGameLinkAndReturnsToTheSameBoard \
+-only-testing:SurroundUITests/SurroundUITests/testIPadGameShortcutsEnterAndLeaveZenInTheSelectedTab \
 -only-testing:SurroundUITests/SurroundUITests/testIPadTurnShortcutsProtectAPendingStoneAcrossTabs \
 -only-testing:SurroundUITests/SurroundUITests/testIPadGameRowOffersShareAndOpensADedicatedGame
 ```
 
-The keyboard checks return to the same game after changing tabs. A stone
+The keyboard checks enter Zen with Control-Command-Z, leave it with
+Escape and return to the same game after changing tabs. A stone
 placed on Home must stay at A19 even if the player tries the previous
 game shortcut in Public Games. Escape clears the stone and allows the
 next game shortcut again.

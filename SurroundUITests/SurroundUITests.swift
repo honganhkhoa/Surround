@@ -1376,6 +1376,23 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         element(id.screenHome, in: app)
     }
 
+    func testIPadGameShortcutsEnterAndLeaveZenInTheSelectedTab() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [Contract.homeStatesLaunchArgument])
+        tap(id.homeGame(Contract.fixtureGameID), in: app)
+        let board = element(id.gameBoard, in: app)
+        let live = try XCTUnwrap(board.value as? String)
+        // Exercise the Game command, independent of the Debug toolbar shortcut.
+        app.typeKey("z", modifierFlags: [.control, .command])
+        let exit = element(id.gameZenExit, in: app)
+        keepScreenshot("iPad Zen from the Game menu", in: app)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 8) { !exit.exists && board.value as? String == live })
+        element(id.gameZenEnter, in: app)
+    }
+
     func testIPadTurnShortcutsProtectAPendingStoneAcrossTabs() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")
         typealias Contract = SurroundUITestContract

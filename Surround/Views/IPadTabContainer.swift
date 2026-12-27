@@ -121,6 +121,7 @@ extension EnvironmentValues {
 /// compact, and the Now section in the sidebar's bottom bar.
 @available(iOS 18.0, *)
 struct IPadTabContainer: UIViewControllerRepresentable {
+    @Environment(\.hostedGameCommands) private var gameCommands
     @Binding var selection: RootView
     let isLoggedIn: Bool
     var messagesBadgeCount = 0
@@ -376,7 +377,9 @@ struct IPadTabContainer: UIViewControllerRepresentable {
         }
 
         private func hostedContent(_ root: RootView) -> AnyView {
-            AnyView(parent.content(root).environment(\.iPadTabContext, contexts[root]))
+            AnyView(parent.content(root)
+                .environment(\.iPadTabContext, contexts[root])
+                .environment(\.hostedGameCommands, parent.gameCommands))
         }
 
         private func nowSectionRoot() -> AnyView {

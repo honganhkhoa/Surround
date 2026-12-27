@@ -18,6 +18,7 @@ struct GameToolbarActions {
 
 extension EnvironmentValues {
     @Entry var gameToolbarActions: GameToolbarActions?
+    @Entry var hostedGameCommands: Binding<PublishedGameCommands?>?
 }
 
 extension FocusedValues {
@@ -95,14 +96,41 @@ struct GameCommandTarget {
 /// never submit a newer stone, even if it would also be legal to play.
 @MainActor
 struct PublishedGameCommands {
+    let owner: UUID
     let target: GameCommandTarget
     let selection: GameCommandTarget.Selection
 }
 
+/// The iPad's tabs each have their own UIHostingController. Their focused
+/// values don't reach the scene that installed the Game menu. Publish only
+/// the selected tab's visible game on the SwiftUI side of that boundary.
+struct IPadGameCommandHost: ViewModifier {
+    @State private var published: PublishedGameCommands?
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.hostedGameCommands, $published)
+            .focusedSceneValue(\.gameCommands, published)
+    }
+}
+
 struct GameCommandFocus: ViewModifier {
     let target: GameCommandTarget?
+    @Environment(\.hostedGameCommands) private var hosted
+    @State private var owner = UUID()
     @State private var published: PublishedGameCommands?
     @State private var appeared = false
+
+    private func publish(_ commands: PublishedGameCommands?) {
+        if let hosted {
+            // A disappearing tab may report last, after another game took focus.
+            if commands != nil || hosted.wrappedValue?.owner == owner {
+                hosted.wrappedValue = commands
+            }
+        } else {
+            published = commands
+        }
+    }
 
     func body(content: Content) -> some View {
         if WindowCommandHost.isSupported {
@@ -112,14 +140,14 @@ struct GameCommandFocus: ViewModifier {
                 .onAppear { appeared = true }
                 .onChange(of: selection, initial: true) { _, value in
                     if let value, let target {
-                        published = PublishedGameCommands(target: target, selection: value)
+                        publish(PublishedGameCommands(owner: owner, target: target, selection: value))
                     } else {
-                        published = nil
+                        publish(nil)
                     }
                 }
                 .onDisappear {
                     appeared = false
-                    published = nil
+                    publish(nil)
                 }
         } else {
             content

@@ -208,6 +208,7 @@ struct MainView: View {
                 accessoryContent: hostedAccessoryContent,
                 closeNowSectionPopover: { nav.closeActivityPopover(openedFrom: .nowSection) }
             )
+            .modifier(IPadGameCommandHost())
             .ignoresSafeArea()
         } else {
             #if canImport(SwiftUI, _version: 8.0)
