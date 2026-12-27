@@ -80,6 +80,39 @@ public enum MacScreenshotReview {
         return files
     }
 
+    // A manual set has no receipt. For an export, check the original locale
+    // and bytes before a fresh review could bless a stale or swapped folder.
+    private static func validateExport(
+        root: URL, mapping: LocaleMapping, images: [JSONValue]
+    ) throws {
+        let folder = root.appendingPathComponent(mapping.screenshotConfiguration)
+        let entries = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        guard let url = entries.first(where: { $0.lastPathComponent == "source.json" }) else { return }
+        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true else {
+            throw ReleaseToolError.validation("Expected an ordinary source.json file in \(folder.path)")
+        }
+
+        let source = try FileIO.readJSON(at: url)
+        guard source["schemaVersion"] == .number(1),
+              source["test"] == .string("CompatibilityScreenshotTests/testMacNativeListingScreenshots"),
+              source["appStoreLocale"] == .string(mapping.appStoreLocale),
+              source["screenshotConfiguration"] == .string(mapping.screenshotConfiguration),
+              let bundle = source["resultBundle"]?.stringValue, bundle.hasSuffix(".xcresult"), !bundle.contains("/"),
+              let files = source["files"]?.objectValue, files.count == images.count else {
+            throw ReleaseToolError.validation("Mac export does not match \(mapping.appStoreLocale). Check \(url.path)")
+        }
+        var attachments = Set<String>()
+        for image in images {
+            guard let name = image["fileName"]?.stringValue, let file = files[name],
+                  let attachment = file["attachment"]?.stringValue,
+                  !["", ".", ".."].contains(attachment), !attachment.contains("/"),
+                  attachments.insert(attachment).inserted, file["sha256"] == image["sha256"] else {
+                throw ReleaseToolError.validation("Mac captures differ from \(url.path). Export the original test result again.")
+            }
+        }
+    }
+
     /// A pilot is for human review only. A full set produces the exact
     /// platform-specific locale file used by the manifest builder.
     @discardableResult
@@ -112,6 +145,7 @@ public enum MacScreenshotReview {
                 size = pixels
                 return .object(["fileName": .string(url.lastPathComponent), "sha256": .string(FileIO.sha256(data))])
             }
+            try validateExport(root: screenshotsRoot, mapping: mapping, images: images)
             files[mapping.appStoreLocale] = .array(images)
         }
         guard let scenes, let size else { throw ReleaseToolError.validation("Missing Mac captures") }

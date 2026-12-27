@@ -63,6 +63,66 @@ extension ASCReleaseCoreTests {
         }
     }
 
+    func testMacReviewChecksExporterReceiptBeforePilotAndFullReview() throws {
+        try withTemporaryDirectory { root in
+            let input = try macInput(root)
+            let folder = root.appendingPathComponent("ja-JP")
+            let receipt = folder.appendingPathComponent("source.json")
+            let review = root.appendingPathComponent("review")
+            let image = try png(width: 1_280, height: 800)
+            let scenes = ["01-home.png", "02-game.png", "03-analysis.png", "04-public-games.png", "05-messages.png"]
+            var files: [String: JSONValue] = [:]
+            for scene in scenes {
+                try FileIO.write(data: image, to: folder.appendingPathComponent("mac/\(scene)"))
+                files[scene] = .object(["attachment": .string("original-\(scene)"), "sha256": .string(FileIO.sha256(image))])
+            }
+            let original: [String: JSONValue] = [
+                "schemaVersion": .number(1), "resultBundle": .string("ja-JP.xcresult"),
+                "test": .string("CompatibilityScreenshotTests/testMacNativeListingScreenshots"),
+                "appStoreLocale": .string("ja"), "screenshotConfiguration": .string("ja-JP"), "files": .object(files)
+            ]
+            func prepare(_ locale: String? = nil) throws -> Int {
+                try MacScreenshotReview.prepare(
+                    configurationURL: input, screenshotsRoot: root, locale: locale, output: review
+                )
+            }
+            func reject(_ key: String, _ value: JSONValue) throws {
+                var invalid = original
+                invalid[key] = value
+                try FileIO.writeJSONValue(.object(invalid), to: receipt)
+                XCTAssertThrowsError(try prepare("ja"), key)
+                XCTAssertThrowsError(try prepare(), key)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: review.path))
+            }
+            try reject("schemaVersion", .number(2))
+            try reject("appStoreLocale", .string("fr-FR"))
+            try reject("screenshotConfiguration", .string("fr-FR"))
+            try reject("test", .string("AnotherTest"))
+            try reject("resultBundle", .string("../ja-JP.xcresult"))
+            var altered = files
+            altered["01-home.png"] = .object(["attachment": .string("home.png"), "sha256": .string(FileIO.sha256(Data()))])
+            try reject("files", .object(altered))
+            altered["01-home.png"] = files["02-game.png"]
+            try reject("files", .object(altered))
+            altered["01-home.png"] = nil
+            try reject("files", .object(altered))
+            altered["01-renamed.png"] = files["01-home.png"]
+            try reject("files", .object(altered))
+
+            let saved = root.appendingPathComponent("receipt.json")
+            try FileIO.writeJSONValue(.object(original), to: saved)
+            try FileManager.default.removeItem(at: receipt)
+            try FileManager.default.createSymbolicLink(at: receipt, withDestinationURL: saved)
+            XCTAssertThrowsError(try prepare())
+            try FileManager.default.removeItem(at: receipt)
+            try FileManager.default.moveItem(at: saved, to: receipt)
+            XCTAssertEqual(try prepare("ja"), scenes.count)
+            XCTAssertEqual(try MacScreenshotReview.prepare(
+                configurationURL: input, screenshotsRoot: root, output: root.appendingPathComponent("full")
+            ), scenes.count)
+        }
+    }
+
     func testMacReviewRejectsAliasesOnCaseInsensitiveVolumes() throws {
         try withTemporaryDirectory { root in
             let input = try macInput(root, languages: ["en-US": "en-US", "en-GB": "en-us"])

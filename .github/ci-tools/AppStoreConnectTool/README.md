@@ -285,6 +285,12 @@ accepts [Apple’s Mac sizes](https://developer.apple.com/help/app-store-connect
 of 1280 × 800, 1440 × 900, 2560 × 1600 and 2880 × 1800. It reads the original
 captures and leaves them unchanged.
 
+Keep the exporter’s `source.json` next to the `mac` folder. When present,
+the review checks the test name, locale, capture configuration, attachment
+names and PNG hashes against that file. If the files no longer match, export
+the result again to a new directory. Manually prepared PNG sets can still be
+reviewed without an export record.
+
 From the app repository, review one language first. Choose the App Store
 locale, for example `ja` for the `ja-JP` capture folder.
 
