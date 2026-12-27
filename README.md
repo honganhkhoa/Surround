@@ -66,6 +66,10 @@ Select a label, shape or eraser instead of the stone tool to mark an
 intersection with ⌘L. Selecting the same kind of mark at that point removes
 it. VoiceOver includes the labels and shapes when reading each row.
 
+During free handicap placement, chat previews and Analysis keep Black on
+move until the last handicap stone. White can plan a conditional reply
+once Black has just one handicap stone left to place.
+
 During scoring, either player can use ⌘L to select a group or a single
 point. Press Return to review the affected intersections. Escape cancels.
 **Send Change** (⌘Return) updates the marks. Accepting the score is a
