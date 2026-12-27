@@ -1182,10 +1182,16 @@ device and multitasking mode that can create a second scene.
 
 ```sh
 -only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardOpensAGameLinkAndReturnsToTheSameBoard \
+-only-testing:SurroundUITests/SurroundUITests/testIPadTurnShortcutsProtectAPendingStoneAcrossTabs \
 -only-testing:SurroundUITests/SurroundUITests/testIPadGameRowOffersShareAndOpensADedicatedGame
 ```
 
-The second journey relaunches after opening a dedicated game. A new
+The keyboard checks return to the same game after changing tabs. A stone
+placed on Home must stay at A19 even if the player tries the previous
+game shortcut in Public Games. Escape clears the stone and allows the
+next game shortcut again.
+
+The last journey relaunches after opening a dedicated game. A new
 offline test starts on its own requested main screen even if iPadOS hands
 it a game window from the previous test. The fixture marks its own game
 scenes so it can dismiss a restored one after the main screen appears.

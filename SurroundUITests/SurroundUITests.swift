@@ -1376,6 +1376,38 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         element(id.screenHome, in: app)
     }
 
+    func testIPadTurnShortcutsProtectAPendingStoneAcrossTabs() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument,
+        ], language: "en")
+        tap(id.homeGame(Contract.fixtureGameID), in: app)
+        let board = element(id.gameBoard, in: app)
+        let live = try XCTUnwrap(board.value as? String)
+        let submit = app.buttons["Submit move"].firstMatch
+        // The top left point is empty in the live fixture.
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025)).tap()
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            submit.exists && (board.value as? String)?.contains("pending stone at A19") == true
+        })
+        app.typeKey("2", modifierFlags: [.command])
+        element(id.screenPublicGames, in: app)
+        // Previous would replace the board on Home with another game.
+        app.typeKey(.tab, modifierFlags: [.control, .shift])
+        app.typeKey("1", modifierFlags: [.command])
+        element(id.gameDetail(Contract.fixtureGameID), in: app)
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            submit.exists && submit.isEnabled && (board.value as? String)?.contains("pending stone at A19") == true
+        })
+        keepScreenshot("iPad returns to the pending stone", in: app)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 8) { !submit.exists && board.value as? String == live })
+        app.typeKey(.tab, modifierFlags: [.control])
+        element(id.gameDetail(Contract.homeStatesLowTimeGameID), in: app)
+    }
+
     func testIPadGameRowOffersShareAndOpensADedicatedGame() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad window actions")
         typealias Contract = SurroundUITestContract
