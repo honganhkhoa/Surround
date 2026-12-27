@@ -2152,11 +2152,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let bottom = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label == 'Bottom' OR title == 'Bottom'")).firstMatch
         click(bottom, name: "Put Analysis below the board")
-        XCTAssertTrue(pollUntil(timeout: 8) {
-            tree.frame.minY >= board.frame.maxY && chat.frame.maxX <= board.frame.minX
-        })
         keepWindowScreenshots("Game – Panel choices", in: app)
+        // Catalyst hides the board's accessibility subtree while the
+        // popover is frontmost. Its frames return after dismissal.
         app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            tree.exists && chat.exists && board.exists &&
+                tree.frame.minY >= board.frame.maxY && chat.frame.maxX <= board.frame.minX
+        })
         let clock = element("game.clock.black", in: app)
         XCTAssertGreaterThanOrEqual(clock.frame.minX, board.frame.maxX)
         XCTAssertEqual(board.frame.width, 488, accuracy: 2)
@@ -2582,7 +2585,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             .matching(NSPredicate(format: "label == 'Gauche' OR title == 'Gauche'")).firstMatch
         keepWindowScreenshots("Game layout – French", in: app)
         click(left, name: "Place the chat to the left of the board")
-        XCTAssertTrue(pollUntil(timeout: 8) { chat.frame.maxX <= board.frame.minX })
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            chat.exists && board.exists && chat.frame.maxX <= board.frame.minX
+        })
     }
 
     func testMacNewGameUsesNativeSelectionsAndKeepsSearchActionsSeparate() {
