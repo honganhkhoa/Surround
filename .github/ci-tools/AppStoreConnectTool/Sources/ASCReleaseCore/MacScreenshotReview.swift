@@ -21,6 +21,31 @@ public enum MacScreenshotReview {
         }
     }
 
+    // A shared image (for example a board without labels) may have the same
+    // bytes in several languages. Keep the locale-to-folder pairing as well.
+    private static func configurationMap(_ mappings: [LocaleMapping]) throws -> JSONValue {
+        guard !mappings.isEmpty,
+              Set(mappings.map { $0.appStoreLocale.lowercased() }).count == mappings.count,
+              Set(mappings.map { $0.screenshotConfiguration.lowercased() }).count == mappings.count else {
+            throw ReleaseToolError.validation("Unknown pilot locale or duplicate Mac locale or capture folder")
+        }
+        return .object(Dictionary(uniqueKeysWithValues: mappings.map {
+            ($0.appStoreLocale, .string($0.screenshotConfiguration))
+        }))
+    }
+
+    static func validateMetadata(_ metadata: JSONValue, mappings: [LocaleMapping]) throws {
+        let expected = try configurationMap(mappings)
+        guard metadata["schemaVersion"] == .number(2),
+              metadata["configurationsByLocale"] == expected,
+              let locales = metadata["locales"]?.arrayValue, locales.count == mappings.count,
+              locales.compactMap(\.stringValue).sorted() == mappings.map(\.screenshotConfiguration).sorted(),
+              metadata["devices"]?.objectValue?.keys.sorted() == ["mac"],
+              metadata["scenes"]?.objectValue?.keys.sorted() == ["mac"] else {
+            throw ReleaseToolError.validation("Review the Mac captures again with the current locale mappings")
+        }
+    }
+
     private static func directory(_ path: URL) throws {
         let info = try path.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard info.isDirectory == true, info.isSymbolicLink != true else {
@@ -66,9 +91,7 @@ public enum MacScreenshotReview {
             throw ReleaseToolError.validation("Start with the canonical release locale mappings")
         }
         let mappings = base.localizations.filter { locale == nil || $0.appStoreLocale == locale }
-        guard !mappings.isEmpty, Set(mappings.map(\.screenshotConfiguration)).count == mappings.count else {
-            throw ReleaseToolError.validation("Unknown pilot locale or duplicate screenshot configurations")
-        }
+        let configurations = try configurationMap(mappings)
         var size: ScreenshotPixelSize?
         var scenes: [String]?
         var files: [String: JSONValue] = [:]
@@ -101,8 +124,9 @@ public enum MacScreenshotReview {
         )
         let count = scenes.count * mappings.count
         let metadata: JSONValue = .object([
-            "schemaVersion": .number(1), "platform": .string(platform), "bundleId": .string(base.bundleId),
+            "schemaVersion": .number(2), "platform": .string(platform), "bundleId": .string(base.bundleId),
             "pilot": .bool(locale != nil), "expectedScreenshotCount": .number(Double(count)),
+            "configurationsByLocale": configurations,
             "locales": .array(mappings.map { .string($0.screenshotConfiguration) }),
             "devices": .object(["mac": .object([
                 "pixelWidth": .number(Double(size.pixelWidth)), "pixelHeight": .number(Double(size.pixelHeight)),
@@ -128,6 +152,9 @@ public enum MacScreenshotReview {
 
     static func verify(_ manifest: PublishManifest) throws {
         let metadata = manifest.captureMetadata
+        try validateMetadata(metadata, mappings: manifest.release.localizations.map {
+            LocaleMapping(appStoreLocale: $0.appStoreLocale, screenshotConfiguration: $0.screenshotConfiguration)
+        })
         let device = metadata["devices"]?["mac"]
         guard metadata["platform"] == .string(platform), metadata["pilot"] == .bool(false),
               metadata["bundleId"] == .string(manifest.release.bundleId),

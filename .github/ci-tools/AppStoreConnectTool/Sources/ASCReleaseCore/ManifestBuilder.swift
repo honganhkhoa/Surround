@@ -159,6 +159,9 @@ public enum ManifestBuilder {
         guard let object = value.objectValue else {
             throw ReleaseToolError.validation("Capture metadata must be a JSON object")
         }
+        if configuration.platform == MacScreenshotReview.platform {
+            try MacScreenshotReview.validateMetadata(value, mappings: configuration.localizations)
+        }
         let expectedLocales = Set(configuration.localizations.map(\.screenshotConfiguration))
         guard let rawLocales = object["locales"]?.arrayValue else {
             throw ReleaseToolError.validation("Capture metadata requires locales")

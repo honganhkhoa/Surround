@@ -301,9 +301,11 @@ This writes only `pilot.json`. To check all mapped languages, omit
 `mac-locales.json` for `--locales-config` and `capture-metadata.json` for
 `--capture-metadata`. Use the Mac configuration throughout normalization and
 manifest building. The manifest checks the Mac platform, desktop display
-type, scene order, dimensions and hashes against the review. Run the review
-again after any image changes. Inspect the actual screenshots for clipping,
-wrong languages, personal data and unrelated windows.
+type, scene order, dimensions, hashes and each locale’s capture folder
+against the review. Folder names must be distinct even on a case-insensitive
+volume. Run the review again after changes to images or locale mappings,
+or if your Mac capture metadata predates schema version 2. Inspect the
+screenshots for clipping, wrong languages, personal data and unrelated windows.
 
 The command works without credentials and makes no network requests. It
 neither captures screenshots nor creates a Mac listing. It leaves the

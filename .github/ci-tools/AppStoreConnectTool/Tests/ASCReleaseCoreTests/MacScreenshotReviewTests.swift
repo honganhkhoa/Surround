@@ -50,6 +50,30 @@ extension ASCReleaseCoreTests {
             let review = try FileIO.readJSON(at: output.appendingPathComponent("capture-metadata.json"))
             XCTAssertEqual(review["files"]?["ja"]?.arrayValue?.first?["sha256"], .string(FileIO.sha256(image)))
             XCTAssertThrowsError(try check(), "Existing reviews must never be overwritten")
+            XCTAssertNoThrow(try MacScreenshotReview.validateMetadata(review, mappings: mac.localizations.reversed()))
+            let swapped = [
+                LocaleMapping(appStoreLocale: "ja", screenshotConfiguration: "zh-Hant-TW"),
+                LocaleMapping(appStoreLocale: "zh-Hant", screenshotConfiguration: "ja-JP")
+            ]
+            XCTAssertThrowsError(try MacScreenshotReview.validateMetadata(review, mappings: swapped),
+                                 "Identical images do not make locale folders interchangeable")
+            var mixed = try XCTUnwrap(review.objectValue)
+            mixed["devices"] = .object(["mac": try XCTUnwrap(review["devices"]?["mac"]), "ipad-13": .object([:])])
+            XCTAssertThrowsError(try MacScreenshotReview.validateMetadata(.object(mixed), mappings: mac.localizations))
+        }
+    }
+
+    func testMacReviewRejectsAliasesOnCaseInsensitiveVolumes() throws {
+        try withTemporaryDirectory { root in
+            let input = try macInput(root, languages: ["en-US": "en-US", "en-GB": "en-us"])
+            let output = root.appendingPathComponent("review")
+            try FileIO.write(data: png(width: 1_280, height: 800), to: root.appendingPathComponent("en-US/mac/01-home.png"))
+            XCTAssertThrowsError(try MacScreenshotReview.prepare(
+                configurationURL: input, screenshotsRoot: root, output: output
+            )) { error in
+                XCTAssertTrue(String(describing: error).contains("duplicate Mac"))
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
         }
     }
 
@@ -157,6 +181,12 @@ extension ASCReleaseCoreTests {
                 release: release, configuration: LocaleConfiguration.load(from: config),
                 snapshot: remote, duoInspection: nil, screenshotsRoot: root
             ))
+            let originalRelease = try Data(contentsOf: releaseURL)
+            let remapped = String(decoding: originalRelease, as: UTF8.self)
+                .replacingOccurrences(of: "ja-JP", with: "ja")
+            try FileIO.write(data: Data(remapped.utf8), to: releaseURL)
+            XCTAssertThrowsError(try build(), "Normalization must use the reviewed folder for each language")
+            try FileIO.write(data: originalRelease, to: releaseURL)
             var changed = try Data(contentsOf: capture)
             changed.append(0)
             try FileIO.write(data: changed, to: capture)
