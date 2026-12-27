@@ -2923,6 +2923,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let toggle = macToolbarItem("Discussion", identifier: id.gameDisplayModePicker + ".chat", in: window)
         XCTAssertTrue(pollUntil(timeout: 5) { toggle.exists && toggle.frame.width > 80 },
                       "The French Chat label should have room beside its symbol.")
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: id.gameChatInput).count, 1)
         let send = app.buttons.matching(identifier: id.gameChatSend)
             .matching(NSPredicate(format: "label == 'Envoyer un message' OR title == 'Envoyer un message'"))
         XCTAssertTrue(send.firstMatch.waitForExistence(timeout: 5), "The Send button should name the action.")
@@ -7677,6 +7678,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             in: app,
             matching: .button
         )
+        XCTAssertEqual(send.label, "Share variation in chat")
         XCTAssertTrue(send.isEnabled, "Blank variation names should auto-number.")
         send.tap()
 

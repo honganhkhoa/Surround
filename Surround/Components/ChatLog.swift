@@ -998,6 +998,10 @@ struct NewChatInput: View {
         )
     }
 
+    private var sendLabel: Text {
+        variationShareDraft.wrappedValue == nil ? Text("Send message") : Text("Share variation in chat")
+    }
+
     private var canSend: Bool {
         variationShareDraft.wrappedValue != nil
             || (!session.message(in: effectiveChannel).isEmpty && !session.isSending)
@@ -1109,6 +1113,12 @@ struct NewChatInput: View {
                     EmptyView()
                 }
                 .focused($isInputFocused)
+                .accessibilityLabel(
+                    Text(channelPlaceholder)
+                )
+                .accessibilityIdentifier(
+                    SurroundUITestContract.AccessibilityID.gameChatInput
+                )
                 .background(alignment: .leading) {
                     if inputText.wrappedValue.isEmpty {
                         Text(channelPlaceholder)
@@ -1123,12 +1133,6 @@ struct NewChatInput: View {
                             .accessibilityHidden(true)
                     }
                 }
-                .accessibilityLabel(
-                    Text(channelPlaceholder)
-                )
-                .accessibilityIdentifier(
-                    SurroundUITestContract.AccessibilityID.gameChatInput
-                )
                 .layoutPriority(1)
                 .submitLabel(.send)
                 .onSubmit {
@@ -1146,10 +1150,10 @@ struct NewChatInput: View {
                     }
                     #if targetEnvironment(macCatalyst)
                     .buttonStyle(.borderless)
-                    .help("Send message")
+                    .help(sendLabel)
                     #endif
                     .disabled(!canSend)
-                    .accessibilityLabel("Send message")
+                    .accessibilityLabel(sendLabel)
                     .accessibilityIdentifier(
                         SurroundUITestContract.AccessibilityID.gameChatSend
                     )
