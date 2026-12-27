@@ -100,6 +100,14 @@ class IncidentTests(unittest.TestCase):
         ]}
         self.assertIn("| query timeout |", self.report())
 
+    def test_launch_timeouts_are_named_whether_or_not_the_daemon_confirmed_recovery(self):
+        self.attempt["failures"][0]["failure"] = ("Failed to get background assertion for target app with pid 123: "
+                                                  "Timed out while acquiring background assertion.")
+        self.assertIn("| launch assertion timeout | 182 | failed |", self.report())
+        self.status.update(exitCode=0, rerun={"causes": ["launchAssertion"]})
+        self.status["attempts"].append({"exitCode": 0, "elapsedSeconds": 45})
+        self.assertIn("| launch assertion timeout | 182 + 45 | recovered |", self.report())
+
     def test_console_fallback_after_result_read_timeout(self):
         self.attempt.pop("failures")
         self.attempt["tests"] = [{"test": TEST, "outcome": "failed"}, {"test": OTHER, "outcome": "passed"}]

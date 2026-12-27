@@ -221,6 +221,44 @@ def ndjson_time(epoch):
     return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f+0000")
 
 
+def launch_burst(count=4):
+    """Run 480's sequence, including the next launch succeeding as the old errors arrive."""
+    failures, console, entries = [], [], []
+    start = datetime(2026, 12, 22, 11, 56, 45, tzinfo=timezone.utc)
+
+    def event(seconds, message, error=False):
+        entries.append({"timestamp": ndjson_time(start.timestamp() + seconds), "eventMessage": message,
+                        "processImagePath": "/usr/libexec/testmanagerd", "processID": 46478,
+                        "subsystem": "com.apple.runningboard" if error else "com.apple.dt.xctest",
+                        "messageType": "Error" if error else "Default"})
+
+    for i in range(count + 1):
+        offset, pid = 13 * i, 20000 + i
+        name = f"-[SurroundUITests.MessagesNavigationUITests testLaunch{i}]"
+        console.extend([f"Test Case '{name}' started.",
+                        f"    t =     0.00s Start Test at {start + timedelta(seconds=offset):%Y-%m-%d %H:%M:%S.%f}",
+                        "    t =     0.10s     Launch com.honganhkhoa.Surround"])
+        event(offset + 1, f"Got request for process assertion for pid {pid}.")
+        if i < count:
+            failure = (f"Failed to get background assertion for target app with pid {pid}: "
+                       "Timed out while acquiring background assertion.")
+            failures.append({"targetName": "SurroundUITests", "failureText": failure,
+                             "testIdentifierString": f"MessagesNavigationUITests/testLaunch{i}()"})
+            console.append(f"SurroundJourneyUITestCase.swift:116: error: {name} : {failure}")
+            event(offset + 12, f"Target app was terminated; removing process assertion for target app with pid {pid}")
+        else:
+            console.append("    t =     9.10s         Setting up automation session")
+            for old in range(20000, pid):
+                event(offset + 9, 'Error acquiring assertion: <Error Domain=RBSAssertionErrorDomain Code=2 '
+                      f'"Specified target process {old} does not exist">', error=True)
+            event(offset + 9, f"Got reply for process assertion request for pid {pid}, success: YES")
+        console.extend(["    t =    11.10s Tear Down",
+                        f"    t =    11.10s     Terminate com.honganhkhoa.Surround:{pid}",
+                        f"Test Case '{name}' {'failed' if i < count else 'passed'} (12.900 seconds)."])
+    console.extend(["Test Suite 'Selected tests' failed at 2026-12-22 12:07:43.677.", "** TEST EXECUTE FAILED **"])
+    return {"result": "Failed", "failedTests": count, "passedTests": 1, "testFailures": failures}, console, entries
+
+
 def stall(kind, end, seconds, pid=4555, bare=False):
     """One stall signpost as `log show --signpost --style ndjson` gives it, ending at epoch `end`."""
     subsystem, category, name = {"updateSequence": ("com.apple.UIKit", "UpdateCycle.Stalls", "UpdateSequence"),
@@ -523,8 +561,11 @@ FAKE_XCRUN = textwrap.dedent("""\
         time.sleep(float(os.environ.get("FAKE_LIST_SECONDS", "0")))
         states = Path(os.environ["FAKE_SIM_STATE"]).read_text().split(",")
         Path(os.environ["FAKE_SIM_STATE"]).write_text(",".join(states[1:] or states))
-        device = {{"udid": os.environ["FAKE_UDID"].lower(), "state": states[0]}}
-        print(json.dumps({{"devices": {{"com.apple.CoreSimulator.SimRuntime.iOS-26-5": [device]}}}}))
+        model = os.environ.get("FAKE_DEVICE", "iPad-Pro-11-inch-M4")
+        device = {{"udid": os.environ["FAKE_UDID"].lower(), "state": states[0],
+                   "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType." + model}}
+        runtime = "com.apple.CoreSimulator.SimRuntime.iOS-" + os.environ.get("FAKE_IOS_VERSION", "26-5")
+        print(json.dumps({{"devices": {{runtime: [device]}}}}))
     elif arguments[:3] == ["simctl", "io", arguments[2]] and arguments[3] == "screenshot":
         Path(arguments[4]).write_bytes(b"fake screenshot")
     elif arguments[:2] == ["simctl", "spawn"] and arguments[3:5] == ["notifyutil", "-p"]:
@@ -567,6 +608,8 @@ FAKE_XCRUN = textwrap.dedent("""\
         # XCTest's lines; the touch log for none of them.
         if "--signpost" in arguments:
             source = "STEP_LOG"
+        elif 'process == "testmanagerd"' in arguments[-1]:
+            source = "LAUNCH_LOG"
         elif arguments[-1] == 'process == "SpringBoard"':
             source = "SPRINGBOARD_LOG"
         elif "_UISystemGestureWindow" in arguments[-1]:
@@ -1083,6 +1126,75 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(supervise.rerun_decision(
             crashed, CRASH_SUMMARY, None, [{"process": "SimRenderServer", "bundleID": None}, captured(10)],
             False, 1200, 300)[1], self.NOT_ON_A_QUERY)
+
+
+class LaunchAssertionTests(unittest.TestCase):
+    def test_first_eight_launches_can_fail_with_skips_in_between(self):
+        summary, console, _ = launch_burst(8)
+        summary["testFailures"].reverse()
+        pids = supervise.launch_pids(summary)
+        skip = ["Test Case '-[SurroundUITests.DeviceTests testPhone]' started.",
+                "Test Case '-[SurroundUITests.DeviceTests testPhone]' skipped (0.1 seconds)."]
+        self.assertEqual(supervise.recovery_pid(skip + console[:7] + skip + console[7:], pids), "20008")
+        candidates, reason = supervise.rerun_candidates(summary)
+        self.assertIsNone(reason)
+        self.assertEqual(set(candidates), set(pids))
+        self.assertEqual(supervise.rerun_seconds(candidates, {}, 300), 900)
+        attempt = dict(DecisionTests.ATTEMPT, launchAssertions={"confirmed": True, "pids": pids})
+        self.assertIsNone(supervise.rerun_decision(attempt, summary, None, [], False, 899, 300)[0])
+        self.assertEqual(supervise.rerun_decision(attempt, summary, None, [], False, 900, 300)[0], sorted(pids))
+        self.assertIsNone(supervise.launch_pids(launch_burst(9)[0]))
+
+    def test_a_second_cause_or_ambiguous_pid_cannot_use_either_recovery(self):
+        summary, _, _ = launch_burst(2)
+        first, second = summary["testFailures"]
+        for other in (first, dict(second, failureText=first["failureText"]),
+                      dict(second, failureText=second["failureText"].replace("20001", "0")),
+                      dict(second, failureText=second["failureText"].replace(
+                          "Timed out while acquiring background assertion.", "No failure details provided")),
+                      ASSERTION_SUMMARY["testFailures"][0], CRASH_SUMMARY["testFailures"][0]):
+            mixed = dict(summary, testFailures=[first, other])
+            cancelled = {supervise.selector_of(f) for f in mixed["testFailures"]}
+            self.assertIsNone(supervise.rerun_candidates(mixed, cancelled)[0])
+        self.assertIsNone(supervise.launch_pids(dict(summary, failedTests=3)))
+        self.assertIsNone(supervise.rerun_decision(
+            DecisionTests.ATTEMPT, summary, None, [], False, 1500, 300)[0])
+
+    def test_console_must_show_an_unbroken_burst_and_a_complete_run(self):
+        summary, console, _ = launch_burst(2)
+        pids = supervise.launch_pids(summary)
+        self.assertEqual(supervise.recovery_pid(console, pids), "20002")
+        for lines in (console[7:14] + console[14:-2] + console[:7] + console[-2:],
+                      console[:3] + ["    t = 0.50s Setting up automation session"] + console[3:],
+                      console[:3] + [console[2]] + console[3:], console[:-2],
+                      console[:-2] + ["xcodebuild: error: disconnected"] + console[-2:],
+                      [line.replace("pid 20000:", "pid 20001:") for line in console],
+                      [line.replace(":20000", ":20001") for line in console],
+                      [line.replace(":20002", ":20000") for line in console]):
+            self.assertIsNone(supervise.recovery_pid(lines, pids))
+
+    def test_daemon_must_confirm_the_delayed_errors_and_the_next_surround_pid(self):
+        summary, _, entries = launch_burst(2)
+        pids = supervise.launch_pids(summary)
+
+        def recovered(events):
+            return supervise.launch_recovered(pace_log(*events).splitlines(), pids, "20002")
+
+        self.assertTrue(recovered(entries))
+        self.assertFalse(supervise.launch_recovered(pace_log(*entries).splitlines()[:-1], pids, "20002"))
+        for index in range(len(entries)):
+            self.assertFalse(recovered(entries[:index] + entries[index + 1:]))
+        for index, change in (
+                (0, {"processID": 12345}), (0, {"processImagePath": "/SpringBoard"}),
+                (1, {"timestamp": ndjson_time(supervise.log_timestamp(entries[0]["timestamp"]) + 0.3)}),
+                (4, {"timestamp": entries[1]["timestamp"]}),
+                (5, {"timestamp": entries[1]["timestamp"]}),
+                (-1, {"eventMessage": entries[-1]["eventMessage"].replace("20002", "99999")}),
+                (-1, {"eventMessage": entries[-1]["eventMessage"].replace("YES", "NO")}),
+                (-1, {"timestamp": entries[4]["timestamp"]})):
+            altered = entries.copy()
+            altered[index] = dict(altered[index], **change)
+            self.assertFalse(recovered(altered))
 
 
 class DemoDismissalTests(unittest.TestCase):
@@ -2193,6 +2305,7 @@ class SupervisorProcessTests(unittest.TestCase):
                         FAKE_READY=str(self.ready), FAKE_SLEEPER_PID=str(self.root / "sleeper.pid"),
                         FAKE_PIDS=str(self.root / "fake.pids"), FAKE_SIM_STATE=str(self.root / "sim-state"),
                         FAKE_TOUCH_LOG=str(self.root / "touch-log.ndjson"),
+                        FAKE_LAUNCH_LOG=str(self.root / "launch-log.ndjson"),
                         FAKE_STEP_LOG=str(self.root / "step-log.ndjson"),
                         FAKE_SPRINGBOARD_LOG=str(self.root / "springboard-log.ndjson"),
                         FAKE_DISMISSAL_LOG=str(self.root / "dismissal-log.ndjson"),
@@ -2735,6 +2848,65 @@ class SupervisorProcessTests(unittest.TestCase):
         self.assertEqual(status["rerun"]["boot"]["states"], ["Booted"])
         self.assertIsNone(status["crashSummary"])
         self.assertEqual(status["attempts"][0]["failedTestSeconds"], {QUERY_SELECTOR: 129.486})
+
+    def launch_timeouts(self, missing_reply=False):
+        self.env.update(TZ="UTC", FAKE_IOS_VERSION="18-6")
+        summary, console, entries = launch_burst()
+        summary["testFailures"].reverse()  # xcresult does not guarantee console order.
+        if missing_reply:
+            entries.pop()
+        log = touch_log(*entries).replace(TOUCH_LOG_END, '{"count":%d,"finished":1}' % len(entries))
+        (self.root / "launch-log.ndjson").write_text(log)
+        return {"exit": 65, "summary": summary, "console": console}
+
+    def test_launch_timeouts_rerun_only_the_four_failed_tests_and_require_each_to_pass(self):
+        tests = [f"SurroundUITests/MessagesNavigationUITests/testLaunch{i}" for i in range(4)]
+        for last, expected in ((tests[-1], 0), (QUERY_SELECTOR, 65)):
+            with self.subTest(last=last):
+                self.tearDown()
+                self.setUp()
+                # The pass count is the same even when an unrelated test takes the fourth one's place.
+                console = [line for test in tests[:-1] + [last] for line in result_lines(test, "passed")]
+                rerun = {"exit": 0, "summary": dict(PASSED_SUMMARY, passedTests=4), "console": console}
+                result = self.run_supervisor({"first": self.launch_timeouts(), "rerun": rerun}, deadline=1500)
+                self.assertEqual(result.returncode, expected, result.stdout)
+                warning = b"::warning title=Launch assertion timeout recovered::"
+                self.assertEqual(warning in result.stdout, expected == 0)
+                self.assertEqual(len(self.calls()), 2)
+                _, command = self.calls()
+                self.assertEqual([arg for arg in command if "-testing" in arg],
+                                 ["-only-testing:" + test for test in tests])
+                status = self.status()
+                self.assertTrue(status["attempts"][0]["launchAssertions"]["confirmed"])
+                self.assertEqual(status["rerun"]["causes"], ["launchAssertion"])
+                self.assertEqual(status["rerun"]["neededSeconds"], 500)
+                self.assertIn(["simctl", "bootstatus", UDID], self.calls("xcrun.jsonl"))
+                self.assertEqual(self.touch_log_calls(), [])
+                self.assertTrue((self.diagnostics / "simulator-launch-log.ndjson").is_file())
+
+    def test_launch_timeouts_without_evidence_or_time_stay_red(self):
+        for case in ("missing reply", "failed read", "too little time", "iPadOS 26", "iPhone", "app crash"):
+            with self.subTest(case=case):
+                self.tearDown()
+                self.setUp()
+                first = self.launch_timeouts(missing_reply=case == "missing reply")
+                if case == "failed read":
+                    self.env["FAKE_LAUNCH_LOG_EXIT"] = "1"  # Complete output, but the read failed.
+                if case == "iPadOS 26":
+                    self.env["FAKE_IOS_VERSION"] = "26-5"
+                if case == "iPhone":
+                    self.env["FAKE_DEVICE"] = "iPhone-16"
+                if case == "app crash":
+                    first["reports"] = [APP_REPORT]
+                deadline = 200 if case == "too little time" else 1500
+                result = self.run_supervisor({"first": first}, deadline=deadline)
+                self.assertEqual(result.returncode, 65, result.stdout)
+                self.assertEqual(len(self.calls()), 1)
+                self.assertEqual(self.touch_log_calls(), [])
+                self.assertIsNone(self.status()["rerun"]["tests"])
+                self.assertEqual((self.diagnostics / "simulator-launch-log.ndjson").exists(),
+                                 case in ("missing reply", "failed read"))
+                self.assertNotIn(["simctl", "bootstatus", UDID], self.calls("xcrun.jsonl"))
 
     def test_tap_query_timeout_reruns_only_that_test_once_and_a_skip_stays_red(self):
         first = self.query_timeout(summary=TAP_SUMMARY, console=TAP_CONSOLE)

@@ -11,6 +11,7 @@ CAUSES = {
     "cancelledTouch": "cancelled touch",
     "queryTimeout": "query timeout",
     "lostConnection": "XCTest disconnect",
+    "launchAssertion": "launch assertion timeout",
 }
 
 
@@ -48,6 +49,8 @@ def signals(status, first, tests):
             labels.add("busy main thread")
         if "timed out while evaluating ui query" in text:
             labels.add("query timeout")
+        if "timed out while acquiring background assertion" in text:
+            labels.add("launch assertion timeout")
         if text.startswith(("xctassert", "failed -")):
             labels.add("assertion")
     if first.get("stoppedAtDeadline"):
