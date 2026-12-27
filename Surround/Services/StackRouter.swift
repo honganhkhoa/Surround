@@ -553,7 +553,9 @@ final class StackRouter: ObservableObject {
     /// Set by a stack whose games open outside it, as Activity's own stack
     /// does: a game opened from a profile there closes the list and opens
     /// in the window instead of being pushed.
-    var gameOpenOverride: ((Int) -> Void)?
+    /// Forward the available board as well. A Settings pick can go to
+    /// another window without downloading a finished game a second time.
+    var gameOpenOverride: ((Int, Game?) -> Void)?
     /// A dedicated board is the root of its stack, without a game route.
     /// Profiles can open another game without changing this window's identity.
     var openRelatedGame: ((Int, Game?) -> Void)?
@@ -599,7 +601,7 @@ final class StackRouter: ObservableObject {
     /// puts any other over the stack's screens, with the app's own copy if
     /// `atHand` finds one. On a tab's own stack either is a pick on that tab.
     private func openGame(_ gameID: Int, using navigation: NavigationService, atHand: () -> Game?) {
-        if let gameOpenOverride { return gameOpenOverride(gameID) }
+        if let gameOpenOverride { return gameOpenOverride(gameID, atHand()) }
         if case .game(let current) = navigation.gameWindow, let openRelatedGame {
             guard isActive else { return }
             if gameID == current { reset(preserving: nil) }

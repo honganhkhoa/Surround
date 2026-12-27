@@ -180,10 +180,16 @@ final class MacSettingsWindow {
                 if !source.nav.returnToMacDemo(), source.nav.demoGames.presentation == nil {
                     source.nav.demoGames.open(demo)
                 }
-            case .game(let id):
-                guard let route = AppRoute(rootView: .home, ogsGameID: id) else { return }
+            case .game(let id, let board, let account):
+                guard account == source.ogs.user?.id,
+                      let route = AppRoute(rootView: .home, ogsGameID: id) else { return }
                 AppWindowCoordinator.shared.openLocalGame(route, in: source.nav, activate: activate) { key in
-                    openWindow(id: GameWindowID.groupID, value: key)
+                    if let board, board.ogsID == id, board.gameData != nil,
+                       let request = GameWindowRequest(game: board, accountID: account) {
+                        AppWindowCoordinator.shared.show(request, using: openWindow)
+                    } else {
+                        openWindow(id: GameWindowID.groupID, value: key)
+                    }
                 }
             }
         }
@@ -193,7 +199,7 @@ final class MacSettingsWindow {
             present(main)
         } else {
             // Settings may be the last open main-window accessory.
-            if case .game(let id) = destination,
+            if case .game(let id, _, _) = destination,
                AppWindowCoordinator.shared.focusGame(.game(id)) { return }
             openMain(then: present)
         }

@@ -12,7 +12,7 @@ private extension AppStorage where Value == Bool {
 
 enum MacSettingsDestination {
     case demo(DemoGamePresentation)
-    case game(Int)
+    case game(Int, board: Game?, account: Int)
 }
 
 /// Account pages share the store browser's outer dimensions.
@@ -173,6 +173,7 @@ struct MacSettingsView: View {
         }
         .onChange(of: ogs.user?.id) { _, _ in
             requestingFor = nil
+            if case .game = pendingDestination { pendingDestination = nil }
             if sheet?.isAccount == true { sheet = nil }
         }
         .task(id: requestingFor) {
@@ -196,7 +197,10 @@ struct MacSettingsView: View {
         case .store:
             EmptyView()
         case .profile:
-            MacSettingsProfile { dismissAndOpen(.game($0)) }
+            MacSettingsProfile { id, game in
+                guard let account = ogs.user?.id else { return }
+                dismissAndOpen(.game(id, board: game, account: account))
+            }
         case .signIn:
             OGSBrowserView(initialURL: OGSEnvironment.current.rootURL.appendingPathComponent("sign-in"),
                            showsURLBar: true)
@@ -501,10 +505,10 @@ struct MacSettingsView: View {
     }
 }
 
-/// A game picked in the profile's history belongs in a main window.
+/// A pick in the profile's history leaves the Settings window.
 private struct MacSettingsProfile: View {
     @EnvironmentObject private var router: StackRouter
-    let openGame: (Int) -> Void
+    let openGame: (Int, Game?) -> Void
 
     var body: some View {
         AccountProfileView()

@@ -743,15 +743,17 @@ final class StackRouterTests: XCTestCase {
         let nav = NavigationService()
         let service = OGSService.previewInstance(user: firstPlayer)
         let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(123))
-        var opened = [Int]()
-        router.gameOpenOverride = { opened.append($0) }
+        var opened = [(Int, Game?)]()
+        router.gameOpenOverride = { opened.append(($0, $1)) }
         router.openProfile(firstPlayer)
         router.openGame(game, using: nav)
         router.openAbout(OGSPlayerProfile(user: firstPlayer, about: "Game link"))
         router.openGame(gameID: 124, using: nav, service: service)
         router.openGame(gameID: 0, using: nav, service: service)
 
-        XCTAssertEqual(opened, [123, 124], "Each game opens outside the stack; an invalid id opens nothing.")
+        XCTAssertEqual(opened.map(\.0), [123, 124], "Each game opens outside the stack; an invalid id opens nothing.")
+        XCTAssertTrue(opened.first?.1 === game)
+        XCTAssertNil(opened.last?.1)
         XCTAssertEqual(router.path, [.profile(playerID: firstPlayer.id, selectionID: nil), .playerAbout(firstPlayer.id)])
         XCTAssertTrue(router.pages.isEmpty)
     }

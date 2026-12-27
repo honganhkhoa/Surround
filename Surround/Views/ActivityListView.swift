@@ -357,7 +357,7 @@ private struct ActivityListContent: View {
                 // A game opened from a profile pushed here opens in the
                 // window, never inside the list.
                 let nav = nav
-                navigation.gameOpenOverride = { [weak nav] gameID in
+                navigation.gameOpenOverride = { [weak nav] gameID, _ in
                     nav?.closeActivity()
                     nav?.openGame(gameID, closesNewGame: true)
                 }
