@@ -144,14 +144,6 @@
       "purpose": "UI tests: element with the App review context, behind --surround-app-review-presentation."
     },
     {
-      "file": "Surround/Views/DemoGameView.swift",
-      "where": "DemoGameContent.board",
-      "class": "modifier",
-      "starts": ".overlay { if SurroundUITestContract.isEnabled {",
-      "digest": "3e23cee13ae0",
-      "purpose": "UI tests: an accessibility element for the demo game's board canvas, with the position as its value."
-    },
-    {
       "file": "Surround/Views/GameDetail/AppStoreScreenshotAvatar.swift",
       "where": "View.appStoreScreenshotAvatar",
       "class": "view",

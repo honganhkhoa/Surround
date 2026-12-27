@@ -17,6 +17,8 @@ final class DemoGameSession: ObservableObject {
     @Published private(set) var game: Game
     @Published var pendingMove: Move?
     @Published var pendingPosition: BoardPosition?
+    @Published var coordinateRequest: BoardCoordinateRequest?
+    private weak var typedStone: BoardPosition?
     /// A move is on its way to the board. Game Detail shows a stone's sound
     /// and impact as it is sent and applies it on the echo; the demo keeps
     /// the same short gap.
@@ -41,6 +43,28 @@ final class DemoGameSession: ObservableObject {
 
     /// Whether there is anything to take back.
     var canUndo: Bool { pendingMove != nil || game.currentPosition.previousPosition != nil }
+
+    var canEnterCoordinate: Bool { pendingMove == nil && !isSubmitting && coordinateRequest == nil }
+    var hasTypedStone: Bool {
+        guard let pendingPosition else { return false }
+        return pendingPosition === typedStone
+    }
+
+    func enterCoordinate() {
+        guard canEnterCoordinate else { return }
+        coordinateRequest = BoardCoordinateRequest(game: game)
+    }
+
+    /// Return in the field is never Submit, even if the demo is trying
+    /// one-click play. A later click on the same point is a new choice.
+    func stage(_ coordinate: String, from request: BoardCoordinateRequest) {
+        guard coordinateRequest?.id == request.id, request.matches(game),
+              !isSubmitting, pendingMove == nil, let next = request.candidate(coordinate) else { return }
+        typedStone = next.position
+        pendingPosition = next.position
+        pendingMove = next.move
+        coordinateRequest = nil
+    }
 
     /// Starts the clock, or lets it go on after a pause. The turn continues
     /// from where it stopped: time on another screen is not counted, and
@@ -164,6 +188,7 @@ final class DemoGameSession: ObservableObject {
 
     /// Takes back the stone waiting for Submit, or else the last move.
     func undo() {
+        coordinateRequest = nil
         if pendingMove != nil || isSubmitting {
             cancelSubmission()
             return
@@ -177,6 +202,7 @@ final class DemoGameSession: ObservableObject {
 
     /// An empty board and a fresh clock.
     func clear() {
+        coordinateRequest = nil
         cancelSubmission()
         if let fresh = try? DemoGame.makeGame(moves: []) {
             game = fresh
@@ -549,7 +575,7 @@ struct DemoGameView: View {
     private var isShowingUnchosen: Bool { choice.isShowingUnchosen(saved: saved, entitlements: store.themeEntitlements) }
 
     private var showsCoordinates: Bool { Setting(.showsBoardCoordinates).wrappedValue }
-    private var autoSubmits: Bool { Setting(.autoSubmitForLiveGames).wrappedValue }
+    private var autoSubmits: Bool { Setting(.autoSubmitForLiveGames).wrappedValue && !session.hasTypedStone }
     private var playsStoneSounds: Bool { Setting(.soundOnStonePlacement).wrappedValue && isVisible }
 
     private func choose(_ theme: SurroundTheme) {
@@ -593,6 +619,10 @@ struct DemoGameView: View {
         }
     }
 
+    private func coordinateEntry(_ request: BoardCoordinateRequest) -> some View {
+        BoardCoordinateEntry(request: request) { session.stage($0, from: request) }
+    }
+
     private var screen: some View {
             DemoGameContent(
                 session: session, game: session.game, worn: worn, saved: saved, isTrying: isTrying,
@@ -607,8 +637,17 @@ struct DemoGameView: View {
             .modifier(DemoWindowActions(presentation: presentation, close: close))
             #if targetEnvironment(macCatalyst)
             .macGameWindow(minimumGameWidth: MacDemoGameLayout.minimumWidth)
+            .sheet(item: $session.coordinateRequest, content: coordinateEntry)
             #else
             .toolbar {
+                if WindowCommandHost.isSupported {
+                    ToolbarItem(placement: .secondaryAction) {
+                        Button("Enter Coordinate…", systemImage: "keyboard", action: session.enterCoordinate)
+                            .keyboardShortcut("l")
+                            .disabled(!session.canEnterCoordinate)
+                            .accessibilityIdentifier("demo.coordinate")
+                    }
+                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button {
                         close()
@@ -655,6 +694,12 @@ struct DemoGameView: View {
             // not appear and restarts it, while a push in its own stack is
             // sound. The pages keep the app's own look, not the tried theme's.
             .appNavigationDestination(isPresented: Binding(
+                get: { session.coordinateRequest != nil },
+                set: { if !$0 { session.coordinateRequest = nil } }
+            )) {
+                if let request = session.coordinateRequest { coordinateEntry(request) }
+            }
+            .appNavigationDestination(isPresented: Binding(
                 get: { unlockPage != nil },
                 set: { if !$0 { unlockPage = nil } }
             )) {
@@ -695,17 +740,8 @@ struct DemoGameView: View {
             // Off stops what is sounding; on readies the theme's sounds.
             stoneSoundPlayer.prepare(theme: worn, enabled: plays)
         }
-        .onChange(of: session.pendingMove) { _, move in
-            if move != nil, autoSubmits {
-                session.submit()
-            }
-        }
-        .onChange(of: autoSubmits) { _, autoSubmits in
-            // A stone already waiting for Submit is played, since Submit is
-            // gone with the setting on.
-            if autoSubmits, session.pendingMove != nil {
-                session.submit()
-            }
+        .onChange(of: autoSubmits && session.pendingMove != nil) { _, shouldSubmit in
+            if shouldSubmit { session.submit() }
         }
     }
 }
@@ -760,34 +796,34 @@ private struct DemoGameContent: View {
             boardPosition: game.currentPosition,
             showsCoordinate: showsCoordinates,
             // A second stone while one is on its way would commit over it.
-            playable: !session.isSubmitting,
+            playable: !session.isSubmitting && session.coordinateRequest == nil,
             newMove: $session.pendingMove,
             newPosition: $session.pendingPosition,
+            allowsSelfCapture: game.gameData?.allowSelfCapture ?? false,
             surfaceIsInScene: worn.usesSceneBoardSurface
         )
         .aspectRatio(1, contentMode: .fit)
-        #if DEBUG && MAIN_APP
-        .overlay {
-            if SurroundUITestContract.isEnabled {
-                // The board is a canvas: this gives XCTest one stable
-                // element over it, with the position as its value.
-                Color.clear
-                    .allowsHitTesting(false)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: "Go board"))
-                    .accessibilityIdentifier(ID.demoBoard)
-                    .accessibilityValue(Text(verbatim: boardUITestValue))
-            }
-        }
-        #endif
+        .overlay { boardReading }
     }
 
-    #if DEBUG && MAIN_APP
-    private var boardUITestValue: String {
-        let position = game.currentPosition
-        return "move \(position.lastMoveNumber), \(position.nextToMove == .black ? "black" : "white") to play"
+    private var boardReading: BoardReading {
+        let canEnter = WindowCommandHost.isSupported && session.canEnterCoordinate
+        return BoardReading(position: session.pendingPosition ?? game.currentPosition,
+                            pending: session.pendingMove, showsPreview: false, testValue: boardUITestValue,
+                            enterCoordinate: canEnter ? { session.enterCoordinate() } : nil,
+                            identifier: ID.demoBoard)
     }
-    #endif
+
+    private var boardUITestValue: String? {
+        #if DEBUG && MAIN_APP
+        if SurroundUITestContract.isEnabled,
+           !ProcessInfo.processInfo.arguments.contains(SurroundUITestContract.boardReadingLaunchArgument) {
+            let position = game.currentPosition
+            return "move \(position.lastMoveNumber), \(position.nextToMove == .black ? "black" : "white") to play"
+        }
+        #endif
+        return nil
+    }
 
     private func roundButton(_ systemName: String, label: Text, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -815,6 +851,7 @@ private struct DemoGameContent: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.capsule)
+                .keyboardShortcut(WindowCommandHost.isSupported ? KeyboardShortcut(.return, modifiers: .command) : nil)
                 .accessibilityIdentifier(ID.demoSubmit)
             } else {
                 // The hint is two lines in English and three in German. The
@@ -1114,6 +1151,12 @@ private struct DemoGameContent: View {
                 .font(.system(size: 12))
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Enter Coordinate…", systemImage: "keyboard", action: session.enterCoordinate)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.bordered)
+                .disabled(!session.canEnterCoordinate)
+                .help("Enter Coordinate…")
+                .accessibilityIdentifier("demo.coordinate")
             if !autoSubmits {
                 Button {
                     session.submit()
