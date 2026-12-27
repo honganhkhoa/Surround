@@ -59,19 +59,39 @@ struct GameLinkDrop {
             provider = item
         }
 
+        /// A provider can outlive the destination window. Terminating
+        /// the consumer releases it even if the provider never calls back.
+        private func read<Value: Sendable>(
+            _ start: (@escaping @Sendable (Value?) -> Void) -> Progress
+        ) async -> Value? {
+            guard !Task.isCancelled else { return nil }
+            let values = AsyncStream<Value> { stream in
+                let progress = start { value in
+                    if let value { stream.yield(value) }
+                    stream.finish()
+                }
+                stream.onTermination = { reason in
+                    if case .cancelled = reason { progress.cancel() }
+                }
+            }
+            var iterator = values.makeAsyncIterator()
+            let result = await iterator.next()
+            return Task.isCancelled ? nil : result
+        }
+
         func load() async -> OGSGameLink? {
             var address: String?
             if hasURL {
-                let url: URL? = await withCheckedContinuation { result in
-                    _ = provider.loadObject(ofClass: URL.self) { value, _ in result.resume(returning: value) }
+                let url: URL? = await read { receive in
+                    provider.loadObject(ofClass: URL.self) { value, _ in receive(value) }
                 }
                 guard let url, !url.isFileURL else { return nil }
                 if let link = OGSGameLink(url.absoluteString) { return link }
                 address = url.absoluteString
             }
             guard hasText else { return nil }
-            let text: String? = await withCheckedContinuation { result in
-                _ = provider.loadObject(ofClass: String.self) { value, _ in result.resume(returning: value) }
+            let text: String? = await read { receive in
+                provider.loadObject(ofClass: String.self) { value, _ in receive(value) }
             }
             guard let text, let link = OGSGameLink(text) else { return nil }
             // NSString can synthesize a URL with a selected trailing newline
@@ -90,19 +110,26 @@ struct GameLinkDrop {
         let pendingOpen: UUID?
     }
 
-    private var inFlight: (UUID, Destination)?
-
-    mutating func begin(in destination: Destination) -> UUID {
+    struct Request: Identifiable {
         let id = UUID()
-        inFlight = (id, destination)
-        return id
+        let item: Item
+        let destination: Destination
+    }
+
+    private(set) var pending: Request?
+
+    @discardableResult
+    mutating func begin(_ item: Item, in destination: Destination) -> UUID {
+        let request = Request(item: item, destination: destination)
+        pending = request
+        return request.id
     }
 
     mutating func finish(_ id: UUID, in destination: Destination) -> Bool {
-        guard let (ticket, original) = inFlight, id == ticket else { return false }
-        inFlight = nil
-        return destination == original
+        guard let request = pending, id == request.id else { return false }
+        pending = nil
+        return destination == request.destination
     }
 
-    mutating func cancel() { inFlight = nil }
+    mutating func cancel() { pending = nil }
 }

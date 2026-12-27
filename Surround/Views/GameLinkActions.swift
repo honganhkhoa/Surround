@@ -167,21 +167,26 @@ struct GameLinkReceiver: ViewModifier {
               !presenter.showsField, !invalid, replacement == nil,
               window.window?.rootViewController?.presentedViewController == nil,
               let item = GameLinkDrop.Item(items) else { return false }
-        let ticket = drop.begin(in: destination)
-        Task { @MainActor in
-            let link = await item.load()
-            guard drop.finish(ticket, in: destination), accepts, !window.isEditingText,
-                  !presenter.showsField, replacement == nil,
-                  window.window?.rootViewController?.presentedViewController == nil else { return }
-            guard let link else { invalid = true; return }
-            route(link)
-        }
+        drop.begin(item, in: destination)
         return true
+    }
+
+    private func readDrop(_ request: GameLinkDrop.Request?) async {
+        guard let request, !Task.isCancelled else { return }
+        let link = await request.item.load()
+        guard !Task.isCancelled, drop.finish(request.id, in: destination), accepts, !window.isEditingText,
+              !presenter.showsField, replacement == nil,
+              window.window?.rootViewController?.presentedViewController == nil else { return }
+        guard let link else { invalid = true; return }
+        route(link)
     }
 
     func body(content: Content) -> some View {
         content
             .onDrop(of: [.url, .plainText], isTargeted: $targeted, perform: receive)
+            .task(id: drop.pending?.id) { [request = drop.pending] in
+                await readDrop(request)
+            }
             .overlay {
                 if targeted {
                     RoundedRectangle(cornerRadius: 10)
@@ -209,6 +214,9 @@ struct GameLinkReceiver: ViewModifier {
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
                 Text("Opening the link here can discard an unplayed stone or unsent message.")
+            }
+            .onChange(of: presenter.showsField || !accepts) { _, blocked in
+                if blocked { drop.cancel() }
             }
             .onChange(of: destination) { _, _ in
                 drop.cancel()

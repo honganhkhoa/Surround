@@ -216,25 +216,59 @@ final class OGSGameLinkTests: XCTestCase {
         XCTAssertNil(GameLinkDrop.Item([]))
     }
 
-    func testDropResultsAreConsumedOnceAndCannotOutliveTheReceivingPage() {
+    @MainActor
+    func testCancelledDropFinishesBeforeTheProviderReplies() async throws {
+        @MainActor final class Deferred {
+            var send: (() -> Void)?
+        }
+        let deferred = Deferred()
+        let started = expectation(description: "Provider is waiting")
+        let returned = expectation(description: "Read ends without waiting for the provider")
+        let data = Data(try XCTUnwrap(NavigationProbe.game(51).ogsURL).absoluteString.utf8)
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(for: .utf8PlainText, visibility: .all) { finish in
+            Task { @MainActor in
+                deferred.send = { finish(data, nil) }
+                started.fulfill()
+            }
+            return Progress(totalUnitCount: 1)
+        }
+        let item = try XCTUnwrap(GameLinkDrop.Item([provider]))
+        let read = Task { @MainActor in
+            let link = await item.load()
+            XCTAssertNil(link)
+            returned.fulfill()
+        }
+        await fulfillment(of: [started], timeout: 3)
+        read.cancel()
+        await fulfillment(of: [returned], timeout: 3)
+        try XCTUnwrap(deferred.send)()
+    }
+
+    @MainActor
+    func testDropResultsAreConsumedOnceAndCannotOutliveTheReceivingPage() throws {
+        let url = try XCTUnwrap(NavigationProbe.game(51).ogsURL)
+        let item = try XCTUnwrap(GameLinkDrop.Item([NSItemProvider(object: url as NSURL)]))
         let window = UUID()
         func target(_ id: UUID, account: Int = 71, game: Int? = 19) -> GameLinkDrop.Destination {
             .init(window: id, accountID: account, root: .home, path: [.homeGame], gameID: game, pendingOpen: nil)
         }
         var drop = GameLinkDrop()
         let original = target(window)
-        let older = drop.begin(in: original)
-        let newer = drop.begin(in: original)
+        let older = drop.begin(item, in: original)
+        let newer = drop.begin(item, in: original)
         XCTAssertFalse(drop.finish(older, in: original))
+        XCTAssertEqual(drop.pending?.id, newer)
         XCTAssertTrue(drop.finish(newer, in: original))
         XCTAssertFalse(drop.finish(newer, in: original))
         for next in [target(UUID()), target(window, account: 13), target(window, game: 20)] {
-            let ticket = drop.begin(in: original)
+            let ticket = drop.begin(item, in: original)
             XCTAssertFalse(drop.finish(ticket, in: next))
             XCTAssertFalse(drop.finish(ticket, in: original))
         }
-        let late = drop.begin(in: original)
+        let late = drop.begin(item, in: original)
         drop.cancel()
+        XCTAssertNil(drop.pending)
         XCTAssertFalse(drop.finish(late, in: original))
     }
 }
