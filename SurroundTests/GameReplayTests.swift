@@ -411,6 +411,91 @@ final class GameReplayTests: XCTestCase {
         XCTAssertTrue(game.currentPosition === game.initialPosition)
     }
 
+    private func freeHandicapFixture() throws -> OGSGame {
+        var data = try loadGameFixture(id: 25_076_729)
+        data.moves = []
+        data.handicap = 3
+        data.freeHandicapPlacement = true
+        data.disableAnalysis = false
+        data.initialPlayer = .black
+        data.initialState = .init(black: "", white: "")
+        data.phase = .play
+        data.outcome = nil
+        return data
+    }
+
+    func testChatPreviewAndAnalysisPlayTheSameFreeHandicapLine() throws {
+        let game = Game(ogsGame: try freeHandicapFixture())
+        let first = try game.makeMove(move: .placeStone(0, 0))
+        var events = 0
+        let observer = game.moveApplied.sink { _ in events += 1 }
+        defer { observer.cancel() }
+
+        game.addChatLine(try decodeAnalysisChatLine(name: "Opening", from: 1, moves: "bbccdd"))
+        let line = try XCTUnwrap(game.chatLog.last)
+        let preview = try XCTUnwrap(line.variation)
+        XCTAssertTrue(preview.basePosition === first)
+        XCTAssertEqual(preview.position[1, 1], .hasStone(.black))
+        XCTAssertEqual(preview.position[2, 2], .hasStone(.black))
+        XCTAssertEqual(preview.position[3, 3], .hasStone(.white))
+        XCTAssertFalse(game.moveTree.contains(preview.position))
+        let opened = try XCTUnwrap(game.openChatVariationInAnalysis(line))
+        XCTAssertTrue(opened.hasTheSamePosition(with: preview.position))
+        XCTAssertEqual(moveTreePath(from: first, to: opened).map(\.nextToMove), [.black, .white, .black])
+        XCTAssertTrue(game.currentPosition === first)
+        XCTAssertEqual(events, 0)
+    }
+
+    func testConditionalPlanReplaysAfterTheRulesArriveEvenWhenTheFirstStoneLooksTheSame() throws {
+        let data = try freeHandicapFixture()
+        let game = Game(width: data.width, height: data.height, blackName: "Black", whiteName: "White",
+                        gameId: .OGS(data.gameId))
+        game.gamePhase = .play
+        let owner = data.players.white.id
+        let moves: [Move] = [.placeStone(0, 0), .placeStone(1, 1), .placeStone(2, 2), .placeStone(3, 3)]
+        let plan = try ConditionalMovePlan(gameID: data.gameId, ownerID: owner, rootMoveNumber: 0, paths: [moves])
+        XCTAssertTrue(game.setConditionalMovePlan(plan, expectedOwnerID: owner))
+        let provisional = try XCTUnwrap(game.conditionalMoveBranches.first?.position)
+        XCTAssertEqual(provisional[1, 1], .hasStone(.white))
+
+        game.gameData = data
+        let terminal = try XCTUnwrap(game.conditionalMoveBranches.first?.position)
+        let branch = moveTreePath(from: game.initialPosition, to: terminal)
+        XCTAssertEqual(branch.map(\.nextToMove), [.black, .black, .white, .black])
+        XCTAssertEqual(terminal[1, 1], .hasStone(.black))
+        XCTAssertEqual(terminal[3, 3], .hasStone(.white))
+        XCTAssertFalse(game.moveTree.isConditionalMovePosition(provisional))
+        XCTAssertTrue(game.setConditionalMovePlan(plan, expectedOwnerID: owner))
+        XCTAssertTrue(game.conditionalMoveBranches.first?.position === terminal)
+        XCTAssertTrue(game.currentPosition === game.initialPosition)
+        let reused = try game.makeMove(move: moves[0])
+        XCTAssertTrue(reused === branch.first)
+        XCTAssertEqual(reused.nextToMove, .black)
+    }
+
+    func testWhiteCanPlanAReplyOnlyOnceTheNextHandicapStoneGivesWhiteTheTurn() throws {
+        let data = try freeHandicapFixture()
+        let owner = data.players.white.id
+        let service = OGSService(previewState: .init(user: data.players.white, isLoggedIn: true))
+        let game = Game(ogsGame: data)
+        game.ogs = service
+        defer { withExtendedLifetime(service) {} }
+
+        let first = try game.makeMove(move: .placeStone(0, 0))
+        let second = try game.makeMove(move: .placeStone(1, 1), fromAnalyticsPosition: first)
+        let third = try game.makeMove(move: .placeStone(2, 2), fromAnalyticsPosition: second)
+        XCTAssertNil(game.conditionalMoveAdditionEffect(endingAt: third, ownerID: owner))
+        XCTAssertNil(game.conditionalMovePlanByAddingVariation(endingAt: third, ownerID: owner))
+
+        XCTAssertTrue(try game.makeMove(move: .placeStone(1, 1)) === second)
+        let reply = try game.makeMove(move: .placeStone(3, 3), fromAnalyticsPosition: third)
+        XCTAssertEqual(game.conditionalMoveAdditionEffect(endingAt: reply, ownerID: owner), .addsVariation)
+        let plan = try XCTUnwrap(game.conditionalMovePlanByAddingVariation(endingAt: reply, ownerID: owner))
+        XCTAssertEqual(plan.rootMoveNumber, 2)
+        XCTAssertEqual(plan.orderedPaths().first?.moves, [.placeStone(2, 2), .placeStone(3, 3)])
+        XCTAssertTrue(game.currentPosition === second)
+    }
+
     func testChatAnalysisReconstructionUsesSelfCaptureRuleAndKeepsMalformedLinesVisible() throws {
         var gameData = try loadGameFixture(id: 25_076_729)
         gameData.gameId = 246

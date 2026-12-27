@@ -371,6 +371,8 @@ class MoveTree: ObservableObject {
     ) -> Bool {
         existingPosition.previousPosition === fromPosition
             && existingPosition.lastMove == newPosition.lastMove
+            && existingPosition.nextToMove == newPosition.nextToMove
+            && existingPosition.captures == newPosition.captures
             && existingPosition.hasTheSamePosition(with: newPosition)
     }
 
@@ -592,7 +594,7 @@ class MoveTree: ObservableObject {
     func replaceConditionalVariations(
         from basePosition: BoardPosition,
         paths: [ConditionalMovePath],
-        allowsSelfCapture: Bool
+        rules: BoardPosition.PlayRules
     ) -> ConditionalVariationReplacementResult {
         guard contains(basePosition) else {
             return .rejected
@@ -665,10 +667,8 @@ class MoveTree: ObservableObject {
             var replayedPosition = basePosition
             var replayedPositions = [BoardPosition]()
             for move in path.moves {
-                guard let nextPosition = try? replayedPosition.makeMove(
-                    move: move,
-                    allowsSelfCapture: allowsSelfCapture
-                ) else {
+                let rule = rules.placement(from: replayedPosition)
+                guard let nextPosition = try? rule.position(after: move, from: replayedPosition) else {
                     replayedPositions = []
                     break
                 }
@@ -750,7 +750,7 @@ class MoveTree: ObservableObject {
         _ = replaceConditionalVariations(
             from: initialPosition,
             paths: [],
-            allowsSelfCapture: false
+            rules: .init()
         )
     }
     

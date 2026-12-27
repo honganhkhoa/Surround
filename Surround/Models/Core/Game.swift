@@ -125,6 +125,12 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         didSet {
             scoringRevision &+= 1
             if let data = gameData {
+                // A plan can arrive before the game rules. Rebuild its
+                // cached positions if the same moves now play differently.
+                if !conditionalMoveBranches.isEmpty, Self.playRules(for: oldValue) != playRules {
+                    moveTree.clearConditionalVariations()
+                    conditionalMoveBranches = []
+                }
                 self.gameName = data.gameName
                 self.blackPlayer = OGSUser.mergeUserInfoFromCache(user: self.blackPlayer, cachedUser: data.players.black)
                 self.whitePlayer = OGSUser.mergeUserInfoFromCache(user: self.whitePlayer, cachedUser: data.players.white)
@@ -641,13 +647,16 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
             .sink { [weak self] in self?.objectWillChange.send() }
     }
 
-    /// Free placement keeps Black on move until the last handicap stone.
+    private static func playRules(for data: OGSGame?) -> BoardPosition.PlayRules {
+        guard let data else { return .init() }
+        return .init(freeHandicapStones: data.freeHandicapPlacement ? data.handicap : 0,
+                     allowsSelfCapture: data.allowSelfCapture)
+    }
+
+    private var playRules: BoardPosition.PlayRules { Self.playRules(for: gameData) }
+
     func placementRule(from position: BoardPosition) -> BoardPosition.PlacementRule {
-        if let data = gameData, data.freeHandicapPlacement, data.handicap > 1,
-           position.lastMoveNumber < data.handicap - 1 {
-            return .freeHandicap
-        }
-        return gameData?.allowSelfCapture == true ? .selfCaptureAllowed : .standard
+        playRules.placement(from: position)
     }
 
     /// Apply the rules without registering a move or announcing it.
@@ -854,10 +863,7 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         endingAt position: BoardPosition,
         ownerID: Int
     ) -> ConditionalMovePlan? {
-        guard canEditConditionalMoves(ownerID: ownerID),
-              moveTree.contains(position),
-              let variation = moveTree.variation(to: position),
-              variation.basePosition === currentPosition else {
+        guard let variation = conditionalReplyVariation(endingAt: position, ownerID: ownerID) else {
             return nil
         }
 
@@ -879,10 +885,7 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         endingAt position: BoardPosition,
         ownerID: Int
     ) -> ConditionalMoveAdditionEffect? {
-        guard canEditConditionalMoves(ownerID: ownerID),
-              moveTree.contains(position),
-              let variation = moveTree.variation(to: position),
-              variation.basePosition === currentPosition else {
+        guard let variation = conditionalReplyVariation(endingAt: position, ownerID: ownerID) else {
             return nil
         }
 
@@ -963,6 +966,18 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         )
     }
 
+    /// A conditional pair must be an opponent's move and our reply. During
+    /// free placement Black may still have another stone to place instead.
+    /// Keep existing plans available for inspection and removal.
+    private func conditionalReplyVariation(endingAt position: BoardPosition, ownerID: Int) -> Variation? {
+        guard canEditConditionalMoves(ownerID: ownerID),
+              placementRule(from: currentPosition) != .freeHandicap,
+              moveTree.contains(position),
+              let variation = moveTree.variation(to: position),
+              variation.basePosition === currentPosition else { return nil }
+        return variation
+    }
+
     private func canEditConditionalMoves(ownerID: Int) -> Bool {
         guard let ogsID,
               ogs?.user?.id == ownerID,
@@ -1009,7 +1024,7 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         let replacementResult = moveTree.replaceConditionalVariations(
             from: basePosition,
             paths: paths,
-            allowsSelfCapture: gameData?.allowSelfCapture ?? false
+            rules: playRules
         )
         guard case .applied(let terminalPositions) = replacementResult else {
             return .rejected
@@ -1650,7 +1665,7 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
                 ), var variation = try? Variation(
                     basePosition: basePosition,
                     moves: moves,
-                    allowsSelfCapture: gameData?.allowSelfCapture ?? false
+                    rules: playRules
                 ) {
                     variation.markups = variationData.decodedMarkups(
                         boardWidth: width,
