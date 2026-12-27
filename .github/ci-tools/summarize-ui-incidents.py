@@ -9,6 +9,7 @@ import re
 CAUSES = {
     "crash": "simulator crash",
     "cancelledTouch": "cancelled touch",
+    "lateRelease": "late popover release",
     "queryTimeout": "query timeout",
     "lostConnection": "XCTest disconnect",
 }

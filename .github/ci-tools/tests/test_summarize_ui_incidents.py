@@ -61,6 +61,13 @@ class IncidentTests(unittest.TestCase):
         self.assertEqual(report.count("testLeavingAnalyze"), 1)
         self.assertIn("| failed |", report)
 
+    def test_late_release_recovery_keeps_the_original_assertion(self):
+        self.attempt["failures"] = [{"test": "DemoGameUITests/testGameTakesTouchesAfterLinkOverLockedThemeDemo()",
+                                     "failure": "XCTAssertTrue failed - A tap outside closes the popover"}]
+        self.status.update(exitCode=0, rerun={"causes": ["lateRelease"]})
+        self.status["attempts"].append({"exitCode": 0, "elapsedSeconds": 75})
+        self.assertIn("| assertion, late popover release | 182 + 75 | recovered |", self.report())
+
     def test_same_named_target_and_class_merge_console_and_result_bundle(self):
         selector = "SurroundUITests/SurroundUITests/testExample"
         self.attempt.update(failures=[{"test": "SurroundUITests/testExample()"}],

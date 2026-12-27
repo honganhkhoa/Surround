@@ -255,6 +255,11 @@ def xctest_line(end, message, level="Default"):
             "processID": 4555, "eventMessage": message}
 
 
+def animation_count_line(end, message):
+    """One of the app's lines about XCTest's count of running animations."""
+    return dict(xctest_line(end, message), subsystem="com.honganhkhoa.Surround", category="XCTestAnimationCount")
+
+
 def touch_lines(sender, attached, down=None, lifted=None, cancelled=None, drops=(), latent=False, touching=False):
     """backboardd's lines for one synthesized touch, at epoch times; no `down` is a typing touch.
     `touching` cancels it with its contact still touching."""
@@ -1086,6 +1091,40 @@ class DecisionTests(unittest.TestCase):
 
 
 class DemoDismissalTests(unittest.TestCase):
+    def test_only_a_single_link_dismissal_with_its_own_evidence_can_rerun(self):
+        failure, = DEMO_SUMMARY["testFailures"]
+        evidence = {DEMO_SELECTOR: {"lateRelease": {"springBoardUpAfterLiftMS": 350}}}
+        self.assertEqual(supervise.rerun_candidates(DEMO_SUMMARY, dismissals=evidence),
+                         ({DEMO_SELECTOR: {"lateRelease"}}, None))
+        different = dict(failure, failureText="Another assertion")
+        for summary in [dict(DEMO_SUMMARY, failedTests=2),
+                        dict(DEMO_SUMMARY, testFailures=[failure, failure]),
+                        dict(DEMO_SUMMARY, testFailures=[failure, different]),
+                        dict(DEMO_SUMMARY, testFailures=[different]),
+                        dict(DEMO_SUMMARY, testFailures=[dict(failure, targetName="Other")])]:
+            with self.subTest(summary=summary):
+                self.assertIsNone(supervise.rerun_candidates(summary, dismissals=evidence)[0])
+        largest = "GameControlUITests/testAtTheLargestTextSizeAHoldOpensThePopover"
+        summary = dict(DEMO_SUMMARY, testFailures=[dict(failure, testIdentifierString=largest + "()")])
+        other = {"SurroundUITests/" + largest: evidence[DEMO_SELECTOR]}
+        self.assertIsNone(supervise.rerun_candidates(summary, dismissals=other)[0])
+        self.assertIsNone(supervise.rerun_candidates(DEMO_SUMMARY, dismissals=other)[0])
+
+    def test_late_release_still_needs_time_and_a_clean_run(self):
+        def decide(remaining=173, reports=(), **changes):
+            attempt = dict(DecisionTests.ATTEMPT, failedTestSeconds={DEMO_SELECTOR: 72.518}, **changes)
+            return supervise.rerun_decision(attempt, DEMO_SUMMARY, None, reports, False, remaining, 300,
+                                            dismissals={DEMO_SELECTOR: {"lateRelease": {"sender": "0x1"}}})
+
+        self.assertEqual(decide(), ([DEMO_SELECTOR], None))
+        self.assertIsNone(decide(remaining=172)[0])
+        self.assertIsNone(decide(reports=[{"process": "Surround", "bundleID": None}])[0])
+        self.assertIsNone(decide(externalSignal=15)[0])
+        self.assertIsNone(decide(stoppedAtDeadline=True)[0])
+        self.assertIsNone(decide(consoleMarkers={"executionTimeAllowanceFailures": 1})[0])
+        busy = {DEMO_SELECTOR: "App event loop idle notification not received"}
+        self.assertIn("may be a hang", decide(appNotIdle=busy)[1])
+
     def test_only_the_final_tap_before_the_matching_assertion_counts(self):
         # An earlier opening and a later poll are both normal.
         earlier = [line.replace("65.", "55.") for line in DEMO_CONSOLE[2:9]]
@@ -2229,8 +2268,9 @@ class SupervisorProcessTests(unittest.TestCase):
         return [(line.split()[0], int(line.split()[1])) for line in path.read_text().splitlines()] if path.exists() else []
 
     def command(self, deadline=600, min_rerun=0, interrupt_grace=5, touch_log_limit=20, stall_scale=1,
-                watch_drops=False, watch_queries=False, watch_keyboard=False):
+                watch_drops=False, watch_queries=False, watch_keyboard=False, rerun_release=False):
         return [sys.executable, str(SCRIPT), "--simulator", UDID, "--deadline-seconds", str(deadline)] + (
+                ["--rerun-late-popover-release"] if rerun_release else []) + (
                 ["--watch-dropped-events"] if watch_drops else []) + (
                 ["--watch-keyboard-idle", KEYBOARD_SELECTOR] if watch_keyboard else []) + (
                 ["--watch-own-game-queries"] if watch_queries else []) + [
@@ -4117,6 +4157,13 @@ class SupervisorProcessTests(unittest.TestCase):
         (self.root / "step-log.ndjson").write_text(pace_log(
             stall("commit", start + 6, 4.0), stall("updateSequence", start + 10, 0.3),
             stall("commit", start + 11, 0.1), springboard_line(start - 4.686 + 15.5),
+            animation_count_line(start + 5, "Correcting XCTest's count of running animations"),
+            *(animation_count_line(start + 6, "An animation's start came twice: " + name)
+              for name in ("opacity", "no key path")),
+            *(animation_count_line(start + 7, "An animation's start came after its end: " + name)
+              for name in ("position", "bounds.size", "contentsTransform")),
+            *(animation_count_line(start + 8, "An animation's end came without a start: " + name)
+              for name in ("position", "bounds.size", "contentsTransform", "opacity")),
             *touch_lines("105F690000050", start + 12, start + 12.01, start + 12.2, start + 12.3)))
         result = self.run_supervisor({"first": {"exit": 0, "summary": PASSED_SUMMARY, "console": PASSING_CONSOLE}})
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -4127,8 +4174,10 @@ class SupervisorProcessTests(unittest.TestCase):
             "simctl", "spawn", UDID, "log", "show", "--start", "@{}".format(int(status["attempts"][0]["startedAt"] - 2)),
             "--signpost", "--style", "ndjson", "--predicate", supervise.STEP_LOG_PREDICATE]])
         self.assertEqual((step_log["query"]["exitCode"], step_log["counts"]),
-                         (0, {"lines": 10, "notes": 2, "unparsed": 0, "noBeginTime": 0}))
+                         (0, {"lines": 20, "notes": 2, "unparsed": 0, "noBeginTime": 0}))
         self.assertEqual(step_log["query"]["limitSeconds"], supervise.REPORT_QUERY_LIMIT_SECONDS)
+        self.assertEqual(step_log["animationCount"],
+                         {"launches": 1, "startsTwice": 2, "startsAfterEnd": 3, "endsWithoutStart": 4})
         timed, skipped = step_log["pace"]["tests"]
         self.assertEqual((timed["test"], timed["outcome"], timed["launchCommits"]), (CANCELLED_SELECTOR, "passed", [4.0]))
         self.assertEqual((timed["updateSequence"]["n"], timed["commit"]["n"], timed["commit"]["max"]), (1, 1, 0.1))
@@ -4157,7 +4206,7 @@ class SupervisorProcessTests(unittest.TestCase):
         self.assertEqual((self.diagnostics / "simulator-step-log.ndjson").read_text(),
                          (self.root / "step-log.ndjson").read_text())
 
-    def test_late_demo_release_is_reported_only_after_failure_and_never_retried(self):
+    def test_late_demo_release_is_diagnostic_only_by_default(self):
         self.env["TZ"] = "UTC"
         begin = datetime(2026, 12, 24, 14, 7, 47, 645000, tzinfo=timezone.utc).timestamp()
         log = pace_log(*dismissal_lines(begin))
@@ -4176,6 +4225,55 @@ class SupervisorProcessTests(unittest.TestCase):
             "simctl", "spawn", UDID, "log", "show", "--start", "@{}".format(int(begin)),
             "--end", "@{}".format(int(begin + 5.47) + 1), "--style", "ndjson",
             "--predicate", supervise.DISMISSAL_LOG_PREDICATE]])
+
+    def run_dismissal(self, rerun, selector=DEMO_SELECTOR, **dispatch):
+        self.env["TZ"] = "UTC"
+        begin = datetime(2026, 12, 24, 14, 7, 47, 645000, tzinfo=timezone.utc).timestamp()
+        (self.root / "dismissal-log.ndjson").write_text(pace_log(*dismissal_lines(begin, **dispatch)))
+        case = "-[{}.{} {}]".format(*selector.split("/"))
+        console = [line.replace(DEMO_CASE.strip("'"), case) for line in DEMO_CONSOLE]
+        failure = dict(DEMO_SUMMARY["testFailures"][0], testIdentifierString=selector.split("/", 1)[1] + "()")
+        first = {"exit": 65, "summary": dict(DEMO_SUMMARY, testFailures=[failure]), "console": console}
+        return self.run_supervisor({"first": first, "rerun": rerun}, rerun_release=True)
+
+    def test_late_release_reruns_only_the_failed_link_and_keeps_the_trace_after_recovery(self):
+        menu = "SurroundUITests/GameControlUITests/testALinkClosesWhateverCoversTheWindow"
+        result = self.run_dismissal({"exit": 0, "summary": PASSED_SUMMARY,
+                                     "console": result_lines(menu, "passed")}, selector=menu)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn(b"::warning title=Late popover release recovered::", result.stdout)
+        first, rerun = self.calls()
+        self.assertEqual([option for option in rerun if "-testing" in option], ["-only-testing:" + menu])
+        status = self.status()
+        self.assertEqual(status["rerun"]["causes"], ["lateRelease"])
+        self.assertEqual(status["rerun"]["neededSeconds"], 173)
+        record = status["stepLog"]["demoDismissals"][menu]
+        self.assertEqual(record["lateRelease"]["springBoardUpAfterLiftMS"], 350)
+        self.assertEqual((self.diagnostics / record["log"]).read_bytes(),
+                         (self.root / "dismissal-log.ndjson").read_bytes())
+        self.assertEqual(len([c for c in self.calls("xcrun.jsonl") if "_UISystemGestureWindow" in c[-1]]), 1)
+
+    def test_a_second_late_release_stays_red_and_keeps_both_traces_without_rereading_the_first(self):
+        result = self.run_dismissal({"exit": 65, "summary": DEMO_SUMMARY, "console": DEMO_CONSOLE})
+        self.assertEqual(result.returncode, 65, result.stdout)
+        self.assertEqual(len(self.calls()), 2)
+        records = self.status()["stepLog"]["demoDismissals"]
+        self.assertEqual(set(records), {DEMO_SELECTOR, "rerun " + DEMO_SELECTOR})
+        self.assertEqual(len({r["log"] for r in records.values()}), 2)
+        self.assertEqual(len([c for c in self.calls("xcrun.jsonl") if "_UISystemGestureWindow" in c[-1]]), 2)
+
+    def test_an_on_time_release_cannot_rerun_the_assertion(self):
+        result = self.run_dismissal({}, system=(.047, .130))
+        self.assertEqual(result.returncode, 65, result.stdout)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertNotIn("lateRelease", self.status()["stepLog"]["demoDismissals"][DEMO_SELECTOR])
+        self.assertEqual(len([c for c in self.calls("xcrun.jsonl") if "_UISystemGestureWindow" in c[-1]]), 1)
+
+    def test_late_release_needs_the_same_test_to_pass(self):
+        result = self.run_dismissal({"exit": 0, "summary": PASSED_SUMMARY,
+                                     "console": result_lines(QUERY_SELECTOR, "passed")})
+        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual(result.returncode, 65, result.stdout)
 
     def test_a_failed_step_reads_springboard_inside_its_failed_tests_touches(self):
         self.env["TZ"] = "UTC"

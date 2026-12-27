@@ -9,7 +9,8 @@ SIGKILL, so xcodebuild can still finish its result bundle inside the CI step
 limit. DIR keeps every step's console, status.json, the host's `top` and
 `vm_stat` samples, and the stacks sampled while an XCTest activity stalled;
 once the outcome is final, status.json also gets what the simulator's log
-says of the step: the app's pace, SpringBoard's minute ticks and the touches.
+says of the step: the app's pace, SpringBoard's minute ticks, the touches and
+the corrections of XCTest's animation count.
 When the first run fails, DIR also keeps the crash reports and
 CoreSimulator.log lines written during it, and status.json the rerun
 decision; a failed rerun adds its own under a rerun- prefix, and a failed
@@ -17,8 +18,9 @@ step keeps the log lines read at its end. None of that decides anything but
 the rerun. Tests are rerun
 once, into NAME-Rerun.xcresult, only when every failure is a test crashed by
 SIGTERM or SIGKILL, XCTest timing out while it evaluated a UI query, XCTest
-losing its connection to the app under a UI query, or a failure of a test
-during which the simulator cancelled a synthesized touch; neither the app nor
+losing its connection to the app under a UI query, a failure of a test
+during which the simulator cancelled a synthesized touch, or a single
+confirmed late popover release with --rerun-late-popover-release. Neither the app nor
 its test runner left a crash report, but the app's when XCTest's own in-app
 code raised its exception under a failed UI query; and, for a crash, a
 SimRenderServer crash report or CoreSimulator's rendering-service recovery
@@ -352,23 +354,26 @@ def lost_connection_pids(summary):
 
 
 def tests_needing_touch_evidence(summary, tap_timeouts=None):
-    """The failed tests with a failure whose text names no cause: only a
-    touch the simulator cancelled during the test can still have one rerun."""
+    """The failed tests whose failure text alone does not identify a cause."""
     return sorted({selector_of(failure) for failure in summary.get("testFailures") or []
                    if selector_of(failure) and cause_of(failure, tap_timeouts) is None})
 
 
-def rerun_candidates(summary, cancelled=(), unread=None, tap_timeouts=None):
+def rerun_candidates(summary, cancelled=(), unread=None, tap_timeouts=None, dismissals=None):
     """Return ({selector: causes}, None) when every failure is a signal crash,
     a UI query timeout, a connection to the app lost under a UI query, or in
     one of the `cancelled` tests, during which the simulator cancelled a
-    touch; else (None, reason). A cause is "crash", "queryTimeout",
-    "lostConnection" or "cancelledTouch". `unread` says why the simulator's
+    touch. A late release can explain only a single matching assertion.
+    Otherwise return (None, reason). `unread` says why the simulator's
     log was not read: a failure whose text names no cause then ends the reason
     with it, since the log could not say whether a touch was cancelled."""
     failures = summary.get("testFailures") or []
     if not failures:
         return None, "the result bundle records no test failure"
+    if dismissals:
+        test = sole_dismissal(summary)
+        if test and dismissals.get(test, {}).get("lateRelease"):
+            return {test: {"lateRelease"}}, None
     tests = {}
     for failure in failures:
         selector = selector_of(failure)
@@ -393,7 +398,7 @@ def rerun_candidates(summary, cancelled=(), unread=None, tap_timeouts=None):
 def rerun_seconds(tests, durations, min_rerun):
     """The time a rerun of `tests` ({selector: causes}) needs before the deadline.
 
-    A rerun after a query timeout, a lost connection or a cancelled touch needs
+    A rerun after a query timeout, a lost connection or a touch fault needs
     xcodebuild's overhead plus the time each test ran in the first attempt,
     until it failed. A long journey that failed early can take longer to pass;
     the deadline then stops the rerun, and the step fails as it would have
@@ -790,12 +795,11 @@ def vm_uptime_seconds():
 
 
 def rerun_decision(attempt, summary, summary_error, reports, recovered, remaining, min_rerun, cancelled=(),
-                   unread=None):
+                   unread=None, dismissals=None):
     """Return (tests, None) to rerun, or (None, reason).
 
-    An assertion is rerun only in a `cancelled` test: one during which the
-    simulator's log shows it cancelled a touch. `unread` says why that log
-    was not read, for the reason.
+    An assertion needs a cancelled touch during that test or a late release
+    on the exact outside tap. `unread` says why the cancellation log was not read.
     """
     if attempt["externalSignal"]:
         return None, "the step was interrupted"
@@ -803,7 +807,7 @@ def rerun_decision(attempt, summary, summary_error, reports, recovered, remainin
         return None, "the step reached its deadline"
     if summary is None:
         return None, "the result bundle could not be read: " + (summary_error or "unknown error")
-    tests, reason = rerun_candidates(summary, cancelled, unread, attempt.get("tapQueryTimeouts"))
+    tests, reason = rerun_candidates(summary, cancelled, unread, attempt.get("tapQueryTimeouts"), dismissals)
     if reason:
         return None, reason
     if attempt["consoleMarkers"].get("executionTimeAllowanceFailures"):
@@ -815,10 +819,12 @@ def rerun_decision(attempt, summary, summary_error, reports, recovered, remainin
             and not any(report["process"] == SIMULATOR_CRASH_PROCESS for report in reports)):
         return None, "no SimRenderServer crash report or rendering-service recovery appeared"
     not_idle = attempt.get("appNotIdle") or {}
-    for test in sorted(tests):
-        if tests[test] & {"queryTimeout", "lostConnection"} and test in not_idle:
-            return None, "the app did not go idle before {} failed (\"{}\"), so its {} may be a hang".format(
-                test, not_idle[test], "query timeout" if "queryTimeout" in tests[test] else "lost connection")
+    for test in sorted(tests.keys() & not_idle.keys()):
+        for cause, label in (("queryTimeout", "query timeout"), ("lostConnection", "lost connection"),
+                             ("lateRelease", "popover dismissal failure")):
+            if cause in tests[test]:
+                return None, "the app did not go idle before {} failed (\"{}\"), so its {} may be a hang".format(
+                    test, not_idle[test], label)
     needed = rerun_seconds(tests, attempt.get("failedTestSeconds") or {}, min_rerun)
     if remaining < needed:
         return None, "only {:.0f} s remain before the deadline, and the rerun needs {:.0f} s".format(
@@ -826,10 +832,9 @@ def rerun_decision(attempt, summary, summary_error, reports, recovered, remainin
     return sorted(tests), None
 
 
-# Everything from here to the Supervisor class only records what a step was
-# doing. None of it changes a pass, a fail or a rerun, and it runs beside
-# every step, passing ones too, so that a failure's numbers can be read
-# against a baseline.
+# The diagnostic watches run beside passing steps too, so that a failure's
+# numbers can be read against a baseline. Only the separate dismissal log
+# read below can supply evidence for a late release rerun.
 #
 # The host: `top` and `vm_stat` every HOST_SAMPLE_SECONDS for the whole step.
 # vm_stat prints its header again every 21 rows, and the row after each header
@@ -1061,12 +1066,25 @@ MINUTE_TICK_PREDICATE = ('process == "SpringBoard" AND subsystem == "com.apple.S
                          'AND category == "StatusBarish" AND (eventMessage == "{}" OR eventMessage == "{}")'
                          ).format(MINUTE_CALLBACK, MINUTE_TICK_WITHOUT_CALLBACK)
 LATE_MINUTE_SECONDS = 1.0
+# The app's lines about XCTest's count of running animations
+# (XCTestAnimationCount; TESTING.md): the launches that found XCTest's counter,
+# the starts that came twice or after their end, which could have left XCTest
+# waiting at every action, and the ends that came before their animation's
+# start. An end that only finds the count at zero has no line. The lines
+# decide nothing.
+ANIMATION_COUNT_PREDICATE = 'process == "Surround" AND category == "XCTestAnimationCount"'
+ANIMATION_COUNT_LINES = (("launches", "Correcting XCTest's count of running animations"),
+                         ("startsTwice", "An animation's start came twice: "),
+                         ("startsAfterEnd", "An animation's start came after its end: "),
+                         ("endsWithoutStart", "An animation's end came without a start: "))
 # The step's log is read once at its end, pass or fail: the app's pace,
-# SpringBoard's minute ticks and every touch, so that a failure's numbers
-# have a baseline. A step with no failure keeps no lines. A read cut at its
-# limit records how much it had written and the time of its last whole entry,
-# which shows what limit would have been enough.
-STEP_LOG_PREDICATE = "({}) OR ({}) OR ({})".format(PACE_PREDICATE, MINUTE_TICK_PREDICATE, TOUCH_LOG_PREDICATE)
+# SpringBoard's minute ticks, every touch and the corrections of XCTest's
+# animation count, so that a failure's numbers have a baseline. A step with no
+# failure keeps no lines. A read cut at its limit records how much it had
+# written and the time of its last whole entry, which shows what limit would
+# have been enough.
+STEP_LOG_PREDICATE = "({}) OR ({}) OR ({}) OR ({})".format(
+    PACE_PREDICATE, MINUTE_TICK_PREDICATE, TOUCH_LOG_PREDICATE, ANIMATION_COUNT_PREDICATE)
 TOUCHES_LISTED = 20
 # SpringBoard's own lines, read once a step has failed, for each failed test
 # in which a touch went down, to find SpringBoard's longest silence inside
@@ -1084,12 +1102,12 @@ SPRINGBOARD_LOG_SECONDS = 600
 SPRINGBOARD_SILENCE_KEPT_SECONDS = 1.0
 SPRINGBOARD_READS = 5
 TOUCH_SILENCES_LISTED = 5
-# The three demo links exercise a single outside tap. In runs 455 and
-# 493 the app's window got the release, but SpringBoard dispatched it
-# after the virtual touchscreen detached. Read just the final tap and
-# its polls, after the step has failed. Keep this out of the rerun rules.
+# In runs 455, 493, 506 and 514 a link over a demo or game menu left a
+# playable game. On dismissal the app's window got the release before the
+# virtual touchscreen detached, but SpringBoard dispatched it afterwards.
 DEMO_LINKS = {"SurroundUITests/DemoGameUITests/testGameTakesTouchesAfterLinkOver" + route
               for route in ("HomeAllThemesDemo", "HomeAppearanceDemo", "LockedThemeDemo")}
+DISMISSAL_LINKS = DEMO_LINKS | {"SurroundUITests/GameControlUITests/testALinkClosesWhateverCoversTheWindow"}
 DISMISSAL_FAILURE = "XCTAssertTrue failed - A tap outside closes the popover"
 TIMED_ACTIVITY = re.compile(r"^\s*t\s*=\s*(\d+(?:\.\d+)?)s\s+(.+?)\s*$")
 DISMISSAL_TARGET = '"PopoverDismissRegion" Other'
@@ -1111,16 +1129,17 @@ TOUCH_DETACHED = re.compile(r"^digitizer detached \(sender ([0-9A-Fa-f]+)\)")
 # were idle and got no answer, while the app answered all 14 requests to say
 # when its main run loop was idle, nine within a tenth of a second and the
 # slowest after 4.3 s, and XCTest logged stops of animations it never saw
-# start. In the first hosted run's iOS 18.6 idle waits, 60 s each that ended
-# with "App animations complete notification not received", the app's main
-# thread sat in its run loop in every sample. So the requests and replies of
-# each kind are counted over the wait, with the first request for animations
-# that got no reply. They are Default and Error lines. Only the
+# start (XCTestAnimationCount now keeps those from XCTest's counter). In the
+# first hosted run's iOS 18.6 idle waits, 60 s each that ended with "App
+# animations complete notification not received", the app's main thread sat in
+# its run loop in every sample. So the requests and replies of each kind are
+# counted over the wait, with the first request for animations that got no
+# reply. They are Default and Error lines. Only the
 # IDLE_WAIT_READS longest waits are read, reserving one read per keyboard
 # attempt with a prolonged wait when that watch is on.
 XCTEST_IDLE_PREDICATE = ('process == "Surround" AND subsystem == "com.apple.dt.xctest" AND '
                          '(eventMessage CONTAINS "idle" OR eventMessage CONTAINS "animationDidStop without")')
-KEYBOARD_PREDICATE = ('(' + XCTEST_IDLE_PREDICATE + ') OR '
+KEYBOARD_PREDICATE = ('(' + XCTEST_IDLE_PREDICATE + ') OR (' + ANIMATION_COUNT_PREDICATE + ') OR '
                       '(process == "Surround" AND category == "KeyboardInvestigation")')
 XCTEST_IDLE_LINES = (
     ("animationsIdleRequests", "Received request to notify when animations are idle"),
@@ -2499,9 +2518,10 @@ def idle_wait_logs(simulator, waits, output, budget, stopped, keep):
 
 def read_step_log(simulator, since, windows, output, limit, stopped):
     """(status.json's stepLog, the step's touches): the simulator's log since
-    `since`, read once: the app's pace, SpringBoard's minute ticks and every
-    touch; never raises. A read cut at its limit records its size and its last
-    whole entry, which shows how far it got."""
+    `since`, read once: the app's pace, SpringBoard's minute ticks, every touch
+    and the corrections of XCTest's animation count; never raises. A read cut
+    at its limit records its size and its last whole entry, which shows how far
+    it got."""
     seconds, begun = time.time() - since, utc_stamp()
     command = ["xcrun", "simctl", "spawn", simulator, "log", "show", "--start", "@{}".format(int(since)),
                "--signpost", "--style", "ndjson", "--predicate", STEP_LOG_PREDICATE]
@@ -2532,7 +2552,19 @@ def read_step_log(simulator, since, windows, output, limit, stopped):
     record["pace"] = pace_report(stalls, renderbox, windows, host_ticks_per_second() or FALLBACK_TICKS_PER_SECOND)
     record["springBoardMinuteTicks"] = minute_ticks(entries, windows)
     record["touches"] = step_touches(sessions, windows)
+    record["animationCount"] = {name: sum(message.startswith(line) for _, message in entries)
+                                for name, line in ANIMATION_COUNT_LINES}
     return record, sessions
+
+
+def sole_dismissal(summary):
+    """The only test a late release could explain, before reading the console and log."""
+    failures = summary.get("testFailures") or []
+    if summary.get("failedTests") == 1 and len(failures) == 1:
+        test = selector_of(failures[0])
+        if test in DISMISSAL_LINKS and failures[0].get("failureText") == DISMISSAL_FAILURE:
+            return test
+    return None
 
 
 def dismissal_window(lines, test):
@@ -2621,19 +2653,21 @@ def dismissal_dispatch(entries, begin, idle, end):
                 springBoardUpAfterLiftMS=round((sb_up - lift) * 1000))
 
 
-def demo_dismissal_logs(simulator, attempts, output, budget, stopped):
-    """One short simulator log read per matching failed demo route and attempt."""
-    found = {}
+def demo_dismissal_logs(simulator, attempts, output, budget, stopped, previous=None):
+    """Read each failed link's outside tap once, preserving earlier evidence on a rerun."""
+    found = dict(previous or {})
     for attempt, prefix in zip(attempts, ("", "rerun-")):
         failures = {}
         for failure in attempt.get("failures", []):
             test = (failure.get("target") or "") + "/" + (failure.get("test") or "").removesuffix("()")
-            if test in DEMO_LINKS:
+            if test in DISMISSAL_LINKS:
                 failures.setdefault(test, []).append(failure.get("failure"))
         for test, messages in failures.items():
             if messages != [DISMISSAL_FAILURE]:
                 continue
             name = ("rerun " if prefix else "") + test
+            if name in found:
+                continue
             try:
                 with (output / (prefix + "console.log")).open(errors="replace") as lines:
                     window = dismissal_window(lines, test)
@@ -2670,40 +2704,43 @@ def demo_dismissal_logs(simulator, attempts, output, budget, stopped):
 
 def step_reports(supervisor, args, status, output, failed, idle_waits=()):
     """Read what the simulator's log says of the step once its outcome is
-    final: the app's pace, SpringBoard's minute ticks and the step's touches,
-    XCTest's idle requests and replies over its long idle waits, and, when the
-    step failed, SpringBoard's silences and the dispatches of failed demo
-    dismissals. It decides nothing. Each read may take report_limit(), and
-    all end by REPORT_MARGIN_SECONDS past the deadline and stop at a signal;
-    the simulator is not booted for them. A failed step keeps its lines.
-    A keyboard attempt with prolonged waits keeps its trace even on success."""
+    final: the app's pace, SpringBoard's minute ticks, the step's touches and
+    the corrections of XCTest's animation count, XCTest's idle requests and
+    replies over its long idle waits, and, when the step failed, SpringBoard's
+    silences and any dismissal dispatches not already read for a rerun. It
+    decides nothing. Each read may take report_limit(), and all end by
+    REPORT_MARGIN_SECONDS past the deadline and stop at a signal; the simulator
+    is not booted for them. A failed step keeps its lines. A keyboard attempt
+    with prolonged waits keeps its trace even on success."""
     attempts = status["attempts"]
+    step = status.setdefault("stepLog", {})
     stopped = lambda: bool(supervisor.external_signals)
     budget = lambda: supervisor.remaining() + REPORT_MARGIN_SECONDS
     left = budget()
     if not attempts or attempts[0].get("startedAt") is None:
-        status["stepLog"] = {"notRead": "no attempt ran"}
+        step["notRead"] = "no attempt ran"
     elif left < REPORT_MINIMUM_SECONDS:
-        status["stepLog"] = {"notRead": "only {:.0f} s remained of the step's margin".format(max(0, left))}
+        step["notRead"] = "only {:.0f} s remained of the step's margin".format(max(0, left))
     else:
         since = attempts[0]["startedAt"] - 2
         windows = report_windows(attempts)
         path = output / "simulator-step-log.ndjson"
-        status["stepLog"], sessions = read_step_log(args.simulator, since, windows, path,
-                                                    report_limit(time.time() - since, left), stopped)
+        report, sessions = read_step_log(args.simulator, since, windows, path,
+                                         report_limit(time.time() - since, left), stopped)
+        step.update(report)
         # A read cut at its limit leaves the failed tests' touches to reads of their own windows; a
         # simulator that is not booted or a signal leaves nothing to read.
-        timed_out = (status["stepLog"].get("notRead") or "").startswith("timed out")
-        if failed and ("notRead" not in status["stepLog"] or timed_out):
-            status["stepLog"]["springBoardSilences"] = springboard_silences(
+        timed_out = (step.get("notRead") or "").startswith("timed out")
+        if failed and ("notRead" not in step or timed_out):
+            step["springBoardSilences"] = springboard_silences(
                 args.simulator, windows, None if timed_out else sessions, output, budget, stopped)
         if not failed:
             discard(path)
     status["idleWaits"] = idle_wait_logs(args.simulator, idle_waits, output, budget, stopped, keep=failed)
     if failed:
-        dismissals = demo_dismissal_logs(args.simulator, attempts, output, budget, stopped)
+        dismissals = demo_dismissal_logs(args.simulator, attempts, output, budget, stopped, step.get("demoDismissals"))
         if dismissals:
-            status["stepLog"]["demoDismissals"] = dismissals
+            step["demoDismissals"] = dismissals
 
 
 
@@ -3055,13 +3092,16 @@ def cause_summary(causes, reports):
     parts = ([crash_summary(reports)] if "crash" in causes else []) + (
         ["a UI query timed out"] if "queryTimeout" in causes else []) + (
         ["XCTest's own code ended the app"] if ended else []) + (
-        ["the simulator cancelled a touch"] if "cancelledTouch" in causes else [])
+        ["the simulator cancelled a touch"] if "cancelledTouch" in causes else []) + (
+        ["SpringBoard dispatched the popover release after touchscreen detach"] if "lateRelease" in causes else [])
     summary = " and ".join(parts)
     return summary[:1].upper() + summary[1:]
 
 
 def cause_title(causes):
     """The annotation's title: the cause that asks most of a rerun comes first."""
+    if "lateRelease" in causes:
+        return "Late popover release"
     if "crash" in causes:
         return "Simulator crash"
     if "queryTimeout" in causes:
@@ -3070,6 +3110,8 @@ def cause_title(causes):
 
 
 def cause_phrase(causes):
+    if "lateRelease" in causes:
+        return "a late popover release"
     if "crash" in causes:
         return "a simulator crash"
     if "queryTimeout" in causes:
@@ -3194,15 +3236,30 @@ def collect_failure(supervisor, args, bundle, attempt, report_dirs, since, statu
     status["crashReports"] = reports
     status["coreSimulatorRecovery"] = recovered
 
-    def rerun_with(cancelled, unread=None):
+    def rerun_with(cancelled, unread=None, dismissals=None):
         """The decision when the log names a touch in each `cancelled` test, and the seconds left."""
         remaining = supervisor.remaining()
         tests, reason = rerun_decision(attempt, summary, summary_error, reports, recovered,
-                                       remaining, args.min_rerun_seconds, cancelled, unread)
+                                       remaining, args.min_rerun_seconds, cancelled, unread, dismissals)
         return tests, reason, remaining
 
     cancelled, unread = touch_evidence(supervisor, args, summary, attempt, output, status, rerun_with)
-    tests, reason, remaining = rerun_with(cancelled, unread)
+    # Keep the ordinary cancellation path separate. Only an exact, sole
+    # assertion can use this narrower read, within the original deadline.
+    # Reserve the rerun time and check the clock again after the read.
+    dismissals = None
+    test = sole_dismissal(summary) if args.rerun_late_popover_release and summary else None
+    if (test and not cancelled and not unread and not attempt["externalSignal"] and not attempt["stoppedAtDeadline"]
+            and set(attempt["failedTestSeconds"]) == {test}
+            and [t["test"] for t in attempt["tests"] if t["outcome"] == "failed"] == [test]):
+        needed = rerun_seconds({test: {"lateRelease"}}, attempt["failedTestSeconds"], args.min_rerun_seconds)
+        budget = lambda: supervisor.remaining() - needed
+        if budget() >= REPORT_MINIMUM_SECONDS and not supervisor.external_signals:
+            dismissals = demo_dismissal_logs(args.simulator, [attempt], output, budget,
+                                             lambda: bool(supervisor.external_signals))
+            if dismissals:
+                status["stepLog"] = {"demoDismissals": dismissals}
+    tests, reason, remaining = rerun_with(cancelled, unread, dismissals)
     if supervisor.external_signals:
         # An outside signal also ends the wait for a simulator booted for its log.
         tests, reason = None, "the step was interrupted"
@@ -3211,7 +3268,8 @@ def collect_failure(supervisor, args, bundle, attempt, report_dirs, since, statu
     status["crashSummary"] = status["causeSummary"] = None
     if not tests:
         return None, None, None
-    candidates = rerun_candidates(summary, cancelled, tap_timeouts=attempt.get("tapQueryTimeouts"))[0]
+    candidates = rerun_candidates(summary, cancelled, tap_timeouts=attempt.get("tapQueryTimeouts"),
+                                  dismissals=dismissals)[0]
     causes = sorted(set().union(*candidates.values()))
     needed = rerun_seconds(candidates, attempt["failedTestSeconds"], args.min_rerun_seconds)
     status["rerun"].update(causes=causes, neededSeconds=round(needed))
@@ -3377,12 +3435,14 @@ def run(args):
         # and its rerun can only skip. A skip therefore counts for a test that a
         # crash alone failed, when the console names that test as skipped: the
         # crash explains the failure. After any other cause the app may be at
-        # fault, and a test that skipped has not checked it.
+        # fault, and a test that skipped has not checked it. For a late
+        # release require the console to name the same test as passing.
         ended = {entry["test"]: entry["outcome"] for entry in rerun["tests"]}
         skipped = [test for test in tests if tests[test] == {"crash"} and ended.get(test) == "skipped"]
         passed = (rerun_summary or {}).get("passedTests") or 0
         if (rerun["exitCode"] == 0 and not rerun["stoppedAtDeadline"] and not supervisor.external_signals
                 and rerun_summary is not None and rerun_summary.get("failedTests") == 0
+                and all(ended.get(test) == "passed" for test in tests if "lateRelease" in tests[test])
                 and passed + len(skipped) >= len(tests)):
             outcome = ("it passed" if not skipped else "it skipped" if not passed
                        else "{} passed and {} skipped".format(passed, len(skipped)))
@@ -3487,6 +3547,9 @@ def main():
     parser.add_argument("--watch-dropped-events", action="store_true",
                         help="Stream backboardd's category Common and sample SpringBoard and the app when it "
                              "drops touch events")
+    parser.add_argument("--rerun-late-popover-release", action="store_true",
+                        help="Rerun a single failed game link test if SpringBoard dispatched the outside tap's "
+                             "release after the virtual touchscreen detached")
     parser.add_argument("--interrupt-grace-seconds", type=float, default=90)
     parser.add_argument("--terminate-grace-seconds", type=float, default=15)
     parser.add_argument("--report-directory", action="append", default=None)
