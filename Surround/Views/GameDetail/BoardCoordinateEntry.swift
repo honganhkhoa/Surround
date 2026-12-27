@@ -255,7 +255,13 @@ struct ScoringCoordinateEntry: View {
                 .accessibilityIdentifier("game.scoring.points")
         }
         .scrollBounceBehavior(.basedOnSize)
+        #if targetEnvironment(macCatalyst)
+        // Fit the summary and three rows of coordinates in the space
+        // vacated by the picker and field. Keep the diagram in place.
+        .frame(height: 48)
+        #else
         .frame(height: 64)
+        #endif
     }
 
     var body: some View {
