@@ -160,9 +160,7 @@ struct PreferredSettingsView: View {
     private func preferredSettingCard(_ setting: OGSChallengeTemplate) -> some View {
         let busy = openChallengeCancellableBySetting[setting] != nil || deleteSettingCancellableBySetting[setting] != nil
         return VStack {
-            ZStack(alignment: .topTrailing) {
-                ChallengeCell(challenge: setting, hidePlayerDetails: true)
-                    .padding()
+            ChallengeCell(challenge: setting, hidePlayerDetails: true) {
                 HStack(spacing: 8) {
                     if !setting.rengo {
                         cardIconButton(
@@ -183,9 +181,9 @@ struct PreferredSettingsView: View {
                     }
                 }
                 .disabled(busy)
-                .padding(.top, 10)
-                .padding(.trailing, 10)
             }
+            .padding(.horizontal)
+            .padding(.vertical, 12)
             Divider()
             Button(action: {
                 createChallenge(for: setting, opponent: nil)

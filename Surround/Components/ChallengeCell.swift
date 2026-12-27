@@ -387,14 +387,23 @@ struct RengoActions: View {
     }
 }
 
-struct ChallengeCell: View {
+struct ChallengeCell<SettingActions: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject var nav: NavigationService
     @Environment(\.openPlayerProfile) private var openPlayerProfile
     @Environment(\.activityCellActions) private var activityCellActions
     var challenge: any OGSChallenge
-    var hidePlayerDetails: Bool = false
+    let hidePlayerDetails: Bool
+    private let settingActions: SettingActions
+
+    init(challenge: any OGSChallenge, hidePlayerDetails: Bool = false,
+         @ViewBuilder settingActions: () -> SettingActions = { EmptyView() }) {
+        self.challenge = challenge
+        self.hidePlayerDetails = hidePlayerDetails
+        self.settingActions = settingActions()
+    }
+
     @State var ogsRequestCancellable: AnyCancellable?
     @State private var draftAccessibilityID = UUID()
 
@@ -509,9 +518,13 @@ struct ChallengeCell: View {
         
         return VStack {
             if hidePlayerDetails {
-                Text(challenge.game.name)
-                    .font(.headline)
-                    .leadingAlignedInScrollView()
+                HStack(spacing: 8) {
+                    Text(verbatim: challenge.game.name)
+                        .font(.headline)
+                        .leadingAlignedInScrollView()
+                    settingActions
+                        .fixedSize()
+                }
                 if challenge.game.isPrivate {
                     Text("Private")
                         .italic()
