@@ -213,7 +213,7 @@ struct GameCommands: Commands {
             Toggle("Chat", isOn: toggled(\.chat) { $0.toolbar.setChat($1) })
                 .keyboardShortcut("c", modifiers: [.command, .option])
                 .disabled(!showsTools)
-            Toggle(selection?.playback == true ? "Playback" : "Analysis",
+            Toggle(selection?.playback == true ? String(localized: "Playback") : String(localized: "Analysis"),
                    isOn: toggled(\.analysis) { $0.toolbar.setAnalysis($1) })
                 .keyboardShortcut("a", modifiers: [.command, .option])
                 .disabled(!showsTools)

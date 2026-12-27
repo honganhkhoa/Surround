@@ -2234,6 +2234,28 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(message.exists)
     }
 
+    func testMacViewMenuNamesPlaybackWhenAnalysisIsDisabled() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.gameAnalysis.rawValue,
+            Contract.analysisDisabledLaunchArgument,
+        ], size: CGSize(width: 1200, height: 760), screen: id.gameBoard)
+        let bar = element(id.gameAnalyzeControlBar, in: app)
+        let bottom = macCommand("View", "Playback Along the Bottom", in: app)
+        let items = app.menuBars.menuBarItems["View"].firstMatch.menuItems
+        XCTAssertTrue(items["Playback"].firstMatch.isEnabled)
+        XCTAssertTrue(items["Swap Chat and Playback"].firstMatch.exists)
+        XCTAssertFalse(items["Swap Chat and Analysis"].firstMatch.exists)
+        XCTAssertFalse(items["Analysis Along the Bottom"].firstMatch.exists)
+        XCTAssertTrue(bottom.isEnabled)
+        bottom.click()
+        let board = element(id.gameBoard, in: app)
+        XCTAssertTrue(pollUntil(timeout: 8) { bar.frame.minY >= board.frame.maxY })
+        keepWindowScreenshots("Playback below a game with Analysis disabled", in: app)
+    }
+
     func testMacDirectGameLaunchKeepsEachToolbarButton() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

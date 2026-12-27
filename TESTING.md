@@ -1124,6 +1124,7 @@ The Mac game and form checks also run offline.
 
 ```sh
 -only-testing:SurroundUITests/SurroundUITests/testMacGameLayoutMovesPanelsAndRemembersPositions \
+-only-testing:SurroundUITests/SurroundUITests/testMacViewMenuNamesPlaybackWhenAnalysisIsDisabled \
 -only-testing:SurroundUITests/SurroundUITests/testMacChatVariationOpensInAnalysisOnlyOnRequest \
 -only-testing:SurroundUITests/SurroundUITests/testMacNewGameUsesNativeSelectionsAndKeepsSearchActionsSeparate \
 -only-testing:SurroundUITests/SurroundUITests/testMacNewGameFitsTranslatedGameAndSpeedChoices \

@@ -61,14 +61,24 @@ struct MacGameLayoutFocus: ViewModifier {
 struct MacGameLayoutCommands: Commands {
     @FocusedValue(\.macGameLayout) private var target
 
+    private var swapTitle: String {
+        target?.playback == true ? String(localized: "Swap Chat and Playback")
+                                 : String(localized: "Swap Chat and Analysis")
+    }
+
+    private var bottomTitle: String {
+        target?.playback == true ? String(localized: "Playback Along the Bottom")
+                                 : String(localized: "Analysis Along the Bottom")
+    }
+
     var body: some Commands {
         CommandGroup(after: .sidebar) {
             Divider()
-            Button("Swap Chat and Analysis") {
+            Button(swapTitle) {
                 target?.panels.wrappedValue.swap()
             }
             .disabled(target?.panels.wrappedValue.canSwap != true)
-            Toggle("Analysis Along the Bottom", isOn: target?.bottom ?? .constant(false))
+            Toggle(bottomTitle, isOn: target?.bottom ?? .constant(false))
                 .disabled(target == nil)
             Button("Reset Game Layout") { target?.reset() }
                 .disabled(target == nil)
