@@ -423,6 +423,17 @@ enum ActivityItemRef: Equatable {
     case challenge(Int)
     case waiting(ActivityWaitingRef)
 
+    /// The same request can be visible in more than one window.
+    var challengeID: Int? {
+        switch self {
+        case .challenge(let id), .waiting(.openChallenge(let id)), .waiting(.sentChallenge(let id)),
+             .waiting(.rengo(let id)):
+            return id
+        case .waiting(.quickMatch):
+            return nil
+        }
+    }
+
     /// Nil for the other items, which push no card, and for anything the
     /// model doesn't make.
     static func parse(_ itemID: String) -> ActivityItemRef? {
@@ -601,10 +612,10 @@ struct ActivityRowActionState: Equatable {
     ///     finished game's popover.
     ///   - state: The row's latest action, if any.
     init(isUnusual: Bool, isInGamePopover: Bool, isGameOverCard: Bool = false, isOffline: Bool,
-         state: ActivityActionState?) {
+         state: ActivityActionState?, hasPendingRequest: Bool = false) {
         showsInlineAcceptAndReject = !isUnusual && (!isInGamePopover || isGameOverCard)
         self.isOffline = isOffline
-        isPending = state?.isPending ?? false
+        isPending = hasPendingRequest || state?.isPending == true
     }
 
     /// View and Open game always work, offline too. The row's actions need

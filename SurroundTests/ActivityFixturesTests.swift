@@ -769,6 +769,33 @@ final class ActivityFixturesTests: XCTestCase {
         XCTAssertEqual(Contract.ActivityActions.allCases.filter(\.removesTheItem), [.succeed, .failOnce])
     }
 
+    func testAcceptAndRejectCannotRaceAcrossTwoWindows() throws {
+        for acceptsFirst in [true, false] {
+            let actions = Fixtures.Actions(mode: .succeed, clock: clock, delay: 0)
+            let (ogs, _) = try service(.challengeReceived, actions: actions)
+            let challenge = try XCTUnwrap(ogs.challengesReceived.first)
+            let id = challenge.id
+            let expected = ID.acceptedGameID(id)
+            if acceptsFirst {
+                let accept = ogs.acceptChallenge(challenge: challenge)
+                XCTAssertTrue(ogs.hasPendingChallengeAction(id))
+                let reject = ogs.withdrawOrDeclineChallenge(challenge: challenge)
+                XCTAssertThrowsError(try answer(reject))
+                XCTAssertEqual(try answer(accept), expected)
+                XCTAssertNotNil(ogs.activeGames[expected])
+            } else {
+                let reject = ogs.withdrawOrDeclineChallenge(challenge: challenge)
+                XCTAssertTrue(ogs.hasPendingChallengeAction(id))
+                let accept = ogs.acceptChallenge(challenge: challenge)
+                XCTAssertThrowsError(try answer(accept))
+                try answer(reject)
+                XCTAssertNil(ogs.activeGames[expected])
+            }
+            XCTAssertFalse(ogs.hasPendingChallengeAction(id))
+            XCTAssertTrue(ogs.challengesReceived.isEmpty)
+        }
+    }
+
     func testTheActionFixtureAnswersAsOGSWould() throws {
         let actions = Fixtures.Actions(mode: .succeed, clock: clock, delay: 0)
 

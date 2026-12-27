@@ -309,6 +309,20 @@ final class ActivityListModelTests: XCTestCase {
         XCTAssertFalse(inline(unusual: true, inGame: true))
     }
 
+    func testAnotherWindowCanBlockAReplyButStillAllowViewingTheChallenge() {
+        for item in ["challenge-5", "waiting-sent-5", "waiting-open-5", "waiting-rengo-5"] {
+            XCTAssertEqual(ActivityItemRef.parse(item)?.challengeID, 5, item)
+        }
+        XCTAssertNil(ActivityItemRef.parse("waiting-quick-match-5")?.challengeID)
+        XCTAssertNil(ActivityItemRef.parse("game-5")?.challengeID)
+        let state = ActivityRowActionState(isUnusual: false, isInGamePopover: false, isOffline: false,
+                                           state: .failed, hasPendingRequest: true)
+        for control in ActivityRowActionState.Control.allCases {
+            XCTAssertEqual(state.isEnabled(control), control == .view || control == .openGame)
+            XCTAssertNil(state.accessibilityValue(control), "A reply in progress is not a connection outage.")
+        }
+    }
+
     func testOfflineDimsTheActionsButNotViewOrOpenGame() {
         let offline = ActivityRowActionState(isUnusual: false, isInGamePopover: false, isOffline: true, state: .failed)
         for control in [ActivityRowActionState.Control.accept, .reject, .withdraw, .retry] {

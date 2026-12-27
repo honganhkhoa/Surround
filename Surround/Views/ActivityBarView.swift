@@ -354,7 +354,7 @@ private struct ActivityBarWaitingFace: View {
             action: withdrawsInPlace ? ActivityBarActionModel(
                 action: .withdraw, label: ActivityBarWords.action(.withdraw),
                 accessibilityLabel: ActivityBarAccessibility.withdraw(title: content.title, details: steady),
-                isEnabled: !context.isOffline,
+                isOffline: context.isOffline, isPending: ogs.hasPendingChallengeAction(forActivity: itemID),
                 tap: {
                     switch target {
                     case .search(let entry):
@@ -458,6 +458,7 @@ private struct ActivityBarStatusRow: View {
 private struct ActivityBarResultRow: View {
     let result: ActivityBarResult
     let context: ActivityBarContext
+    @EnvironmentObject private var ogs: OGSService
     @EnvironmentObject private var nav: NavigationService
 
     var body: some View {
@@ -475,7 +476,8 @@ private struct ActivityBarResultRow: View {
                 lead: ActivityBarLeadModel(accessibility: accessibility, largeContent: accessibility.label, tap: nil),
                 action: result.state == .failed ? ActivityBarActionModel(
                     action: .retry, label: ActivityBarWords.action(.retry),
-                    accessibilityLabel: ActivityBarWords.action(.retry), isEnabled: !context.isOffline,
+                    accessibilityLabel: ActivityBarWords.action(.retry),
+                    isOffline: context.isOffline, isPending: ogs.hasPendingChallengeAction(forActivity: itemID),
                     tap: { results.retry(itemID: itemID, session: results.chromeSession) }
                 ) : nil
             ),
@@ -548,7 +550,9 @@ private struct ActivityBarActionModel {
     var label: String
     var accessibilityLabel: String
     var identifier = ID.activityBarAction
-    var isEnabled = true
+    var isOffline = false
+    var isPending = false
+    var isEnabled: Bool { !isOffline && !isPending }
     var tap: () -> Void
 }
 
@@ -930,7 +934,7 @@ private struct ActivityBarActionButton: View {
         .frame(width: width)
         .disabled(!model.isEnabled)
         .accessibilityLabel(Text(verbatim: model.accessibilityLabel))
-        .accessibilityValue(Text(verbatim: model.isEnabled ? "" : ActivityBarWords.reconnecting))
+        .accessibilityValue(Text(verbatim: model.isOffline ? ActivityBarWords.reconnecting : ""))
         .accessibilityShowsLargeContentViewer {
             Text(verbatim: model.label)
         }

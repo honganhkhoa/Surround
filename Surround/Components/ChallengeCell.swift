@@ -35,7 +35,7 @@ struct RengoPlayerCard: View {
 
     private var teamChangePending: Bool {
         guard let challenge = challenge as? OGSSeekgraphChallenge else { return false }
-        return ogs.isOrganizingRengo(challenge.id)
+        return ogs.hasPendingChallengeAction(challenge.id)
     }
 
     private var canManageTeams: Bool {
@@ -383,13 +383,13 @@ struct RengoActions: View {
                                 Button(role: .destructive, action: { cancel() }) {
                                     Text("Cancel").bold()
                                 }
-                                .disabled(ogs.isOrganizingRengo(challenge.id))
+                                .disabled(ogs.hasPendingChallengeAction(challenge.id))
                                 .activityCardAction(activityCellActions, .withdraw)
                                 Spacer()
                                 Button(action: { start() }) {
                                     Text("Start").bold()
                                 }
-                                .disabled(!challenge.game.rengoReadyToStart || ogs.isOrganizingRengo(challenge.id))
+                                .disabled(!challenge.game.rengoReadyToStart || ogs.hasPendingChallengeAction(challenge.id))
                                 .activityCardAction(activityCellActions, .start)
                             }
                         } else {
@@ -400,12 +400,14 @@ struct RengoActions: View {
                                         Text("Join", comment: "joinRengoChallenge").bold()
                                     }
                                     .challengeContext(challenge)
+                                    .disabled(ogs.hasPendingChallengeAction(challenge.id))
                                     .requiresChallengeConnection()
                                 }
                             } else {
                                 Button(role: .destructive, action: { leave() }) {
                                     Text("Leave", comment: "leaveRengoChallenge").bold()
                                 }
+                                .disabled(ogs.hasPendingChallengeAction(challenge.id))
                                 .activityCardAction(activityCellActions, .leave)
                             }
                         }
@@ -471,9 +473,10 @@ struct ChallengeCell<SettingActions: View>: View {
     @StateObject private var request = ChallengeRequest()
     @State private var draftAccessibilityID = UUID()
 
-    /// A request is in flight: the cell's own, or Activity's.
+    /// The same challenge can also appear in Activity or another window.
     private var isRequesting: Bool {
         (activityCellActions?.isPending ?? false) || request.isPending
+            || (challenge as? any OGSSubmittedChallenge).map { ogs.hasPendingChallengeAction($0.id) } == true
     }
 
     /// In a card Activity pushed, Accept, Reject and Withdraw go through the

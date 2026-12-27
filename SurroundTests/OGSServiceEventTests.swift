@@ -7027,8 +7027,8 @@ final class OGSServiceEventTests: XCTestCase {
         let original = try XCTUnwrap(service.hostingRengoChallengeById[80])
         let player = OGSUser(username: "four", id: 4, rank: 25)
         let move = service.assignRengoTeam(challenge: original, player: player, color: .black)
-        XCTAssertTrue(service.isOrganizingRengo(80))
-        XCTAssertFalse(service.isOrganizingRengo(81))
+        XCTAssertTrue(service.hasPendingChallengeAction(80))
+        XCTAssertFalse(service.hasPendingChallengeAction(81))
         XCTAssertEqual(service.hostingRengoChallengeById[80], original)
         let overlap = service.assignRengoTeam(challenge: original, player: player, color: nil)
         let start = service.startRengoGame(challenge: original)
@@ -7041,7 +7041,7 @@ final class OGSServiceEventTests: XCTestCase {
         XCTAssertEqual(updated.game.rengoBlackTeam, [1, 2, 4])
         XCTAssertEqual(updated.game.rengoWhiteTeam, [3])
         XCTAssertEqual(service.participatingRengoChallengeById[80], updated)
-        XCTAssertFalse(service.isOrganizingRengo(80))
+        XCTAssertFalse(service.hasPendingChallengeAction(80))
         XCTAssertThrowsError(try organizerResult(service.startRengoGame(challenge: original)),
                              "An old card must not start a different lineup.")
     }
@@ -7063,7 +7063,7 @@ final class OGSServiceEventTests: XCTestCase {
             if state == "account" {
                 service.ogsUIConfig = try makeUIConfig(jwt: "other", userID: 2)
                 service.ogsUIConfig = try makeUIConfig(jwt: "again", userID: 1)
-                XCTAssertFalse(service.isOrganizingRengo(80))
+                XCTAssertFalse(service.hasPendingChallengeAction(80))
             }
             let latest = service.hostingRengoChallengeById[80]
             if state == "confirmed" {
@@ -7072,7 +7072,7 @@ final class OGSServiceEventTests: XCTestCase {
                 XCTAssertThrowsError(try organizerResult(move), state)
             }
             XCTAssertEqual(service.hostingRengoChallengeById[80], latest, state)
-            XCTAssertFalse(service.isOrganizingRengo(80), state)
+            XCTAssertFalse(service.hasPendingChallengeAction(80), state)
         }
     }
 
@@ -7087,7 +7087,7 @@ final class OGSServiceEventTests: XCTestCase {
         let window = service.assignRengoTeam(challenge: original, player: player, color: .black)
             .sink(receiveCompletion: { _ in XCTFail("Closed card") }, receiveValue: { XCTFail("Closed card") })
         window.cancel()
-        XCTAssertTrue(service.isOrganizingRengo(80))
+        XCTAssertTrue(service.hasPendingChallengeAction(80))
         wait(for: [updated], timeout: 3)
         subscriber.cancel()
     }
@@ -7103,7 +7103,7 @@ final class OGSServiceEventTests: XCTestCase {
             let change = service.assignRengoTeam(challenge: original, player: player, color: .black)
             XCTAssertThrowsError(try organizerResult(change), ChallengePostURLProtocol.body)
             XCTAssertEqual(service.hostingRengoChallengeById[80], original)
-            XCTAssertFalse(service.isOrganizingRengo(80))
+            XCTAssertFalse(service.hasPendingChallengeAction(80))
         }
     }
 

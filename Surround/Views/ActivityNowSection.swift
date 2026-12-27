@@ -449,7 +449,7 @@ private struct ActivityNowWaitingFace: View {
             action: withdrawsInPlace ? ActivityNowActionModel(
                 action: .withdraw, label: ActivityBarWords.action(.withdraw),
                 accessibilityLabel: ActivityBarAccessibility.withdraw(title: content.title, details: steady),
-                isEnabled: !context.isOffline,
+                isOffline: context.isOffline, isPending: ogs.hasPendingChallengeAction(forActivity: itemID),
                 tap: {
                     switch target {
                     case .search(let entry):
@@ -537,6 +537,7 @@ private struct ActivityNowResultRow: View {
     let result: ActivityBarResult
     let isLead: Bool
     let context: ActivityNowContext
+    @EnvironmentObject private var ogs: OGSService
     @EnvironmentObject private var nav: NavigationService
 
     var body: some View {
@@ -556,7 +557,8 @@ private struct ActivityNowResultRow: View {
                 accessibility: accessibility, largeContent: accessibility.label, tap: nil,
                 action: result.state == .failed ? ActivityNowActionModel(
                     action: .retry, label: ActivityBarWords.action(.retry),
-                    accessibilityLabel: ActivityBarWords.action(.retry), isEnabled: !context.isOffline,
+                    accessibilityLabel: ActivityBarWords.action(.retry),
+                    isOffline: context.isOffline, isPending: ogs.hasPendingChallengeAction(forActivity: itemID),
                     tap: { results.retry(itemID: itemID, session: results.chromeSession) }
                 ) : nil,
                 // A localized failure may not fit even beside Retry's
@@ -606,7 +608,9 @@ private struct ActivityNowActionModel {
     var action: ActivityBarAction
     var label: String
     var accessibilityLabel: String
-    var isEnabled = true
+    var isOffline = false
+    var isPending = false
+    var isEnabled: Bool { !isOffline && !isPending }
     /// The action's identifier, where it isn't its row's: the status row's
     /// Retry.
     var identifier: String?
@@ -896,7 +900,7 @@ private struct ActivityNowRowFace: View {
         .focusable()
         .modifier(ActivityNowSymbolTooltip(words: drawsSymbol ? action.label : nil))
         .accessibilityLabel(Text(verbatim: action.accessibilityLabel))
-        .accessibilityValue(Text(verbatim: action.isEnabled ? "" : ActivityBarWords.reconnecting))
+        .accessibilityValue(Text(verbatim: action.isOffline ? ActivityBarWords.reconnecting : ""))
         .accessibilityShowsLargeContentViewer {
             Text(verbatim: action.label)
         }
