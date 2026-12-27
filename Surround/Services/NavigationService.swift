@@ -523,6 +523,7 @@ class NavigationService: ObservableObject {
             .dropFirst()
             .sink { [weak self] _ in
                 guard let self else { return }
+                self.stack(for: .home).forgetStagedStones()
                 self.stack(for: .privateMessages).reset(preserving: nil)
                 self.stack(for: .profile).reset(preserving: nil)
                 self.loadPagesAgain()
@@ -1091,6 +1092,7 @@ class NavigationService: ObservableObject {
     /// unrelated tabs alone, including the conversation under a profile.
     func visitTurn(_ game: Game) {
         let home = stack(for: .home)
+        guard !home.hasStagedStone else { return }
         select(.home)
         if home.isOnTop(.homeGame) {
             switchHomesGame(to: game, in: home)

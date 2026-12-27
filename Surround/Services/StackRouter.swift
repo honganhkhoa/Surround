@@ -1,6 +1,7 @@
 import SwiftUI
 import Combine
 import UIKit
+import Observation
 
 /// Lightweight routes. Editable forms and selection callbacks live outside the path.
 enum StackRoute: Hashable {
@@ -99,6 +100,7 @@ final class StackRouter: ObservableObject {
     /// A tab's own stack, or with nil a sheet's, a cover's or a popover's.
     init(tab: RootView? = nil) {
         tabRoot = tab
+        stagedStones = tab == .home ? StagedStones() : nil
     }
 
     /// Compact presentation of Messages' selected root peer. Generic Profile
@@ -165,7 +167,35 @@ final class StackRouter: ObservableObject {
     private(set) var users: [Int: OGSUser] = [:]
     /// What each of the stack's game routes shows (`GamePage`). A page comes
     /// with its route and goes with it (`discardInactiveState()`).
-    @Published private(set) var pages: [StackRoute: GamePage] = [:]
+    @Published private(set) var pages: [StackRoute: GamePage] = [:] {
+        didSet { stagedStones?.discardReplacedPages(in: pages) }
+    }
+
+    /// Next and Previous replace Home's game even from another tab. Watch
+    /// just its pending stones from there, without observing the hidden
+    /// stack or copying any moves. Two views can briefly host one page.
+    @Observable fileprivate final class StagedStones {
+        var owners: [UUID: LoadTicket] = [:]
+
+        func discardReplacedPages(in pages: [StackRoute: GamePage]) {
+            let retained = owners.filter { pages[$0.value.route]?.ticket == $0.value }
+            if retained.count != owners.count { owners = retained }
+        }
+    }
+
+    private let stagedStones: StagedStones?
+    var hasStagedStone: Bool { stagedStones?.owners.isEmpty == false }
+
+    func reportStagedStone(on ticket: LoadTicket?, owner: UUID) {
+        guard let stagedStones, stagedStones.owners[owner] != ticket else { return }
+        if let ticket, pages[ticket.route]?.ticket != ticket { return }
+        stagedStones.owners[owner] = ticket
+    }
+
+    func forgetStagedStones() {
+        if hasStagedStone { stagedStones?.owners = [:] }
+    }
+
     /// The loads of the pages that show loading, by their tickets. A load
     /// ends as its page is replaced or goes, whatever the page's views do.
     private var pageLoads: [LoadTicket: AnyCancellable] = [:]
@@ -225,6 +255,7 @@ final class StackRouter: ObservableObject {
     /// history its list showed. A sheet that it shows again has a new stack.
     func windowClosed() {
         windowCloses.send()
+        forgetStagedStones()
         hosts = [:]
         startOver()
     }

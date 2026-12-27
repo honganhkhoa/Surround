@@ -86,6 +86,16 @@ struct SingleGameView: View {
     #endif
     @State var pendingMove: Move? = nil
     @State var pendingPosition: BoardPosition? = nil
+    @State private var stoneOwner = UUID()
+    @StateObject private var stoneLifetime = ViewLifetime()
+
+    private var stagedHomePage: LoadTicket? {
+        guard pendingMove != nil, WindowCommandHost.isSupported, stackRouter.tabRoot == .home,
+              let route = owningStackRoute, let page = stackRouter.pages[route],
+              page.game?.ID == game.ID else { return nil }
+        return page.ticket
+    }
+
     @State var stoneRemovalSelectedPoints = Set<[Int]>()
     @State var stoneRemovalOption = StoneRemovalOption.toggleGroup
     var attachedKeyboardVisible = false
@@ -1444,6 +1454,16 @@ struct SingleGameView: View {
 
     private var observedGameContent: some View {
         presentedGameContent
+        .onChange(of: stagedHomePage, initial: true) { _, page in
+            guard page != nil || stoneLifetime.release != nil else { return }
+            stackRouter.reportStagedStone(on: page, owner: stoneOwner)
+            if stoneLifetime.release == nil {
+                let stack = stackRouter, owner = stoneOwner
+                stoneLifetime.release = { [weak stack] in
+                    stack?.reportStagedStone(on: nil, owner: owner)
+                }
+            }
+        }
         .onReceive(game.$currentPosition) { [game] newPosition in
             // Snapshots and undo change the board without a move.
             stoneSoundPlayer.boardChanged(to: newPosition)

@@ -51,6 +51,59 @@ final class StackRouterTests: XCTestCase {
     }
 
     @MainActor
+    func testTurnCycleCannotReplaceAStagedStoneUnderAProfileOrOnAnotherTab() throws {
+        let nav = NavigationService(), other = NavigationService()
+        let home = nav.stack(for: .home)
+        let first = NavigationProbe.game(41), next = NavigationProbe.game(42)
+        nav.visitTurn(first)
+        let ticket = try XCTUnwrap(home.pages[.homeGame]?.ticket)
+        let owner = UUID(), replacement = UUID()
+        home.reportStagedStone(on: ticket, owner: owner)
+        home.openProfile(playerID: 101)
+        let path = home.path
+        nav.visitTurn(next)
+        XCTAssertEqual(home.path, path)
+        nav.select(.publicGames)
+        nav.visitTurn(next)
+        XCTAssertEqual(nav.rootView, .publicGames)
+        XCTAssertEqual(home.pages[.homeGame]?.ticket, ticket)
+        other.visitTurn(next)
+        XCTAssertEqual(other.stack(for: .home).pages[.homeGame]?.gameID, 42)
+
+        home.reportStagedStone(on: ticket, owner: replacement)
+        home.reportStagedStone(on: nil, owner: owner)
+        XCTAssertTrue(home.hasStagedStone)
+        home.reportStagedStone(on: nil, owner: replacement)
+        nav.visitTurn(next)
+        XCTAssertEqual(nav.rootView, .home)
+        XCTAssertEqual(home.pages[.homeGame]?.gameID, 42)
+    }
+
+    @MainActor
+    func testPoppingReplacingAndDisconnectingReleaseTurnProtection() throws {
+        let nav = NavigationService()
+        let home = nav.stack(for: .home)
+        let board = NavigationProbe.game(41), owner = UUID()
+        nav.showHomeGame(board)
+        let old = try XCTUnwrap(home.pages[.homeGame]?.ticket)
+        home.reportStagedStone(on: old, owner: owner)
+        nav.showHomeGame(NavigationProbe.game(42))
+        XCTAssertFalse(home.hasStagedStone)
+        home.reportStagedStone(on: old, owner: owner)
+        XCTAssertFalse(home.hasStagedStone, "A disappearing view cannot protect a new page")
+        home.reportStagedStone(on: home.pages[.homeGame]?.ticket, owner: owner)
+        XCTAssertTrue(home.hasStagedStone)
+        nav.goBack(from: .homeGame, in: .home)
+        XCTAssertFalse(home.hasStagedStone)
+        nav.showHomeGame(board)
+        home.reportStagedStone(on: home.pages[.homeGame]?.ticket, owner: owner)
+        XCTAssertTrue(home.hasStagedStone)
+        nav.windowClosed()
+        XCTAssertFalse(home.hasStagedStone)
+        XCTAssertTrue(home.pages[.homeGame]?.game === board)
+    }
+
+    @MainActor
     func testNextTurnReusesHomeGameAndPreservesOtherTabsAndWindows() {
         let nav = NavigationService()
         let other = NavigationService()
