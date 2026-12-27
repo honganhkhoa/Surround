@@ -191,6 +191,9 @@ enum MacSegmentedWidths {
     static let newGame = fitting(430, [
         String(localized: "Quick Match"), String(localized: "Open Challenges"), String(localized: "Custom")
     ])
+    static let stoneColor = fitting(288, [
+        String(localized: "Black"), String(localized: "White"), String(localized: "Random")
+    ])
     static let speed = fitting(254, [String(localized: "Real-time"), String(localized: "Correspondence")])
 
     static func fitting(_ minimum: CGFloat, _ labels: [String]) -> CGFloat {

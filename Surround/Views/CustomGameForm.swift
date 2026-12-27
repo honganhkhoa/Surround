@@ -97,6 +97,9 @@ struct CustomGameForm: View {
                     Text("To **\(RankUtils.formattedRank(Double(draft.maxRank), longFormat: true))**", comment: "Custom game rank restriction")
                         .font(.subheadline)
                 }
+                #if targetEnvironment(macCatalyst)
+                .id(OpponentField.ranks)
+                #endif
             }
         }
     }
@@ -147,17 +150,29 @@ struct CustomGameForm: View {
             } else {
                 opponentRankOptions
             }
-            Toggle(isOn: Binding ( get: { draft.handicap == -1 }, set: { draft.handicap = ($0 ? -1 : 0) })) {
-                Text("Automatically decide handicap").font(.subheadline)
-            }
-            if draft.handicap > -1 {
-                GameSettingStepper(
-                    Text("Handicap"), value: $draft.handicap, in: 0...(draft.isRanked ? 9 : 36),
-                    reading: Text(verbatim: handicapValue(draft.handicap))
-                ) {
-                    Text(handicapAttributedLabel(handicap: draft.handicap))
+            #if targetEnvironment(macCatalyst)
+            let handicapLayout = AnyLayout(HStackLayout(spacing: 12))
+            #else
+            let handicapLayout = AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            #endif
+            handicapLayout {
+                Toggle(isOn: Binding(
+                    get: { draft.handicap == -1 },
+                    set: { draft.handicap = $0 ? -1 : 0 }
+                )) {
+                    Text("Automatically decide handicap").font(.subheadline)
                 }
-            } else {
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if draft.handicap >= 0 {
+                    GameSettingStepper(
+                        Text("Handicap"), value: $draft.handicap, in: 0...(draft.isRanked ? 9 : 36),
+                        reading: Text(verbatim: handicapValue(draft.handicap))
+                    ) {
+                        Text(handicapAttributedLabel(handicap: draft.handicap))
+                    }
+                }
+            }
+            if draft.handicap < 0 {
                 (Text("**Automatic** setting will determine the number of handicap stones based on your and your opponent's rank."))
                     .font(.caption)
                     .leadingAlignedInScrollView()
@@ -169,9 +184,15 @@ struct CustomGameForm: View {
             }
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.customGameAutoColor)
             if !draft.automaticColor {
-                VStack(alignment: .leading, spacing: 4) {
+                #if targetEnvironment(macCatalyst)
+                let colorLayout = AnyLayout(HStackLayout(spacing: 12))
+                #else
+                let colorLayout = AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                #endif
+                colorLayout {
                     Text("Your color")
                         .font(.subheadline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityHidden(true)
                     Picker(selection: $draft.yourColor, label: Text("Your color")) {
                         Text("Black").tag(StoneColor.black as StoneColor?)
@@ -180,8 +201,16 @@ struct CustomGameForm: View {
                             .tag(nil as StoneColor?)
                     }
                     .pickerStyle(.segmented)
+                    #if targetEnvironment(macCatalyst)
+                    .labelsHidden()
+                    .frame(maxWidth: MacSegmentedWidths.stoneColor)
+                    #endif
                     .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.customGameColor)
                 }
+                #if targetEnvironment(macCatalyst)
+                .padding(.bottom, 4)
+                .id(OpponentField.color)
+                #endif
             } else {
                 (Text("**Automatic** setting will either assign white to the stronger player, or just assign randomly."))
                     .font(.caption)
@@ -531,6 +560,10 @@ struct CustomGameForm: View {
             )
     }
 
+    #if targetEnvironment(macCatalyst)
+    private enum OpponentField: Hashable { case ranks, color }
+    #endif
+
     private func scrollContent(width: CGFloat) -> some View {
         // Keep both groups mounted when a window crosses the two-column width.
         let boardAndClock = width >= 680 && dynamicTypeSize <= .xLarge
@@ -619,6 +652,31 @@ struct CustomGameForm: View {
             }
     }
 
+    private func formScrollView(width: CGFloat, pinned: Bool) -> some View {
+        let form = ScrollView {
+            if isPreferredSettingMode && !pinned { preferredPreview }
+            scrollContent(width: width)
+        }
+        .disabled(saveSettingCancellable != nil || challengeCreatingCancellable != nil)
+        .scrollDismissesKeyboard(.interactively)
+
+        #if targetEnvironment(macCatalyst)
+        return ScrollViewReader { proxy in
+            form
+                // A sheet can be shorter than the expanded opponent group.
+                // Without an anchor, leave an already visible field in place.
+                .onChange(of: draft.rankRestricted) { _, limited in
+                    if limited { proxy.scrollTo(OpponentField.ranks) }
+                }
+                .onChange(of: draft.automaticColor) { _, automatic in
+                    if !automatic { proxy.scrollTo(OpponentField.color) }
+                }
+        }
+        #else
+        return form
+        #endif
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             GeometryReader { viewport in
@@ -627,12 +685,7 @@ struct CustomGameForm: View {
                 let pinned = isPreferredSettingMode && previewHeight <= viewport.size.height * 0.4
                 VStack(spacing: 0) {
                     if pinned { preferredPreview }
-                    ScrollView {
-                        if isPreferredSettingMode && !pinned { preferredPreview }
-                        scrollContent(width: viewport.size.width)
-                    }
-                    .disabled(saveSettingCancellable != nil || challengeCreatingCancellable != nil)
-                    .scrollDismissesKeyboard(.interactively)
+                    formScrollView(width: viewport.size.width, pinned: pinned)
                 }
             }
             #if targetEnvironment(macCatalyst)
