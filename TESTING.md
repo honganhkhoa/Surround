@@ -1327,10 +1327,32 @@ xcodebuild test \
   -resultBundlePath "TestResults/Catalyst-$(date +%Y%m%d-%H%M%S).xcresult" \
   -only-testing:SurroundTests \
   CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
-  CODE_SIGN_ENTITLEMENTS= SWIFT_EMIT_LOC_STRINGS=NO
+  CODE_SIGN_ENTITLEMENTS= SWIFT_EMIT_LOC_STRINGS=YES
 ```
 
-CI retains the result bundle for 14 days, including failures.
+CI retains the result bundle for 14 days, including failures. After a
+successful build it also saves `CatalystLocalizations.json` with the test
+results. This report is informational. It checks strings extracted from
+the Catalyst app, catalog coverage in every project language, format
+arguments and plurals. The first parent supplies existing plural and
+formatting exceptions. For a pull request's test merge this is its base.
+
+To reproduce the report after the build above, choose a comparison
+revision such as the base of your branch and use the same derived data.
+
+```sh
+git show origin/main:Surround/Localizable.xcstrings > TestResults/Previous.xcstrings
+intermediates=.build/catalyst-unit-tests/Build/Intermediates.noindex
+python3 .github/ci-tools/validate-localizations.py --all-locales \
+  --structure-baseline TestResults/Previous.xcstrings \
+  --stringsdata-root "$intermediates/Surround.build/Debug-maccatalyst/Surround.build/Objects-normal" \
+  --output TestResults/CatalystLocalizations.json
+```
+
+The compiler can extract labels from Debug probes and previews. The
+validator excludes only their recorded keys at specific source lines.
+Check the Swift source before updating a moved exclusion. A copy of the
+same label in a shipping view still needs translation.
 
 ### Inspecting a built Mac product
 

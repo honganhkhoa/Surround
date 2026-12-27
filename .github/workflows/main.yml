@@ -804,6 +804,10 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Compare format and plural rules with the first parent. For a
+          # pull request's test merge, this is the target branch.
+          fetch-depth: 2
 
       # The unit bundle runs without an app host. Compile the Catalyst
       # app, widget and UI tests here, but never launch them on the runner.
@@ -822,10 +826,21 @@ jobs:
             -resultBundlePath TestResults/Catalyst.xcresult \
             -only-testing:SurroundTests \
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
-            CODE_SIGN_ENTITLEMENTS= SWIFT_EMIT_LOC_STRINGS=NO
+            CODE_SIGN_ENTITLEMENTS= SWIFT_EMIT_LOC_STRINGS=YES
           xcrun swift .github/ci-tools/validate-catalyst-bundle.swift production build \
             "$RUNNER_TEMP/Surround-Catalyst/Build/Products/Debug-maccatalyst/Surround.app"
           python3 .github/ci-tools/tests/test_validate_catalyst_bundle.py
+
+      - name: Report Catalyst localization coverage
+        shell: bash
+        continue-on-error: true
+        run: |
+          git show HEAD^1:Surround/Localizable.xcstrings > "$RUNNER_TEMP/Previous.xcstrings"
+          intermediates="$RUNNER_TEMP/Surround-Catalyst/Build/Intermediates.noindex"
+          python3 .github/ci-tools/validate-localizations.py --all-locales \
+            --structure-baseline "$RUNNER_TEMP/Previous.xcstrings" \
+            --stringsdata-root "$intermediates/Surround.build/Debug-maccatalyst/Surround.build/Objects-normal" \
+            --output TestResults/CatalystLocalizations.json
 
       - name: Upload Mac Catalyst unit test results
         if: ${{ always() }}
