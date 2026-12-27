@@ -19,23 +19,26 @@ struct MacGameModeLayout {
         // At the tightest widths the extra toolbar items use all the
         // space. Activity and the Go shortcuts still reach every game.
         let offersNext = hasNext && space >= 0
-        let remaining = space - (offersNext ? step : 0)
+        let clockWidth: CGFloat = 105
+        // The two symbols add 44 pt together. Reserve the next game's
+        // clock before adding them so widening the window never hides it.
+        let widePanels = space >= step + (offersNext ? clockWidth + Self.spacing : 32)
         // When both panels open, the window may be growing from 900
         // to 962 pt as Catalyst measures the toolbar. Keep the shorter
         // text buttons through that transition to avoid a second row.
-        if remaining >= step + 32 {
+        if widePanels {
             (analysisWidth, chatWidth) = (96, 76)
-        } else if remaining >= 0 {
+        } else if space >= (offersNext ? step : 0) {
             (analysisWidth, chatWidth) = (74, 54)
         } else {
             (analysisWidth, chatWidth) = (Self.height, Self.height)
         }
         // Keep a fixed slot as the clock ticks and the next opponent
         // changes. A smaller slot shows just the avatar and stone.
-        let available = space - (analysisWidth == 96 ? step : 0) - Self.spacing
+        let available = space - (widePanels ? step : 0) - Self.spacing
         if !offersNext { nextWidth = 0 }
         else if available >= 176 { nextWidth = 176 }
-        else if available >= 105 { nextWidth = 105 }
+        else if available >= clockWidth { nextWidth = clockWidth }
         else { nextWidth = Self.height }
     }
 

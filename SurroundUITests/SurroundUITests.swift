@@ -1619,7 +1619,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertLessThanOrEqual(turn.frame.maxX, tools.frame.minX)
         keepWindowScreenshots("Next turn with opponent and time", in: app)
 
-        for (width, buttonWidth) in [(1100, 105), (900, 36)] {
+        // At 1,038 pt the clock fits beside the shorter panel labels.
+        // Adding the panel symbols too early used to displace the clock.
+        for (width, buttonWidth) in [(1100, 105), (1038, 105), (900, 36)] {
             resizeMacWindow(toContent: CGSize(width: width, height: 600), in: app)
             XCTAssertTrue(pollUntil(timeout: 5) { abs(turn.frame.width - CGFloat(buttonWidth)) <= 3 })
             let white = element("game.clock.white", in: app)
