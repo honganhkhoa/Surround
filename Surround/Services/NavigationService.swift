@@ -1143,18 +1143,18 @@ class NavigationService: ObservableObject {
     /// A turn shortcut can replace Home's game even from another tab.
     var hasStagedHomeStone: Bool { stack(for: .home).hasStagedStone }
 
-    #if targetEnvironment(macCatalyst)
-    var hasHomeDemo: Bool { stack(for: .home).path.contains(.macDemo) }
-    #endif
-
-    /// A turn replaces Home's stack. Popping a demo ends its trial and
-    /// loses its local board. A demo on another tab stays there untouched.
-    var canCycleTurns: Bool {
+    /// Cycling replaces Home's stack, including the local demo or a
+    /// challenge under an opponent picker. Other tabs keep their work.
+    var offersTurnCycle: Bool {
+        let home = stack(for: .home)
         #if targetEnvironment(macCatalyst)
-        guard !hasHomeDemo else { return false }
+        guard !home.path.contains(.macDemo) else { return false }
         #endif
-        return gameWindow == nil && !hasStagedHomeStone
+        return gameWindow == nil && !home.hasChallengeDraft
     }
+
+    /// Keep the toolbar slot visible but disabled while staging a stone.
+    var canCycleTurns: Bool { offersTurnCycle && !hasStagedHomeStone }
 
     /// Like a click on Home or a switch from the game picker. Leave
     /// unrelated tabs alone, including the conversation under a profile.

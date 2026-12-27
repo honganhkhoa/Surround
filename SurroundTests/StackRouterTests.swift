@@ -80,6 +80,37 @@ final class StackRouterTests: XCTestCase {
     }
 
     @MainActor
+    func testTurnCycleKeepsAHomeChallengeDraftUnderTheOpponentPicker() throws {
+        let nav = NavigationService(), home = nav.stack(for: .home)
+        let next = NavigationProbe.game(42)
+        nav.showHomeGame(NavigationProbe.game(41))
+        home.openProfile(firstPlayer)
+        home.openChallenge(for: firstPlayer)
+        let draft = try XCTUnwrap(home.drafts.values.first)
+        edit(draft)
+        home.openOpponentPicker(for: draft)
+        let path = home.path
+        XCTAssertFalse(nav.offersTurnCycle)
+        nav.visitTurn(next)
+        XCTAssertEqual(home.path, path)
+        nav.select(.publicGames)
+        nav.visitTurn(next)
+        XCTAssertEqual(nav.rootView, .publicGames)
+        XCTAssertEqual(home.pages[.homeGame]?.gameID, 41)
+        XCTAssertTrue(home.drafts[draft.id] === draft)
+        assertEditsRetained(draft)
+
+        let other = nav.stack(for: .publicGames)
+        other.openChallenge(for: secondPlayer)
+        let otherDraft = try XCTUnwrap(other.drafts.values.first)
+        home.remove(.challenge(draft.id))
+        XCTAssertTrue(nav.canCycleTurns)
+        nav.visitTurn(next)
+        XCTAssertEqual(home.pages[.homeGame]?.gameID, 42)
+        XCTAssertTrue(other.drafts[otherDraft.id] === otherDraft)
+    }
+
+    @MainActor
     func testPoppingReplacingAndDisconnectingReleaseTurnProtection() throws {
         let nav = NavigationService()
         let home = nav.stack(for: .home)

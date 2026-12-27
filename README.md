@@ -79,8 +79,9 @@ Choose **View ▸ Reset Game Layout** to restore the default arrangement.
 On the Mac, the avatar beside Analysis takes you to the same waiting game
 as ⌃Tab. A wider window shows the time and opponent's name. Open Activity
 for the full list. With a stone on the board awaiting submission, clear
-it with Escape or submit it before cycling through games. Chat keeps a
-draft for each game in that window. Dedicated game windows stay on their
+it with Escape or submit it before cycling through games. If you started
+a challenge from Home, finish or close that form first. Chat keeps a draft
+for each game in that window. Dedicated game windows stay on their
 own board. From a player's profile in a game window, choosing another
 game opens its own window. Choosing the original game returns to the
 board you left. Use ⌘[ to go back one screen at a time.
