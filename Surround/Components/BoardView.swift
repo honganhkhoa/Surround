@@ -1723,8 +1723,8 @@ struct CoordinateHighlightOverlay: View {
                 
         let size = stoneSize(geometry: geometry, boardSize: max(width, height), displayScale: displayScale)
         let highlightedCoordinatesPath = CGMutablePath()
-        let marker = StoneMarkerGeometry(cellSize: size)
-        let highlightWidth = marker.actionLineWidth
+        let brackets = StoneMarkerGeometry(cellSize: size).coordinateBrackets(displayScale: displayScale)
+        let highlightWidth = brackets.lineWidth
 
         for coordinate in highlightCoordinates {
             let row = boardPosition.height - coordinate[0] - 1
@@ -1732,7 +1732,7 @@ struct CoordinateHighlightOverlay: View {
 
             // Corner brackets identify the point while keeping its center
             // clear for move numbers, annotations and an undo request.
-            let highlightRectSize = max(1, size - highlightWidth - 2 * marker.casingWidth - 1 / displayScale)
+            let highlightRectSize = brackets.side
             let highlightRectPadding = (size - highlightRectSize) / 2
             let highlightRect = CGRect(
                 x: CGFloat(column) * size + highlightRectPadding,
@@ -1740,7 +1740,7 @@ struct CoordinateHighlightOverlay: View {
                 width: highlightRectSize,
                 height: highlightRectSize)
             
-            let arm = highlightRectSize * 0.23
+            let arm = brackets.arm
             for (x, y, dx, dy) in [(highlightRect.minX, highlightRect.minY, CGFloat(1), CGFloat(1)),
                                    (highlightRect.maxX, highlightRect.minY, -1, 1),
                                    (highlightRect.minX, highlightRect.maxY, 1, -1),
@@ -1754,7 +1754,7 @@ struct CoordinateHighlightOverlay: View {
         return ZStack {
             if let casing = appearance.highlightCasing {
                 Path(highlightedCoordinatesPath)
-                    .stroke(casing, style: StrokeStyle(lineWidth: highlightWidth + 2 * marker.casingWidth,
+                    .stroke(casing, style: StrokeStyle(lineWidth: highlightWidth + 2 * brackets.casingWidth,
                                                        lineCap: .round, lineJoin: .round))
             }
             Path(highlightedCoordinatesPath)

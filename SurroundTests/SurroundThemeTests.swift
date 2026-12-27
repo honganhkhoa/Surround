@@ -358,6 +358,28 @@ final class SurroundThemeTests: XCTestCase {
                           "Resizing through 20 pt must not visibly change the marker weight")
     }
 
+    func testCoordinateBracketsRemainDistinctOnMacAndRetinaBoards() {
+        for scale: CGFloat in [1, 2, 3] {
+            for pixels in Int(7 * scale)...Int(64 * scale) {
+                let cell = CGFloat(pixels) / scale
+                let bracket = StoneMarkerGeometry(cellSize: cell).coordinateBrackets(displayScale: scale)
+                let stroke = bracket.lineWidth + 2 * bracket.casingWidth
+                let sample = "cell=\(cell), scale=\(scale)"
+                XCTAssertGreaterThanOrEqual(bracket.lineWidth * scale, pixels >= 8 ? 2 : 1, sample)
+                if pixels >= 16 {
+                    XCTAssertGreaterThanOrEqual(bracket.casingWidth * scale, 1, sample)
+                }
+                // Adjacent points in a scoring group need separate corners.
+                let separation = (cell - bracket.side - stroke) * scale
+                XCTAssertGreaterThan(separation, 0, sample)
+                if pixels >= 16 { XCTAssertEqual(separation, 1, accuracy: 0.001, sample) }
+                let betweenArms = bracket.side - 2 * bracket.arm - bracket.lineWidth
+                XCTAssertGreaterThanOrEqual(betweenArms * scale, 1 - 0.001, sample)
+                XCTAssertGreaterThanOrEqual((bracket.side - stroke) * scale, 2, sample)
+            }
+        }
+    }
+
     /// Cover each native-pixel cell step, not just whole point sizes. All
     /// centered marks must leave part of the stone face and its rim exposed;
     /// diagonal removal strokes and square corners are the widest cases.
