@@ -577,18 +577,7 @@ struct QuickMatchForm<Header: View>: View {
     private var matchingOpenChallenges: [OGSSeekgraphChallenge] {
         let sizes = Set(displayedDraft.quickMatchSelectedBoardSizes)
         let speeds = Set(displayedDraft.quickMatchSelectedClocks.map(\.speed))
-        return eligibleOpenChallenges.filter { challenge in
-            guard !challenge.rengo else { return false }
-            let game = challenge.game
-            guard game.width == game.height,
-                  sizes.contains(game.width) else {
-                return false
-            }
-            guard let speed = game.timeControl.speed else { return false }
-            return speeds.contains(speed)
-                || (speed == .live && speeds.contains(.rapid))
-                || (speed == .rapid && speeds.contains(.live))
-        }
+        return eligibleOpenChallenges.filter { $0.game.matchesQuickMatch(sizes: sizes, speeds: speeds) }
     }
 
     private func actionArea(inline: Bool = false) -> some View {

@@ -499,7 +499,7 @@ struct GameControlRow: View {
 
     private var nextGameCount: Int? {
         guard game.isUserPlaying,
-              let gameSpeed = game.gameData?.timeControl.speed else {
+              let gameSpeed = game.resolvedSpeed else {
             return nil
         }
 

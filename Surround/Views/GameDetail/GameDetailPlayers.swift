@@ -2171,7 +2171,7 @@ private struct GameDetailInformationContent: View {
                 .font(.headline).fixedSize(horizontal: false, vertical: true)
             if let data = game.gameData {
                 let classification = data.ranked ? String(localized: "Ranked") : String(localized: "Unranked")
-                let speed = data.timeControl.speed?.localizedString().localizedCapitalized
+                let speed = game.resolvedSpeed?.localizedString().localizedCapitalized
                 Text(verbatim: [classification, "\(data.width)×\(data.height)", speed].compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).gameDetailSecondaryText()
                     .fixedSize(horizontal: false, vertical: true)

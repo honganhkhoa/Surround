@@ -314,8 +314,23 @@ protocol OGSChallengeGameDetail: Decodable, Hashable {
 extension OGSChallengeGameDetail {
     /// An explicit speed wins. Otherwise the same total time can be
     /// correspondence on a small board and live on a large one.
+    var resolvedSpeed: TimeControlSpeed? {
+        timeControl.resolvedSpeed(boardWidth: width, boardHeight: height)
+    }
+
     var isCorrespondence: Bool {
-        timeControl.resolvedSpeed(boardWidth: width, boardHeight: height) == .correspondence
+        resolvedSpeed == .correspondence
+    }
+
+    /// Quick Match offers individual games on square boards. The live and
+    /// rapid presets share the same suggestions, including untagged clocks.
+    func matchesQuickMatch(sizes: Set<Int>, speeds: Set<TimeControlSpeed>) -> Bool {
+        guard rengo != true, width == height, sizes.contains(width), let speed = resolvedSpeed else {
+            return false
+        }
+        return speeds.contains(speed)
+            || (speed == .live && speeds.contains(.rapid))
+            || (speed == .rapid && speeds.contains(.live))
     }
 
     var pausesOnWeekends: Bool {

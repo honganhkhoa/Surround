@@ -974,7 +974,7 @@ struct HomeView: View {
     /// "19×19 · Correspondence", as the canvas names a saved setup.
     private func preferredSettingTitle(_ setting: OGSChallengeTemplate) -> String {
         let size = "\(setting.game.width)×\(setting.game.height)"
-        let speed: String? = switch setting.game.timeControl.speed {
+        let speed: String? = switch setting.game.resolvedSpeed {
         case .correspondence?: String(localized: "Correspondence")
         case .live?: String(localized: "Live")
         case .rapid?: String(localized: "Rapid", comment: "Name of the OGS Rapid game-speed category, between Blitz and Live.")

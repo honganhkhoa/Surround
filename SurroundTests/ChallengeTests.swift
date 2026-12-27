@@ -502,6 +502,34 @@ final class ChallengeTests: XCTestCase {
         XCTAssertEqual(draft.challenge.game.timeControl.pauseOnWeekends, false)
     }
 
+    func testQuickMatchSuggestionsUseTheSameSpeedAsOpenGames() {
+        var game = ChallengeDraft.defaultChallengeTemplate.game
+        game.timeControl = TimeControlSystem.Absolute(totalTime: 200_000).timeControlObject
+        game.timeControl.codingData.speed = nil
+        game.width = 9
+        game.height = 9
+        XCTAssertTrue(game.matchesQuickMatch(sizes: [9], speeds: [.correspondence]))
+        XCTAssertFalse(game.matchesQuickMatch(sizes: [9], speeds: [.rapid, .live]))
+        XCTAssertFalse(game.matchesQuickMatch(sizes: [19], speeds: [.correspondence]))
+        game.width = 19
+        XCTAssertFalse(game.matchesQuickMatch(sizes: [9, 19], speeds: [.live, .correspondence]))
+        game.height = 19
+        XCTAssertTrue(game.matchesQuickMatch(sizes: [19], speeds: [.live]))
+        XCTAssertTrue(game.matchesQuickMatch(sizes: [19], speeds: [.rapid]))
+        XCTAssertFalse(game.matchesQuickMatch(sizes: [19], speeds: [.blitz, .correspondence]))
+        XCTAssertNil(game.timeControl.codingData.speed)
+
+        game.timeControl.codingData.speed = "rapid"
+        XCTAssertTrue(game.matchesQuickMatch(sizes: [19], speeds: [.live]))
+        game.rengo = true
+        XCTAssertFalse(game.matchesQuickMatch(sizes: [19], speeds: [.live]))
+        game.rengo = false
+        game.timeControl = TimeControlSystem.None.timeControlObject
+        XCTAssertTrue(game.matchesQuickMatch(sizes: [19], speeds: [.correspondence]))
+        game.timeControl = TimeControlSystem.Unknown("future").timeControlObject
+        XCTAssertFalse(game.matchesQuickMatch(sizes: [19], speeds: [.blitz, .rapid, .live, .correspondence]))
+    }
+
     func testPreferredSettingSummaryKeepsTheNameAndShowsTheSizeExactlyOnce() {
         var setting = ChallengeDraft.defaultChallengeTemplate
         setting.game.width = 9
