@@ -198,6 +198,7 @@ struct OpenChallengesForm: View {
 struct NewGameView: View {
     @EnvironmentObject private var stackRouter: StackRouter
     @StateObject private var customGameDraft = ChallengeDraft()
+    @State private var seekGraph = SeekGraphScreen()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     @Environment(\.surroundAllowsLocalPersistence) private var allowsLocalPersistence
@@ -491,12 +492,11 @@ struct NewGameView: View {
             }
             #endif
             if allowsRemoteActivity {
-                ogs.subscribeToSeekGraph()
+                seekGraph.appear(using: ogs, in: stackRouter)
             }
         }
         .onDisappear {
-            guard allowsRemoteActivity else { return }
-            ogs.unsubscribeFromSeekGraphWhenDone()
+            seekGraph.disappear()
         }
         .onReceive(ogs.$eligibleOpenChallengeById) { eligibleOpenChallengesById in
             self.eligibleOpenChallenges = Array(

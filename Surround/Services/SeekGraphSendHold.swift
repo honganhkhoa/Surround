@@ -2,11 +2,47 @@
 //  SeekGraphSendHold.swift
 //  Surround
 //
-//  One challenge send's own hold on the seek graph.
+//  The separate lifetimes of challenge screens and their sends.
 //
 
 import Combine
 import Foundation
+
+/// One New Game or Preferred Settings screen. Closing a window can
+/// bypass onDisappear, and a late disappearance must not release the
+/// subscription of another screen or a challenge still being sent.
+final class SeekGraphScreen {
+    private weak var service: OGSService?
+    private weak var stack: StackRouter?
+    private var closing: AnyCancellable?
+
+    func appear(using service: OGSService, in stack: StackRouter) {
+        guard self.service !== service || self.stack !== stack else { return }
+        if self.service !== service {
+            disappear()
+            self.service = service
+            service.subscribeToSeekGraph()
+        }
+        self.stack = stack
+        closing = stack.windowCloses.sink { [weak self] in self?.disappear() }
+    }
+
+    func disappear() {
+        closing = nil
+        stack = nil
+        let previous = service
+        service = nil
+        previous?.unsubscribeFromSeekGraphWhenDone()
+    }
+
+    deinit {
+        // SwiftUI may drop a sheet's state while rebuilding a scene.
+        // Publish the last removal outside the view update.
+        if let service {
+            DispatchQueue.main.async { [weak service] in service?.unsubscribeFromSeekGraphWhenDone() }
+        }
+    }
+}
 
 /// An open challenge reaches the waiting list, and a live one its keepalive,
 /// only through the seek graph, which the screen that sent it may already

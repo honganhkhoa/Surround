@@ -12,6 +12,7 @@ struct PreferredSettingsView: View {
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject var nav: NavigationService
     @EnvironmentObject private var stackRouter: StackRouter
+    @State private var seekGraph = SeekGraphScreen()
     @Environment(\.colorScheme) private var colorScheme
 
     private let preferredSettingsOverride: [OGSChallengeTemplate]?
@@ -194,10 +195,10 @@ struct PreferredSettingsView: View {
                 SurroundUITestContract.AccessibilityID.screenPreferredSettings
             )
             .onAppear {
-                ogs.subscribeToSeekGraph()
+                seekGraph.appear(using: ogs, in: stackRouter)
             }
             .onDisappear {
-                ogs.unsubscribeFromSeekGraphWhenDone()
+                seekGraph.disappear()
             }
             .appNavigationDestination(isPresented: $creatingNewPreferredSetting) {
                 CustomGameForm(mode: .createPreferredSetting)

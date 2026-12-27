@@ -6823,6 +6823,65 @@ final class OGSServiceEventTests: XCTestCase {
         socket.emissions.filter { $0.command == "seek_graph/disconnect" }.count
     }
 
+    func testClosingANewGameWindowReleasesOnlyItsOwnSeekGraphSubscription() {
+        let (service, socket) = seekGraphHoldService()
+        let newGame = SeekGraphScreen(), preferred = SeekGraphScreen()
+        let first = StackRouter(), second = StackRouter()
+        newGame.appear(using: service, in: first)
+        newGame.appear(using: service, in: first)
+        preferred.appear(using: service, in: second)
+        service.onSeekGraphEvent(data: [])
+        XCTAssertEqual(seekGraphConnects(socket), 1)
+
+        first.windowClosed()
+        newGame.disappear()
+        newGame.disappear()
+        XCTAssertEqual(seekGraphDisconnects(socket), 0)
+        socket.dropSocket()
+        socket.openSocket(authenticate: true)
+        service.onSeekGraphEvent(data: [])
+        XCTAssertEqual(seekGraphConnects(socket), 2)
+
+        second.windowClosed()
+        XCTAssertEqual(seekGraphDisconnects(socket), 1)
+        preferred.disappear()
+        XCTAssertEqual(seekGraphDisconnects(socket), 1)
+    }
+
+    func testReplacingAChallengeSheetIgnoresTheOldWindowAndReleasesDroppedState() {
+        let (service, socket) = seekGraphHoldService()
+        let old = StackRouter(), replacement = StackRouter()
+        var screen: SeekGraphScreen? = SeekGraphScreen()
+        screen?.appear(using: service, in: old)
+        service.onSeekGraphEvent(data: [])
+        screen?.appear(using: service, in: replacement)
+        old.windowClosed()
+        XCTAssertEqual(seekGraphConnects(socket), 1)
+        XCTAssertEqual(seekGraphDisconnects(socket), 0)
+
+        weak var released = screen
+        screen = nil
+        XCTAssertNil(released)
+        drainMainQueue()
+        XCTAssertEqual(seekGraphDisconnects(socket), 1)
+        replacement.windowClosed()
+        XCTAssertEqual(seekGraphDisconnects(socket), 1)
+        withExtendedLifetime(service) {}
+    }
+
+    func testClosingAWindowDuringAChallengeSendCannotReleaseTheSendsHold() {
+        let (service, socket) = seekGraphHoldService()
+        let screen = SeekGraphScreen(), stack = StackRouter()
+        screen.appear(using: service, in: stack)
+        let send = SeekGraphSendHold(service: service)
+        service.onSeekGraphEvent(data: [])
+        stack.windowClosed()
+        screen.disappear()
+        XCTAssertEqual(seekGraphDisconnects(socket), 0)
+        send.release()
+        XCTAssertEqual(seekGraphDisconnects(socket), 1)
+    }
+
     func testSendHoldKeepsTheSeekGraphUntilItsOpenChallengeArrives() {
         let (service, socket) = seekGraphHoldService()
         let hold = SeekGraphSendHold(service: service)
