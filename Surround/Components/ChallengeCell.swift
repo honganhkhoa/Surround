@@ -6,7 +6,6 @@
 //
 
 import SwiftUI
-import Combine
 
 private extension View {
     func openChallengeContext(_ challenge: any OGSChallenge) -> some View {
@@ -21,7 +20,7 @@ struct RengoPlayerCard: View {
     var challenge: any OGSChallenge
     var player: OGSUser
     var color: StoneColor?
-    @State var playerAsssignCancellable: AnyCancellable?
+    @StateObject private var request = ChallengeCardRequest()
     @State private var draftAccessibilityID = UUID()
 
     private var canManageTeams: Bool {
@@ -47,16 +46,11 @@ struct RengoPlayerCard: View {
             .frame(width: 40, height: 40)
     }
     
-    func assignPlayer(to newColor: StoneColor?) {
-        if let challenge = challenge as? OGSSeekgraphChallenge {
-            playerAsssignCancellable = ogs.assignRengoTeam(challenge: challenge, player: player, color: newColor).sink(receiveCompletion: { completion in
-                playerAsssignCancellable = nil
-            }, receiveValue: {
-                playerAsssignCancellable = nil
-            })
-        }
+    private func assignPlayer(to newColor: StoneColor?) {
+        guard canManageTeams, let challenge = challenge as? OGSSeekgraphChallenge else { return }
+        request.perform(using: ogs, ogs.assignRengoTeam(challenge: challenge, player: player, color: newColor))
     }
-    
+
     var body: some View {
         HStack(spacing: 1) {
             if canOpenProfile || canManageTeams {
@@ -107,7 +101,7 @@ struct RengoPlayerCard: View {
             } else {
                 avatar
             }
-            if playerAsssignCancellable == nil {
+            if !request.isPending {
                 if !Setting(.hidesRank).wrappedValue {
                     Text(verbatim: "[\(player.formattedRank)]")
                         .font(.caption).bold()
@@ -117,6 +111,8 @@ struct RengoPlayerCard: View {
                 ProgressView()
             }
         }
+        .gameSetupProblem($request.problem)
+        .appReviewPresentationBlocked(request.isPending)
     }
 }
 
@@ -246,14 +242,14 @@ struct RengoActions: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var challenge: OGSSeekgraphChallenge
     @EnvironmentObject var ogs: OGSService
-    @State var ogsRequestCancellable: AnyCancellable?
+    @StateObject private var request = ChallengeCardRequest()
     @EnvironmentObject var nav: NavigationService
     @Environment(\.openPlayerConversation) private var openPlayerConversation
     @Environment(\.activityCellActions) private var activityCellActions
 
     /// A request is in flight: the card's own (Join), or Activity's.
     private var isRequesting: Bool {
-        (activityCellActions?.isPending ?? false) || ogsRequestCancellable != nil
+        (activityCellActions?.isPending ?? false) || request.isPending
     }
 
     /// In a card Activity pushed, Cancel, Start and Leave go through the
@@ -279,55 +275,30 @@ struct RengoActions: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    func joinRengoChallenge() {
-        self.ogsRequestCancellable = ogs.joinRengoChallenge(challenge: challenge)
-            .sink(receiveCompletion: { completion in
-                self.ogsRequestCancellable = nil
-            }, receiveValue: {
-                self.ogsRequestCancellable = nil
-            })
+    private func joinRengoChallenge() {
+        request.perform(using: ogs, ogs.joinRengoChallenge(challenge: challenge))
     }
-    
-    func leaveRengoChallenge() {
-        self.ogsRequestCancellable = ogs.leaveRengoChallenge(challenge: challenge)
-            .sink(receiveCompletion: {  completion in
-                self.ogsRequestCancellable = nil
-            }, receiveValue: {
-                self.ogsRequestCancellable = nil
-            })
+
+    private func leaveRengoChallenge() {
+        request.perform(using: ogs, ogs.leaveRengoChallenge(challenge: challenge))
     }
-    
-    func cancelRengoChallenge() {
-        self.ogsRequestCancellable = ogs.withdrawOrDeclineChallenge(challenge: challenge)
-            .zip(ogs.$hostingRengoChallengeById.setFailureType(to: Error.self))
-            .sink(receiveCompletion: { completion in
-                self.ogsRequestCancellable = nil
-            }, receiveValue: { _ in})
+
+    private func cancelRengoChallenge() {
+        request.perform(using: ogs, ogs.withdrawOrDeclineChallenge(challenge: challenge))
     }
-    
-    func startRengoGame() {
-        self.ogsRequestCancellable = ogs.startRengoGame(challenge: challenge)
-            .zip(ogs.$hostingRengoChallengeById.setFailureType(to: Error.self))
-            .sink(receiveCompletion: { completion in
-                self.ogsRequestCancellable = nil
-            }, receiveValue: { value in
-                let newGameId = value.0
-                self.ogsRequestCancellable?.cancel()
-                self.ogsRequestCancellable = nil
-                // A live game opens. A correspondence game leaves the user
-                // where they are; the challenge goes with the next update.
-                guard ActivityModel.isRealtime(
-                    challenge.game.timeControl, width: challenge.game.width, height: challenge.game.height
-                ) else { return }
+
+    private func startRengoGame() {
+        request.perform(using: ogs, ogs.startRengoGame(challenge: challenge)) { newGameID in
+            // Only a live Rengo game should take the organizer to the board.
+            guard ActivityModel.isRealtime(
+                challenge.game.timeControl, width: challenge.game.width, height: challenge.game.height
+            ) else { return }
+            if let route = AppRoute(rootView: .home, ogsGameID: newGameID) {
                 withAnimation(reduceMotion ? nil : .default) {
-                    if let route = AppRoute(
-                        rootView: .home,
-                        ogsGameID: newGameId
-                    ) {
-                        nav.requestGameOpen(route, closesNewGame: challenge.challenged == nil)
-                    }
+                    nav.requestGameOpen(route, closesNewGame: challenge.challenged == nil)
                 }
-            })
+            }
+        }
     }
 
     var body: some View {
@@ -397,6 +368,8 @@ struct RengoActions: View {
                     }
                 }
             }
+            .gameSetupProblem($request.problem)
+            .appReviewPresentationBlocked(request.isPending)
         }
     }
 }
@@ -418,12 +391,12 @@ struct ChallengeCell<SettingActions: View>: View {
         self.settingActions = settingActions()
     }
 
-    @State var ogsRequestCancellable: AnyCancellable?
+    @StateObject private var request = ChallengeCardRequest()
     @State private var draftAccessibilityID = UUID()
 
     /// A request is in flight: the cell's own, or Activity's.
     private var isRequesting: Bool {
-        (activityCellActions?.isPending ?? false) || ogsRequestCancellable != nil
+        (activityCellActions?.isPending ?? false) || request.isPending
     }
 
     /// In a card Activity pushed, Accept, Reject and Withdraw go through the
@@ -490,43 +463,25 @@ struct ChallengeCell<SettingActions: View>: View {
         return rulesLabel
     }
         
-    func withdrawOrDeclineChallenge(challenge: any OGSSubmittedChallenge) {
-        self.ogsRequestCancellable = ogs.withdrawOrDeclineChallenge(challenge: challenge)
-            .zip(ogs.$challengesSent.setFailureType(to: Error.self))
-            .sink(receiveCompletion: { _ in
-                self.ogsRequestCancellable = nil
-            }, receiveValue: { _ in})
+    private func withdrawOrDeclineChallenge(challenge: any OGSSubmittedChallenge) {
+        request.perform(using: ogs, ogs.withdrawOrDeclineChallenge(challenge: challenge))
     }
-    
-    func acceptChallenge(challenge: any OGSSubmittedChallenge) {
-        self.ogsRequestCancellable = ogs.acceptChallenge(challenge: challenge)
-            .zip(ogs.$challengesReceived.setFailureType(to: Error.self))
-            .sink(receiveCompletion: { completion in
-                print(completion)
-                self.ogsRequestCancellable = nil
-            }, receiveValue: { value in
-                let newGameId = value.0
-                self.ogsRequestCancellable?.cancel()
-                self.ogsRequestCancellable = nil
-                // An open challenge's game opens, live or correspondence: the
-                // user took it while looking for a game. Of a challenge sent
-                // to the user, a live game opens, and a correspondence game
-                // leaves the user where they are; its row goes when the
-                // overview drops the challenge.
-                guard challenge.challenged == nil || ActivityModel.isRealtime(
-                    challenge.game.timeControl, width: challenge.game.width, height: challenge.game.height
-                ) else { return }
+
+    private func acceptChallenge(challenge: any OGSSubmittedChallenge) {
+        request.perform(using: ogs, ogs.acceptChallenge(challenge: challenge)) { newGameID in
+            // Always open an offer the player picked. A direct correspondence
+            // invitation stays on the current screen until the list refreshes.
+            guard challenge.challenged == nil || ActivityModel.isRealtime(
+                challenge.game.timeControl, width: challenge.game.width, height: challenge.game.height
+            ) else { return }
+            if let route = AppRoute(rootView: .home, ogsGameID: newGameID) {
                 withAnimation(reduceMotion ? nil : .default) {
-                    if let route = AppRoute(
-                        rootView: .home,
-                        ogsGameID: newGameId
-                    ) {
-                        nav.requestGameOpen(route, closesNewGame: challenge.challenged == nil)
-                    }
+                    nav.requestGameOpen(route, closesNewGame: challenge.challenged == nil)
                 }
-            })
+            }
+        }
     }
-    
+
     var playerInfos: some View {
         let challengerStoneColor = challenge.challengerColor
         
@@ -798,7 +753,8 @@ struct ChallengeCell<SettingActions: View>: View {
             }
             gameDetails
         }
-        .appReviewPresentationBlocked(ogsRequestCancellable != nil)
+        .gameSetupProblem($request.problem)
+        .appReviewPresentationBlocked(request.isPending)
     }
 }
 

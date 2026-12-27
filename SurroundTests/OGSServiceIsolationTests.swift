@@ -78,6 +78,78 @@ final class OGSServiceIsolationTests: XCTestCase {
         }
     }
 
+    // MARK: Challenge cards outside Activity
+
+    @MainActor
+    private func waitForChallengeReply(_ request: ChallengeCardRequest) async {
+        let finished = expectation(description: "Challenge action finished")
+        let observer = request.$isPending.first(where: { !$0 })
+            .sink { _ in finished.fulfill() }
+        await fulfillment(of: [finished], timeout: 3)
+        observer.cancel()
+        XCTAssertFalse(request.isPending)
+    }
+
+    @MainActor
+    func testChallengeCardRecoversFromImmediateRefusalOrEmptyReplyWithoutResending() async throws {
+        let (service, _) = try signedInForSettings()
+        let request = ChallengeCardRequest()
+        var sends = 0
+        func refused() -> AnyPublisher<Int, Error> {
+            sends += 1
+            return Fail(error: OGSServiceError.notLoggedIn).eraseToAnyPublisher()
+        }
+
+        request.perform(using: service, refused()) { _ in XCTFail("A refused challenge cannot open a game") }
+        request.perform(using: service, refused())
+        XCTAssertEqual(sends, 1, "A second click must not even create the Future.")
+        XCTAssertTrue(request.isPending)
+        await waitForChallengeReply(request)
+        guard case .challengeResponse? = request.problem else { return XCTFail("Explain an unconfirmed reply") }
+
+        request.perform(using: service, Empty<Void, Error>().eraseToAnyPublisher())
+        XCTAssertNil(request.problem)
+        await waitForChallengeReply(request)
+        XCTAssertNotNil(request.problem)
+
+        var confirmed = false
+        request.perform(using: service, Just(()).setFailureType(to: Error.self).eraseToAnyPublisher()) {
+            confirmed = true
+        }
+        await waitForChallengeReply(request)
+        XCTAssertTrue(confirmed)
+        XCTAssertNil(request.problem)
+        XCTAssertEqual(sends, 1)
+    }
+
+    @MainActor
+    func testChallengeCardDeliversOneGameOnlyWithinTheOriginalSignIn() async throws {
+        let (service, _) = try signedInForSettings()
+        let request = ChallengeCardRequest()
+        var opened: [Int] = []
+        for change in ["refresh", "switch", "return", "failure"] {
+            let reply = PassthroughSubject<Int, Error>()
+            request.perform(using: service, reply.eraseToAnyPublisher()) { opened.append($0) }
+            let current = try XCTUnwrap(service.user?.id)
+            if change == "refresh" {
+                service.ogsUIConfig = try makeUIConfig(jwt: "refreshed", userID: current)
+            } else {
+                try signInForPrivateMessageTest(service, userID: current + 1)
+                if change == "return" { try signInForPrivateMessageTest(service, userID: current) }
+            }
+            if change == "failure" {
+                reply.send(completion: .failure(OGSServiceError.notLoggedIn))
+            } else {
+                reply.send(change == "refresh" ? 82 : 53)
+                reply.send(411)
+                reply.send(completion: .finished)
+            }
+            await waitForChallengeReply(request)
+            XCTAssertEqual(opened, [82], change)
+            XCTAssertNil(request.problem, "Do not report a failure from a previous session.")
+        }
+    }
+
     // MARK: Preferred game settings
 
     private func signedInForSettings() throws -> (OGSService, StubWebsocket) {

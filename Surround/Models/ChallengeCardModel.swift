@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import Combine
 
 extension OGSChallenge {
     var boardAndRankStatus: String {
@@ -72,5 +73,85 @@ struct OpenChallengeGroups {
         self.rengoCount = teams
         self.live = live
         self.correspondence = correspondence
+    }
+}
+
+/// Keep edits on screen if OGS did not confirm the write. A challenge
+/// might already exist on the server, so never retry it automatically.
+enum GameSetupProblem {
+    case setting(Error)
+    case challenge
+    case challengeResponse
+
+    var title: String {
+        switch self {
+        case .setting: String(localized: "Couldn’t update preferred settings")
+        case .challenge, .challengeResponse: String(localized: "Couldn’t confirm the challenge")
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .setting(let error):
+            switch error as? OGSService.PreferredSettingError {
+            case .loading:
+                String(localized: "Your settings are still loading. Try again in a moment.")
+            case .unreadable:
+                String(localized: "Some saved settings couldn’t be read. Review them on OGS before making changes.")
+            case .changed:
+                String(localized: "Your list has changed. Reopen Preferred Settings and try again.")
+            case .alreadySaved:
+                String(localized: "You’ve already saved these settings.")
+            case .unconfirmed, nil:
+                String(localized: "Check your connection and try again.")
+            }
+        case .challenge:
+            String(localized: "Check your challenges before trying again.")
+        case .challengeResponse:
+            String(localized: "Check your games and challenges before trying again.", comment: "An action on an existing challenge may already have started a game.")
+        }
+    }
+}
+
+/// The non-Activity challenge buttons share one request at a time per
+/// control. An unconfirmed answer may have reached OGS, so never replay it.
+@MainActor
+final class ChallengeCardRequest: ObservableObject {
+    @Published private(set) var isPending = false
+    @Published var problem: GameSetupProblem?
+    private var subscription: AnyCancellable?
+
+    func perform<Reply>(
+        using service: OGSService,
+        _ send: @autoclosure () -> AnyPublisher<Reply, Error>,
+        onSuccess: @escaping (Reply) -> Void = { _ in }
+    ) {
+        // Future starts work at construction. Check before calling send().
+        guard !isPending else { return }
+        let account = service.authenticationGeneration
+        isPending = true
+        problem = nil
+        subscription = send()
+            // Bound the lifetime of the reply even if the row disappears.
+            .timeout(.seconds(60), scheduler: DispatchQueue.main)
+            .first()
+            .map(Optional.some)
+            .replaceEmpty(with: nil)
+            .replaceError(with: nil)
+            // Even an immediate refusal must arrive after the subscription
+            // has been stored. Otherwise the card spins indefinitely.
+            .receive(on: DispatchQueue.main)
+            .sink { [self] answer in
+                subscription = nil
+                defer { isPending = false }
+                // Ignore a late reply even if the player has since logged
+                // out and back into the same account.
+                guard service.authenticationGeneration == account else { return }
+                if let answer {
+                    onSuccess(answer)
+                } else {
+                    problem = .challengeResponse
+                }
+            }
     }
 }

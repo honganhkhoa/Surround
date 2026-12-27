@@ -1203,7 +1203,7 @@ class OGSService: ObservableObject {
     /// Account identity can change on the UI thread while detail responses are
     /// decoded on a background queue. Keep the generation snapshot synchronized
     /// so stale-response checks do not introduce a data race of their own.
-    private var authenticationGeneration: UInt {
+    var authenticationGeneration: UInt {
         authenticationGenerationLock.lock()
         defer { authenticationGenerationLock.unlock() }
         return authenticationGenerationStorage

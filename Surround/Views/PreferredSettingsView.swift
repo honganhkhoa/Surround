@@ -8,40 +8,6 @@
 import SwiftUI
 import Combine
 
-/// Keep edits on screen if OGS did not confirm the write. A challenge
-/// might already exist on the server, so never retry it automatically.
-enum GameSetupProblem {
-    case setting(Error)
-    case challenge
-
-    var title: String {
-        switch self {
-        case .setting: String(localized: "Couldn’t update preferred settings")
-        case .challenge: String(localized: "Couldn’t confirm the challenge")
-        }
-    }
-
-    var message: String {
-        switch self {
-        case .setting(let error):
-            switch error as? OGSService.PreferredSettingError {
-            case .loading:
-                String(localized: "Your settings are still loading. Try again in a moment.")
-            case .unreadable:
-                String(localized: "Some saved settings couldn’t be read. Review them on OGS before making changes.")
-            case .changed:
-                String(localized: "Your list has changed. Reopen Preferred Settings and try again.")
-            case .alreadySaved:
-                String(localized: "You’ve already saved these settings.")
-            case .unconfirmed, nil:
-                String(localized: "Check your connection and try again.")
-            }
-        case .challenge:
-            String(localized: "Check your challenges before trying again.")
-        }
-    }
-}
-
 extension View {
     func gameSetupProblem(_ problem: Binding<GameSetupProblem?>) -> some View {
         alert(problem.wrappedValue?.title ?? "", isPresented: Binding(
