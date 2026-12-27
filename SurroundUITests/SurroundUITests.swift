@@ -1367,6 +1367,47 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 8) { !submit.exists && board.value as? String == original })
     }
 
+    func testOpeningALinkRevealsThePendingStoneOnAnotherTab() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let arguments = [Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument]
+        let game = Contract.fixtureGameID
+        #if targetEnvironment(macCatalyst)
+        let app = launchMac(arguments, size: CGSize(width: 1100, height: 740), language: "en")
+        click(element(id.homeGame(game), in: app), name: "Live board")
+        #else
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Window commands on iPad and Mac")
+        let app = launchApp(additionalLaunchArguments: arguments, language: "en")
+        tap(id.homeGame(game), in: app)
+        #endif
+        let board = element(id.gameBoard, in: app)
+        let point = board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025))
+        #if targetEnvironment(macCatalyst)
+        point.click()
+        #else
+        point.tap()
+        #endif
+        let submit = app.buttons["Submit move"].firstMatch
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            submit.exists && (board.value as? String)?.contains("pending stone at A19") == true
+        })
+        let staged = try XCTUnwrap(board.value as? String)
+        app.typeKey("2", modifierFlags: [.command])
+        element(id.screenPublicGames, in: app)
+        app.typeKey("o", modifierFlags: [.command])
+        let field = app.textFields["game.link.input"].firstMatch
+        XCTAssertTrue(field.exists(within: 5))
+        field.typeText("https://online-go.com/game/\(game)")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            !field.exists && board.exists && board.value as? String == staged && submit.isHittable
+        })
+        #if targetEnvironment(macCatalyst)
+        XCTAssertEqual(app.windows.matching(identifier: "SceneWindow").count, 1)
+        #endif
+        keepScreenshot("Game link returns to the original pending stone", in: app)
+    }
+
     #if !targetEnvironment(macCatalyst)
     func testIPadKeyboardStagesAndClearsACoordinate() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")

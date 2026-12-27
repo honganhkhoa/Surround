@@ -1161,6 +1161,7 @@ selectors with the signed Mac command above.
 -only-testing:SurroundUITests/SurroundUITests/testMacDirectGameLaunchKeepsEachToolbarButton \
 -only-testing:SurroundUITests/SurroundUITests/testMacChatKeepsTheUnreadCountWhenOnlyItsIconFits \
 -only-testing:SurroundUITests/SurroundUITests/testMacGameKeysRespectThePendingStoneAndChatFocus \
+-only-testing:SurroundUITests/SurroundUITests/testOpeningALinkRevealsThePendingStoneOnAnotherTab \
 -only-testing:SurroundUITests/SurroundUITests/testMacCoordinateEntryCanOnlyStageALegalStone \
 -only-testing:SurroundUITests/SurroundUITests/testMacBoardReadingDescribesThePendingStoneAndReturnsToTheLivePoint \
 -only-testing:SurroundUITests/SurroundUITests/testMacHoverShowsAndClearsTheGhostAtTheSamePointAfterResize \
@@ -1198,6 +1199,7 @@ device and multitasking mode that can create a second scene.
 
 ```sh
 -only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardOpensAGameLinkAndReturnsToTheSameBoard \
+-only-testing:SurroundUITests/SurroundUITests/testOpeningALinkRevealsThePendingStoneOnAnotherTab \
 -only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardStagesAndClearsACoordinate \
 -only-testing:SurroundUITests/SurroundUITests/testIPadGameShortcutsEnterAndLeaveZenInTheSelectedTab \
 -only-testing:SurroundUITests/SurroundUITests/testIPadTurnShortcutsProtectAPendingStoneAcrossTabs \
@@ -1231,7 +1233,7 @@ Check the following behaviors when reviewing a change to game windows.
 | Hover a point, then a chat variation and leave each | A preview never submits a play or pins a variation. Any pinned preview returns after hover ends. |
 | Type in Chat, then use the arrow keys | The insertion point moves and the board stays put. Pass, resignation, cancellation and score acceptance require confirmation. |
 | Drag or paste a second game while one is open | The new game opens separately when supported. Otherwise ask before replacing the board. Ignore late drops after a change of selection or account. |
-| Stage a stone on Home, then follow a widget link | With multiple windows enabled, a link to that board reveals it. A link to Home or to another game uses a different window. The stone stays pending. |
+| Stage a stone on Home or in a game opened from a profile, then follow a widget link | With multiple windows enabled, a link to the board at the top of another tab reveals it. A link to Home or to another game uses a different window. The stone stays pending. |
 | Reopen the app with window restoration enabled | Restore the main destination for the matching account and each game’s panel mode. A pending notification takes priority. No online move is submitted or replayed. |
 
 ### Mac accessibility reports
@@ -1284,8 +1286,8 @@ installation that retains its data.
   clicking it should navigate. A tap focuses the dedicated game window
   first. On a multiwindow system, it next looks for a main window already
   showing that game, leaving the front window's unrelated board alone.
-  A matching board with a staged stone on Home can be uncovered behind
-  another tab. Keep sheets over a staged board in place. Route other games
+  A matching board with a staged stone can be uncovered behind another
+  tab. Keep profiles and sheets over a staged board in place. Route other games
   to the last focused main window without a staged stone, opening a new
   window if needed. Check the same protection with a widget link.
 - Check signed development and distribution push environments, cold

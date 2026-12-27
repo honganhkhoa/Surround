@@ -94,8 +94,10 @@ play in both until the server answers and the board catches up. If the
 connection drops, Surround checks the position before allowing a retry.
 
 On Mac and iPad with multiple windows enabled, a notification or widget
-link for a different game opens in another window when you have a stone
-waiting on Home. The stone stays where you placed it.
+link for a different game uses another window when you have a stone
+waiting for submission. This also works for games opened from a profile.
+If you switch tabs and open a link to that same board, Surround returns
+to the stone you placed.
 
 Use **File ▸ Copy Game Link**, **Share…**, or drag a game row to share
 its web address. Drop a game link into Surround or paste it in **File ▸
