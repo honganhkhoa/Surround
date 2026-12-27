@@ -62,6 +62,12 @@ In **Analysis**, select the stone tool and use ⌘L or **More analysis actions �
 Enter Coordinate…** to add a move to the selected variation. Return adds the
 move locally. Use ← and → to step through it or ⌘→ to return to the live
 position. Closing Analysis leaves the game unchanged. Playback is read-only.
+
+On Mac, hover over a stone in the tree to see its move number, color,
+coordinate and line. VoiceOver describes the same point or pass and
+identifies conditional moves. Two lines can play at the same point on the
+same turn. Use ↑ and ↓ to compare them.
+
 Select a label, shape or eraser instead of the stone tool to mark an
 intersection with ⌘L. Selecting the same kind of mark at that point removes
 it. VoiceOver includes the labels and shapes when reading each row.

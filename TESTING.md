@@ -1260,6 +1260,7 @@ device and multitasking mode that can create a second scene.
 -only-testing:SurroundUITests/SurroundUITests/testOpeningALinkRevealsThePendingStoneOnAnotherTab \
 -only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardStagesAndClearsACoordinate \
 -only-testing:SurroundUITests/SurroundUITests/testIPadAnalysisKeysFollowTheBoardAndLeaveTheChatCaretAlone \
+-only-testing:SurroundUITests/SurroundUITests/testAnalyzeControlBarNavigatesAndDeletesBranch \
 -only-testing:SurroundUITests/SurroundUITests/testKeyboardExtendsAnAnalysisBranchWithoutStagingALiveStone \
 -only-testing:SurroundUITests/SurroundUITests/testKeyboardMarksAndClearsTheLastStoneInAnalysis \
 -only-testing:SurroundUITests/SurroundUITests/testScoringCoordinatesReviewEveryPointAndOnlySendAnExplicitEdit \
@@ -1285,20 +1286,24 @@ report A19 as occupied. Escape cancels the second entry. Check that the
 arrow keys follow the new branch and that closing Analysis restores the
 original board with no pending move. Playback must keep entry disabled.
 
-On iPad, Chat replaces Analysis. In the chat field, type `ab`, press Left
-Arrow and type `c`. The draft should read `acb`. Close Chat and confirm the
-board stays live until you reopen Analysis. On Mac both panels can stay
-open. While editing, the arrow keys belong to the field in either layout.
+Run the iPad check in both a tab and a separate game window. In Analysis,
+press Left Arrow to step back, Command-Left to reach the initial position
+and Command-Right to return to the live move. Chat replaces Analysis on
+iPad. In the chat field, type `ab`, press Left Arrow and type `c`. Check for
+`acb` and an unchanged board. Close Chat and press Left Arrow. The board
+stays live. Reopen Analysis and press Left Arrow to step back one move.
+On Mac both panels can stay open. While typing, the arrow keys belong to
+the field in either layout.
 
 Choose Letters and enter J13, the last stone in the fixture. This places
 label A. Adjust the board to row 13 to hear its label. Enter the same
 point again to remove the label. No stone should move.
 
-On iPad, check Left Arrow immediately after dismissing coordinate entry.
-In Analysis, Command-Left moves to the start and Command-Right returns to
-the live position. Focus Chat, type `ab`, press Left Arrow and type `c`.
-Check for `acb` and an unchanged board. Close Chat and press Left Arrow
-again to step back a move.
+In the game-analysis scene, inspect each of the three moves numbered 43.
+The main line and one variation both play Black at B7. The other
+variation plays Black at C12. The spoken values and Mac tooltips must
+distinguish all three. The selected variation ends with White at F17 on
+move 46. Switching to the main line should show White at F8.
 
 Mac journey tests read the board’s text through an extra accessibility
 element in the offline fixture. Catalyst gives XCTest a numeric slider
