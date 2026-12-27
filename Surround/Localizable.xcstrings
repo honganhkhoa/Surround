@@ -82242,6 +82242,89 @@
         }
       }
     },
+    "Some saved settings couldn’t be read. Review them on OGS before making changes." : {
+      "comment" : "A preferred game setup from OGS contains an unsupported value. Editing the saved list could overwrite it.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einige gespeicherte Einstellungen konnten nicht gelesen werden. Prüfe sie auf OGS, bevor du etwas änderst."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron leer todos los ajustes guardados. Revísalos en OGS antes de hacer cambios."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Certains paramètres enregistrés sont illisibles. Vérifiez-les sur OGS avant toute modification."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beberapa pengaturan tersimpan tidak dapat dibaca. Periksa pengaturan tersebut di OGS sebelum membuat perubahan."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存した設定の一部を読み込めませんでした。変更する前にOGSで設定を確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장된 설정 중 일부를 읽을 수 없어요. 변경하기 전에 OGS에서 확인해 주세요."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sesetengah tetapan yang disimpan tidak dapat dibaca. Semak tetapan itu di OGS sebelum membuat perubahan."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler algumas configurações salvas. Confira essas configurações no OGS antes de fazer alterações."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler algumas definições guardadas. Verifica-as no OGS antes de fazeres alterações."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อ่านการตั้งค่าที่บันทึกไว้บางรายการไม่ได้ โปรดตรวจสอบใน OGS ก่อนทำการเปลี่ยนแปลง"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể đọc một số tuỳ chọn đã lưu. Hãy kiểm tra trên OGS trước khi thay đổi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取部分已保存的设置。请先在 OGS 上检查这些设置，再进行更改。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法讀取部分已儲存的設定。請先在 OGS 上確認這些設定，再進行變更。"
+          }
+        }
+      }
+    },
     "Sound" : {
       "localizations" : {
         "de" : {
@@ -102499,6 +102582,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "搜尋已在找到對局前結束。你的設定未變更，可以重新搜尋。"
+          }
+        }
+      }
+    },
+    "Your settings are still loading. Try again in a moment." : {
+      "comment" : "OGS is synchronizing preferred game settings. It is not yet safe to replace the list.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Einstellungen werden noch geladen. Versuche es gleich noch einmal."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todavía se están cargando tus ajustes. Vuelve a intentarlo en unos instantes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le chargement de vos paramètres est en cours. Réessayez dans un instant."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pengaturan Anda masih dimuat. Coba lagi sebentar lagi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定を読み込んでいます。しばらくしてからもう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아직 설정을 불러오는 중이에요. 잠시 후 다시 시도해 주세요."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tetapan anda masih dimuatkan. Cuba lagi sebentar lagi."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suas configurações ainda estão sendo carregadas. Tente de novo em instantes."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As tuas definições ainda estão a ser carregadas. Tenta novamente dentro de momentos."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "กำลังโหลดการตั้งค่าของคุณ โปรดลองอีกครั้งในอีกสักครู่"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang tải tuỳ chọn của bạn. Vui lòng thử lại sau giây lát."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置仍在加载中。请稍后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍在載入設定。請稍後再試。"
           }
         }
       }

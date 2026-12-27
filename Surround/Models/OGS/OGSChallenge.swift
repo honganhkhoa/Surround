@@ -620,10 +620,10 @@ struct OGSChallengeTemplate: OGSChallenge, Encodable {
             case rengo
             case rengoCasualMode
             case rengoAutoStart
-            
-            // Encode only
             case initialState
             case pauseOnWeekends
+
+            // Encode only
             case timeControl
         }
         
@@ -634,14 +634,31 @@ struct OGSChallengeTemplate: OGSChallenge, Encodable {
             height = try container.decode(Int.self, forKey: .height)
             ranked = try container.decode(Bool.self, forKey: .ranked)
             isPrivate = (try? container.decodeIfPresent(Bool.self, forKey: .isPrivate)) ?? false
-            komi = try? container.decode(Double.self, forKey: .komi)
+            // Older web setups saved the values from text inputs as strings.
+            if let text = try? container.decode(String.self, forKey: .komi) {
+                komi = Double(text)
+                guard komi?.isFinite == true else {
+                    throw DecodingError.dataCorruptedError(forKey: .komi, in: container, debugDescription: "Invalid komi")
+                }
+            } else {
+                komi = try container.decodeIfPresent(Double.self, forKey: .komi)
+            }
             komiAuto = try? container.decode(String.self, forKey: .komiAuto)
             disableAnalysis = try container.decode(Bool.self, forKey: .disableAnalysis)
-            handicap = try container.decode(Int.self, forKey: .handicap)
+            if let text = try? container.decode(String.self, forKey: .handicap), let number = Int(text) {
+                handicap = number
+            } else {
+                handicap = try container.decode(Int.self, forKey: .handicap)
+            }
             name = try container.decode(String.self, forKey: .name)
-            rules = OGSRule(rawValue: try container.decode(String.self, forKey: .rules))!
+            rules = try container.decode(OGSRule.self, forKey: .rules)
+            initialState = try? container.decodeIfPresent(OGSGame.InitialState.self, forKey: .initialState)
             timeControl = try container.decode(TimeControl.self, forKey: .timeControlParameters)
-            
+            if timeControl.pauseOnWeekends == nil,
+               let pause = try container.decodeIfPresent(Bool.self, forKey: .pauseOnWeekends) {
+                timeControl.pauseOnWeekends = pause
+            }
+
             rengo = try? container.decodeIfPresent(Bool.self, forKey: .rengo) ?? false
             rengoCasualMode = try? container.decodeIfPresent(Bool.self, forKey: .rengoCasualMode) ?? false
         }

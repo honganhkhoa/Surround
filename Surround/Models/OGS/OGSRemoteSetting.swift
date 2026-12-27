@@ -19,6 +19,11 @@ struct OGSRemoteSettingValue<T>: Codable where T: Codable {
     var value: T
     var replication: OGSRemoteReplication
     var modified: Date
+
+    /// The server replaces a whole list. Keep fields this version of
+    /// Surround does not model when the user edits a different entry.
+    /// Older caches only contain the typed value.
+    var sourceJSON: Data? = nil
 }
 
 protocol OGSRemoteSettingKeyProtocol {
@@ -68,7 +73,8 @@ struct OGSRemoteSettingKey<T>: OGSRemoteSettingKeyProtocol where T: Codable {
                         OGSRemoteSettingValue(
                             value: settingsWrapper["a"]!,
                             replication: replication,
-                            modified: modified)),
+                            modified: modified,
+                            sourceJSON: JSONSerialization.data(withJSONObject: settings, options: .sortedKeys))),
                     forKey: self.name)
                 return true
             } catch {
@@ -101,16 +107,15 @@ class OGSRemoteSetting {
         }
     }
     
-    subscript<T>(key: OGSRemoteSettingKey<T>) -> T? where T: Codable {
-        get {
-            if let result = preferences.data(forKey: key.name) {
-                return try? JSONDecoder().decode(OGSRemoteSettingValue<T>.self, from: result).value
-            } else {
-                return nil
-            }
-        }
+    func record<T>(for key: OGSRemoteSettingKey<T>) -> OGSRemoteSettingValue<T>? {
+        guard let data = preferences.data(forKey: key.name) else { return nil }
+        return try? JSONDecoder().decode(OGSRemoteSettingValue<T>.self, from: data)
     }
-    
+
+    subscript<T>(key: OGSRemoteSettingKey<T>) -> T? where T: Codable {
+        record(for: key)?.value
+    }
+
     public func remoteName<T>(key: OGSRemoteSettingKey<T>) -> String where T: Codable {
         return key.remoteName
     }

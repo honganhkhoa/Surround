@@ -2284,6 +2284,8 @@ class OGSService: ObservableObject {
             onSeekGraphEvent(data: data)
         case "remote_storage/update":
             processRemoteStorageUpdate(data: data)
+        case "remote_storage/sync_complete":
+            finishRemoteStorageSync()
         case _ where eventName.starts(with: "game/"):
             let components = eventName.split(separator: "/")
             if components.count == 3, let ogsGameId = Int(components[1]) {
@@ -6626,30 +6628,61 @@ class OGSService: ObservableObject {
             return try JSONDecoder().decode(OGSChallengeTemplate.self, from: JSONEncoder().encode(setting))
         }
 
-        func applying(to settings: [OGSChallengeTemplate]) throws -> [OGSChallengeTemplate] {
-            var result = settings
+        func applying(to record: OGSRemoteSettingValue<[OGSChallengeTemplate]>?) throws
+            -> (settings: [OGSChallengeTemplate], value: [[String: Any]])? {
+            var settings = record?.value ?? []
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            let source = try record?.sourceJSON ?? encoder.encode(settings)
+            guard var rows = try JSONSerialization.jsonObject(with: source) as? [[String: Any]],
+                  rows.count == settings.count else { throw OGSServiceError.invalidJSON }
+
+            func row(_ setting: OGSChallengeTemplate) throws -> [String: Any] {
+                let data = try encoder.encode(setting)
+                guard let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    throw OGSServiceError.invalidJSON
+                }
+                return value
+            }
+
             switch self {
             case .add(let challenge):
                 let setting = try stored(challenge)
-                if !settings.contains(setting) { result.append(setting) }
+                guard !settings.contains(setting) else { return nil }
+                settings.append(setting)
+                rows.append(try row(setting))
             case .remove(let original):
-                if let index = settings.firstIndex(of: original) { result.remove(at: index) }
+                guard let index = settings.firstIndex(of: original) else { return nil }
+                settings.remove(at: index)
+                rows.remove(at: index)
             case .replace(let original, let challenge):
                 // A stale editor must not bring back a deleted or renamed setup.
                 guard let index = settings.firstIndex(of: original) else {
                     throw PreferredSettingError.changed
                 }
                 let replacement = try stored(challenge)
-                if original != replacement && settings.contains(replacement) {
-                    throw PreferredSettingError.alreadySaved
-                }
-                result[index] = replacement
+                guard original != replacement else { return nil }
+                guard !settings.contains(replacement) else { throw PreferredSettingError.alreadySaved }
+                settings[index] = replacement
+                rows[index] = try row(replacement)
             }
-            return result
+            return (settings, rows)
         }
     }
 
+    private enum RemoteStorageSync: Equatable {
+        case current
+        case loading(UUID)
+        case retry
+        case unreadable
+    }
+
+    private var remoteStorageSync: RemoteStorageSync = .current
+    private var unreadableSettingsDate: Date?
+
     enum PreferredSettingError: Error, Equatable {
+        case loading
+        case unreadable
         case changed
         case alreadySaved
         case unconfirmed
@@ -6691,6 +6724,17 @@ class OGSService: ObservableObject {
         guard let accountID = remoteStorageAccountID else {
             return Fail(error: OGSServiceError.notLoggedIn).eraseToAnyPublisher()
         }
+        switch remoteStorageSync {
+        case .current:
+            break
+        case .unreadable:
+            return Fail(error: PreferredSettingError.unreadable).eraseToAnyPublisher()
+        case .retry:
+            syncRemoteStorage()
+            fallthrough
+        case .loading:
+            return Fail(error: PreferredSettingError.loading).eraseToAnyPublisher()
+        }
         return Future<Void, Error> { promise in
             self.preferredSettingRequests.append(PreferredSettingRequest(
                 edit: edit, accountID: accountID, authentication: self.authenticationGeneration,
@@ -6712,22 +6756,15 @@ class OGSService: ObservableObject {
             return
         }
 
-        let before = remoteSettings[.preferredGameSettings] ?? []
+        let before = remoteSettings.record(for: .preferredGameSettings)
         let proposed: [OGSChallengeTemplate]
         let value: [[String: Any]]
         do {
-            proposed = try request.edit.applying(to: before)
-            guard before != proposed else {
+            guard let change = try request.edit.applying(to: before) else {
                 finishPreferredSetting(.success(()))
                 return
             }
-            let encoder = JSONEncoder()
-            encoder.keyEncodingStrategy = .convertToSnakeCase
-            let data = try encoder.encode(proposed)
-            guard let payload = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-                throw OGSServiceError.invalidJSON
-            }
-            value = payload
+            (proposed, value) = change
         } catch {
             finishPreferredSetting(.failure(error))
             return
@@ -6747,19 +6784,23 @@ class OGSService: ObservableObject {
             // the socket reports no transport error.
             guard error == nil, let reply = response as? [String: Any],
                   reply["success"] as? Bool == true, reply["error"] == nil, reply["retry"] as? Bool != true else {
+                // A transport timeout can race a successful server write.
+                // Refresh the list before accepting another whole-list edit.
+                if self.enablesAppSideEffects { self.syncRemoteStorage() }
                 self.cancelPreferredSettingChanges(PreferredSettingError.unconfirmed)
                 return
             }
 
-            let current = self.remoteSettings[.preferredGameSettings] ?? []
-            if current != proposed {
-                guard current == before else {
+            let current = self.remoteSettings.record(for: .preferredGameSettings)
+            if current?.value != proposed {
+                guard current?.value == before?.value, current?.sourceJSON == before?.sourceJSON else {
                     self.cancelPreferredSettingChanges(PreferredSettingError.changed)
                     return
                 }
                 guard self.remoteSettings.saveIfValid(
                     settings: value, remoteName: key, replication: .RemoteOverwritesLocal, modified: Date()
                 ) else {
+                    self.remoteStorageSync = .retry
                     self.cancelPreferredSettingChanges(PreferredSettingError.unconfirmed)
                     return
                 }
@@ -7446,6 +7487,8 @@ class OGSService: ObservableObject {
     }
     
     private func resetRemoteStorage() {
+        unreadableSettingsDate = nil
+        remoteStorageSync = .current
         cancelPreferredSettingChanges()
         guard usesStoredAccount else { return }
         remoteSettingStore.resetAllSettings()
@@ -7455,8 +7498,13 @@ class OGSService: ObservableObject {
 
     func syncRemoteStorage() {
         guard remoteStorageAccountID != nil else { return }
+        // Once after an upgrade, fetch the original server entries for
+        // typed-only caches before editing a list of web-created setups.
+        let stored = remoteSettings.record(for: .preferredGameSettings)
+        if stored != nil && stored?.sourceJSON == nil { preferences.reset(.ogsRemoteStorageLastSync) }
         let since = preferences[.ogsRemoteStorageLastSync]!
-        
+        let request = UUID()
+        remoteStorageSync = .loading(request)
         ogsWebsocket.emit(command: "remote_storage/sync", data: [
             "since": since.ISO8601Format(.iso8601
                 .year()
@@ -7464,36 +7512,50 @@ class OGSService: ObservableObject {
                 .day()
                 .time(includingFractionalSeconds: true)
                 .timeZone(separator: .colon))
-        ]) { _, _ in
-            // The server sends each setting separately via remote_storage/update.
+        ]) { [weak self] reply, error in
+            guard let self, self.remoteStorageSync == .loading(request) else { return }
+            let data = reply as? [String: Any]
+            if error != nil || data?["error"] != nil || data?["retry"] as? Bool == true {
+                self.remoteStorageSync = .retry
+            }
         }
 
         preferredGameSettings = Set(remoteSettings[.preferredGameSettings] ?? [])
     }
 
+    private func finishRemoteStorageSync() {
+        // A successful request alone does not say that all rows arrived.
+        // An unreadable row must keep protecting the remote list.
+        guard remoteStorageAccountID != nil, case .loading = remoteStorageSync else { return }
+        remoteStorageSync = unreadableSettingsDate == nil ? .current : .unreadable
+    }
+
     func processRemoteStorageUpdate(data: Any?) {
-        guard remoteStorageAccountID != nil else { return }
+        guard remoteStorageAccountID != nil, let data = data as? [String: Any],
+              let key = data["key"] as? String,
+              key == remoteSettings.remoteName(key: .preferredGameSettings) else { return }
+
         let isoFormatter = ISO8601DateFormatter()
         isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        
-        guard let data = data as? [String: Any],
-              let key = data["key"] as? String,
-              let value = data["value"],
-              let replication = data["replication"] as? Int,
-              let replication = OGSRemoteReplication(rawValue: replication),
-              let modified = data["modified"] as? String,
-              let modified = isoFormatter.date(from: modified) else {
+        guard let timestamp = data["modified"] as? String,
+              let modified = isoFormatter.date(from: timestamp) ?? ISO8601DateFormatter().date(from: timestamp),
+              modified > preferences[.ogsRemoteStorageLastSync]!,
+              modified >= (unreadableSettingsDate ?? .distantPast) else { return }
+
+        guard let value = data["value"] as? [[String: Any]],
+              data["replication"] as? Int == OGSRemoteReplication.RemoteOverwritesLocal.rawValue,
+              remoteSettings.saveIfValid(
+                settings: value, remoteName: key, replication: .RemoteOverwritesLocal, modified: modified
+              ) else {
+            unreadableSettingsDate = modified
+            remoteStorageSync = .unreadable
+            cancelPreferredSettingChanges(PreferredSettingError.unreadable)
             return
         }
-        
-        guard replication == .RemoteOverwritesLocal,
-              remoteSettings.saveIfValid(
-                settings: value, remoteName: key, replication: replication, modified: modified
-              ) else { return }
-        preferences[.ogsRemoteStorageLastSync] = max(preferences[.ogsRemoteStorageLastSync]!, modified)
-        if key == remoteSettings.remoteName(key: .preferredGameSettings) {
-            preferredGameSettings = Set(remoteSettings[.preferredGameSettings] ?? [])
-        }
+        unreadableSettingsDate = nil
+        if remoteStorageSync == .unreadable { remoteStorageSync = .current }
+        preferences[.ogsRemoteStorageLastSync] = modified
+        preferredGameSettings = Set(remoteSettings[.preferredGameSettings] ?? [])
     }
 }
 

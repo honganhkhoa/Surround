@@ -29,6 +29,7 @@ final class OGSServiceIsolationTests: XCTestCase {
         var nextCallbackError: [String: String]?
         private(set) var settingWrites = [[String: Any]]()
         private(set) var settingCallbacks = [OGSWebsocketResultCallback]()
+        private(set) var settingSyncCallbacks = [OGSWebsocketResultCallback]()
         var defersPrivateMessageAcknowledgements = false
         private(set) var privateMessageCallbacks = [OGSWebsocketResultCallback]()
 
@@ -49,6 +50,10 @@ final class OGSServiceIsolationTests: XCTestCase {
             emittedCommands.append(command)
             emittedPlayerIDs.append(playerID)
             onEmit?(command, playerID)
+            if command == "remote_storage/sync", let resultCallback {
+                settingSyncCallbacks.append(resultCallback)
+                return
+            }
             if command == "remote_storage/set", let data = data as? [String: Any], let resultCallback {
                 settingWrites.append(data)
                 settingCallbacks.append(resultCallback)
@@ -107,6 +112,124 @@ final class OGSServiceIsolationTests: XCTestCase {
                 onSuccess?()
             }).store(in: &observers)
         }
+    }
+
+    private func preferredSettingRow(_ name: String) throws -> [String: Any] {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(setting(name))) as? [String: Any])
+    }
+
+    private func applySettings(_ rows: [[String: Any]], at timestamp: String, to service: OGSService) {
+        service.processRemoteStorageUpdate(data: [
+            "key": "preferred-game-settings", "replication": 2, "value": rows, "modified": timestamp
+        ])
+    }
+
+    func testPreferredSettingsPreserveUntouchedWebFieldsWhenEditingOtherRows() throws {
+        let (service, socket) = try signedInForSettings()
+        var web = try preferredSettingRow("web")
+        var game = try XCTUnwrap(web["game"] as? [String: Any])
+        game["ranked"] = false
+        game["komi_auto"] = "custom"
+        game["komi"] = "0.5"
+        game["handicap"] = "2"
+        game["initial_state"] = ["black": "aa", "white": "bb"]
+        game["pause_on_weekends"] = false
+        var clock = try XCTUnwrap(game["time_control_parameters"] as? [String: Any])
+        clock["pause_on_weekends"] = nil
+        game["time_control_parameters"] = clock
+        game["extra_game_key"] = ["a", "b"]
+        web["game"] = game
+        web["extra_key"] = "from the web"
+        applySettings([web], at: "2026-05-15T12:00:02.000Z", to: service)
+        let decoded = try XCTUnwrap(service.remoteSettings[.preferredGameSettings]?.first)
+        XCTAssertEqual(decoded.game.handicap, 2)
+        XCTAssertEqual(decoded.game.komi, 0.5)
+        XCTAssertEqual(decoded.game.initialState, OGSGame.InitialState(black: "aa", white: "bb"))
+        XCTAssertEqual(decoded.game.timeControl.pauseOnWeekends, false)
+
+        let observer = SettingObserver()
+        func acknowledgeKeepingWebRow() throws {
+            let packet = try XCTUnwrap(socket.settingWrites.last)
+            let rows = try XCTUnwrap(packet["value"] as? [[String: Any]])
+            XCTAssertTrue(NSDictionary(dictionary: web).isEqual(to: try XCTUnwrap(rows.first)))
+            try XCTUnwrap(socket.settingCallbacks.last)(["success": true], nil)
+        }
+        observer.observe(service.addPreferredGameSetting(challenge: setting("local")))
+        try acknowledgeKeepingWebRow()
+        let original = try XCTUnwrap(service.remoteSettings[.preferredGameSettings]?.last)
+        observer.observe(service.replacePreferredGameSetting(oldChallenge: original, newChallenge: setting("updated")))
+        try acknowledgeKeepingWebRow()
+        let updated = try XCTUnwrap(service.remoteSettings[.preferredGameSettings]?.last)
+        observer.observe(service.removePreferredGameSetting(challenge: updated))
+        try acknowledgeKeepingWebRow()
+        XCTAssertEqual(observer.successes, 3)
+        XCTAssertEqual(service.remoteSettings[.preferredGameSettings], [decoded])
+    }
+
+    func testPreferredSettingsWaitForStorageRowsAndNeverApplyAnOlderSnapshot() throws {
+        let (service, socket) = try signedInForSettings()
+        let observer = SettingObserver()
+        service.syncRemoteStorage()
+        let reply = try XCTUnwrap(socket.settingSyncCallbacks.last)
+        reply(["success": true], nil)
+        observer.observe(service.addPreferredGameSetting(challenge: setting("too early")))
+        XCTAssertEqual(observer.failures.first as? OGSService.PreferredSettingError, .loading)
+        XCTAssertTrue(socket.settingWrites.isEmpty)
+        applySettings([try preferredSettingRow("newest")], at: "2026-05-15T12:00:02Z", to: service)
+        applySettings([try preferredSettingRow("delayed")], at: "2026-05-15T12:00:01.000Z", to: service)
+        socket.serverEventCallback?("remote_storage/sync_complete", nil)
+        observer.observe(service.addPreferredGameSetting(challenge: setting("new setup")))
+        try XCTUnwrap(socket.settingCallbacks.first)(["success": true], nil)
+        XCTAssertEqual(service.remoteSettings[.preferredGameSettings]?.map(\.game.name), ["newest", "new setup"])
+    }
+
+    func testPreferredSettingsProtectAnUnreadableServerListIncludingFromOutstandingSaves() throws {
+        let (service, socket) = try signedInForSettings()
+        let observer = SettingObserver()
+        let valid = try preferredSettingRow("web")
+        applySettings([valid], at: "2026-05-15T12:00:01.000Z", to: service)
+        let cursor = service.preferences[.ogsRemoteStorageLastSync]
+        observer.observe(service.addPreferredGameSetting(challenge: setting("pending")))
+        observer.observe(service.addPreferredGameSetting(challenge: setting("queued")))
+        var future = valid
+        var game = try XCTUnwrap(future["game"] as? [String: Any])
+        game["rules"] = "unknown-future-rule"
+        future["game"] = game
+        applySettings([valid, future], at: "2026-05-15T12:00:03.000Z", to: service)
+        try XCTUnwrap(socket.settingCallbacks.first)(["success": true], nil)
+        socket.serverEventCallback?("remote_storage/sync_complete", nil)
+        applySettings([], at: "2026-05-15T12:00:02.000Z", to: service)
+        observer.observe(service.addPreferredGameSetting(challenge: setting("retry")))
+        XCTAssertEqual(observer.failures.count, 3)
+        XCTAssertEqual(observer.failures.last as? OGSService.PreferredSettingError, .unreadable)
+        XCTAssertEqual(service.preferences[.ogsRemoteStorageLastSync], cursor)
+        XCTAssertEqual(socket.settingWrites.count, 1)
+        XCTAssertEqual(service.remoteSettings[.preferredGameSettings]?.map(\.game.name), ["web"])
+
+        applySettings([valid], at: "2026-05-15T12:00:04.000Z", to: service)
+        observer.observe(service.addPreferredGameSetting(challenge: setting("retry")))
+        try XCTUnwrap(socket.settingCallbacks.last)(["success": true], nil)
+        XCTAssertEqual(observer.successes, 1)
+        XCTAssertEqual(service.remoteSettings[.preferredGameSettings]?.map(\.game.name), ["web", "retry"])
+    }
+
+    func testPreferredSettingFailedSyncCanRetryWithoutWritingOrDiscardingTheList() throws {
+        let (service, socket) = try signedInForSettings()
+        let observer = SettingObserver()
+        service.syncRemoteStorage()
+        let first = try XCTUnwrap(socket.settingSyncCallbacks.first)
+        first(["error": "not synchronized"], nil)
+        observer.observe(service.addPreferredGameSetting(challenge: setting("retry")))
+        XCTAssertEqual(socket.settingSyncCallbacks.count, 2)
+        XCTAssertTrue(socket.settingWrites.isEmpty)
+        first(nil, ["timeout": "too late"])
+        socket.serverEventCallback?("remote_storage/sync_complete", nil)
+        observer.observe(service.addPreferredGameSetting(challenge: setting("retry")))
+        try XCTUnwrap(socket.settingCallbacks.first)(["success": true], nil)
+        XCTAssertEqual(observer.successes, 1)
+        XCTAssertEqual(observer.failures.count, 1)
     }
 
     func testPreferredSettingsSerializeEditsAcrossWindowsAndIgnoreDuplicateReplies() throws {

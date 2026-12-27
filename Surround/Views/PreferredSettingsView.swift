@@ -25,6 +25,10 @@ enum GameSetupProblem {
         switch self {
         case .setting(let error):
             switch error as? OGSService.PreferredSettingError {
+            case .loading:
+                String(localized: "Your settings are still loading. Try again in a moment.")
+            case .unreadable:
+                String(localized: "Some saved settings couldn’t be read. Review them on OGS before making changes.")
             case .changed:
                 String(localized: "Your list has changed. Reopen Preferred Settings and try again.")
             case .alreadySaved:
