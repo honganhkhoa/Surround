@@ -1212,6 +1212,32 @@ final class ProfileUITests: SurroundJourneyUITestCase {
     }
 
     #if targetEnvironment(macCatalyst)
+    func testMacSettingsHistoryKeepsTheOriginalGameAndReusesItsOwnWindow() throws {
+        typealias Contract = SurroundUITestContract
+        let ids = Contract.AccessibilityID.self
+        let app = launchProfileContent()
+        let primary = Contract.screenshotPrimaryGameID
+        let finished = try XCTUnwrap(Contract.screenshotHistoryGameIDs.first)
+        XCTAssertNotEqual(primary, finished)
+        tap(elementAfterScrolling(ids.homeGame(primary), in: app), description: "Open a live board", in: app)
+        element(ids.gameDetail(primary), in: app)
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let original = scenes.containing(.any, identifier: ids.gameDetail(primary))
+        let history = scenes.containing(.any, identifier: ids.gameDetail(finished))
+
+        for _ in 0..<2 {
+            openMacSettings(in: app)
+            selectMacSettingsTab("Account", in: app)
+            click(element(ids.profileSettingsEntry, in: app), name: "Profile")
+            assertLoadedProfile(named: "JuniperStone", isOwnProfile: true, in: app)
+            let row = revealProfileControl(ids.profileHistoryGame(finished), in: app)
+            tap(row, description: "Open the finished game from Settings", in: app)
+            XCTAssertTrue(pollUntil(timeout: 12) { original.count == 1 && history.count == 1 })
+            XCTAssertTrue(pollUntil(timeout: 6) { !app.buttons["settings.mac.done"].firstMatch.exists })
+        }
+        keepWindowScreenshots("Settings history and the original board", in: app)
+    }
+
     func testMacBackAndProfileGamePicksStayWithTheirGameWindow() throws {
         typealias Contract = SurroundUITestContract
         let ids = Contract.AccessibilityID.self
