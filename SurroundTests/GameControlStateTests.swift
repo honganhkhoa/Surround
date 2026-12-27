@@ -146,29 +146,27 @@ final class GameControlStateTests: XCTestCase {
         let (game, service, socket) = try liveMoveFixture()
         let user = try XCTUnwrap(service.user?.id)
         let original = game.currentPosition
-        let request = GameCoordinateRequest(gameID: game.ID, accountID: user, position: original,
-                                            allowsSelfCapture: false)
+        let request = GameCoordinateRequest(game: game, accountID: user)
         let state = GameControlState()
         state.updateContext(gameID: game.ID, accountID: user)
         state.coordinateRequest = request
         XCTAssertTrue(request.matches(game, account: user))
         XCTAssertFalse(request.matches(game, account: user + 1))
-        let selection = try XCTUnwrap(request.candidate("D4"))
+        let selection = try XCTUnwrap(request.board.candidate("D4"))
         XCTAssertEqual(selection.move, .placeStone(5, 3))
         XCTAssertTrue(selection.position.previousPosition === original)
         state.typedStone = selection.position
         XCTAssertFalse(state.canAutoSubmit(selection.position))
         XCTAssertFalse(state.canAutoSubmit(nil))
-        let chosenByClick = try XCTUnwrap(request.candidate("D4"))
+        let chosenByClick = try XCTUnwrap(request.board.candidate("D4"))
         XCTAssertTrue(state.canAutoSubmit(chosenByClick.position))
         XCTAssertTrue(game.currentPosition === original)
-        XCTAssertNil(request.candidate("pass"))
-        XCTAssertNil(request.candidate("I1"))
+        XCTAssertNil(request.board.candidate("pass"))
+        XCTAssertNil(request.board.candidate("I1"))
         game.currentPosition = selection.position
         XCTAssertFalse(request.matches(game, account: user))
-        let occupied = GameCoordinateRequest(gameID: game.ID, accountID: user, position: selection.position,
-                                             allowsSelfCapture: true)
-        XCTAssertNil(occupied.candidate("d4"))
+        let occupied = GameCoordinateRequest(game: game, accountID: user)
+        XCTAssertNil(occupied.board.candidate("d4"))
         state.updateContext(gameID: game.ID, accountID: nil)
         XCTAssertNil(state.coordinateRequest)
         XCTAssertTrue(socket.moves.isEmpty)

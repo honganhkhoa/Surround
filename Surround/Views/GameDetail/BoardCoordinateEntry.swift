@@ -5,10 +5,10 @@
 
 import SwiftUI
 
-/// A keyboard alternative to clicking a live board. The position is the
+/// A keyboard alternative to clicking the board. The position is the
 /// original, the marker is a preview, and neither can send a move.
 struct BoardCoordinateEntry: View {
-    let request: GameCoordinateRequest
+    let request: BoardCoordinateRequest
     let choose: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
@@ -100,6 +100,7 @@ struct BoardReading: View {
     let showsPreview: Bool
     let testValue: String?
     let enterCoordinate: (() -> Void)?
+    var identifier = SurroundUITestContract.AccessibilityID.gameBoard
     @State private var rowNumber = 0
 
     private func coordinate(for move: Move?) -> String? {
@@ -145,7 +146,7 @@ struct BoardReading: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .allowsHitTesting(false)
             .accessibilityElement(children: .ignore)
-            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameBoard)
+            .accessibilityIdentifier(identifier)
             .accessibilityLabel(showsPreview ? Text("Board preview") : Text("Go board"))
             .accessibilityValue(value)
             .accessibilityHint("Adjust to read the stones on each row.")

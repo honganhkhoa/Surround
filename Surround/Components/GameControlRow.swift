@@ -318,9 +318,7 @@ struct GamePlayControls {
             guard WindowCommandHost.isSupported, let account = ogs.user?.id,
                   state.matches(gameID: game.ID, accountID: account),
                   game.gameData != nil, game.userStoneColor == game.currentPosition.nextToMove else { return }
-            state.coordinateRequest = GameCoordinateRequest(
-                gameID: game.ID, accountID: account, position: game.currentPosition,
-                allowsSelfCapture: game.gameData?.allowSelfCapture ?? false)
+            state.coordinateRequest = GameCoordinateRequest(game: game, accountID: account)
         case .submit:
             if let move = pendingMove.wrappedValue { submit(move) }
         case .clear: clear()
@@ -838,11 +836,11 @@ struct GameControlPresentation: ViewModifier {
     func body(content: Content) -> some View {
         content
             .sheet(item: $state.coordinateRequest) { request in
-                BoardCoordinateEntry(request: request) { coordinate in
+                BoardCoordinateEntry(request: request.board) { coordinate in
                     // Return only stages the stone. The usual Submit button
                     // and the Game menu still own the network action.
                     guard state.coordinateRequest?.id == request.id, coordinateStillApplies,
-                          let next = request.candidate(coordinate) else { return }
+                          let next = request.board.candidate(coordinate) else { return }
                     state.typedStone = next.position
                     pendingPosition.wrappedValue = next.position
                     pendingMove.wrappedValue = next.move

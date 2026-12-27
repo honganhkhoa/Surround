@@ -32,6 +32,30 @@ final class DemoGameTests: XCTestCase {
 
     // MARK: The game
 
+    func testCoordinatePreviewsDoNotPlayOrCarryAcrossLocalBoards() throws {
+        let demo = try DemoGame.makeGame(moves: [])
+        let original = demo.currentPosition
+        let request = BoardCoordinateRequest(game: demo)
+        let another = try DemoGame.makeGame(moves: [])
+        XCTAssertEqual(another.ID, demo.ID)
+        XCTAssertFalse(request.matches(another))
+        XCTAssertTrue(request.matches(demo))
+        XCTAssertNil(request.candidate("I1"))
+        XCTAssertNil(request.candidate("pass"))
+        let choice = try XCTUnwrap(request.candidate("d4"))
+        XCTAssertEqual(choice.move, .placeStone(15, 3))
+        XCTAssertEqual(choice.position[15, 3], .hasStone(.black))
+        XCTAssertTrue(demo.currentPosition === original)
+        XCTAssertEqual(demo.currentPosition.lastMoveNumber, 0)
+        try demo.makeMove(move: choice.move)
+        XCTAssertFalse(request.matches(demo))
+        let next = BoardCoordinateRequest(game: demo)
+        XCTAssertNil(next.candidate("D4"))
+        let white = try XCTUnwrap(next.candidate("Q16"))
+        XCTAssertEqual(white.position[3, 15], .hasStone(.white))
+        XCTAssertEqual(demo.currentPosition.lastMoveNumber, 1)
+    }
+
     func testTheDemoStartsOnTenOpeningMovesWithBlackToPlay() throws {
         let game = try DemoGame.makeGame(now: now)
         XCTAssertEqual(game.width, 19)

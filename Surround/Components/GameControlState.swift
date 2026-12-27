@@ -37,19 +37,20 @@ struct GamePlayAvailability: Equatable {
     }
 }
 
-/// An entry belongs to the exact position the player saw. A move or a
-/// reconnect in another window can replace that position under the sheet.
-struct GameCoordinateRequest: Identifiable {
+/// A coordinate previews a legal move on the original board. The local
+/// demo uses the same rules without needing an OGS account or connection.
+struct BoardCoordinateRequest: Identifiable {
     let id = UUID()
-    let gameID: GameID
-    let accountID: Int
     let position: BoardPosition
     let allowsSelfCapture: Bool
 
-    func matches(_ game: Game, account: Int?) -> Bool {
-        gameID == game.ID && accountID == account && position === game.currentPosition
-            && game.userStoneColor == position.nextToMove && game.isUserTurn && game.gamePhase == .play
-            && !game.hasCurrentUndoRequest && position.estimatedScores == nil
+    init(game: Game) {
+        position = game.currentPosition
+        allowsSelfCapture = game.gameData?.allowSelfCapture ?? false
+    }
+
+    func matches(_ game: Game) -> Bool {
+        position === game.currentPosition
             && allowsSelfCapture == (game.gameData?.allowSelfCapture ?? false)
     }
 
@@ -57,6 +58,27 @@ struct GameCoordinateRequest: Identifiable {
         guard let point = BoardPoint(coordinate: coordinate, width: position.width, height: position.height),
               let next = point.placement(on: position, allowsSelfCapture: allowsSelfCapture) else { return nil }
         return (point.move, next)
+    }
+}
+
+/// The online board must also still belong to the player whose turn
+/// opened the sheet, including after a reconnect or an account change.
+struct GameCoordinateRequest: Identifiable {
+    let gameID: GameID
+    let accountID: Int
+    let board: BoardCoordinateRequest
+    var id: UUID { board.id }
+
+    init(game: Game, accountID: Int) {
+        self.gameID = game.ID
+        self.accountID = accountID
+        self.board = BoardCoordinateRequest(game: game)
+    }
+
+    func matches(_ game: Game, account: Int?) -> Bool {
+        gameID == game.ID && accountID == account && board.matches(game)
+            && game.userStoneColor == board.position.nextToMove && game.isUserTurn && game.gamePhase == .play
+            && !game.hasCurrentUndoRequest && board.position.estimatedScores == nil
     }
 }
 
