@@ -184,6 +184,7 @@ private struct DetachedBoardStack: View {
         }
         .modifier(WindowCommandHost(stack: stack))
         .onAppear {
+            let ogs = ogs
             stack.openRelatedGame = { [weak ogs, account, openWindow] id, game in
                 guard let ogs, ogs.user?.id == account, ogs.superchatCover == nil else { return }
                 let hub = AppWindowCoordinator.shared
