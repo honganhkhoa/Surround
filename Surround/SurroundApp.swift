@@ -24,6 +24,7 @@ struct SurroundApp: App {
         #if DEBUG && MAIN_APP
         MainThreadWatchdog.startIfRequested()
         KeyboardIdleProbe.startIfRequested()
+        XCTestAnimationCount.correctInUITests()
         #if !SURROUND_ANIMATION_DIAGNOSTICS
         // Only a build made for them has the animation diagnostics, so a
         // launch that asks for a trace stops instead of running without one.
