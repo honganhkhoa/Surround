@@ -28,6 +28,43 @@ final class AppWindowCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testMainWindowActivationConsumesOnlyTheLatestSettingsActionOnce() throws {
+        let activation = MainWindowActivation<() -> Void>()
+        var failures: [() -> Void] = []
+        var actions: [Int] = []
+        for destination in [21, 22] {
+            activation.request({ actions.append(destination) }) { failures.append($0) }
+        }
+        XCTAssertEqual(failures.count, 1)
+        let perform = try XCTUnwrap(activation.attached())
+        XCTAssertNil(activation.attached())
+        perform()
+        XCTAssertEqual(actions, [22])
+
+        // A delayed failure or expiry for the attached window must not
+        // cancel the request following a second close.
+        activation.request({ actions.append(23) }) { failures.append($0) }
+        try XCTUnwrap(failures.first)()
+        try XCTUnwrap(activation.attached())()
+        XCTAssertEqual(actions, [22, 23])
+    }
+
+    @MainActor
+    func testMainWindowRetryIgnoresAStaleFailureAndClearsAnUnclaimedAction() throws {
+        let activation = MainWindowActivation<Int>()
+        var failures: [() -> Void] = []
+        activation.request(1) { failures.append($0) }
+        let expired = try XCTUnwrap(failures.first)
+        expired()
+        XCTAssertNil(activation.attached(), "A later unrelated window must not run this action")
+        activation.request(2) { failures.append($0) }
+        expired()
+        activation.request(3) { failures.append($0) }
+        XCTAssertEqual(failures.count, 2)
+        XCTAssertEqual(activation.attached(), 3)
+    }
+
+    @MainActor
     func testSettingsCanFindTheLastMainWindowAfterItsOwnerCloses() {
         let focus = AppAnnouncerWindowRegistry()
         let windows = AppWindowCoordinator(focus: focus)

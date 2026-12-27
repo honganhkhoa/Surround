@@ -82,7 +82,7 @@ final class MacSettingsWindow {
 
     private typealias Main = MacMainWindowAnchor.Anchor
     private let windows = NSHashTable<Main>.weakObjects()
-    private var awaitingMain: ((Main) -> Void)?
+    private let awaitingMain = MainWindowActivation<(Main) -> Void>()
     private weak var scene: UIWindowScene?
     private weak var owner: Main?
     private var request: UUID?
@@ -103,16 +103,16 @@ final class MacSettingsWindow {
 
     fileprivate func register(_ window: MacMainWindowAnchor.Anchor) {
         windows.add(window)
-        guard let action = awaitingMain else { return }
-        awaitingMain = nil
-        DispatchQueue.main.async { action(window) }
+        guard let action = awaitingMain.attached() else { return }
+        DispatchQueue.main.async { [weak window] in
+            guard let window, let scene = window.window?.windowScene, scene.activationState != .unattached else { return }
+            action(window)
+        }
     }
 
     private func openMain(then action: @escaping (Main) -> Void) {
-        guard awaitingMain == nil else { return }
-        awaitingMain = action
-        UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest()) { [weak self] _ in
-            self?.awaitingMain = nil
+        awaitingMain.request(action) { failed in
+            UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest()) { _ in failed() }
         }
     }
 

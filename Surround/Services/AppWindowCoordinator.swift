@@ -28,6 +28,36 @@ extension AppRoute {
     }
 }
 
+/// UIKit can coalesce scene activation without sending either a window
+/// or an error. Expire that attempt so the next user action can retry.
+/// Only the attachment point decides what to do with a successful launch.
+@MainActor
+final class MainWindowActivation<Payload> {
+    private var pending: (id: UUID, payload: Payload)?
+
+    func request(_ payload: Payload, using activate: (@escaping () -> Void) -> Void) {
+        // Repeated taps change the destination, not the number of windows.
+        if let id = pending?.id {
+            pending = (id, payload)
+            return
+        }
+        let id = UUID()
+        pending = (id, payload)
+        let release = { [weak self] in
+            guard self?.pending?.id == id else { return }
+            self?.pending = nil
+        }
+        activate(release)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { release() }
+    }
+
+    @discardableResult
+    func attached() -> Payload? {
+        defer { pending = nil }
+        return pending?.payload
+    }
+}
+
 /// The application routes once. Each scene owns the navigation that carries
 /// out a route, including its presentation dismissal and superchat hold.
 @MainActor
@@ -43,7 +73,7 @@ final class AppWindowCoordinator: ObservableObject {
     private let supportsMultipleScenes: Bool
     private let requestMain: (@escaping () -> Void) -> Void
     private var attachmentCount = 0
-    private var mainRequest: UUID?
+    private let mainRequest = MainWindowActivation<Void>()
     private var entries: [UUID: Entry] = [:]
     /// A link may have only an ID. It still needs to reserve its scene
     /// until UIKit attaches the window, just like a board handed over in memory.
@@ -89,7 +119,7 @@ final class AppWindowCoordinator: ObservableObject {
             // A move still needs a receipt from the board itself.
             if openings[game]?.handoff == nil { openings[game] = nil }
         } else if navigation.windowRole == .main {
-            mainRequest = nil
+            mainRequest.attached()
         }
         entries = entries.filter { $0.value.navigation != nil }
         let id = navigation.announcerWindow
@@ -280,17 +310,9 @@ final class AppWindowCoordinator: ObservableObject {
     /// restore a different game, in which case a main window is still
     /// needed. Later on the Mac every scene may have been closed.
     private func requestMainIfNeeded() {
-        guard attachmentCount > 0, mainRequest == nil else { return }
-        let ticket = UUID()
-        mainRequest = ticket
-        let release = { [weak self] in
-            guard self?.mainRequest == ticket else { return }
-            self?.mainRequest = nil
-        }
-        requestMain(release)
-        // UIKit can coalesce a request without delivering an error.
-        // Let another tap retry it without expiring the pending route.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { release() }
+        guard attachmentCount > 0 else { return }
+        // A failed activation must not expire the pending notification.
+        mainRequest.request((), using: requestMain)
     }
 
     func deliverWaitingRoute() {
