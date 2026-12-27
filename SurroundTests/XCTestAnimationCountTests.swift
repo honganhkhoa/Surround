@@ -8,6 +8,7 @@
 //  brings only now and then.
 //
 
+#if DEBUG && TESTING
 import ObjectiveC
 import QuartzCore
 import XCTest
@@ -279,3 +280,4 @@ final class XCTestAnimationCountTests: XCTestCase {
         XCTAssertEqual(Counter.count, 1)
     }
 }
+#endif
