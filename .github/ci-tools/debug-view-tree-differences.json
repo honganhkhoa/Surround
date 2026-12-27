@@ -12,12 +12,11 @@
     },
     {
       "file": "Surround/Components/ChallengeCell.swift",
-      "where": "ChallengeCell.playerInfos",
+      "where": "ChallengeCell.avatar",
       "class": "view",
       "starts": "if SurroundUITestContract.isCapturingAppStoreScreenshots { AppStoreScreenshotAvatar(player",
       "parts": 2,
-      "count": 2,
-      "digest": "073f4db40161",
+      "digest": "fecbdbb067cd",
       "purpose": "App Store capture: bundled avatar art in place of the remote image."
     },
     {

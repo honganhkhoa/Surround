@@ -402,13 +402,20 @@ struct BoardReading: View {
             .accessibilityValue(value)
     }
 
-    var body: some View {
+    // Catalyst exposes an adjustable control's text through AXValueDescription.
+    // XCTest reads only the numeric AXValue. The offline journey also reads
+    // the same text on a separate element, without replacing the control.
+    private var needsTextProbe: Bool {
         #if DEBUG && MAIN_APP && targetEnvironment(macCatalyst)
-        // AXSlider publishes the text as AXValueDescription. XCTest gives
-        // tests only AXValue, which is numeric. Keep the adjustable control
-        // present and expose its exact text separately in offline journeys.
-        if SurroundUITestContract.isEnabled,
-           ProcessInfo.processInfo.arguments.contains(SurroundUITestContract.boardTextProbeLaunchArgument) {
+        return SurroundUITestContract.isEnabled
+            && ProcessInfo.processInfo.arguments.contains(SurroundUITestContract.boardTextProbeLaunchArgument)
+        #else
+        return false
+        #endif
+    }
+
+    var body: some View {
+        if needsTextProbe {
             ZStack {
                 board.accessibilityIdentifier(identifier)
                 adjustable.accessibilityIdentifier(identifier + ".rows")
@@ -416,9 +423,6 @@ struct BoardReading: View {
         } else {
             adjustable.accessibilityIdentifier(identifier)
         }
-        #else
-        adjustable.accessibilityIdentifier(identifier)
-        #endif
     }
 
     private var adjustable: some View {
