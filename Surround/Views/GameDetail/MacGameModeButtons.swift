@@ -55,10 +55,24 @@ private struct MacNextTurnButton: View {
     @EnvironmentObject private var ogs: OGSService
     @EnvironmentObject private var nav: NavigationService
 
+    /// A correspondence game can have weeks left. Show the same whole
+    /// hours as Home, using the locale's shortest day and hour units.
+    private func shortTime(_ facts: HomeGameFacts, full: String) -> String {
+        guard game.resolvedSpeed?.isRealtime != true,
+              let left = facts.chipTimeLeft(facts.bottomColor) else { return full }
+        let seconds = GameControlClock(timeLeft: left).seconds
+        guard seconds >= 86_400 else { return full }
+        return Duration.seconds(seconds / 3600 * 3600)
+            .formatted(.units(allowed: [.days, .hours], width: .narrow))
+    }
+
     var body: some View {
         let facts = HomeGameFacts(game: game, user: ogs.user, isConnected: ogs.socketStatus == .connected)
         let name = facts.opponent?.username ?? game.gameName ?? String(localized: "Game")
         let time = facts.macClockText(facts.bottomColor, live: game.resolvedSpeed?.isRealtime == true)
+        let clock = Text(verbatim: shortTime(facts, full: time))
+            .font(.system(size: 12, weight: .semibold))
+            .monospacedDigit()
         let avatar = Group {
             if let player = facts.opponent {
                 MessageAvatar(user: player, size: 24)
@@ -85,14 +99,15 @@ private struct MacNextTurnButton: View {
                     if width >= 176 {
                         Text(verbatim: name).truncationMode(.tail)
                     }
-                    Text(verbatim: time)
-                        .font(.system(size: 12, weight: .semibold))
-                        .monospacedDigit()
-                        .minimumScaleFactor(0.9)
-                        .layoutPriority(1)
+                    clock.layoutPriority(1)
                 }
                 .padding(.horizontal, 8)
-                .frame(maxWidth: width == MacGameModeLayout.height ? nil : width)
+                .frame(maxWidth: width >= 176 ? width : nil)
+                // On a short button prefer the whole deadline over a
+                // clipped time beside the avatar in a longer locale.
+                if width > MacGameModeLayout.height {
+                    clock.padding(.horizontal, 8).fixedSize()
+                }
                 avatar
             }
         }

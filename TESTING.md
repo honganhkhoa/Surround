@@ -1141,6 +1141,7 @@ selectors with the signed Mac command above.
 ```sh
 -only-testing:SurroundUITests/SurroundUITests/testMacWindowShortcutsPreserveTheSelectedTabsAndCycleThroughTurns \
 -only-testing:SurroundUITests/SurroundUITests/testMacToolbarShowsTheNextTurnWithoutTakingClockSpace \
+-only-testing:SurroundUITests/SurroundUITests/testMacDirectGameLaunchKeepsEachToolbarButton \
 -only-testing:SurroundUITests/SurroundUITests/testMacGameKeysRespectThePendingStoneAndChatFocus \
 -only-testing:SurroundUITests/SurroundUITests/testMacCoordinateEntryCanOnlyStageALegalStone \
 -only-testing:SurroundUITests/SurroundUITests/testMacBoardReadingDescribesThePendingStoneAndReturnsToTheLivePoint \
