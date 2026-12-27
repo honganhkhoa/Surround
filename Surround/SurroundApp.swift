@@ -498,7 +498,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         let route = AppRoute(notification: notification.request.content.userInfo)
         DispatchQueue.main.async {
             let navigation = AppWindowCoordinator.shared.frontmostNavigation
-            let notice = MacGameNotice(route: route, focusedGame: navigation?.gameWindow,
+            let notice = MacGameNotice(route: route, focusedWindow: navigation?.windowRole,
                                        notificationsEnabled: userDefaults[.notificationEnabled] == true)
             // The shared account owns the current Dock badge and sounds.
             // Only a click can switch windows or navigate away.

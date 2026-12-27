@@ -188,15 +188,44 @@ final class AccountSessionTests: XCTestCase {
 
     func testForegroundNoticesNeverCompeteWithActivityOrTheGameBeingPlayed() throws {
         let turn = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 123))
-        func notice(_ focused: GameWindowID?, enabled: Bool = true) -> MacGameNotice {
-            .init(route: turn, focusedGame: focused, notificationsEnabled: enabled)
+        func notice(_ window: NavigationService.WindowRole?, enabled: Bool = true) -> MacGameNotice {
+            .init(route: turn, focusedWindow: window, notificationsEnabled: enabled)
         }
         XCTAssertEqual(notice(nil), .quiet)
-        XCTAssertEqual(notice(.game(123)), .quiet)
-        XCTAssertEqual(notice(.game(124)), .banner)
-        XCTAssertEqual(notice(.demo(UUID())), .banner)
-        XCTAssertEqual(notice(.game(124), enabled: false), .quiet)
-        XCTAssertEqual(MacGameNotice(route: nil, focusedGame: .game(124), notificationsEnabled: true), .quiet)
+        XCTAssertEqual(notice(.main), .quiet)
+        XCTAssertEqual(notice(.game(.game(123))), .quiet)
+        XCTAssertEqual(notice(.game(.game(124))), .banner)
+        XCTAssertEqual(notice(.game(.demo(UUID()))), .banner)
+        XCTAssertEqual(notice(.game(.game(124)), enabled: false), .quiet)
+        XCTAssertEqual(notice(.settings), .banner)
+        XCTAssertEqual(notice(.settings, enabled: false), .quiet)
+        XCTAssertEqual(MacGameNotice(route: nil, focusedWindow: .settings, notificationsEnabled: true), .quiet)
+    }
+
+    @MainActor
+    func testSettingsTakesFocusWithoutTakingGameNotificationsOrTheirDestination() throws {
+        let focus = AppAnnouncerWindowRegistry()
+        let windows = AppWindowCoordinator(focus: focus)
+        let game = NavigationService(gameWindow: .game(42)), board = UUID()
+        let settings = NavigationService(windowRole: .settings), panel = UUID()
+        var raised = 0
+        windows.connect(game, owner: board) { raised += 1 }
+        windows.connect(settings, owner: panel) { XCTFail("Settings must stay out of game routing") }
+        let turn = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 42))
+        func notice() -> MacGameNotice {
+            .init(route: turn, focusedWindow: windows.frontmostNavigation?.windowRole, notificationsEnabled: true)
+        }
+        focus.update(game.announcerWindow, owner: board, activation: .active, focused: true)
+        XCTAssertEqual(notice(), .quiet)
+        focus.update(settings.announcerWindow, owner: panel, activation: .active, focused: true)
+        XCTAssertTrue(windows.frontmostNavigation === settings)
+        XCTAssertEqual(notice(), .banner)
+        XCTAssertEqual(raised, 0)
+        windows.open(turn)
+        XCTAssertEqual(raised, 1)
+        XCTAssertNil(settings.pendingGameOpen)
+        focus.remove(settings.announcerWindow, owner: panel)
+        XCTAssertEqual(notice(), .quiet)
     }
 
     @MainActor

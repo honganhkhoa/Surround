@@ -231,6 +231,7 @@ struct MacSettingsRoot: View {
             if let source {
                 MacSettingsView { MacSettingsWindow.shared.present($0, using: openWindow) }
                     .letsOpensClearItsWindow(of: nav)
+                    .modifier(AppAnnouncerWindowRegistration(window: nav.announcerWindow))
                     .onAppear {
                         nav.attach(source.ogs)
                         nav.trackAccountVisibility(using: source.report, lifetime: lifetime)

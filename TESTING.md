@@ -1318,9 +1318,9 @@ installation that retains its data.
   focused game should speak a countdown. A visible live game must retain
   its own sleep prevention claim.
 - The Mac shows pending activity through Now and Activity. Foreground
-  delivery stays quiet on a main window or the matching game. A different
-  game or a local demo in front permits a banner without sound. Only
-  clicking it should navigate. A tap focuses the dedicated game window
+  delivery stays quiet on a main window or the matching game. With Settings,
+  a different game or a dedicated demo in front, expect a silent banner.
+  Only clicking it should navigate. A tap focuses the dedicated game window
   first. On a multiwindow system, it next looks for a main window already
   showing that game, leaving the front window's unrelated board alone.
   A matching board with a staged stone or local study can be uncovered

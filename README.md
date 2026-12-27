@@ -110,6 +110,10 @@ board annotations, a demo or a challenge form in place. This also works
 for games opened from a profile. A link to your pending move or study
 can bring its tab back into view.
 
+The Mac main window shows turns in Now and Activity. With notifications
+enabled, a turn can also appear as a silent banner while Settings or a
+different game window is in front. Click the banner to go to the game.
+
 Each window keeps a separate private message draft and reading position
 for each conversation. Within a window you can pick up the same draft
 from Messages or a profile. Signing out or switching accounts clears them.

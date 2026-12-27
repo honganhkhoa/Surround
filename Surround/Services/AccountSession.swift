@@ -65,20 +65,22 @@ final class AccountSession {
     }
 }
 
-/// A main window exposes waiting games through Activity, Now or the
-/// in-game control. A dedicated window intentionally has none of those.
-/// Keep it on its game and allow a quiet banner for another game only.
+/// Main windows provide Now and Activity. Settings and dedicated game
+/// windows have neither, so a turn elsewhere can use a silent banner.
 enum MacGameNotice: Equatable {
     case quiet
     case banner
 
-    init(route: AppRoute?, focusedGame: GameWindowID?, notificationsEnabled: Bool) {
-        guard notificationsEnabled, let gameID = route?.ogsGameID, let focusedGame,
-              focusedGame != .game(gameID) else {
+    init(route: AppRoute?, focusedWindow: NavigationService.WindowRole?, notificationsEnabled: Bool) {
+        guard notificationsEnabled, let gameID = route?.ogsGameID, let focusedWindow else {
             self = .quiet
             return
         }
-        self = .banner
+        switch focusedWindow {
+        case .main: self = .quiet
+        case .settings: self = .banner
+        case .game(let current): self = current == .game(gameID) ? .quiet : .banner
+        }
     }
 }
 
