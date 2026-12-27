@@ -2221,6 +2221,42 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(message.exists)
     }
 
+    func testMacDirectGameLaunchKeepsEachToolbarButton() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.gameAnalysis.rawValue,
+            Contract.themeLaunchArgument, "flowingInk",
+        ], size: CGSize(width: 1200, height: 760), screen: id.gameBoard)
+        let window = mainWindow(app)
+        // The avatar placeholder once became a native menu containing
+        // only its initial. Check the first frame without resizing first.
+        let next = macToolbarItems(in: window).matching(identifier: "game.mac.nextTurn").firstMatch
+        let conditional = macToolbarItem("Conditional moves", identifier: id.gameConditionalButton, in: window)
+        let analysis = gameAnalyzeControl(in: app)
+        let chat = gameChatControl(in: app)
+        let controls = [next, conditional, analysis, chat]
+        let ready = pollUntil(timeout: 10) {
+            controls.allSatisfy { $0.exists && $0.isHittable && $0.frame.width >= 32 }
+        }
+        keepWindowScreenshots("Direct launch with the next turn and conditional moves", in: app)
+        guard ready else {
+            keepHierarchy(of: app, name: "Game toolbar on launch")
+            return XCTFail("Expected separate next turn, conditional moves, Analysis and Chat buttons.")
+        }
+        for (left, right) in zip(controls, controls.dropFirst()) {
+            XCTAssertLessThanOrEqual(left.frame.maxX, right.frame.minX)
+            XCTAssertEqual(left.frame.midY, right.frame.midY, accuracy: 3)
+        }
+        XCTAssertTrue(analysis.isSelected)
+        click(chat, name: "Open Chat beside Analysis")
+        element(id.gameChatLog, in: app)
+        XCTAssertTrue(analysis.isSelected)
+        click(analysis, name: "Close Analysis without closing Chat")
+        XCTAssertTrue(pollUntil(timeout: 5) { !analysis.isSelected && chat.isSelected })
+    }
+
     func testMacGameModeButtons() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

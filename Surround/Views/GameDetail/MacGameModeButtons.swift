@@ -59,26 +59,29 @@ private struct MacNextTurnButton: View {
         let facts = HomeGameFacts(game: game, user: ogs.user, isConnected: ogs.socketStatus == .connected)
         let name = facts.opponent?.username ?? game.gameName ?? String(localized: "Game")
         let time = facts.macClockText(facts.bottomColor, live: game.resolvedSpeed?.isRealtime == true)
+        let avatar = Group {
+            if let player = facts.opponent {
+                MessageAvatar(user: player, size: 24)
+            } else {
+                Image(systemName: "person.circle.fill").frame(width: 24, height: 24)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            Circle()
+                .fill(facts.topColor == .black ? Color.black : .white)
+                .overlay { Circle().strokeBorder(facts.topColor == .black ? .white : .black) }
+                .frame(width: 11, height: 11)
+                .offset(x: 2, y: 2)
+        }
         Button {
             guard let id = game.ogsID, id == ogs.turnCycle(from: current).next else { return }
             nav.visitTurn(id, using: ogs)
         } label: {
-            HStack(spacing: 7) {
-                Group {
-                    if let player = facts.opponent {
-                        MessageAvatar(user: player, size: 24)
-                    } else {
-                        Image(systemName: "person.circle.fill").frame(width: 24, height: 24)
-                    }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    Circle()
-                        .fill(facts.topColor == .black ? Color.black : .white)
-                        .overlay { Circle().strokeBorder(facts.topColor == .black ? .white : .black) }
-                        .frame(width: 11, height: 11)
-                        .offset(x: 2, y: 2)
-                }
-                if width > MacGameModeLayout.height {
+            // Without a layout around the label, Catalyst turns the avatar's
+            // initial into a menu that replaces the entire group of buttons.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 7) {
+                    avatar
                     if width >= 176 {
                         Text(verbatim: name).truncationMode(.tail)
                     }
@@ -88,8 +91,10 @@ private struct MacNextTurnButton: View {
                         .minimumScaleFactor(0.9)
                         .layoutPriority(1)
                 }
+                .padding(.horizontal, 8)
+                .frame(maxWidth: width == MacGameModeLayout.height ? nil : width)
+                avatar
             }
-            .padding(.horizontal, width == MacGameModeLayout.height ? 0 : 8)
         }
         .buttonStyle(MacGameModeButtonStyle(width: width))
         .accessibilityLabel(Text("Next Game That Needs You"))
