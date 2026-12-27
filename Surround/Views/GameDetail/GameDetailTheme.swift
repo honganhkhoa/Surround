@@ -2234,6 +2234,21 @@ extension SurroundTheme {
         }
     }
 
+    #if targetEnvironment(macCatalyst)
+    /// Who can read a message must remain legible on each tinted bubble.
+    /// Catalyst's secondary label drops to 3:1 on the Personal tint.
+    static var chatPrivacyLabel: Color { Color(uiColor: .label) }
+    #endif
+
+    func chatBubble(for channel: OGSChatChannel) -> Color {
+        switch channel {
+        case .malkovich: Color(.systemGreen).opacity(0.2)
+        case .personal: Color(.systemBlue).opacity(0.2)
+        case .hidden: Color(.systemPurple).opacity(0.2)
+        case .main, .spectator, .shadowban: chatBubble
+        }
+    }
+
     /// Main-channel chat bubbles.
     var chatBubble: Color {
         switch self {

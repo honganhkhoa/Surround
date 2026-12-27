@@ -167,19 +167,6 @@ struct ChatLine: View {
         }
     }
 
-    private var bubbleColor: Color {
-        switch chatLine.channel {
-        case .malkovich:
-            return Color(.systemGreen).opacity(0.2)
-        case .personal:
-            return Color(.systemBlue).opacity(0.2)
-        case .hidden:
-            return Color(.systemPurple).opacity(0.2)
-        case .main, .spectator, .shadowban:
-            return theme.chatBubble
-        }
-    }
-
     private var channelTitle: Text? {
         switch chatLine.channel {
         case .malkovich:
@@ -276,7 +263,11 @@ struct ChatLine: View {
                     VStack(alignment: horizontalAlignment, spacing: 2) {
                         channelBadge
                             .font(GameChatMetrics.captionFont.bold())
+                            #if targetEnvironment(macCatalyst)
+                            .foregroundStyle(SurroundTheme.chatPrivacyLabel)
+                            #else
                             .foregroundStyle(.secondary)
+                            #endif
                         if let variation = chatLine.variation {
                             BoardView(
                                 boardPosition: variation.position,
@@ -292,7 +283,7 @@ struct ChatLine: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(bubbleColor)
+                    .background(theme.chatBubble(for: chatLine.channel))
                     .cornerRadius(10)
                     .overlay {
                         RoundedRectangle(cornerRadius: 10)

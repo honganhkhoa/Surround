@@ -2846,6 +2846,30 @@ final class SurroundThemeTests: XCTestCase {
     }
 
     @MainActor
+    func testMacChatVisibilityLabelsReadOnEveryTintedBubble() {
+        for style: UIUserInterfaceStyle in [.light, .dark] {
+            let scheme: ColorScheme = style == .dark ? .dark : .light
+            for level: UIAccessibilityContrast in [.normal, .high] {
+                let traits = UITraitCollection {
+                    $0.userInterfaceStyle = style
+                    $0.accessibilityContrast = level
+                }
+                func resolved(_ color: Color) -> Color {
+                    Color(uiColor: UIColor(color).resolvedColor(with: traits))
+                }
+                let label = resolved(SurroundTheme.chatPrivacyLabel)
+                for theme in SurroundTheme.allCases where theme.colorScheme == nil || theme.colorScheme == scheme {
+                    for channel: OGSChatChannel in [.personal, .malkovich, .hidden] {
+                        let bubble = over(resolved(theme.chatBubble(for: channel)), resolved(theme.panel), style)
+                        XCTAssertGreaterThanOrEqual(contrast(over(label, bubble, style), bubble, style: style), 4.5,
+                                                    "\(theme) \(channel) \(scheme) \(level)")
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
     func testMacWhiteLabelsKeepTheirContrastWhenTheSystemBrightensItsAccent() {
         for style: UIUserInterfaceStyle in [.light, .dark] {
             let scheme: ColorScheme = style == .dark ? .dark : .light
