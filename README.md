@@ -87,6 +87,17 @@ also offers coordinate entry on your turn and during scoring.
 On Mac, try it in **Help ▸ Demo Game**. Use the keyboard button below the
 board or press ⌘L. You can play both colors locally, even while signed out.
 
+#### Adjusting a game with VoiceOver on Mac
+
+In New Game, each stepper announces the setting and its current value.
+Adjust Width or Height to choose a standard 9×9, 13×13 or 19×19 board.
+For a rectangle, turn off Ranked and choose Custom under Board size.
+You can then change the two dimensions independently.
+
+Advanced time settings keep a duration from a saved setup or rematch
+until you change it. For example, for a 37-second period, decreasing
+chooses 35 seconds and increasing chooses 40.
+
 #### Arranging the board on Mac
 
 Open Chat and Analysis together to compare a variation with the game.

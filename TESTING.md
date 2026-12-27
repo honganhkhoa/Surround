@@ -1388,6 +1388,21 @@ The audit can include system controls. A passing report run means the
 captures and audits completed. Use `strict` to fail on any reported issue.
 Check VoiceOver speech, keyboard traversal and reduced effects separately.
 
+In New Game, use VoiceOver to adjust the correspondence game count. It
+must stop at one on the way down. Open Custom and check that VoiceOver
+offers a single adjustable field for each setting. Listen for the board
+dimensions in intersections and clock values in time units.
+
+- Start at 19×19 and decrease Height. Both dimensions should read 13.
+  Increase Width and check that both return to 19. Turn off Ranked and
+  choose Custom under Board size. Width and Height now change independently.
+- Increase Handicap from None and decrease it again. Enable the rank
+  restriction and adjust each rank by one. Custom komi changes in half points.
+- Check all five clocks in Advanced time settings. With Japanese Byo-Yomi,
+  increase 10 minutes to 12, then go back. Periods changes by one, while
+  30 seconds per period steps down to 25. In Canadian Byo-Yomi, the number
+  of stones per period changes by one. Cancel without creating a challenge.
+
 ### System integration and release checks
 
 The offline fixtures never request push access, buy a product or contact
