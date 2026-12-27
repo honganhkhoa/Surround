@@ -962,9 +962,9 @@ struct NewChatInput: View {
         case .main:
             return AnyShapeStyle(GameDetailAppearance.panel)
         case .malkovich:
-            return AnyShapeStyle(Color(.systemGreen).opacity(0.2))
+            return AnyShapeStyle(theme.chatBubble(for: .malkovich))
         case .personal:
-            return AnyShapeStyle(Color(.systemBlue).opacity(0.2))
+            return AnyShapeStyle(theme.chatBubble(for: .personal))
         }
     }
 
@@ -1122,10 +1122,7 @@ struct NewChatInput: View {
                 .background(alignment: .leading) {
                     if inputText.wrappedValue.isEmpty {
                         Text(channelPlaceholder)
-                            // System placeholder ink is too translucent on
-                            // Paper Blossoms' cream and oxblood panels.
-                            .foregroundStyle(theme == .paperBlossoms
-                                ? theme.detailSecondaryForeground : Color(.placeholderText))
+                            .foregroundStyle(theme.chatPlaceholder)
                             .lineLimit(1)
                             .allowsTightening(true)
                             .minimumScaleFactor(0.7)

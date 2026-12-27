@@ -2891,8 +2891,16 @@ final class SurroundThemeTests: XCTestCase {
                 }
                 let label = resolved(SurroundTheme.chatPrivacyLabel)
                 for theme in SurroundTheme.allCases where theme.colorScheme == nil || theme.colorScheme == scheme {
+                    let panel = resolved(theme.panel)
+                    let hint = resolved(theme.chatPlaceholder)
+                    XCTAssertGreaterThanOrEqual(contrast(over(hint, panel, style), panel, style: style), 4.5,
+                                                "Chat input on \(theme) \(scheme) \(level)")
                     for channel: OGSChatChannel in [.personal, .malkovich, .hidden] {
-                        let bubble = over(resolved(theme.chatBubble(for: channel)), resolved(theme.panel), style)
+                        let bubble = over(resolved(theme.chatBubble(for: channel)), panel, style)
+                        if channel != .hidden {
+                            XCTAssertGreaterThanOrEqual(contrast(over(hint, bubble, style), bubble, style: style), 4.5,
+                                                        "Chat input on \(theme) \(channel) \(scheme) \(level)")
+                        }
                         XCTAssertGreaterThanOrEqual(contrast(over(label, bubble, style), bubble, style: style), 4.5,
                                                     "\(theme) \(channel) \(scheme) \(level)")
                     }

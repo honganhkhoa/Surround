@@ -2253,6 +2253,17 @@ extension SurroundTheme {
     static var chatPrivacyLabel: Color { Color(uiColor: .label) }
     #endif
 
+    /// The empty field also tells the player who can read their message.
+    /// System placeholder text washes out on Catalyst and Paper Blossoms.
+    var chatPlaceholder: Color {
+        if self == .paperBlossoms { return detailSecondaryForeground }
+        #if targetEnvironment(macCatalyst)
+        return Self.macSecondaryLabel
+        #else
+        return Color(.placeholderText)
+        #endif
+    }
+
     func chatBubble(for channel: OGSChatChannel) -> Color {
         switch channel {
         case .malkovich: Color(.systemGreen).opacity(0.2)
