@@ -281,7 +281,7 @@ struct NewGameView: View {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
-            .frame(maxWidth: 430)
+            .frame(maxWidth: MacSegmentedWidths.newGame)
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.newGameOptionPicker)
             if displayedWaitingGames > 0 || ogs.pendingRengoGames > 0 {
                 HStack(spacing: 18) {

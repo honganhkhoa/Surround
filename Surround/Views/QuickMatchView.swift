@@ -1256,7 +1256,7 @@ private extension QuickMatchForm {
                 HStack {
                     Text("Game speed")
                     Spacer(minLength: 8)
-                    speedPicker.labelsHidden().frame(maxWidth: 254)
+                    speedPicker.labelsHidden().frame(maxWidth: MacSegmentedWidths.speed)
                 }
                 .macFormRow()
             }

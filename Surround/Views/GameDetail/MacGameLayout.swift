@@ -79,6 +79,13 @@ struct MacGameLayoutCommands: Commands {
 struct MacGameLayoutPopover: View {
     let target: MacGameLayoutTarget
 
+    // The unrelated "Left" status means that a player left a game.
+    private static let leftTitle = String(localized: "game.layout.left", defaultValue: "Left",
+                                          comment: "Place the panel to the left of the board.")
+    private static let pickerWidth = MacSegmentedWidths.fitting(312, [
+        leftTitle, String(localized: "Right"), String(localized: "Bottom"), String(localized: "Hidden")
+    ])
+
     private var analysisTitle: LocalizedStringKey {
         target.playback ? "Playback" : "Analysis"
     }
@@ -105,7 +112,7 @@ struct MacGameLayoutPopover: View {
             }
         }
         .padding(16)
-        .frame(width: 344)
+        .frame(width: Self.pickerWidth + 32)
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -114,10 +121,7 @@ struct MacGameLayoutPopover: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).fontWeight(.medium)
             Picker(title, selection: selection) {
-                // The existing "Left" status means a player left a game.
-                Text(String(localized: "game.layout.left", defaultValue: "Left",
-                            comment: "Place the panel to the left of the board."))
-                    .tag(MacGamePanels.Place.left)
+                Text(Self.leftTitle).tag(MacGamePanels.Place.left)
                 Text("Right").tag(MacGamePanels.Place.right)
                 if allowsBottom {
                     Text("Bottom").tag(MacGamePanels.Place.bottom)

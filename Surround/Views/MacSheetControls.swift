@@ -33,6 +33,22 @@ extension View {
     }
 }
 
+/// Catalyst divides the picker equally, even when only one title is long.
+/// Keep the original widths for short translations. The parent still
+/// limits a picker to the sheet's content area.
+enum MacSegmentedWidths {
+    static let newGame = fitting(430, [
+        String(localized: "Quick Match"), String(localized: "Open Challenges"), String(localized: "Custom")
+    ])
+    static let speed = fitting(254, [String(localized: "Real-time"), String(localized: "Correspondence")])
+
+    static func fitting(_ minimum: CGFloat, _ labels: [String]) -> CGFloat {
+        let font = UIFont.systemFont(ofSize: 13, weight: .medium)
+        let widest = labels.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return max(minimum, (ceil(widest) + 20) * CGFloat(labels.count))
+    }
+}
+
 struct MacFormGroup<Rows: View>: View {
     @ViewBuilder let rows: () -> Rows
 
