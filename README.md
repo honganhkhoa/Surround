@@ -47,7 +47,7 @@ work on an iPad with a hardware keyboard.
 | Previous or next move · Previous or next branch | ← or → · ↑ or ↓ |
 | First move · Back to live | ⌘← · ⌘→ |
 | Zen mode · Board coordinates | ⌃⌘Z · ⌥⌘B |
-| Submit the pending stone · Clear it | ⌘Return · Escape |
+| Enter a coordinate · Submit the pending stone · Clear it | ⌘L · ⌘Return · Escape |
 
 Hover over a legal point to preview a stone. Click the point or choose
 **Game ▸ Enter Coordinate…** and enter a point such as D4. A1 is at the
@@ -59,6 +59,17 @@ removed stones each require confirmation.
 
 VoiceOver reads the board as one element. Adjust its value to hear the
 stones on each row. The board also offers coordinate entry on your turn.
+
+#### Arranging the board on Mac
+
+Open Chat and Analysis together to compare a variation with the game.
+Hover over a variation or move number for a preview. Click to pin it
+and click again to return. If a stone is waiting for you to submit it,
+hovering leaves it in view.
+
+Drag a panel heading to either side of the board. Analysis and Playback
+can also sit below the board. Right-click a heading for the same choices.
+Choose **View ▸ Reset Game Layout** to restore the default arrangement.
 
 #### Working with several games
 
@@ -81,6 +92,10 @@ demo can move with its trial theme and its unsubmitted stone.
 If you have two views of a game, sending a move in either one pauses
 play in both until the server answers and the board catches up. If the
 connection drops, Surround checks the position before allowing a retry.
+
+On Mac and iPad with multiple windows enabled, a notification or widget
+link for a different game opens in another window when you have a stone
+waiting on Home. The stone stays where you placed it.
 
 Use **File ▸ Copy Game Link**, **Share…**, or drag a game row to share
 its web address. Drop a game link into Surround or paste it in **File ▸
