@@ -340,16 +340,21 @@ struct SingleGameView: View {
         selectedChatItem = nil
     }
 
-    /// The pointer borrows the board without changing the pinned selection,
-    /// opening a panel, interrupting an estimate or committing a move.
+    private var hasBoardEdits: Bool {
+        pendingMove != nil || analyticsPendingMove != nil || !stoneRemovalSelectedPoints.isEmpty
+    }
+
+    /// Passing over Chat must not cover a staged stone or take its Escape
+    /// and Submit commands away. Clicking to pin a message is still explicit.
+    private var allowsChatHover: Bool {
+        showsChatPanel && isChatRouteActive && !hasBoardEdits && !blocksLiveGameActions
+            && !analysisEstimate.isActive && game.currentPosition.estimatedScores == nil
+            && gameControlState.confirmation == nil && gameControlState.coordinateRequest == nil
+    }
+
     private var displayedChatItem: ChatLogSelection? {
         guard !zenMode else { return nil }
-        if let hoveredChatItem, showsChatPanel, isChatRouteActive,
-           !analysisEstimate.isActive, !blocksLiveGameActions,
-           game.currentPosition.estimatedScores == nil,
-           gameControlState.confirmation == nil {
-            return hoveredChatItem
-        }
+        if let hoveredChatItem, allowsChatHover { return hoveredChatItem }
         return selectedChatItem
     }
 
@@ -931,7 +936,7 @@ struct SingleGameView: View {
     }
 
     private var canLeavePage: Bool {
-        pendingMove == nil && analyticsPendingMove == nil && stoneRemovalSelectedPoints.isEmpty
+        !hasBoardEdits
             && !chatSession.hasUnsentDraft && !chatSession.isSending && variationShareDraft.wrappedValue == nil
             && !blocksLiveGameActions && !conditionalMoveRequest.isBusy
             && gameControlState.confirmation == nil && gameControlState.rematchPresentation == nil
@@ -1062,7 +1067,11 @@ struct SingleGameView: View {
     // the field is tapped. Sharing a variation still requests focus itself.
     private var conversationPanel: some View {
         ChatLog(game: game, session: chatSession, selection: chatSelection,
-                pointerPreview: $hoveredChatItem,
+                pointerPreview: Binding(get: { hoveredChatItem }, set: { item in
+                    // Recheck after the hover delay. A blocked preview must
+                    // not spring up when the player clears the stone.
+                    hoveredChatItem = allowsChatHover ? item : nil
+                }),
                 selectedChannel: selectedChatChannel,
                 variationShareDraft: currentGameVariationShareDraft,
                 showsComposer: false,
@@ -1620,7 +1629,9 @@ struct SingleGameView: View {
         }
         .onChange(of: showsChatPanel, initial: true) { _, visible in
             if visible { game.markAllChatAsRead() }
-            else { hoveredChatItem = nil }
+        }
+        .onChange(of: allowsChatHover) { _, allowed in
+            if !allowed { hoveredChatItem = nil }
         }
         .onChange(of: interaction.analysisResetRevision) { _, _ in
             // Account and game-speed changes reset the session. Panel switches,
