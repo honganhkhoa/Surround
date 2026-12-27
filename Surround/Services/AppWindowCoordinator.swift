@@ -114,6 +114,25 @@ final class AppWindowCoordinator: ObservableObject {
         return true
     }
 
+    /// A user picked a game locally. Bring the source forward only when
+    /// it will display the game. Settings can be a different window.
+    func openLocalGame(_ route: AppRoute, in source: NavigationService,
+                       activate: () -> Void = {}, separately: (GameWindowID) -> Void) {
+        guard let id = route.ogsGameID, !focusGame(.game(id)) else { return }
+        switch source.placement(forGameLink: route) {
+        case .current:
+            break
+        case .staged(let tab):
+            source.select(tab)
+        case .inTab:
+            source.requestGameOpen(route)
+        case .separate:
+            separately(.game(id))
+            return
+        }
+        activate()
+    }
+
     /// One open per key, including the time between requesting a scene
     /// and UIKit actually attaching its window. The timeout only releases
     /// the handoff. It can never carry out a delayed Back.

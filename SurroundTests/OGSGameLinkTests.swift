@@ -36,6 +36,60 @@ final class OGSGameLinkTests: XCTestCase {
         XCTAssertEqual(demo.placement(forGameLink: own), .separate)
     }
 
+    @MainActor
+    func testPickingAGameFromAnotherWindowPreservesThePendingBoardAndNewGameForm() throws {
+        let windows = AppWindowCoordinator(focus: .init()) { _ in XCTFail("No new main needed") }
+        let main = NavigationService()
+        let same = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 52))
+        let other = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 53))
+        var activations = 0, requests: [GameWindowID] = []
+        func pick(_ route: AppRoute) {
+            windows.openLocalGame(route, in: main, activate: { activations += 1 }) { requests.append($0) }
+        }
+
+        main.home.showingNewGameView = true
+        pick(other)
+        XCTAssertTrue(main.home.showingNewGameView)
+        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertEqual(requests, [.game(53)])
+        main.home.showingNewGameView = false
+        main.showHomeGame(NavigationProbe.game(52))
+        let home = main.stack(for: .home)
+        let ticket = try XCTUnwrap(home.pages[.homeGame]?.ticket)
+        home.reportStagedStone(on: ticket, owner: UUID())
+        main.select(.publicGames)
+        pick(other)
+        XCTAssertEqual(main.rootView, .publicGames)
+        XCTAssertEqual(requests, [.game(53), .game(53)])
+        XCTAssertEqual(activations, 0)
+
+        pick(same)
+        XCTAssertEqual(main.rootView, .home)
+        XCTAssertEqual(activations, 1)
+        XCTAssertEqual(home.pages[.homeGame]?.ticket, ticket)
+        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertTrue(home.hasStagedStone)
+    }
+
+    @MainActor
+    func testALocalPickReusesADedicatedWindowOrOpensInAnIdleMain() throws {
+        let windows = AppWindowCoordinator(focus: .init()) { _ in XCTFail("Main is open") }
+        let main = NavigationService()
+        let game = NavigationService(gameWindow: .game(54))
+        var raised: [String] = []
+        windows.connect(game, owner: UUID()) { raised.append("game") }
+        for id in [54, 55] {
+            let route = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: id))
+            windows.openLocalGame(route, in: main, activate: { raised.append("main") }) {
+                XCTFail("Unexpected separate window for \($0)")
+            }
+        }
+        XCTAssertEqual(raised, ["game", "main"])
+        XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 55)
+        XCTAssertNil(game.pendingGameOpen)
+        XCTAssertNil(windows.waiting)
+    }
+
     func testPasteAndDropRejectAnythingExceptOneAbsoluteHTTPSGameLink() throws {
         let origin = OGSEnvironment.current.rootURL.absoluteString
         let host = try XCTUnwrap(OGSEnvironment.current.rootURL.host)

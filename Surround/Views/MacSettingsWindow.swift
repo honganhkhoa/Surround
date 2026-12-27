@@ -166,19 +166,25 @@ final class MacSettingsWindow {
         owner = nil
     }
 
-    fileprivate func present(_ destination: MacSettingsDestination) {
+    fileprivate func present(_ destination: MacSettingsDestination, using openWindow: OpenWindowAction) {
         let present: (Main) -> Void = { window in
             guard let source = window.source, let scene = window.window?.windowScene,
                   source.ogs.superchatCover == nil else { return }
-            UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(session: scene.session))
+            @MainActor func activate() {
+                UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(session: scene.session))
+            }
             switch destination {
             case .demo(let demo):
+                activate()
                 // Never replace a demo the user is already playing.
                 if !source.nav.returnToMacDemo(), source.nav.demoGames.presentation == nil {
                     source.nav.demoGames.open(demo)
                 }
             case .game(let id):
-                source.nav.openGame(id, closesNewGame: true)
+                guard let route = AppRoute(rootView: .home, ogsGameID: id) else { return }
+                AppWindowCoordinator.shared.openLocalGame(route, in: source.nav, activate: activate) { key in
+                    openWindow(id: GameWindowID.groupID, value: key)
+                }
             }
         }
         if let owner, owner.window?.windowScene != nil {
@@ -186,6 +192,9 @@ final class MacSettingsWindow {
         } else if let main {
             present(main)
         } else {
+            // Settings may be the last open main-window accessory.
+            if case .game(let id) = destination,
+               AppWindowCoordinator.shared.focusGame(.game(id)) { return }
             openMain(then: present)
         }
     }
@@ -193,6 +202,7 @@ final class MacSettingsWindow {
 
 struct MacSettingsRoot: View {
     let request: UUID?
+    @Environment(\.openWindow) private var openWindow
     @State private var source: (ogs: OGSService, sgs: SurroundService)?
     @StateObject private var nav = NavigationService()
     @StateObject private var chats = GameChatSessionStore()
@@ -205,7 +215,7 @@ struct MacSettingsRoot: View {
     var body: some View {
         ZStack {
             if let source {
-                MacSettingsView(openInMain: MacSettingsWindow.shared.present)
+                MacSettingsView { MacSettingsWindow.shared.present($0, using: openWindow) }
                     .letsOpensClearItsWindow(of: nav)
                     .onAppear { nav.attach(source.ogs) }
                     .modifier(SuperchatCoverMount(ogs: source.ogs, nav: nav, store: .shared))

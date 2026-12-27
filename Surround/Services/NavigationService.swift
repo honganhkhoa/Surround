@@ -875,19 +875,23 @@ class NavigationService: ObservableObject {
         return true
     }
 
-    /// A drop or a pasted link is a local action. It must not reset every
-    /// tab like a cold launch, or replace a board under a draft or study.
+    /// A drop, a pasted link or a game picked in the Settings window
+    /// must not replace a draft or study in the receiving window.
     enum GameLinkPlacement: Equatable { case current, staged(RootView), inTab, separate }
 
     @MainActor
     func placement(forGameLink route: AppRoute) -> GameLinkPlacement {
         guard let id = route.ogsGameID else { return .inTab }
         if let gameWindow { return gameWindow == .game(id) ? .current : .separate }
+        // Settings can send a pick to a window that is showing a sheet
+        // or the local demo. The window itself would reject a drop there.
+        guard canUseWindowCommands, demoGames.presentation == nil, pendingGameOpen == nil else {
+            return .separate
+        }
         let selected = stack(for: rootView)
         if let top = selected.path.last, selected.pages[top]?.gameID == id { return .current }
         if let tab = stagedGameTab(id) { return .staged(tab) }
-        if pendingGameOpen != nil || demoGames.presentation != nil ||
-            !selected.path.isEmpty || !stack(for: route.rootView).path.isEmpty {
+        if !selected.path.isEmpty || !stack(for: route.rootView).path.isEmpty {
             return .separate
         }
         return .inTab
