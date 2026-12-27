@@ -489,6 +489,68 @@ final class ChallengeTests: XCTestCase {
         XCTAssertEqual([draft.boardWidth, draft.boardHeight], [9, 9])
     }
 
+    func testClockEditsSurviveSwitchingSystemsAndResetOnlyTheCurrentSpeed() throws {
+        let draft = ChallengeDraft()
+        let live = TimeControlSpeed.live.defaultTimeOptions
+        var byoYomi = draft.finalTimeControl
+        byoYomi.periods = 6
+        draft.updateClock(byoYomi, for: .live)
+        draft.selectClock(live[0])
+        draft.selectClock(.None)
+        XCTAssertEqual(draft.finalTimeControl.periods, 6)
+
+        draft.selectClock(live[1])
+        var fischer = draft.finalTimeControl
+        fischer.timeIncrement = 35
+        draft.updateClock(fischer, for: .live)
+        draft.updateClock(byoYomi, for: .live)
+        XCTAssertEqual(draft.finalTimeControl.timeIncrement, 35)
+        draft.selectClock(live[0])
+        XCTAssertEqual(draft.finalTimeControl, byoYomi)
+
+        draft.isBlitz = true
+        draft.selectClock(TimeControlSpeed.blitz.defaultTimeOptions[1])
+        draft.updateClock(fischer, for: .live)
+        XCTAssertEqual(draft.finalTimeControl.timeIncrement, 10)
+        let blitz = try reloaded(draft.challenge)
+        XCTAssertEqual(blitz.finalTimeControlSpeed, .blitz)
+        XCTAssertEqual(blitz.finalTimeControl.system, draft.finalTimeControl.system)
+
+        draft.timeControlSpeed = .correspondence
+        var slow = draft.finalTimeControl
+        slow.maxTime = 10 * 86400
+        draft.updateClock(slow, for: .correspondence)
+        draft.timeControlSpeed = .live
+        draft.isBlitz = false
+        draft.selectClock(live[1])
+        XCTAssertEqual(draft.finalTimeControl, fischer)
+        XCTAssertEqual(try reloaded(draft.challenge).finalTimeControl.system, fischer.system)
+
+        draft.revertToStandardClock()
+        XCTAssertEqual(draft.finalTimeControl.system, live[0])
+        draft.selectClock(live[1])
+        XCTAssertEqual(draft.finalTimeControl.system, live[1])
+        XCTAssertEqual(draft.clock(for: .correspondence), slow)
+        XCTAssertEqual(draft.clock(for: .blitz).system, blitz.finalTimeControl.system)
+        XCTAssertEqual(ChallengeDraft().clock(for: .correspondence).maxTime, 7 * 86400)
+    }
+
+    func testFischerMaximumCoversInitialTimeAndIncrementWhenEditing() throws {
+        let draft = ChallengeDraft()
+        draft.selectClock(TimeControlSpeed.live.defaultTimeOptions[1])
+        var clock = draft.finalTimeControl
+        clock.initialTime = 360
+        draft.updateClock(clock, for: .live)
+        XCTAssertEqual(draft.finalTimeControl.maxTime, 360)
+        clock.timeIncrement = 420
+        draft.updateClock(clock, for: .live)
+        XCTAssertEqual(draft.finalTimeControl.maxTime, 420)
+        clock.maxTime = 30
+        draft.updateClock(clock, for: .live)
+        XCTAssertEqual(try reloaded(draft.challenge).finalTimeControl.system,
+                       .Fischer(initialTime: 360, timeIncrement: 420, maxTime: 420))
+    }
+
     func testEditorDetectsUntaggedCorrespondenceClocksWithoutRewritingTheTag() throws {
         var setting = ChallengeDraft.defaultChallengeTemplate
         let clock = TimeControlSpeed.correspondence.defaultTimeOptions[0].timeControlObject
@@ -498,6 +560,10 @@ final class ChallengeTests: XCTestCase {
         XCTAssertEqual(draft.timeControlSpeed, .correspondence)
         XCTAssertEqual(draft.finalTimeControl.system, clock.system)
         XCTAssertNil(draft.challenge.game.timeControl.speed)
+        draft.selectClock(TimeControlSpeed.correspondence.defaultTimeOptions[1])
+        draft.selectClock(TimeControlSpeed.correspondence.defaultTimeOptions[0])
+        XCTAssertNil(draft.challenge.game.timeControl.speed)
+        XCTAssertEqual(draft.finalTimeControl.system, clock.system)
         draft.pauseOnWeekend = false
         XCTAssertEqual(draft.challenge.game.timeControl.pauseOnWeekends, false)
     }

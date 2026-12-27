@@ -132,12 +132,14 @@ struct TimeControlAdjustmentSteppers: View {
     ) -> some View {
         let speed = timeControlSpeed == .rapid ? .live : timeControlSpeed
         if let range = timeRanges[speed]?[keyPath] {
+            let minimum = keyPath == \.maxTime ? timeControl.system.minimumFischerMaxTime : nil
+            let lower = max(range.lowerBound, minimum ?? range.lowerBound)
             TimeStepper(
                 value: Binding(
                     get: { timeControl.codingData[keyPath: keyPath] },
                     set: { timeControl.codingData[keyPath: keyPath] = $0 }
                 ),
-                range: range,
+                range: lower...max(lower, range.upperBound),
                 canBeZero: canBeZero, name: label
             )
         }
@@ -190,83 +192,62 @@ struct TimeControlAdjustmentSteppers: View {
 
 struct TimeSystemPickerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var blitzTimeControl: Binding<TimeControl>
-    var liveTimeControl: Binding<TimeControl>
-    var correspondenceTimeControl: Binding<TimeControl>
-    @Binding var timeControlSpeed: TimeControlSpeed
-    @Binding var isBlitz: Bool
-    @Binding var pauseOnWeekend: Bool
-
-    var finalTimeControlSpeed: TimeControlSpeed {
-        if timeControlSpeed == .correspondence {
-            return .correspondence
-        } else {
-            if isBlitz {
-                return .blitz
-            } else {
-                return timeControlSpeed
-            }
-        }
-    }
-
-    var finalTimeControl: Binding<TimeControl> {
-        switch finalTimeControlSpeed {
-        case .blitz:
-            return blitzTimeControl
-        case .live, .rapid:
-            return liveTimeControl
-        case .correspondence:
-            return correspondenceTimeControl
-        }
-    }
+    @ObservedObject var draft: ChallengeDraft
 
     var body: some View {
-        let defaultOptions = finalTimeControlSpeed.defaultTimeOptions
+        let speed = draft.finalTimeControlSpeed
+        let defaultOptions = speed.defaultTimeOptions
+        let clock = Binding(
+            get: { draft.clock(for: speed) },
+            set: { draft.updateClock($0, for: speed) }
+        )
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Picker(selection: $timeControlSpeed.animation(reduceMotion ? nil : .default), label: Text("Game speed")) {
+                Picker(selection: $draft.timeControlSpeed.animation(reduceMotion ? nil : .default), label: Text("Game speed")) {
                     Text("Live").tag(TimeControlSpeed.live)
                     Text("Correspondence").tag(TimeControlSpeed.correspondence)
                 }
                 .pickerStyle(SegmentedPickerStyle())
                 .padding(.horizontal)
-                if timeControlSpeed == .live {
+                if draft.timeControlSpeed == .live {
                     Spacer().frame(height: 10)
-                    Toggle(isOn: $isBlitz) {
+                    Toggle(isOn: $draft.isBlitz) {
                         Text("Blitz").font(.subheadline)
                     }.padding(.horizontal)
-                } else if timeControlSpeed == .correspondence {
+                } else if draft.timeControlSpeed == .correspondence {
                     Spacer().frame(height: 10)
-                    Toggle(isOn: $pauseOnWeekend) {
+                    Toggle(isOn: $draft.pauseOnWeekend) {
                         Text("Pause on weekend").font(.subheadline)
                     }.padding(.horizontal)
                 }
                 Spacer().frame(height: 20)
                 Divider()
-                ForEach(defaultOptions.indices, id: \.self) { index in
+                ForEach(defaultOptions, id: \.self) { option in
+                    let selected = option.timeControlObject.timeControl == clock.wrappedValue.timeControl
                     VStack(alignment: .leading, spacing: 0) {
                         Button(action: {
                             withAnimation(reduceMotion ? nil : .default) {
-                                finalTimeControl.wrappedValue = defaultOptions[index].timeControlObject
+                                draft.selectClock(option)
                             }
                         }) {
                             HStack {
-                                Text(defaultOptions[index].name).font(.headline)
+                                Text(option.name).font(.headline)
                                     .padding()
                                 Spacer()
-                                if defaultOptions[index].name == finalTimeControl.wrappedValue.systemName {
+                                if selected {
                                     Image(systemName: "checkmark")
                                         .padding()
                                 }
                             }
                         }
-                        if defaultOptions[index].name == finalTimeControl.wrappedValue.systemName {
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        if selected {
                             VStack(alignment: .leading) {
                                 TimeControlAdjustmentSteppers(
-                                    timeControl: finalTimeControl,
-                                    timeControlSpeed: finalTimeControlSpeed
+                                    timeControl: clock,
+                                    timeControlSpeed: speed
                                 )
-                                finalTimeControl.wrappedValue.system.descriptionText
+                                clock.wrappedValue.system.descriptionText
                             }
                             .font(.subheadline)
                             .padding(.horizontal)
@@ -284,75 +265,25 @@ struct TimeSystemPickerView: View {
 
 #if DEBUG
 #Preview("Advanced time — Blitz") {
-    @Previewable @State var blitzTimeControl =
-        TimeControlSpeed.blitz.defaultTimeOptions[0].timeControlObject
-    @Previewable @State var liveTimeControl =
-        TimeControlSpeed.live.defaultTimeOptions[0].timeControlObject
-    @Previewable @State var correspondenceTimeControl =
-        TimeControlSpeed.correspondence.defaultTimeOptions[0]
-            .timeControlObject
-    @Previewable @State var timeControlSpeed = TimeControlSpeed.live
-    @Previewable @State var isBlitz = true
-    @Previewable @State var pauseOnWeekend = true
-
-    NavigationStack {
-        TimeSystemPickerView(
-            blitzTimeControl: $blitzTimeControl,
-            liveTimeControl: $liveTimeControl,
-            correspondenceTimeControl: $correspondenceTimeControl,
-            timeControlSpeed: $timeControlSpeed,
-            isBlitz: $isBlitz,
-            pauseOnWeekend: $pauseOnWeekend
-        )
-    }
+    @Previewable @StateObject var draft: ChallengeDraft = {
+        let draft = ChallengeDraft()
+        draft.isBlitz = true
+        return draft
+    }()
+    NavigationStack { TimeSystemPickerView(draft: draft) }
 }
 
 #Preview("Advanced time — Live") {
-    @Previewable @State var blitzTimeControl =
-        TimeControlSpeed.blitz.defaultTimeOptions[0].timeControlObject
-    @Previewable @State var liveTimeControl =
-        TimeControlSpeed.live.defaultTimeOptions[0].timeControlObject
-    @Previewable @State var correspondenceTimeControl =
-        TimeControlSpeed.correspondence.defaultTimeOptions[0]
-            .timeControlObject
-    @Previewable @State var timeControlSpeed = TimeControlSpeed.live
-    @Previewable @State var isBlitz = false
-    @Previewable @State var pauseOnWeekend = true
-
-    NavigationStack {
-        TimeSystemPickerView(
-            blitzTimeControl: $blitzTimeControl,
-            liveTimeControl: $liveTimeControl,
-            correspondenceTimeControl: $correspondenceTimeControl,
-            timeControlSpeed: $timeControlSpeed,
-            isBlitz: $isBlitz,
-            pauseOnWeekend: $pauseOnWeekend
-        )
-    }
+    @Previewable @StateObject var draft = ChallengeDraft()
+    NavigationStack { TimeSystemPickerView(draft: draft) }
 }
 
 #Preview("Advanced time — Correspondence") {
-    @Previewable @State var blitzTimeControl =
-        TimeControlSpeed.blitz.defaultTimeOptions[0].timeControlObject
-    @Previewable @State var liveTimeControl =
-        TimeControlSpeed.live.defaultTimeOptions[0].timeControlObject
-    @Previewable @State var correspondenceTimeControl =
-        TimeControlSpeed.correspondence.defaultTimeOptions[0]
-            .timeControlObject
-    @Previewable @State var timeControlSpeed =
-        TimeControlSpeed.correspondence
-    @Previewable @State var isBlitz = false
-    @Previewable @State var pauseOnWeekend = true
-
-    NavigationStack {
-        TimeSystemPickerView(
-            blitzTimeControl: $blitzTimeControl,
-            liveTimeControl: $liveTimeControl,
-            correspondenceTimeControl: $correspondenceTimeControl,
-            timeControlSpeed: $timeControlSpeed,
-            isBlitz: $isBlitz,
-            pauseOnWeekend: $pauseOnWeekend
-        )
-    }
+    @Previewable @StateObject var draft: ChallengeDraft = {
+        let draft = ChallengeDraft()
+        draft.timeControlSpeed = .correspondence
+        return draft
+    }()
+    NavigationStack { TimeSystemPickerView(draft: draft) }
 }
 #endif

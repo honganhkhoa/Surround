@@ -460,17 +460,7 @@ private struct CompatibilityScreenshotRootView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var selectedOpponent: OGSUser?
-    @State private var blitzTimeControl =
-        TimeControlSpeed.blitz.defaultTimeOptions[0].timeControlObject
-    @State private var liveTimeControl =
-        TimeControlSpeed.live.defaultTimeOptions[0].timeControlObject
-    @State private var correspondenceTimeControl =
-        TimeControlSpeed.correspondence.defaultTimeOptions[0]
-            .timeControlObject
-    @State private var timeControlSpeed = TimeControlSpeed.live
-    @State private var isBlitz = false
-    @State private var pauseOnWeekend = true
-    @StateObject private var rulesDraft = ChallengeDraft()
+    @StateObject private var gameDraft = ChallengeDraft()
 
     private var primaryGame: Game {
         guard let game = ogs.activeGames[
@@ -633,18 +623,11 @@ private struct CompatibilityScreenshotRootView: View {
             }
         case .advancedTime:
             AppNavigationStack {
-                TimeSystemPickerView(
-                    blitzTimeControl: $blitzTimeControl,
-                    liveTimeControl: $liveTimeControl,
-                    correspondenceTimeControl: $correspondenceTimeControl,
-                    timeControlSpeed: $timeControlSpeed,
-                    isBlitz: $isBlitz,
-                    pauseOnWeekend: $pauseOnWeekend
-                )
+                TimeSystemPickerView(draft: gameDraft)
             }
         case .advancedRules:
             AppNavigationStack {
-                RulesPickerView(draft: rulesDraft)
+                RulesPickerView(draft: gameDraft)
             }
         case .waitingGames:
             AppNavigationStack {

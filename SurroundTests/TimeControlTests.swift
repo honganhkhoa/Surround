@@ -31,6 +31,11 @@ final class TimeControlTests: XCTestCase {
         XCTAssertEqual(live.adjust(4000, toward: 3999), 3600)
 
         let day = 86400
+        let importedCap = GameDurationSteps(range: 37...3600, canBeZero: false)
+        XCTAssertEqual(importedCap.adjust(40, toward: 39), 37)
+        XCTAssertEqual(importedCap.adjust(37, toward: 36), 37)
+        XCTAssertEqual(importedCap.adjust(37, toward: 38), 40)
+
         let slow = GameDurationSteps(range: day...28 * day, canBeZero: false)
         XCTAssertEqual(slow.adjust(day, toward: day + 1), day + day / 2)
         XCTAssertEqual(slow.adjust(15 * day, toward: 15 * day - 1), 14 * day)

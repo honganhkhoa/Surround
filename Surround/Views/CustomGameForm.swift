@@ -51,9 +51,7 @@ struct CustomGameForm: View {
 
     func revertToStandardTimeSetting() {
         withAnimation(reduceMotion ? nil : .default) {
-            draft.blitzTimeControl = TimeControlSpeed.blitz.defaultTimeOptions[0].timeControlObject
-            draft.liveTimeControl = TimeControlSpeed.live.defaultTimeOptions[0].timeControlObject
-            draft.correspondenceTimeControl = TimeControlSpeed.correspondence.defaultTimeOptions[0].timeControlObject
+            draft.revertToStandardClock()
         }
     }
 
@@ -316,14 +314,7 @@ struct CustomGameForm: View {
             }
             Spacer().frame(height: 10)
             AppNavigationLink(
-                destination: TimeSystemPickerView(
-                    blitzTimeControl: $draft.blitzTimeControl,
-                    liveTimeControl: $draft.liveTimeControl,
-                    correspondenceTimeControl: $draft.correspondenceTimeControl,
-                    timeControlSpeed: $draft.timeControlSpeed,
-                    isBlitz: $draft.isBlitz,
-                    pauseOnWeekend: $draft.pauseOnWeekend
-                )
+                destination: TimeSystemPickerView(draft: draft)
             ) {
                 HStack(spacing: 4) {
                     Text("Advanced time settings")

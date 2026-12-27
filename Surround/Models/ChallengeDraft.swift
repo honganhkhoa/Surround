@@ -31,9 +31,10 @@ final class ChallengeDraft: ObservableObject, Identifiable {
     }
     @Published var timeControlSpeed: TimeControlSpeed
     @Published var isBlitz: Bool
-    @Published var blitzTimeControl: TimeControl
-    @Published var liveTimeControl: TimeControl
-    @Published var correspondenceTimeControl: TimeControl
+    @Published private var clocks: [TimeControlSpeed: TimeControl]
+    // Alternative clocks live only as long as this draft. Save and Send
+    // always use the current choice for the current speed.
+    private var previousClocks: [TimeControlSpeed: [String: TimeControl]] = [:]
     @Published var pauseOnWeekend: Bool
     @Published var isOpen: Bool
     @Published var rankRestricted: Bool
@@ -158,14 +159,42 @@ final class ChallengeDraft: ObservableObject, Identifiable {
     }
 
     var finalTimeControl: TimeControl {
-        switch finalTimeControlSpeed {
-        case .blitz:
-            return blitzTimeControl
-        case .live, .rapid:
-            return liveTimeControl
-        case .correspondence:
-            return correspondenceTimeControl
+        clock(for: finalTimeControlSpeed)
+    }
+
+    func clock(for speed: TimeControlSpeed) -> TimeControl {
+        clocks[speed] ?? speed.defaultTimeOptions[0].timeControlObject
+    }
+
+    func selectClock(_ option: TimeControlSystem) {
+        let speed = finalTimeControlSpeed
+        guard speed.defaultTimeOptions.contains(option) else { return }
+        let current = finalTimeControl
+        var next = option.timeControlObject
+        guard next.timeControl != current.timeControl else { return }
+        previousClocks[speed, default: [:]][current.timeControl] = current
+        // Use the selected speed for a new preset, even when a clock
+        // (such as Blitz Fischer) straddles a classification boundary.
+        // Do not rewrite an existing clock or an absent speed tag.
+        if next.codingData.speed != nil { next.codingData.speed = speed.rawValue }
+        clocks[speed] = previousClocks[speed]?[next.timeControl] ?? next
+    }
+
+    func updateClock(_ value: TimeControl, for speed: TimeControlSpeed) {
+        // A disappearing stepper can still write its old binding.
+        guard speed == finalTimeControlSpeed, value.timeControl == finalTimeControl.timeControl else { return }
+        var edited = value
+        if let minimum = value.system.minimumFischerMaxTime, let maximum = value.maxTime,
+           maximum < minimum {
+            edited.maxTime = minimum
         }
+        if edited != finalTimeControl { clocks[speed] = edited }
+    }
+
+    func revertToStandardClock() {
+        let speed = finalTimeControlSpeed
+        previousClocks[speed] = nil
+        clocks[speed] = nil
     }
 
     init(initialChallenge: OGSChallengeTemplate? = nil) {
@@ -181,20 +210,6 @@ final class ChallengeDraft: ObservableObject, Identifiable {
         let speed = timeControl.resolvedSpeed(boardWidth: boardWidth, boardHeight: boardHeight)
         let timeControlSpeed: TimeControlSpeed = speed == .correspondence ? .correspondence : .live
         let isBlitz = speed == .blitz
-        var blitzTimeControl = TimeControlSpeed.blitz.defaultTimeOptions[0].timeControlObject
-        var liveTimeControl = TimeControlSpeed.live.defaultTimeOptions[0].timeControlObject
-        var correspondenceTimeControl = TimeControlSpeed.correspondence.defaultTimeOptions[0].timeControlObject
-        switch speed {
-        case .blitz:
-            blitzTimeControl = timeControl
-        case .live:
-            liveTimeControl = timeControl
-        case .correspondence:
-            correspondenceTimeControl = timeControl
-        default:
-            liveTimeControl = timeControl
-        }
-
         let isOpen = baseChallenge.challenged == nil
         let restrictedMin = baseChallenge.game.minRank ?? -1000
         let restrictedMax = baseChallenge.game.maxRank ?? 1000
@@ -212,9 +227,7 @@ final class ChallengeDraft: ObservableObject, Identifiable {
         self.standardBoardSize = standardBoardSize
         self.timeControlSpeed = timeControlSpeed
         self.isBlitz = isBlitz
-        self.blitzTimeControl = blitzTimeControl
-        self.liveTimeControl = liveTimeControl
-        self.correspondenceTimeControl = correspondenceTimeControl
+        self.clocks = [(isBlitz ? .blitz : timeControlSpeed): timeControl]
         self.pauseOnWeekend = timeControl.pauseOnWeekends ?? true
         self.isOpen = isOpen
         self.rankRestricted = rankRestricted

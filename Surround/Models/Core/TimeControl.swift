@@ -82,7 +82,9 @@ struct GameDurationSteps {
         }
         if requested < current {
             return Self.presets.last { $0 < current && range.contains($0) }
-                ?? (canBeZero ? 0 : current)
+                // A custom Fischer cap can stop at a saved initial time
+                // between presets, such as 37 seconds.
+                ?? (canBeZero ? 0 : min(current, range.lowerBound))
         }
         return current
     }
@@ -217,6 +219,13 @@ enum TimeControlSystem: Hashable {
     var supportsClock: Bool {
         if case .Unknown = self { return false }
         return true
+    }
+
+    /// The OGS editor keeps the Fischer cap at least as large as both
+    /// the starting clock and the amount added after a move.
+    var minimumFischerMaxTime: Int? {
+        guard case .Fischer(let initialTime, let timeIncrement, _) = self else { return nil }
+        return max(initialTime, timeIncrement)
     }
 
     var averageSecondsPerMove: Double? {
