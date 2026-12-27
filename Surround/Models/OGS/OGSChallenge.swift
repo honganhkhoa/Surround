@@ -338,10 +338,14 @@ extension OGSChallengeGameDetail {
     }
 
     var rengoReadyToStart: Bool {
-        guard rengo == true, let blackTeam = rengoBlackTeam, let whiteTeam = rengoWhiteTeam else {
-            return false
-        }
-        return blackTeam.count > 0 && whiteTeam.count > 0 && blackTeam.count + whiteTeam.count > 2
+        guard rengo == true, let black = rengoBlackTeam, let white = rengoWhiteTeam,
+              !black.isEmpty, !white.isEmpty, black.count + white.count >= 3 else { return false }
+        // A repeated ID must never be counted as the third player.
+        let assigned = black + white
+        let players = Set(assigned)
+        return players.count == assigned.count && players.allSatisfy { $0 > 0 }
+            && players.isDisjoint(with: rengoNominees ?? [])
+            && (rengoParticipants.map { players.isSubset(of: $0) } ?? true)
     }
 }
 
@@ -453,7 +457,36 @@ struct OGSDirectChallenge: OGSSubmittedChallenge, Identifiable {
     }
 }
 
+/// OGS returns all three lists after a team change. Keep the playing
+/// order but never replace an unrelated roster with a delayed HTTP reply.
+struct OGSRengoTeamReply: Decodable {
+    let challenge: Int
+    let rengoBlackTeam: [Int]
+    let rengoWhiteTeam: [Int]
+    let rengoNominees: [Int]
+
+    func applying(to current: OGSSeekgraphChallenge, player: Int, color: StoneColor?) -> OGSSeekgraphChallenge? {
+        let roster = rengoBlackTeam + rengoWhiteTeam + rengoNominees
+        guard challenge == current.id, current.rengo, let previous = current.game.rengoParticipants,
+              roster.allSatisfy({ $0 > 0 }), Set(roster).count == roster.count,
+              Set(roster) == Set(previous) else { return nil }
+        var updated = current
+        updated.game.rengoBlackTeam = rengoBlackTeam
+        updated.game.rengoWhiteTeam = rengoWhiteTeam
+        updated.game.rengoNominees = rengoNominees
+        return updated.hasRengoAssignment(player: player, color: color) ? updated : nil
+    }
+}
+
 struct OGSSeekgraphChallenge: OGSSubmittedChallenge, Identifiable {
+    func hasRengoAssignment(player: Int, color: StoneColor?) -> Bool {
+        switch color {
+        case .black: game.rengoBlackTeam?.contains(player) == true
+        case .white: game.rengoWhiteTeam?.contains(player) == true
+        case nil: game.rengoNominees?.contains(player) == true
+        }
+    }
+
     struct GameDetail: OGSChallengeGameDetail {
         var id: Int
         var width: Int

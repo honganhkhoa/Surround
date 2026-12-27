@@ -33,6 +33,11 @@ struct RengoPlayerCard: View {
     @StateObject private var request = ChallengeRequest()
     @State private var draftAccessibilityID = UUID()
 
+    private var teamChangePending: Bool {
+        guard let challenge = challenge as? OGSSeekgraphChallenge else { return false }
+        return ogs.isOrganizingRengo(challenge.id)
+    }
+
     private var canManageTeams: Bool {
         player.id > 0
             && challenge is OGSSeekgraphChallenge
@@ -97,7 +102,7 @@ struct RengoPlayerCard: View {
                         }
                     }
                 }
-                .disabled(request.isPending)
+                .disabled(request.isPending || teamChangePending)
                 .requiresChallengeConnection()
             }
         } label: {
@@ -378,12 +383,13 @@ struct RengoActions: View {
                                 Button(role: .destructive, action: { cancel() }) {
                                     Text("Cancel").bold()
                                 }
+                                .disabled(ogs.isOrganizingRengo(challenge.id))
                                 .activityCardAction(activityCellActions, .withdraw)
                                 Spacer()
                                 Button(action: { start() }) {
                                     Text("Start").bold()
                                 }
-                                .disabled(!challenge.game.rengoReadyToStart)
+                                .disabled(!challenge.game.rengoReadyToStart || ogs.isOrganizingRengo(challenge.id))
                                 .activityCardAction(activityCellActions, .start)
                             }
                         } else {

@@ -230,6 +230,19 @@ final class ChallengeBehaviorTests: XCTestCase {
         detail.rengoBlackTeam = [1, 3]
         XCTAssertTrue(detail.rengoReadyToStart)
 
+        for invalid in [[1, 1], [1, 2], [0, 1], [-1, 1]] {
+            detail.rengoBlackTeam = invalid
+            XCTAssertFalse(detail.rengoReadyToStart, "\(invalid)")
+        }
+        detail.rengoBlackTeam = [1, 3]
+        detail.rengoParticipants = [1, 2, 4]
+        XCTAssertFalse(detail.rengoReadyToStart)
+        detail.rengoParticipants = [1, 2, 3, 4]
+        detail.rengoNominees = [3]
+        XCTAssertFalse(detail.rengoReadyToStart)
+        detail.rengoNominees = [4]
+        XCTAssertTrue(detail.rengoReadyToStart)
+
         detail.rengoWhiteTeam = []
         XCTAssertFalse(detail.rengoReadyToStart)
 

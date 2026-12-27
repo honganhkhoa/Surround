@@ -6988,9 +6988,127 @@ final class OGSServiceEventTests: XCTestCase {
         XCTAssertNil(OGSService.gameID(inChallengeResponse: [:]))
     }
 
+    private func hostedRengoPayload(id: Int = 80, white: [Int] = [3, 4]) -> [String: Any] {
+        var row = seekGraphChallengePayload(id: id, challengerID: 1)
+        row["rengo"] = true
+        row["rengo_black_team"] = [1, 2]
+        row["rengo_white_team"] = white
+        row["rengo_participants"] = [1, 2] + white
+        return row
+    }
+
+    /// Use the actual REST request, with URLProtocol supplying the reply.
+    /// A second window shares the organizer's reservation on this service.
+    private func teamChangeService() throws -> OGSService {
+        let service = makeService(socket: FakeWebsocket(), urlProtocolClass: ChallengePostURLProtocol.self)
+        service.ogsUIConfig = try makeUIConfig(jwt: "jwt", userID: 1)
+        service.user = OGSUser(username: "current", id: 1, rank: 25)
+        service.onSeekGraphEvent(data: [hostedRengoPayload(), hostedRengoPayload(id: 81)])
+        ChallengePostURLProtocol.statusCode = 200
+        ChallengePostURLProtocol.body =
+            #"{"challenge":80,"rengo_black_team":[1,2,4],"rengo_white_team":[3],"rengo_nominees":[]}"#
+        return service
+    }
+
+    private func organizerResult<T>(_ publisher: AnyPublisher<T, Error>) throws -> T {
+        let done = expectation(description: "Organizer reply")
+        var output: Result<T, Error>?
+        let subscription = publisher.sink(receiveCompletion: { end in
+            if case .failure(let error) = end { output = .failure(error) }
+            done.fulfill()
+        }, receiveValue: { output = .success($0) })
+        wait(for: [done], timeout: 3)
+        subscription.cancel()
+        return try XCTUnwrap(output).get()
+    }
+
+    func testRengoChangeWaitsAcrossWindowsAndAppliesTheConfirmedOrder() throws {
+        let service = try teamChangeService()
+        let original = try XCTUnwrap(service.hostingRengoChallengeById[80])
+        let player = OGSUser(username: "four", id: 4, rank: 25)
+        let move = service.assignRengoTeam(challenge: original, player: player, color: .black)
+        XCTAssertTrue(service.isOrganizingRengo(80))
+        XCTAssertFalse(service.isOrganizingRengo(81))
+        XCTAssertEqual(service.hostingRengoChallengeById[80], original)
+        let overlap = service.assignRengoTeam(challenge: original, player: player, color: nil)
+        let start = service.startRengoGame(challenge: original)
+        let withdraw = service.withdrawOrDeclineChallenge(challenge: original)
+        try organizerResult(move)
+        XCTAssertThrowsError(try organizerResult(overlap))
+        XCTAssertThrowsError(try organizerResult(start))
+        XCTAssertThrowsError(try organizerResult(withdraw))
+        let updated = try XCTUnwrap(service.hostingRengoChallengeById[80])
+        XCTAssertEqual(updated.game.rengoBlackTeam, [1, 2, 4])
+        XCTAssertEqual(updated.game.rengoWhiteTeam, [3])
+        XCTAssertEqual(service.participatingRengoChallengeById[80], updated)
+        XCTAssertFalse(service.isOrganizingRengo(80))
+        XCTAssertThrowsError(try organizerResult(service.startRengoGame(challenge: original)),
+                             "An old card must not start a different lineup.")
+    }
+
+    func testRengoChangeCannotUndoAStreamUpdateOrRecreateAGoneChallenge() throws {
+        for state in ["joined", "reverted", "deleted", "confirmed", "account"] {
+            let service = try teamChangeService()
+            let original = try XCTUnwrap(service.hostingRengoChallengeById[80])
+            let player = OGSUser(username: "four", id: 4, rank: 25)
+            let move = service.assignRengoTeam(challenge: original, player: player, color: .black)
+            var next = hostedRengoPayload(white: [3, 4, 5])
+            if state == "confirmed" {
+                next["rengo_black_team"] = [4, 1, 2]
+                next["rengo_white_team"] = [3, 5]
+            }
+            service.onSeekGraphEvent(data: [next])
+            if state == "reverted" { service.onSeekGraphEvent(data: [hostedRengoPayload()]) }
+            if state == "deleted" { service.onSeekGraphEvent(data: [["challenge_id": 80, "delete": true]]) }
+            if state == "account" {
+                service.ogsUIConfig = try makeUIConfig(jwt: "other", userID: 2)
+                service.ogsUIConfig = try makeUIConfig(jwt: "again", userID: 1)
+                XCTAssertFalse(service.isOrganizingRengo(80))
+            }
+            let latest = service.hostingRengoChallengeById[80]
+            if state == "confirmed" {
+                try organizerResult(move)
+            } else {
+                XCTAssertThrowsError(try organizerResult(move), state)
+            }
+            XCTAssertEqual(service.hostingRengoChallengeById[80], latest, state)
+            XCTAssertFalse(service.isOrganizingRengo(80), state)
+        }
+    }
+
+    func testClosingTheRosterPreservesThePendingAssignmentUntilOGSAnswers() throws {
+        let service = try teamChangeService()
+        let original = try XCTUnwrap(service.hostingRengoChallengeById[80])
+        let player = OGSUser(username: "four", id: 4, rank: 25)
+        let updated = expectation(description: "The shared account still received its reply")
+        let subscriber = service.$hostingRengoChallengeById.sink { challenges in
+            if challenges[80]?.game.rengoBlackTeam == [1, 2, 4] { updated.fulfill() }
+        }
+        let window = service.assignRengoTeam(challenge: original, player: player, color: .black)
+            .sink(receiveCompletion: { _ in XCTFail("Closed card") }, receiveValue: { XCTFail("Closed card") })
+        window.cancel()
+        XCTAssertTrue(service.isOrganizingRengo(80))
+        wait(for: [updated], timeout: 3)
+        subscriber.cancel()
+    }
+
+    func testRengoChangeRejectsAnUnrelatedOrIncompleteReply() throws {
+        let service = try teamChangeService()
+        let original = try XCTUnwrap(service.hostingRengoChallengeById[80])
+        let player = OGSUser(username: "four", id: 4, rank: 25)
+        let correct = ChallengePostURLProtocol.body
+        for pair in [("80", "81"), ("2,4", "4"), ("2,4", "2,4,4"), ("2,4", "2,4,5"),
+                     ("2,4", "2,3"), ("1,2", "true,2"), ("[3]", "[3,4]"), ("[]", "[4]")] {
+            ChallengePostURLProtocol.body = correct.replacingOccurrences(of: pair.0, with: pair.1)
+            let change = service.assignRengoTeam(challenge: original, player: player, color: .black)
+            XCTAssertThrowsError(try organizerResult(change), ChallengePostURLProtocol.body)
+            XCTAssertEqual(service.hostingRengoChallengeById[80], original)
+            XCTAssertFalse(service.isOrganizingRengo(80))
+        }
+    }
+
     func testStartingRengoTakesTheGameFromTheReplyOrElseFromTheChallenge() throws {
-        var challenge = OGSChallengeSampleData.sampleRengoChallenge
-        challenge.game.id = 1_080
+        defer { ChallengePostURLProtocol.statusCode = 200 }
         let replies: [(status: Int, body: String, game: Int)] = [
             (200, #"{"game":1079}"#, 1_079),
             (200, #"{"game":{"id":1079}}"#, 1_079),
@@ -7003,6 +7121,11 @@ final class OGSServiceEventTests: XCTestCase {
             ChallengePostURLProtocol.body = reply.body
             let service = makeService(socket: FakeWebsocket(), urlProtocolClass: ChallengePostURLProtocol.self)
             service.ogsUIConfig = try makeUIConfig(jwt: "jwt", userID: 1)
+
+            service.user = OGSUser(username: "current", id: 1, rank: 25)
+            service.onSeekGraphEvent(data: [hostedRengoPayload(id: 80)])
+            let challenge = try XCTUnwrap(service.hostingRengoChallengeById[80])
+            XCTAssertEqual(challenge.game.id, 1_080)
 
             let finished = expectation(description: "Rengo game started")
             var outcome: Result<Int, Error>?

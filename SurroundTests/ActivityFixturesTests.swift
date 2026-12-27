@@ -579,7 +579,8 @@ final class ActivityFixturesTests: XCTestCase {
         XCTAssertEqual(ogs.pendingRengoGames, 1)
         XCTAssertFalse(original.game.rengoReadyToStart)
         func assign(_ color: StoneColor?) throws {
-            try answer(ogs.assignRengoTeam(challenge: original, player: nominee, color: color))
+            let current = try XCTUnwrap(ogs.hostingRengoChallengeById[id])
+            try answer(ogs.assignRengoTeam(challenge: current, player: nominee, color: color))
         }
         XCTAssertThrowsError(try assign(.black))
         XCTAssertEqual(ogs.hostingRengoChallengeById[id], original)

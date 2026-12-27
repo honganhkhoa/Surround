@@ -125,6 +125,7 @@ enum OGSServiceError: Error {
     case staleAuthenticationContext
     case variationSharingUnavailable
     case invalidVariation
+    case rengoUnavailable
     case conditionalMovesUpdateUnavailable
     case conditionalMovesUpdateTimedOut
     case conditionalMovesUpdateInterrupted
@@ -1454,6 +1455,26 @@ class OGSService: ObservableObject {
         challengesReceived.removeAll { $0.id == id }
     }
     #endif
+    /// Organizer actions in Activity and New Game share one account.
+    /// Closing the card must not let a second window start the old teams.
+    private final class RengoChange {
+        let challengeID: Int
+        let account: UInt
+        var subscription: AnyCancellable?
+        var rosterChanged = false
+
+        init(challengeID: Int, account: UInt) {
+            self.challengeID = challengeID
+            self.account = account
+        }
+    }
+    @Published private var rengoChanges = [UUID: RengoChange]()
+
+    func isOrganizingRengo(_ id: Int) -> Bool {
+        let account = authenticationGeneration
+        return rengoChanges.values.contains { $0.challengeID == id && $0.account == account }
+    }
+
     @Published private(set) public var hostingRengoChallengeById = [Int: OGSSeekgraphChallenge]()
     @Published private(set) public var participatingRengoChallengeById = [Int: OGSSeekgraphChallenge]()
     
@@ -5164,6 +5185,13 @@ class OGSService: ObservableObject {
     #endif
     
     func withdrawOrDeclineChallenge(challenge: any OGSSubmittedChallenge) -> AnyPublisher<Void, Error> {
+        if let rengo = challenge as? OGSSeekgraphChallenge, rengo.rengo, rengo.challenger?.id == user?.id {
+            return organizeRengo(rengo) { _ in self.sendChallengeRemoval(challenge) }
+        }
+        return sendChallengeRemoval(challenge)
+    }
+
+    private func sendChallengeRemoval(_ challenge: any OGSSubmittedChallenge) -> AnyPublisher<Void, Error> {
         #if DEBUG && (MAIN_APP || TESTING)
         if let actions = activityActions {
             let id = challenge.id
@@ -5281,12 +5309,57 @@ class OGSService: ObservableObject {
         }.eraseToAnyPublisher()
     }
     
+    private func organizeRengo<Value>(
+        _ challenge: OGSSeekgraphChallenge,
+        send: (RengoChange) -> AnyPublisher<Value, Error>
+    ) -> AnyPublisher<Value, Error> {
+        let id = challenge.id
+        guard let current = hostingRengoChallengeById[id], current.rengo, current.game == challenge.game,
+              let userID = user?.id, current.challenger?.id == userID, challenge.challenger?.id == userID,
+              !isOrganizingRengo(id) else {
+            return Fail(error: OGSServiceError.rengoUnavailable).eraseToAnyPublisher()
+        }
+        let token = UUID()
+        let change = RengoChange(challengeID: id, account: authenticationGeneration)
+        rengoChanges[token] = change
+        let reply = send(change)
+        return Future<Value, Error> { [weak self] finish in
+            change.subscription = reply
+                .timeout(.seconds(60), scheduler: DispatchQueue.main, customError: { URLError(.timedOut) })
+                .first()
+                .map { Result<Value, Error>.success($0) }
+                .catch { Just(.failure($0)) }
+                .replaceEmpty(with: .failure(OGSServiceError.invalidJSON))
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] result in
+                    guard let self, let pending = self.rengoChanges.removeValue(forKey: token),
+                          pending.account == self.authenticationGeneration else {
+                        return finish(.failure(OGSServiceError.staleAuthenticationContext))
+                    }
+                    finish(result)
+                }
+        }.eraseToAnyPublisher()
+    }
+
     func assignRengoTeam(challenge: OGSSeekgraphChallenge, player: OGSUser, color: StoneColor?) -> AnyPublisher<Void, Error> {
+        guard player.id > 0, challenge.game.rengoParticipants?.contains(player.id) == true,
+              !challenge.hasRengoAssignment(player: player.id, color: color) else {
+            return Fail(error: OGSServiceError.rengoUnavailable).eraseToAnyPublisher()
+        }
+        return organizeRengo(challenge) { change in
+            self.sendTeamAssignment(challenge, player: player, color: color, change: change)
+        }
+    }
+
+    private func sendTeamAssignment(
+        _ challenge: OGSSeekgraphChallenge, player: OGSUser, color: StoneColor?, change: RengoChange
+    ) -> AnyPublisher<Void, Error> {
         #if DEBUG && (MAIN_APP || TESTING)
         if let actions = activityActions {
             let id = challenge.id
             return answerForActivityFixture(challenge, actions: actions) { service -> Void? in
-                guard var current = service.hostingRengoChallengeById[id],
+                guard change.account == service.authenticationGeneration,
+                      var current = service.hostingRengoChallengeById[id],
                       current.game.rengoParticipants?.contains(player.id) == true else { return nil }
                 // Apply just this move to the latest roster, as a server
                 // update would. A lost reply leaves all teams untouched.
@@ -5306,7 +5379,7 @@ class OGSService: ObservableObject {
             }
         }
         #endif
-        return Future<Void, Error> { promise in
+        return Future<Void, Error> { [self] promise in
             let url = "\(self.ogsRoot)/api/v1/challenges/\(challenge.id)/team"
             let assignParameter = color == .black ? "assign_black" : color == .white ? "assign_white" : "unassign"
             if let csrfToken = self.ogsUIConfig?.csrfToken {
@@ -5315,11 +5388,16 @@ class OGSService: ObservableObject {
                     parameters: [assignParameter: [player.id]],
                     encoder: JSONParameterEncoder(),
                     headers: ["x-csrftoken": csrfToken, "referer": "\(self.ogsRoot)/play"]
-                ).validate().response { response in
-                    switch response.result {
-                    case .success:
+                ).validate().response { [weak self] response in
+                    guard let self, self.authenticationGeneration == change.account,
+                          self.rengoChanges.values.contains(where: { $0 === change }) else {
+                        return promise(.failure(OGSServiceError.staleAuthenticationContext))
+                    }
+                    do {
+                        let data = try response.result.get()
+                        try self.confirmTeamChange(change, for: challenge, player: player.id, color: color, data: data)
                         promise(.success(()))
-                    case .failure(let error):
+                    } catch {
                         promise(.failure(error))
                     }
                 }
@@ -5328,8 +5406,41 @@ class OGSService: ObservableObject {
             }
         }.eraseToAnyPublisher()
     }
-    
+
+    private func confirmTeamChange(
+        _ change: RengoChange, for challenge: OGSSeekgraphChallenge, player: Int, color: StoneColor?, data: Data?
+    ) throws {
+        let id = challenge.id
+        guard let current = hostingRengoChallengeById[id] else { throw OGSServiceError.rengoUnavailable }
+        // A seek-graph update may beat the reply. Even if the roster
+        // has since returned to its old shape, keep the newer snapshot.
+        if change.rosterChanged || current.game != challenge.game {
+            guard current.hasRengoAssignment(player: player, color: color) else {
+                throw OGSServiceError.rengoUnavailable
+            }
+            return
+        }
+
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let data, let reply = try? decoder.decode(OGSRengoTeamReply.self, from: data),
+              let updated = reply.applying(to: current, player: player, color: color) else {
+            throw OGSServiceError.invalidJSON
+        }
+        hostingRengoChallengeById[id] = updated
+        if participatingRengoChallengeById[id] != nil { participatingRengoChallengeById[id] = updated }
+        if openChallengeById[id] != nil { openChallengeById[id] = updated }
+        if eligibleOpenChallengeById[id] != nil { eligibleOpenChallengeById[id] = updated }
+    }
+
     func startRengoGame(challenge: OGSSeekgraphChallenge) -> AnyPublisher<Int, Error> {
+        guard challenge.game.rengoReadyToStart else {
+            return Fail(error: OGSServiceError.rengoUnavailable).eraseToAnyPublisher()
+        }
+        return organizeRengo(challenge) { _ in self.sendRengoStart(challenge) }
+    }
+
+    private func sendRengoStart(_ challenge: OGSSeekgraphChallenge) -> AnyPublisher<Int, Error> {
         return Future<Int, Error> { promise in
             let url = "\(self.ogsRoot)/api/v1/challenges/\(challenge.id)/start"
             if let csrfToken = self.ogsUIConfig?.csrfToken {
@@ -5541,6 +5652,7 @@ class OGSService: ObservableObject {
                 // A replacement carries all the terms. Never leave the old
                 // offer available for acceptance if its new terms are unreadable.
                 guard !ended, var challenge = try? decoder.decode(OGSSeekgraphChallenge.self, from: row) else {
+                    for pending in rengoChanges.values where pending.challengeID == id { pending.rosterChanged = true }
                     if openChallengeById.removeValue(forKey: id) != nil {
                         eligibleOpenChallengeById.removeValue(forKey: id)
                         openChallengeSentById.removeValue(forKey: id)
@@ -5550,6 +5662,11 @@ class OGSService: ObservableObject {
                     continue
                 }
 
+                if let previous = hostingRengoChallengeById[id], previous.game != challenge.game {
+                    for pending in rengoChanges.values where pending.challengeID == id {
+                        pending.rosterChanged = true
+                    }
+                }
                 let mine = challenge.challenger?.id == user.id
                 if challenge.rengo {
                     cachedUserIds.formUnion(challenge.game.rengoParticipants ?? [])
@@ -5666,6 +5783,7 @@ class OGSService: ObservableObject {
     /// Empties the seek graph's rows, which then say nothing until the seek
     /// graph lists again.
     private func clearSeekGraphSnapshot() {
+        for pending in rengoChanges.values { pending.rosterChanged = true }
         if seekGraphHasListed { seekGraphHasListed = false }
         openChallengeById.removeAll()
         eligibleOpenChallengeById.removeAll()
