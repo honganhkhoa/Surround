@@ -71,7 +71,7 @@ private struct OpenGameLink: View {
     @State private var text = ""
     @FocusState private var editing: Bool
 
-    private var example: String { "\(OGSEnvironment.current.rootURL.absoluteString)/game/12345" }
+    static var example: String { "\(OGSEnvironment.current.rootURL.absoluteString)/game/12345" }
 
     private func open() {
         guard let link = OGSGameLink(text) else { return }
@@ -84,7 +84,7 @@ private struct OpenGameLink: View {
             Label("Open Game Link", systemImage: "link")
                 .font(.headline)
             VStack(alignment: .leading, spacing: 6) {
-                TextField(text: $text, prompt: Text(verbatim: example)) { Text("Game link") }
+                TextField(text: $text, prompt: Text(verbatim: Self.example)) { Text("Game link") }
                     .textFieldStyle(.roundedBorder)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -94,7 +94,7 @@ private struct OpenGameLink: View {
                     .onSubmit(open)
                     .accessibilityIdentifier("game.link.input")
                 if !text.isEmpty && OGSGameLink(text) == nil {
-                    Text("Use a game link like \(example)")
+                    Text("Use a game link like \(Self.example)")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -217,7 +217,7 @@ struct GameLinkReceiver: ViewModifier {
             .alert("Couldn’t open game link", isPresented: $invalid) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text("Use a game link like \(OGSEnvironment.current.rootURL.absoluteString)/game/12345")
+                Text("Use a game link like \(OpenGameLink.example)")
             }
             .alert("Open game in this window?", isPresented: Binding(
                 get: { replacement != nil }, set: { if !$0 { replacement = nil } }

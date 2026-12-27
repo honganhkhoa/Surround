@@ -114,7 +114,10 @@ struct MacGameLayoutPopover: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).fontWeight(.medium)
             Picker(title, selection: selection) {
-                Text("Left").tag(MacGamePanels.Place.left)
+                // The existing "Left" status means a player left a game.
+                Text(String(localized: "game.layout.left", defaultValue: "Left",
+                            comment: "Place the panel to the left of the board."))
+                    .tag(MacGamePanels.Place.left)
                 Text("Right").tag(MacGamePanels.Place.right)
                 if allowsBottom {
                     Text("Bottom").tag(MacGamePanels.Place.bottom)
