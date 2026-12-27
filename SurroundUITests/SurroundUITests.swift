@@ -3090,6 +3090,48 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         element(id.screenHome, in: app)
     }
 
+    // Catalyst includes the label in the switch's frame. Click the trailing control.
+    private func clickMacSettingsSwitch(_ toggle: XCUIElement) {
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -25, dy: 0)).click()
+    }
+
+    func testMacNotificationChoicesSurviveTurningNotificationsOffAndBackOn() {
+        typealias Contract = SurroundUITestContract
+        let app = launchApp(additionalLaunchArguments: [Contract.themeAccessLaunchArgument, "supporter"])
+        element(Contract.AccessibilityID.screenHome, in: app)
+        let settings = openMacSettings(in: app)
+        selectMacSettingsTab("Notifications", in: app)
+        let master = element("settings.mac.notifications.enabled", in: app)
+        let turn = element("settings.mac.notifications.turn", in: app)
+
+        func checkNotifications(enabled: Bool, myTurn: Bool, line: UInt = #line) {
+            XCTAssertTrue(pollUntil(timeout: 5) {
+                master.isEnabled && String(describing: master.value ?? "") == (enabled ? "1" : "0")
+                    && turn.isEnabled == enabled && String(describing: turn.value ?? "") == (myTurn ? "1" : "0")
+            }, "Expected notifications enabled = \(enabled), My turn = \(myTurn)", line: line)
+        }
+
+        checkNotifications(enabled: false, myTurn: true)
+        clickMacSettingsSwitch(master)
+        checkNotifications(enabled: true, myTurn: true)
+        clickMacSettingsSwitch(turn)
+        checkNotifications(enabled: true, myTurn: false)
+        clickMacSettingsSwitch(master)
+        checkNotifications(enabled: false, myTurn: false)
+        selectMacSettingsTab("Gameplay", in: app)
+        selectMacSettingsTab("Notifications", in: app)
+        checkNotifications(enabled: false, myTurn: false)
+        clickMacSettingsSwitch(master)
+        checkNotifications(enabled: true, myTurn: false)
+        let proof = XCTAttachment(screenshot: settings.screenshot(), quality: .original)
+        proof.name = "Mac Settings – My turn stays off"
+        proof.lifetime = .keepAlways
+        add(proof)
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 5) { !settings.exists })
+    }
+
     func testMacDeniedNotificationPermissionLeavesTheSwitchOff() {
         typealias Contract = SurroundUITestContract
         let app = launchApp(additionalLaunchArguments: [
@@ -3102,8 +3144,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let turn = element("settings.mac.notifications.turn", in: app)
         XCTAssertTrue(pollUntil(timeout: 5) { master.isEnabled })
         XCTAssertFalse(turn.isEnabled)
-        master.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-            .withOffset(CGVector(dx: -25, dy: 0)).click()
+        clickMacSettingsSwitch(master)
         element("settings.mac.notifications.denied", in: app)
         element("settings.mac.notifications.system", in: app)
         XCTAssertFalse(master.isEnabled)
@@ -3214,10 +3255,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             guard let value = control.value else { return false }
             return String(describing: value) == "1"
         }
-        // Catalyst includes the entire label in the switch's accessibility
-        // frame. The middle of a wide row is blank space.
-        coordinates.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-            .withOffset(CGVector(dx: -25, dy: 0)).click()
+        clickMacSettingsSwitch(coordinates)
         XCTAssertTrue(pollUntil(timeout: 5) { isOn(coordinates) },
                       "The switch must update before leaving Gameplay.")
         click(element(id.settingsTryDemo, in: app), name: "Try It in a Demo Game")

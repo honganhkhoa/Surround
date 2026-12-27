@@ -1127,6 +1127,13 @@ For a focused check of Mac menus and Settings, use these selectors.
 
 The first journey opens Settings twice with ⌘, and checks that a single window keeps its selected tab. It visits all five tabs, opens and dismisses All Themes, and starts a demo game in the main window from Gameplay. The result bundle includes window screenshots of Appearance and Gameplay. The second journey tries a locked theme in the demo, closes and reopens Settings, and verifies the saved theme is unchanged. The third opens Settings from two main windows and checks that the demo goes back to the second one. The last checks the sidebar, app, File, View and Help menus and opens the local credits and shortcut guide without following external links.
 
+These Mac Settings checks simulate notification permission for a supporter. They leave the Mac's notification preferences unchanged. Denying permission leaves the switch off and offers a link to System Settings. Granting permission lets the player choose individual events. Turning notifications off, switching tabs and turning them back on preserves the choice for My turn.
+
+```sh
+-only-testing:SurroundUITests/SurroundUITests/testMacDeniedNotificationPermissionLeavesTheSwitchOff \
+-only-testing:SurroundUITests/SurroundUITests/testMacNotificationChoicesSurviveTurningNotificationsOffAndBackOn
+```
+
 The Mac game and form checks also run offline.
 
 ```sh
