@@ -1872,6 +1872,27 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         element(id.gameDetail(Contract.homeStatesLowTimeGameID), in: app)
     }
 
+    func testIPadDraggingAGameOpensTheSource() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad game drag")
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [Contract.homeStatesLaunchArgument])
+        let source = element(id.homeGame(Contract.fixtureGameID), in: app)
+        let target = element(id.homeGame(Contract.homeStatesLowTimeGameID), in: app)
+        XCTAssertTrue(source.isHittable && target.isHittable)
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        // Move as soon as the link lifts. A stationary long press opens the
+        // context menu, where dragging down selects an action instead.
+        source.coordinate(withNormalizedOffset: center).press(
+            forDuration: 0.35, thenDragTo: target.coordinate(withNormalizedOffset: center),
+            withVelocity: .slow, thenHoldForDuration: 0.4)
+        element(id.gameDetail(Contract.fixtureGameID), in: app)
+        element(id.gameBoard, in: app)
+        XCTAssertFalse(app.descendants(matching: .any)
+            .matching(identifier: id.gameDetail(Contract.homeStatesLowTimeGameID)).firstMatch.exists)
+        keepScreenshot("iPad game link drag destination", in: app)
+    }
+
     func testIPadGameRowOffersShareAndOpensADedicatedGame() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad window actions")
         typealias Contract = SurroundUITestContract
