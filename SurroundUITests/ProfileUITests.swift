@@ -1732,6 +1732,16 @@ final class ProfileUITests: SurroundJourneyUITestCase {
                 "The one-tap regression requires portrait before any preference input.")
             guard app.frame.width <= 500, app.frame.height > app.frame.width else { return }
         }
+        // On iPadOS 26 a delayed simulated tap can reach the switch as two
+        // events only milliseconds apart, without triggering a value change.
+        // Hold the same point briefly and still send only one input per direction.
+        #if targetEnvironment(simulator)
+        let pressDuration: TimeInterval? = UIDevice.current.userInterfaceIdiom == .pad
+            && ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 26 ? 0.2 : nil
+        #else
+        let pressDuration: TimeInterval? = nil
+        #endif
+        let gesture = pressDuration.map { "press for \($0) seconds" } ?? "tap"
         var dispatchCounts = ["ON": 0, "OFF": 0]
         var feedbackMismatches: [String] = []
 
@@ -1803,7 +1813,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
 
         func dispatchOneKnobTap(_ direction: String, from oldValue: String,
                                 expecting newValue: String, toggle: XCUIElement) -> Bool {
-            captureState("before one \(direction) tap", toggle: toggle)
+            captureState("before one \(direction) \(gesture)", toggle: toggle)
             guard dispatchCounts[direction] == 0, toggle.value as? String == oldValue,
                   toggle.isHittable else {
                 XCTFail("One-tap precondition failed; do not retry or touch an uncertain preference.")
@@ -1813,20 +1823,25 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             let intent = XCTAttachment(string: """
                 Direction: \(direction)
                 Expected previous value: \(oldValue)
-                Exactly one supported coordinate tap; automatic retry: false
+                Exactly one coordinate \(gesture), no automatic retry
                 Row frame: \(frame)
                 Trailing knob point: \(CGPoint(x: frame.minX + frame.width * 0.95, y: frame.midY))
                 """)
             intent.name = "Single Board coordinates \(direction) dispatch intent"
             intent.lifetime = .keepAlways
             add(intent)
-            XCTContext.runActivity(named: "Dispatch exactly one Board coordinates \(direction) knob tap") { _ in
+            XCTContext.runActivity(named: "Dispatch exactly one Board coordinates \(direction) knob \(gesture)") { _ in
                 dispatchCounts[direction] = 1
-                activate(toggle, at: CGVector(dx: 0.95, dy: 0.5))
+                let point = CGVector(dx: 0.95, dy: 0.5)
+                if let pressDuration {
+                    toggle.coordinate(withNormalizedOffset: point).press(forDuration: pressDuration)
+                } else {
+                    activate(toggle, at: point)
+                }
             }
             // Read-only evidence comes before any scroll, theme/demo change,
             // Done, reopen or second preference action can refresh this view.
-            let immediateValue = captureState("immediately after one \(direction) tap", toggle: toggle)
+            let immediateValue = captureState("immediately after one \(direction) \(gesture)", toggle: toggle)
             let observationStart = ProcessInfo.processInfo.systemUptime
             let observationDeadline = observationStart + 5
             var samples: [String] = []

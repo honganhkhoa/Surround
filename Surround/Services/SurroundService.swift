@@ -50,11 +50,15 @@ class SurroundService: NSObject, ObservableObject {
 
     /// The companion service only supports accounts from the production OGS site.
     private static var isAvailableForCurrentOGSEnvironment: Bool {
-        OGSEnvironment.current == .production
+        OGSEnvironment.current.hasCompanionService
     }
     
 //    static let sgsRoot = "http://192.168.1.118:8000"
+    #if DEBUG && targetEnvironment(simulator) && !OGS_BETA
+    static let sgsRoot = LocalPushTestServers.saved.companion?.absoluteString ?? "https://surround.honganhkhoa.com"
+    #else
     static let sgsRoot = "https://surround.honganhkhoa.com"
+    #endif
     
     private var sgsRoot = SurroundService.sgsRoot
     private var transactionUpdatesTask: Task<Void, Never>?
@@ -106,7 +110,14 @@ class SurroundService: NSObject, ObservableObject {
         }
     }
     
-    func isProductionEnvironment() -> Bool {
+    /// Whether this build's push token belongs to Apple's production push
+    /// service. The companion server sends to the service named here.
+    static func isProductionEnvironment() -> Bool {
+        #if targetEnvironment(simulator)
+        // A simulator build has no embedded profile to read, and Apple gives
+        // simulators tokens for the sandbox push service only.
+        return false
+        #else
         if let provisionPath = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision") {
             if let provisionData = try? Data(contentsOf: URL(fileURLWithPath: provisionPath)) {
                 if let provisionString = String(data: provisionData, encoding: .ascii) {
@@ -117,6 +128,7 @@ class SurroundService: NSObject, ObservableObject {
             }
         }
         return true
+        #endif
     }
     
     func deviceModelIdentifier() -> String {
@@ -172,7 +184,7 @@ class SurroundService: NSObject, ObservableObject {
                 "ogsCsrfToken": ogsCsrfToken,
                 "ogsSessionId": ogsSessionId,
                 "pushToken": pushToken.map { String(format: "%02hhx", $0) }.joined(),
-                "production": isProductionEnvironment(),
+                "production": Self.isProductionEnvironment(),
                 "version": version,
                 "pushSettings": pushSettings,
                 "deviceModelIdentifier": self.deviceModelIdentifier()
