@@ -1084,12 +1084,7 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
         element(ID.gameBoard, in: app)
         let draft = "Keep this draft while checking Settings"
         typeDraft(draft, in: app)
-        #if !targetEnvironment(macCatalyst)
-        let usesIPadAccountSheets = UIDevice.current.userInterfaceIdiom == .pad
-        #else
-        let usesIPadAccountSheets = false
-        #endif
-        if usesIPadAccountSheets {
+        if UIDevice.current.userInterfaceIdiom == .pad {
             selectMainNavigation(ID.navigationPublicGames, in: app)
             element(ID.screenPublicGames, in: app)
             selectMainNavigation(ID.navigationHome, in: app)
