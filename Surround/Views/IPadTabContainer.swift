@@ -166,7 +166,7 @@ struct IPadTabContainer: UIViewControllerRepresentable {
     /// that has closed would so go on drawing that tab's stack, beside the
     /// views of the window as it comes back.
     static func dismantleUIViewController(_ controller: UITabBarController, coordinator: Coordinator) {
-        (controller as? IPadTabBarController)?.updateEscape(nil, in: nil)
+        (controller as? IPadTabBarController)?.updateBoardKeys(nil, in: nil)
         coordinator.releaseTabContent()
     }
 
