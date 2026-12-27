@@ -1754,7 +1754,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
             SurroundUITestContract.compatibilitySceneLaunchArgument,
             SurroundUITestContract.CompatibilityScene.customGame.rawValue,
-        ])
+        ], orientation: UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .landscapeLeft)
         let name = revealCustomGameControl(SurroundUITestContract.AccessibilityID.customGameName, in: app, matching: .textField)
         let oldName = name.value as? String ?? ""
         // Acquire focus and place the caret in one interaction. A second tap

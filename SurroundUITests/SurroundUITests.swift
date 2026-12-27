@@ -682,7 +682,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
             SurroundUITestContract.compatibilitySceneLaunchArgument,
             SurroundUITestContract.CompatibilityScene.gameAnalysis.rawValue,
-        ])
+        ], orientation: UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .landscapeLeft)
         let selectedAnalysisPosition =
             SurroundUITestContract.AccessibilityID.gameAnalysisPosition(
                 baseMoveNumber:
@@ -1058,11 +1058,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     }
 
     func testPrivateMessageProfileEntriesPreserveConversationDraft() {
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
             SurroundUITestContract.compatibilitySceneLaunchArgument,
             SurroundUITestContract.CompatibilityScene.messagesInbox.rawValue,
-        ])
+        ], orientation: phone ? .portrait : .landscapeLeft)
         let peerID = 765_826
         let rowID = SurroundUITestContract.AccessibilityID.privateMessageRow(peerID)
         let toolbarID = SurroundUITestContract.AccessibilityID.profileMessageToolbarEntry(peerID)
@@ -1107,8 +1108,6 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         tap(back, description: "Return from Profile's conversation to the peer Profile", in: app)
         assertLoadedProfile(named: "hakhoa", in: app)
         navigateBackFromPlayerProfile(in: app)
-        element(SurroundUITestContract.AccessibilityID.screenMessages, in: app)
-        element(rowID, in: app)
         let retainedComposer = element(SurroundUITestContract.AccessibilityID.privateMessageComposer,
                                        in: app, matching: .textField)
         XCTAssertTrue(waitUntilHittable(retainedComposer, timeout: 10),
@@ -1118,6 +1117,18 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(element(toolbarID, in: app, matching: .button).label.contains("hakhoa"),
                       "The restored Messages conversation must still belong to the original peer.")
         keepScreenshot("Private message – Profile Back restores peer and exact draft", in: app)
+
+        // An iPad keeps the inbox beside the conversation. On the phone,
+        // one more Back must reach that inbox, without another profile.
+        if phone {
+            guard let inbox = visibleBack(
+                NSPredicate(format: "identifier == %@ OR label IN %@", "BackButton", ["Back", "Messages"]),
+                in: app, description: "Back to Messages"
+            ) else { return }
+            tap(inbox, description: "Return from the retained conversation to Messages", in: app)
+        }
+        element(SurroundUITestContract.AccessibilityID.screenMessages, in: app)
+        element(rowID, in: app)
     }
 
     func testMessagesNavigationIsHiddenWhenSignedOut() {
@@ -3571,7 +3582,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     }
 
     func testQuickMatchMultiselectionAndAdvancedPreferences() {
-        let app = launchApp()
+        let app = launchApp(orientation: UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .landscapeLeft)
         tap(
             SurroundUITestContract.AccessibilityID.homeNewGame,
             in: app,
@@ -6538,6 +6549,13 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let app = draft.app
 
         assertVariationSharingDraftIsIntact(draft)
+        #if !targetEnvironment(macCatalyst)
+        // In compact Chat, Show/Hide main board takes the place of Zen.
+        // Leave the draft intact while entering Zen from the live board.
+        let compactChat = app.buttons[SurroundUITestContract.AccessibilityID.gameChatBoardHide].exists
+            || app.buttons[SurroundUITestContract.AccessibilityID.gameChatBoardShow].exists
+        if compactChat { setGameChatVisible(false, in: app) }
+        #endif
         activateZenControl(
             SurroundUITestContract.AccessibilityID.gameZenEnter,
             in: app
@@ -6548,6 +6566,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             in: app
         )
         #if !targetEnvironment(macCatalyst)
+        if compactChat { openGameChat(in: app) }
         _ = focusSharedVariationInput(in: app)
         let restoredPreview = draft.sharingPreview.frame
         let hierarchy = XCTAttachment(string: app.debugDescription)
@@ -6569,6 +6588,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertEqual(draft.sharingTitle.label, "Sharing variation")
         XCTAssertEqual(restoredPreview.width, 120, accuracy: 4)
         XCTAssertEqual(restoredPreview.height, 120, accuracy: 4)
+        // Focusing the restored composer covers the compact bottom bar.
+        // Expose Analysis again only after checking the focused preview.
+        if compactChat { dismissSoftwareKeyboardIfNeeded(in: app) }
         #else
         element(
             SurroundUITestContract.AccessibilityID.gameZenEnter,
