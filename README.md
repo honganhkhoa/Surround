@@ -124,7 +124,20 @@ a player’s profile. Wait for the connection to return before responding.
 If a reply is lost, check your games and challenges before trying again.
 Surround doesn't repeat the request. Accepting a live invitation opens
 the game. A correspondence invitation adds a game to Home. A game you
-choose from Open Challenges opens directly at either speed.
+choose from Open Challenges opens directly at either speed. If you've
+already picked another game, started a study or opened a new challenge
+form, find the accepted game on Home when you're ready.
+
+#### Organizing a Rengo game
+
+Open the waiting game in **Activity**. On Mac, choose a player's name to
+see their profile or move them between teams. On iPhone and iPad, tap
+their avatar. You can organize the game without playing in it.
+
+Start becomes available once at least three players are assigned, with
+someone on each team. Wait for the team change to finish before starting
+or canceling the game from any window. If a reply is lost, check the
+teams before making another change.
 
 #### Saving a game setup
 

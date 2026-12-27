@@ -1136,6 +1136,7 @@ For challenge cards on Home and in New Game, run these offline journeys on iPad 
 -only-testing:SurroundUITests/ActivityListUITests/testHomeChallengeActionsFollowTheConnectionWhileTheProfileStaysAvailable \
 -only-testing:SurroundUITests/ActivityListUITests/testHomeAcceptExplainsAnUnconfirmedReplyAndWaitsForAnExplicitRetry \
 -only-testing:SurroundUITests/ActivityListUITests/testHomeAcceptStaysOnHomeForACorrespondenceInvitation \
+-only-testing:SurroundUITests/ActivityListUITests/testRengoOrganizerAssignsAndUnassignsWithoutStartingAGame \
 -only-testing:SurroundUITests/ProfileUITests/testChallengeIdentityOpensProfileWithoutAccepting \
 -only-testing:SurroundUITests/ProfileUITests/testRengoPlayerMenuOpensProfileForNonOrganizer
 ```
@@ -1150,6 +1151,17 @@ For challenge cards on Home and in New Game, run these offline journeys on iPad 
   profile entries must work independently of the challenge actions.
 - On Mac, a visitor clicks a player's name to open their profile. Only an organizer gets team assignment menus.
   Back returns to the same category without joining the challenge.
+- In the organizer fixture, move AmberKite to Black. Start becomes
+  available when the third assigned player appears. Open the same menu
+  again. It offers White and Unassign. Unassign the player and verify
+  that Start is disabled again, leaving the game unstarted.
+- `OGSServiceEventTests` uses URLProtocol to delay an assignment while
+  a second window tries to start or cancel the game. It also checks
+  roster updates arriving before the HTTP reply, a player joining,
+  challenge removal, a closed card and a new sign-in.
+- `AppRouteTests` and `ActivityResultsTests` cover the original window
+  closing, a new game or sheet taking its place, and a local edit made
+  while an accepted game loads.
 
 `ChallengeBehaviorTests` covers the information attached to each action.
 `OGSServiceEventTests` checks both formats of the seek graph, the removal
