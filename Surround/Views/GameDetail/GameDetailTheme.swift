@@ -2499,6 +2499,17 @@ extension SurroundTheme {
             return [.init(color: clockSolidSurface(color), location: 0),
                     .init(color: clockSolidSurface(color), location: 1)]
         case .standard:
+            #if targetEnvironment(macCatalyst)
+            // Toolbar text can reach even the first gradient stop.
+            if color == .black {
+                return [.init(color: Color(themeHex: 0x575857), location: 0),
+                        .init(color: Color(white: 51 / 255), location: 0.5),
+                        .init(color: Color(white: 14 / 255), location: 1)]
+            }
+            return [.init(color: Color(themeHex: 0xBCBDBC), location: 0),
+                    .init(color: Color(white: 238 / 255), location: 0.3),
+                    .init(color: scheme == .dark ? Color(white: 239 / 255) : .white, location: 1)]
+            #else
             if color == .black {
                 if scheme == .dark {
                     return [.init(color: Color(white: 125 / 255), location: 0),
@@ -2516,6 +2527,7 @@ extension SurroundTheme {
             return [.init(color: Color(white: 204 / 255), location: 0),
                     .init(color: Color(white: 238 / 255), location: 0.3),
                     .init(color: .white, location: 1)]
+            #endif
         case .nebulaPearl:
             if color == .black {
                 return [.init(color: Color(themeHex: 0x6447BE), location: 0),
@@ -2652,8 +2664,13 @@ extension SurroundTheme {
             // White clocks keep dark text even when filled actions lighten
             // against the charcoal page. Metadata needs text-level contrast.
             color == .black ? .white : flowingInkColors.ink
+        #if targetEnvironment(macCatalyst)
+        case .standard: Color(themeHex: color == .black ? 0xD4D3FF : 0x393697)
+        case .nebulaPearl: Color(themeHex: color == .black ? 0xE1D4FF : 0x5B3FC4)
+        #else
         case .standard: Color(uiColor: .systemIndigo)
         case .nebulaPearl: color == .black ? Color(themeHex: 0xCDBEFF) : Color(themeHex: 0x5B3FC4)
+        #endif
         case .rakedGarden: color == .black ? RakedGardenColors.blackAccent : RakedGardenColors.whiteAccent
         case .surroundStudio: color == .black ? SurroundStudioColors.blackAccent : SurroundStudioColors.whiteAccent
         case .frostPine: color == .black ? FrostPineColors.blackAccent : FrostPineColors.whiteAccent
@@ -2680,6 +2697,9 @@ extension SurroundTheme {
 
     /// Warning lettering on the player's own clock surface.
     func clockSuddenDeathAccent(_ color: StoneColor, scheme: ColorScheme) -> Color {
+        #if targetEnvironment(macCatalyst)
+        if self == .standard { return Color(themeHex: color == .white ? 0x851820 : 0xFFC9C4) }
+        #endif
         if usesTintedClockShoulder || self == .koiPond {
             return Color(themeHex: color == .white ? 0x611520 : 0xFFD5C9)
         }
@@ -2712,8 +2732,25 @@ extension SurroundTheme {
         #endif
     }
 
+    #if targetEnvironment(macCatalyst)
+    /// The toolbar uses the same status text on solid faces and gradients.
+    /// Check both ends of each gradient when changing these colours.
+    private var usesMacClockAccents: Bool {
+        switch self {
+        case .standard, .nebulaPearl, .rakedGarden, .surroundStudio: true
+        default: false
+        }
+    }
+    #endif
+
     /// Scoring acceptance remains green, with a deeper pigment on night ivory.
     func clockAgreementAccent(_ color: StoneColor, scheme: ColorScheme) -> Color {
+        #if targetEnvironment(macCatalyst)
+        if usesMacClockAccents {
+            if color == .black { return Color(themeHex: 0xC2EFC6) }
+            return Color(themeHex: self == .rakedGarden ? 0x14381F : 0x1B4C2A)
+        }
+        #endif
         if isFlowingInk, scheme == .dark, color == .white { return Color(themeHex: 0x284B31) }
         if usesWarmClockStatusColors { return Color(themeHex: color == .white ? 0x284B31 : 0xBDDEA9) }
         if self == .frostPine {
@@ -2731,6 +2768,12 @@ extension SurroundTheme {
 
     /// The auto-resign countdown and disconnected label share an amber accent.
     func clockDisconnectedAccent(_ color: StoneColor, scheme: ColorScheme) -> Color {
+        #if targetEnvironment(macCatalyst)
+        if usesMacClockAccents {
+            if color == .black { return Color(themeHex: 0xFFD39C) }
+            return Color(themeHex: self == .rakedGarden ? 0x4D2709 : 0x63310A)
+        }
+        #endif
         if isFlowingInk, scheme == .dark, color == .white { return Color(themeHex: 0x633D15) }
         if self == .whittledWoodland, color == .white { return Color(themeHex: 0x552F12) }
         if usesWarmClockStatusColors { return Color(themeHex: color == .white ? 0x633D15 : 0xF3D39B) }
@@ -3019,7 +3062,11 @@ extension SurroundTheme {
         case .flowingInk, .flowingInkJade, .flowingInkJadePlain, .flowingInkPlain:
             color == .black ? Color(themeHex: 0xDADADA) : Color(themeHex: 0x555555)
         case .standard:
+            #if targetEnvironment(macCatalyst)
+            Color(themeHex: color == .black ? 0xAEAEAE : 0x636367)
+            #else
             color == .black ? Color(white: 174 / 255) : Color(red: 108 / 255, green: 108 / 255, blue: 112 / 255)
+            #endif
         case .nebulaPearl:
             color == .black ? Color(themeHex: 0xC9BEEB) : Color(themeHex: 0x5E5670)
         case .rakedGarden:

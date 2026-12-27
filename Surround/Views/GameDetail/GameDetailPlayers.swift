@@ -514,7 +514,7 @@ private struct GameDetailClockCard: View {
                                                enabled: theme.allowsGlassOnPlayerSurfaces
                                                    && (!mobileHeaderChip || theme != .sakuraStream)
                                                    && !reduceTransparency
-                                                   && (!theme.usesLightSceneSurfaces || contrast != .increased),
+                                                   && contrast != .increased,
                                                tint: showsThemeGlass ? theme.clockGlassTint(color) : nil))
                 .frame(height: height)
                 .contentShape(Rectangle())
@@ -1294,12 +1294,14 @@ private struct GameDetailClearGlass: ViewModifier {
     /// Regular glass in this tint; nil keeps clear glass over a solid fill.
     var tint: Color? = nil
     var interactive = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func body(content: Content) -> some View {
         if #available(iOS 26, *), enabled {
             if let tint {
-                content.glassEffect(.regular.tint(tint).interactive(interactive), in: shape)
+                content.glassEffect(.regular.tint(tint).interactive(interactive && !reduceMotion), in: shape)
             } else {
-                content.glassEffect(.clear.interactive(interactive), in: shape)
+                content.glassEffect(.clear.interactive(interactive && !reduceMotion), in: shape)
             }
         } else {
             content

@@ -177,6 +177,9 @@ private struct ConditionalMoveButtonSurface: ViewModifier {
     var usesToolbarStyle: Bool
     var usesHomeLineStyle = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
     @ViewBuilder func body(content: Content) -> some View {
         if usesHomeLineStyle {
             content.buttonStyle(.plain)
@@ -188,9 +191,9 @@ private struct ConditionalMoveButtonSurface: ViewModifier {
             content.buttonStyle(.plain).tint(Color.conditionalMoveHighlight)
                 .foregroundStyle(Color.conditionalMoveHighlight)
             #endif
-        } else if usesClearGlass, #available(iOS 26, *), !reduceTransparency {
+        } else if usesClearGlass, #available(iOS 26, *), !reduceTransparency, contrast != .increased {
             content.buttonStyle(.plain).padding(.horizontal, 10).frame(minHeight: 44)
-                .glassEffect(.clear.interactive(), in: Capsule())
+                .glassEffect(.clear.interactive(!reduceMotion), in: Capsule())
                 .foregroundStyle(Color.conditionalMoveHighlight)
         } else {
             content.buttonStyle(.borderedProminent).controlSize(.small)

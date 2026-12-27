@@ -2940,6 +2940,41 @@ final class SurroundThemeTests: XCTestCase {
     }
 
     @MainActor
+    func testMacClockTextReadsOnGlassBackingsAndEveryFallbackStop() {
+        for theme in SurroundTheme.allCases where theme.allowsGlassOnPlayerSurfaces {
+            for scheme: ColorScheme in [.light, .dark] {
+                let style: UIUserInterfaceStyle = scheme == .dark ? .dark : .light
+                for color: StoneColor in [.black, .white] {
+                    let context = "\(theme) \(color) \(scheme)"
+                    let warning = theme.clockSuddenDeathAccent(color, scheme: scheme)
+                    let faces = [theme.clockSolidSurface(color)]
+                        + theme.clockSurfaceStops(color, scheme: scheme).map(\.color)
+                    for (index, face) in faces.enumerated() {
+                        for (label, ink) in [
+                            ("time", theme.clockForeground(color, scheme: scheme)),
+                            ("accent", theme.clockAccent(color)),
+                            ("warning", warning),
+                            ("accepted", theme.clockAgreementAccent(color, scheme: scheme)),
+                            ("disconnected", theme.clockDisconnectedAccent(color, scheme: scheme)),
+                        ] {
+                            XCTAssertGreaterThanOrEqual(contrast(ink, face, style: style), 4.5,
+                                                        "\(context) \(label) on clock surface \(index)")
+                        }
+                    }
+
+                    // Home and Activity draw low time on the identity chip instead.
+                    for face in theme.identityChipColors(color) {
+                        for ink in [theme.identityForeground(color), theme.identitySecondary(color), warning] {
+                            XCTAssertGreaterThanOrEqual(contrast(ink, face, style: style), 4.5,
+                                                        "\(context) on player chip")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
     func testMacTintedGlassKeepsClockAndPlayerTextOnReadableFaces() {
         let themes = SurroundTheme.allCases.filter { $0.allowsGlassOnPlayerSurfaces && $0.usesGlassControls }
         XCTAssertTrue(themes.contains(.nebulaPearl))
