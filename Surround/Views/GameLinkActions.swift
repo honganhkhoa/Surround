@@ -35,10 +35,7 @@ struct GameLinkActions: View {
     }
 
     static func copy(_ url: URL) {
-        UIPasteboard.general.setItems([[
-            UTType.url.identifier: url as NSURL,
-            UTType.utf8PlainText.identifier: url.absoluteString
-        ]])
+        UIPasteboard.general.setItems([OGSGameLink.pasteboardItem(for: url)])
     }
 }
 
@@ -166,31 +163,18 @@ struct GameLinkReceiver: ViewModifier {
     }
 
     private func receive(_ items: [NSItemProvider]) -> Bool {
-        guard items.count == 1, let item = items.first, accepts, !window.isEditingText,
+        guard accepts, !window.isEditingText,
               !presenter.showsField, !invalid, replacement == nil,
-              window.window?.rootViewController?.presentedViewController == nil else { return false }
+              window.window?.rootViewController?.presentedViewController == nil,
+              let item = GameLinkDrop.Item(items) else { return false }
         let ticket = drop.begin(in: destination)
-        let completion: @MainActor (String?) -> Void = { value in
+        Task { @MainActor in
+            let link = await item.load()
             guard drop.finish(ticket, in: destination), accepts, !window.isEditingText,
                   !presenter.showsField, replacement == nil,
                   window.window?.rootViewController?.presentedViewController == nil else { return }
-            guard let value, let link = OGSGameLink(value) else { invalid = true; return }
+            guard let link else { invalid = true; return }
             route(link)
-        }
-        if item.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-            // Ask for the URL representation alone. In particular, never
-            // read a file or interpret a file URL as a web shortcut.
-            _ = item.loadObject(ofClass: URL.self) { url, _ in
-                let value = url?.absoluteString
-                Task { @MainActor in completion(value) }
-            }
-        } else if item.canLoadObject(ofClass: String.self) {
-            _ = item.loadObject(ofClass: String.self) { text, _ in
-                Task { @MainActor in completion(text) }
-            }
-        } else {
-            drop.cancel()
-            return false
         }
         return true
     }

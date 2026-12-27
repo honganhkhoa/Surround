@@ -1,3 +1,5 @@
+import CoreTransferable
+import UniformTypeIdentifiers
 import XCTest
 
 final class OGSGameLinkTests: XCTestCase {
@@ -152,6 +154,66 @@ final class OGSGameLinkTests: XCTestCase {
         let pending = main.pendingGameOpen?.id
         XCTAssertFalse(hub.handle(url: URL(fileURLWithPath: "/game/5"), from: main))
         XCTAssertEqual(main.pendingGameOpen?.id, pending)
+    }
+
+    @MainActor
+    func testCopyAndDragRoundTripThroughURLAndPlainTextRepresentations() async throws {
+        let url = try XCTUnwrap(NavigationProbe.game(51).ogsURL)
+        let copied = OGSGameLink.pasteboardItem(for: url)
+        XCTAssertEqual(Set(copied.keys), [UTType.url.identifier, UTType.utf8PlainText.identifier])
+        XCTAssertEqual(copied[UTType.url.identifier] as? URL, url)
+        XCTAssertEqual(copied[UTType.utf8PlainText.identifier] as? String, url.absoluteString)
+
+        let drag = NSItemProvider()
+        drag.register(url)
+        let plain = NSItemProvider()
+        plain.registerDataRepresentation(for: .utf8PlainText, visibility: .all) { finish in
+            finish(Data(url.absoluteString.utf8), nil)
+            return nil
+        }
+        for provider in [drag, plain, NSItemProvider(object: url as NSURL),
+                         NSItemProvider(object: (url.absoluteString + "\n") as NSString),
+                         NSItemProvider(object: ("  " + url.absoluteString + " ") as NSString)] {
+            let item = try XCTUnwrap(GameLinkDrop.Item([provider]))
+            let result = await item.load()
+            XCTAssertEqual(result?.gameID, 51, provider.registeredTypeIdentifiers.description)
+        }
+    }
+
+    @MainActor
+    func testDropRespectsBrowserTargetEvenWhenItsLabelIsADifferentGameLink() async throws {
+        let url = try XCTUnwrap(NavigationProbe.game(51).ogsURL)
+        let label = try XCTUnwrap(NavigationProbe.game(52).ogsURL).absoluteString
+        let other = OGSEnvironment.current == .production ? OGSEnvironment.beta : .production
+        for target in [url, other.rootURL.appendingPathComponent("game/51")] {
+            let browser = NSItemProvider(object: target as NSURL)
+            browser.registerObject(label as NSString, visibility: .all)
+            let item = try XCTUnwrap(GameLinkDrop.Item([browser]))
+            let result = await item.load()
+            XCTAssertEqual(result?.gameID, target == url ? 51 : nil)
+        }
+        for text in [label + "\n" + label, label + "%0A", label + "/review"] {
+            let item = try XCTUnwrap(GameLinkDrop.Item([NSItemProvider(object: text as NSString)]))
+            let result = await item.load()
+            XCTAssertNil(result)
+        }
+    }
+
+    @MainActor
+    func testDropRefusesFilesAndMultipleItemsBeforeLoading() throws {
+        let url = try XCTUnwrap(NavigationProbe.game(51).ogsURL)
+        let row = NSItemProvider(object: url as NSURL)
+        let file = NSItemProvider()
+        file.registerDataRepresentation(for: .fileURL, visibility: .all) { finish in
+            XCTFail("File drops must never be read")
+            finish(nil, nil)
+            return nil
+        }
+        file.registerObject(url.absoluteString as NSString, visibility: .all)
+        XCTAssertNil(GameLinkDrop.Item([file]))
+        XCTAssertNil(GameLinkDrop.Item([row, row]))
+        XCTAssertNil(GameLinkDrop.Item([NSItemProvider()]))
+        XCTAssertNil(GameLinkDrop.Item([]))
     }
 
     func testDropResultsAreConsumedOnceAndCannotOutliveTheReceivingPage() {
