@@ -300,7 +300,7 @@ private func preferredSettingsPreview(
     let nav = NavigationService()
     return AppNavigationStack {
         PreferredSettingsView(preferredSettingsOverride: settings)
-            .navigationTitle("Preferred settings")
+            .navigationTitle("Preferred Settings")
     }
     .environmentObject(
         OGSService.previewInstance(

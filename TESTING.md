@@ -1349,10 +1349,11 @@ python3 .github/ci-tools/validate-localizations.py --all-locales \
   --output TestResults/CatalystLocalizations.json
 ```
 
-The compiler can extract labels from Debug probes and previews. The
-validator excludes only their recorded keys at specific source lines.
-Check the Swift source before updating a moved exclusion. A copy of the
-same label in a shipping view still needs translation.
+The report lists Swift files and line numbers for missing or stale
+keys. Use the real screen's translated title in previews. Mark English
+diagnostics used only by a Debug fixture with `Text(verbatim:)` so
+they stay out of the catalog. Every key the app target still extracts
+must have an active entry.
 
 ### Inspecting a built Mac product
 

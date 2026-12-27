@@ -67,7 +67,7 @@
       "class": "view",
       "starts": "if SurroundUITestContract.isEnabled { VStack(spacing",
       "parts": 2,
-      "digest": "427ccee3f67c",
+      "digest": "00b9e8e6df91",
       "purpose": "Offline UI tests: a placeholder in place of the web view."
     },
     {
@@ -140,7 +140,7 @@
       "where": "AppReviewScene.body",
       "class": "modifier",
       "starts": ".overlay(alignment: .bottomLeading)",
-      "digest": "a150fae88dfd",
+      "digest": "97cea916968e",
       "purpose": "UI tests: element with the App review context, behind --surround-app-review-presentation."
     },
     {
@@ -260,7 +260,7 @@
       "where": "SingleGameView.gameContent",
       "class": "modifier",
       "starts": ".overlay(alignment: .topLeading)",
-      "digest": "f807266dd605",
+      "digest": "fb0b7eb320f2",
       "purpose": "UI tests: hidden elements with the layout geometry, the chat panel's sizes and the clock model."
     },
     {

@@ -650,13 +650,13 @@ private struct MarkerAuditCalibrationPanel: View {
             let exceedsScreen = boardWidth > geometry.size.width - 32
                 || CGFloat(rows) * (boardHeight + 64) + 80 > geometry.size.height
             VStack(alignment: .leading, spacing: 12) {
-                Text("\(theme.rawValue)-\(scheme == .dark ? "dark" : "light") · \(cellSize.formatted()) pt · device \(Int(displayScale))×")
+                Text(verbatim: "\(theme.rawValue)-\(scheme == .dark ? "dark" : "light") · \(cellSize.formatted()) pt · device \(Int(displayScale))×")
                     .font(.caption.monospaced())
                 Text(panelID).font(.caption.weight(.semibold))
                 if samples.isEmpty {
-                    Text("Unknown audit panel or sample: \(panelID)")
+                    Text(verbatim: "Unknown audit panel or sample: \(panelID)")
                 } else if exceedsScreen {
-                    Text("This panel exceeds the screen at native size. Select one sample or use a larger device.")
+                    Text(verbatim: "This panel exceeds the screen at native size. Select one sample or use a larger device.")
                         .font(.caption).foregroundStyle(.orange)
                 }
                 ForEach(0..<rows, id: \.self) { row in
@@ -700,11 +700,11 @@ private struct MarkerAuditPanel: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("\(appearance.id) · \(cellSize.formatted()) pt · \(Int(scale))× · \(panelID)")
+            Text(verbatim: "\(appearance.id) · \(cellSize.formatted()) pt · \(Int(scale))× · \(panelID)")
                 .font(.system(size: 14, weight: .semibold))
             if BoardMarkerAuditContract.fitsRequestedCellSizes {
                 HStack(spacing: 12) {
-                    Text("Standalone · \(cellSize.formatted()) pt").font(.caption)
+                    Text(verbatim: "Standalone · \(cellSize.formatted()) pt").font(.caption)
                     Stone(color: .black, shadowRadius: 1).frame(width: cellSize, height: cellSize)
                     Stone(color: .white, shadowRadius: 1).frame(width: cellSize, height: cellSize)
                 }

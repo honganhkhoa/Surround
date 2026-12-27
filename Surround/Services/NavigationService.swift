@@ -1390,7 +1390,7 @@ enum RootView: String, CaseIterable, Identifiable {
                         .font(.largeTitle)
                     Text("Web version")
                         .font(.headline)
-                    Text("The web view is unavailable in offline UI tests.")
+                    Text(verbatim: "The web view is unavailable in offline UI tests.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

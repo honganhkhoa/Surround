@@ -839,7 +839,7 @@ private func customGameFormPreview(
 }
 
 #Preview("Custom game — Create challenge") {
-    customGameFormPreview(title: "Custom game")
+    customGameFormPreview(title: "New game")
 }
 
 #Preview("Custom game — Edit preferred setting") {

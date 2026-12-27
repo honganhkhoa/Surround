@@ -152,7 +152,7 @@ struct AppReviewScene<Content: View>: View {
             #if DEBUG && MAIN_APP
             .overlay(alignment: .bottomLeading) {
                 if SurroundUITestContract.testsAppReviewPresentation {
-                    Text("App review context")
+                    Text(verbatim: "App review context")
                         .font(.caption2)
                         .padding(4)
                         .background(.regularMaterial)
@@ -221,11 +221,13 @@ private struct AppReviewHostedUITestProbe: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            Text("Hosted review coordinator")
+            Text(verbatim: "Hosted review coordinator")
                 .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.appReviewHostedCoordinator(root.rawValue))
-                .accessibilityValue(coordinator == nil ? "absent" : "present")
-            Button(pending ? "Finish pending UI" : "Start pending UI") {
+                .accessibilityValue(Text(verbatim: coordinator == nil ? "absent" : "present"))
+            Button {
                 pending.toggle()
+            } label: {
+                Text(verbatim: pending ? "Finish pending UI" : "Start pending UI")
             }
             .buttonStyle(.bordered)
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.appReviewPendingToggle)
