@@ -27,6 +27,8 @@ final class OGSServiceIsolationTests: XCTestCase {
         /// Runs as each command leaves, with its `player_id`.
         var onEmit: ((String, Int?) -> Void)?
         var nextCallbackError: [String: String]?
+        private(set) var settingWrites = [[String: Any]]()
+        private(set) var settingCallbacks = [OGSWebsocketResultCallback]()
         var defersPrivateMessageAcknowledgements = false
         private(set) var privateMessageCallbacks = [OGSWebsocketResultCallback]()
 
@@ -47,6 +49,11 @@ final class OGSServiceIsolationTests: XCTestCase {
             emittedCommands.append(command)
             emittedPlayerIDs.append(playerID)
             onEmit?(command, playerID)
+            if command == "remote_storage/set", let data = data as? [String: Any], let resultCallback {
+                settingWrites.append(data)
+                settingCallbacks.append(resultCallback)
+                return
+            }
             if command == "chat/pm", defersPrivateMessageAcknowledgements, let resultCallback {
                 privateMessageCallbacks.append(resultCallback)
                 return
@@ -64,6 +71,201 @@ final class OGSServiceIsolationTests: XCTestCase {
             let callback = privateMessageCallbacks.removeFirst()
             callback(data, nil)
         }
+    }
+
+    // MARK: Preferred game settings
+
+    private func signedInForSettings() throws -> (OGSService, StubWebsocket) {
+        let socket = StubWebsocket()
+        let service = makeService(
+            environment: OGSEnvironment(rootURL: URL(string: "https://ogs.test")!),
+            httpClient: makeHTTPClient(responseUsername: "unused"),
+            socket: socket, label: "preferred-settings"
+        )
+        try signInForPrivateMessageTest(service, userID: 72)
+        socket.authenticatedUserID = 72
+        socket.authenticated = true
+        return (service, socket)
+    }
+
+    private func setting(_ name: String) -> OGSChallengeTemplate {
+        let draft = ChallengeDraft()
+        draft.gameName = name
+        return draft.challenge
+    }
+
+    private final class SettingObserver {
+        var successes = 0
+        var failures = [Error]()
+        private var observers = Set<AnyCancellable>()
+
+        func observe(_ result: AnyPublisher<Void, Error>, onSuccess: (() -> Void)? = nil) {
+            result.sink(receiveCompletion: { [weak self] completion in
+                if case .failure(let error) = completion { self?.failures.append(error) }
+            }, receiveValue: { [weak self] _ in
+                self?.successes += 1
+                onSuccess?()
+            }).store(in: &observers)
+        }
+    }
+
+    func testPreferredSettingsSerializeEditsAcrossWindowsAndIgnoreDuplicateReplies() throws {
+        let (service, socket) = try signedInForSettings()
+        let observer = SettingObserver()
+        observer.observe(service.addPreferredGameSetting(challenge: setting("first")))
+        observer.observe(service.addPreferredGameSetting(challenge: setting("second")))
+        XCTAssertEqual(socket.settingWrites.count, 1)
+        XCTAssertNil(service.remoteSettings[.preferredGameSettings])
+        let reply = try XCTUnwrap(socket.settingCallbacks.first)
+        reply(["success": true], nil)
+        reply(["success": true], nil)
+        XCTAssertEqual(observer.successes, 1)
+        XCTAssertEqual(socket.settingWrites.count, 2)
+        let next = try XCTUnwrap(socket.settingWrites.last)
+        XCTAssertEqual(next["key"] as? String, "preferred-game-settings")
+        XCTAssertEqual(next["replication"] as? Int, 2)
+        let payload = try XCTUnwrap(next["value"] as? [[String: Any]])
+        XCTAssertEqual(payload.compactMap { ($0["game"] as? [String: Any])?["name"] as? String },
+                       ["first", "second"])
+        try XCTUnwrap(socket.settingCallbacks.last)(["success": true], nil)
+        let saved = try XCTUnwrap(service.remoteSettings[.preferredGameSettings])
+        XCTAssertEqual(saved.map(\.game.name), ["first", "second"])
+        XCTAssertEqual(service.preferredGameSettings, Set(saved))
+
+        // The unsaved draft has no normalized wire defaults.
+        observer.observe(service.addPreferredGameSetting(challenge: setting("second")))
+        XCTAssertEqual(socket.settingWrites.count, 2)
+        XCTAssertEqual(observer.successes, 3)
+        XCTAssertTrue(observer.failures.isEmpty)
+    }
+
+    func testPreferredSettingCannotBeResurrectedByStaleEditorOrDuplicatedByRename() throws {
+        let (service, socket) = try signedInForSettings()
+        let observer = SettingObserver()
+        for name in ["one", "two"] {
+            observer.observe(service.addPreferredGameSetting(challenge: setting(name)))
+            try XCTUnwrap(socket.settingCallbacks.last)(["success": true], nil)
+        }
+        let first = try XCTUnwrap(service.remoteSettings[.preferredGameSettings]?.first)
+        observer.observe(service.replacePreferredGameSetting(oldChallenge: first, newChallenge: setting("two")))
+        XCTAssertEqual(observer.failures.first as? OGSService.PreferredSettingError, .alreadySaved)
+        observer.observe(service.removePreferredGameSetting(challenge: first))
+        observer.observe(service.replacePreferredGameSetting(oldChallenge: first, newChallenge: setting("edited")))
+        try XCTUnwrap(socket.settingCallbacks.last)(["success": true], nil)
+        XCTAssertEqual(observer.failures.last as? OGSService.PreferredSettingError, .changed)
+        XCTAssertEqual(socket.settingWrites.count, 3)
+        XCTAssertEqual(service.remoteSettings[.preferredGameSettings]?.map(\.game.name), ["two"])
+    }
+
+    func testPreferredSettingsRejectServerErrorsAndDoNotReplayUnconfirmedWrites() throws {
+        let (service, socket) = try signedInForSettings()
+        let replies: [(Any?, [String: String]?)] = [
+            (["error": "not saved"], nil), (["retry": true], nil), (nil, nil),
+            (["success": false], nil), (["success": true], ["timeout": "no reply"])
+        ]
+        let observer = SettingObserver()
+        for (index, reply) in replies.enumerated() {
+            observer.observe(service.addPreferredGameSetting(challenge: setting("unconfirmed")))
+            observer.observe(service.addPreferredGameSetting(challenge: setting("queued")))
+            try XCTUnwrap(socket.settingCallbacks.last)(reply.0, reply.1)
+            XCTAssertEqual(socket.settingWrites.count, index + 1)
+            XCTAssertEqual(observer.failures.count, (index + 1) * 2)
+            XCTAssertTrue(service.preferredGameSettings.isEmpty)
+            XCTAssertNil(service.remoteSettings[.preferredGameSettings])
+        }
+        XCTAssertEqual(observer.successes, 0)
+    }
+
+    func testPreferredSettingsResetOnAccountSwitchButSurviveConfigRefresh() throws {
+        let (service, socket) = try signedInForSettings()
+        let observer = SettingObserver()
+        let initialCursor = service.preferences[.ogsRemoteStorageLastSync]
+        observer.observe(service.addPreferredGameSetting(challenge: setting("old")))
+        service.ogsUIConfig = try makeUIConfig(jwt: "refreshed", userID: 72)
+        try XCTUnwrap(socket.settingCallbacks.first)(["success": true], nil)
+        XCTAssertEqual(observer.successes, 1)
+        XCTAssertEqual(service.preferredGameSettings.count, 1)
+        service.preferences[.ogsRemoteStorageLastSync] = Date()
+
+        observer.observe(service.addPreferredGameSetting(challenge: setting("in flight")))
+        observer.observe(service.addPreferredGameSetting(challenge: setting("queued")))
+        let late = try XCTUnwrap(socket.settingCallbacks.last)
+        try signInForPrivateMessageTest(service, userID: 73)
+        XCTAssertEqual(observer.failures.count, 2)
+        XCTAssertNil(service.remoteSettings[.preferredGameSettings])
+        XCTAssertTrue(service.preferredGameSettings.isEmpty)
+        XCTAssertEqual(service.preferences[.ogsRemoteStorageLastSync], initialCursor)
+
+        // The old socket cannot read or write the new user's settings.
+        socket.resetEmittedCommands()
+        service.syncRemoteStorage()
+        observer.observe(service.addPreferredGameSetting(challenge: setting("wrong socket")))
+        XCTAssertFalse(socket.emittedCommands.contains("remote_storage/sync"))
+        XCTAssertEqual(socket.settingWrites.count, 2)
+        XCTAssertEqual(observer.failures.count, 3)
+
+        try signInForPrivateMessageTest(service, userID: 72)
+        observer.observe(service.addPreferredGameSetting(challenge: setting("new session")))
+        late(["success": true], nil)
+        XCTAssertNil(service.remoteSettings[.preferredGameSettings])
+        try XCTUnwrap(socket.settingCallbacks.last)(["success": true], nil)
+        XCTAssertEqual(service.remoteSettings[.preferredGameSettings]?.map(\.game.name), ["new session"])
+        service.logout()
+        XCTAssertTrue(service.preferredGameSettings.isEmpty)
+        XCTAssertNil(service.remoteSettings[.preferredGameSettings])
+    }
+
+    func testPreferredSettingIsNotReplayedAfterDisconnect() throws {
+        let (service, socket) = try signedInForSettings()
+        let observer = SettingObserver()
+        observer.observe(service.addPreferredGameSetting(challenge: setting("in flight")))
+        observer.observe(service.addPreferredGameSetting(challenge: setting("queued")))
+        socket.authenticated = false
+        socket.serverEventCallback?("surround/socketClosed", nil)
+        XCTAssertEqual(observer.failures.count, 2)
+        socket.authenticated = true
+        try XCTUnwrap(socket.settingCallbacks.first)(["success": true], nil)
+        XCTAssertEqual(socket.settingWrites.count, 1)
+        XCTAssertTrue(service.preferredGameSettings.isEmpty)
+        XCTAssertNil(service.remoteSettings[.preferredGameSettings])
+    }
+
+    func testPreferredSettingKeepsNewerServerListWhileWaitingForConfirmation() throws {
+        let (service, socket) = try signedInForSettings()
+        let observer = SettingObserver()
+        observer.observe(service.addPreferredGameSetting(challenge: setting("local")))
+        var update = try XCTUnwrap(socket.settingWrites.first)
+        update["modified"] = "2026-05-15T13:45:30.000Z"
+        var value = try XCTUnwrap((update["value"] as? [[String: Any]])?.first)
+        var game = try XCTUnwrap(value["game"] as? [String: Any])
+        game["name"] = "other device"
+        value["game"] = game
+        update["value"] = [value]
+        let cursor = service.preferences[.ogsRemoteStorageLastSync]
+        socket.authenticatedUserID = 73
+        service.processRemoteStorageUpdate(data: update)
+        XCTAssertNil(service.remoteSettings[.preferredGameSettings])
+        XCTAssertEqual(service.preferences[.ogsRemoteStorageLastSync], cursor)
+        socket.authenticatedUserID = 72
+        service.processRemoteStorageUpdate(data: update)
+        try XCTUnwrap(socket.settingCallbacks.first)(["success": true], nil)
+        XCTAssertEqual(observer.failures.first as? OGSService.PreferredSettingError, .changed)
+        XCTAssertEqual(service.remoteSettings[.preferredGameSettings]?.map(\.game.name), ["other device"])
+        XCTAssertEqual(service.preferredGameSettings.map(\.game.name), ["other device"])
+    }
+
+    func testPreferredSettingSuccessCanSubmitAnotherEditSynchronously() throws {
+        let (service, socket) = try signedInForSettings()
+        let observer = SettingObserver()
+        let another = setting("another")
+        observer.observe(service.addPreferredGameSetting(challenge: setting("one"))) {
+            observer.observe(service.addPreferredGameSetting(challenge: another))
+        }
+        try XCTUnwrap(socket.settingCallbacks.first)(["success": true], nil)
+        XCTAssertEqual(socket.settingWrites.count, 2)
+        try XCTUnwrap(socket.settingCallbacks.last)(["success": true], nil)
+        XCTAssertEqual(observer.successes, 2)
+        XCTAssertEqual(service.remoteSettings[.preferredGameSettings]?.map(\.game.name), ["one", "another"])
     }
 
     func testWidgetLoginSurvivesConfigRefreshButNotLogoutOrAnotherSignIn() throws {
