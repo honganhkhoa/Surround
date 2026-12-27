@@ -6384,6 +6384,63 @@ final class OGSServiceEventTests: XCTestCase {
         XCTAssertEqual(Set(service.eligibleOpenChallengeById.keys), [10, 14])
     }
 
+    func testSeekGraphReplacementsKeepOnlyCurrentChallengeRoles() {
+        let (service, _) = seekGraphHoldService()
+        service.subscribeToSeekGraph()
+        let mine = seekGraphChallengePayload(id: 10, challengerID: 1)
+        var team = mine
+        team["rengo"] = true
+        team["rengo_participants"] = [1, 2]
+        service.onSeekGraphEvent(data: [mine, team, seekGraphChallengePayload(id: 11)])
+        XCTAssertTrue(service.openChallengeSentById.isEmpty)
+        XCTAssertNotNil(service.hostingRengoChallengeById[10])
+        XCTAssertNotNil(service.participatingRengoChallengeById[10])
+        XCTAssertEqual(service.pendingRengoGames, 1, "A host who is playing counts once.")
+
+        team["user_id"] = 2
+        team["username"] = "player-2"
+        service.onSeekGraphEvent(data: [team])
+        XCTAssertTrue(service.hostingRengoChallengeById.isEmpty)
+        XCTAssertNotNil(service.participatingRengoChallengeById[10])
+        XCTAssertEqual(service.pendingRengoGames, 1)
+
+        service.onSeekGraphEvent(data: [seekGraphChallengePayload(id: 10)])
+        XCTAssertTrue(service.participatingRengoChallengeById.isEmpty)
+        XCTAssertEqual(service.pendingRengoGames, 0)
+        XCTAssertEqual(Set(service.eligibleOpenChallengeById.keys), [10, 11])
+        service.unsubscribeFromSeekGraphWhenDone()
+    }
+
+    func testSeekGraphKeepsAHostedGameWithoutTeamMembershipUntilItEnds() {
+        let (service, socket) = seekGraphHoldService()
+        let send = SeekGraphSendHold(service: service)
+        service.onSeekGraphEvent(data: [])
+        send.challengeSent(id: 21, isOpen: true)
+        var team = seekGraphChallengePayload(id: 21, challengerID: 1)
+        team["rengo"] = true
+        team["rengo_participants"] = [2, 3]
+        service.onSeekGraphEvent(data: [team])
+        drainMainQueue()
+        XCTAssertFalse(send.isHeld)
+        XCTAssertNotNil(service.hostingRengoChallengeById[21])
+        XCTAssertTrue(service.participatingRengoChallengeById.isEmpty)
+        XCTAssertEqual(service.pendingRengoGames, 1)
+        XCTAssertEqual(seekGraphDisconnects(socket), 0)
+
+        socket.dropSocket()
+        socket.openSocket(authenticate: true)
+        service.onSeekGraphEvent(data: [team])
+        drainMainQueue()
+        XCTAssertEqual(seekGraphConnects(socket), 2)
+        XCTAssertEqual(service.pendingRengoGames, 1)
+
+        let end: [String: Any] = ["challenge_id": 21, "game_started": true, "game_id": 1021]
+        service.onSeekGraphEvent(data: [end])
+        drainMainQueue()
+        XCTAssertEqual(service.pendingRengoGames, 0)
+        XCTAssertEqual(seekGraphDisconnects(socket), 1)
+    }
+
     func testSeekGraphReconnectReplacesThePreviousSnapshot() {
         let socket = FakeWebsocket()
         let service = makeService(socket: socket)

@@ -1458,7 +1458,7 @@ class OGSService: ObservableObject {
     @Published private(set) public var participatingRengoChallengeById = [Int: OGSSeekgraphChallenge]()
     
     var pendingRengoGames: Int {
-        return participatingRengoChallengeById.count
+        Set(participatingRengoChallengeById.keys).union(hostingRengoChallengeById.keys).count
     }
 
     @Published private(set) public var isLoadingOverview = true
@@ -2025,8 +2025,7 @@ class OGSService: ObservableObject {
             seekGraphReconnectRequiresSnapshot =
                 seekGraphReconnectRequiresSnapshot
                 || seekGraphAwaitingInitialSnapshot
-                || !openChallengeSentById.isEmpty
-                || !participatingRengoChallengeById.isEmpty
+                || hasPendingSeekGraphChallenges
             seekGraphAwaitingInitialSnapshot = false
             seekGraphConnected = false
             clearSeekGraphSnapshot()
@@ -5529,19 +5528,27 @@ class OGSService: ObservableObject {
 
                 let mine = challenge.challenger?.id == user.id
                 if challenge.rengo {
-                    if mine { hostingRengoChallengeById[id] = challenge }
-                    let participants = challenge.game.rengoParticipants ?? []
-                    if participants.contains(user.id) {
-                        participatingRengoChallengeById[id] = challenge
-                    } else {
-                        participatingRengoChallengeById.removeValue(forKey: id)
-                    }
-                    cachedUserIds.formUnion(participants)
-                } else {
-                    if let player = challenge.challenger, let cached = cachedUsersById[player.id] {
-                        challenge.challenger = OGSUser.mergeUserInfoFromCache(user: player, cachedUser: cached)
-                    }
-                    if mine { openChallengeSentById[id] = challenge }
+                    cachedUserIds.formUnion(challenge.game.rengoParticipants ?? [])
+                } else if let player = challenge.challenger, let cached = cachedUsersById[player.id] {
+                    challenge.challenger = OGSUser.mergeUserInfoFromCache(user: player, cachedUser: cached)
+                }
+
+                // A replacement describes the current roles in full. The
+                // organizer can manage a Rengo game without joining a team.
+                if mine && !challenge.rengo {
+                    openChallengeSentById[id] = challenge
+                } else if openChallengeSentById[id] != nil {
+                    openChallengeSentById[id] = nil
+                }
+                if mine && challenge.rengo {
+                    hostingRengoChallengeById[id] = challenge
+                } else if hostingRengoChallengeById[id] != nil {
+                    hostingRengoChallengeById[id] = nil
+                }
+                if challenge.rengo && challenge.game.rengoParticipants?.contains(user.id) == true {
+                    participatingRengoChallengeById[id] = challenge
+                } else if participatingRengoChallengeById[id] != nil {
+                    participatingRengoChallengeById[id] = nil
                 }
                 openChallengeById[id] = challenge
                 if challenge.isUserEligible(user: user), !hidesOpenChallenge(challenge) {
@@ -5578,8 +5585,13 @@ class OGSService: ObservableObject {
         seekGraphSubscriberCount > 0
             || seekGraphAwaitingInitialSnapshot
             || seekGraphReconnectRequiresSnapshot
-            || !openChallengeSentById.isEmpty
+            || hasPendingSeekGraphChallenges
+    }
+
+    private var hasPendingSeekGraphChallenges: Bool {
+        !openChallengeSentById.isEmpty
             || !participatingRengoChallengeById.isEmpty
+            || !hostingRengoChallengeById.isEmpty
     }
 
     private func reconcileSeekGraphSubscription() {
@@ -5605,7 +5617,7 @@ class OGSService: ObservableObject {
         if seekGraphSubscriberCount == 0,
            seekGraphUnsubscribeCancellable == nil {
             seekGraphUnsubscribeCancellable = $openChallengeSentById
-                .combineLatest($participatingRengoChallengeById)
+                .combineLatest($participatingRengoChallengeById, $hostingRengoChallengeById)
                 .dropFirst()
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in
