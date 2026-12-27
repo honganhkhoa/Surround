@@ -3,6 +3,7 @@
 //  Surround
 //
 
+import Combine
 import SwiftUI
 
 /// One OGS connection, overview and set of game subscriptions. A sign-in
@@ -12,8 +13,17 @@ import SwiftUI
 final class AccountSession {
     let ogs: OGSService
 
-    init(ogs: OGSService) {
+    private var accountChanges: AnyCancellable?
+
+    init(ogs: OGSService, windows: AppWindowCoordinator? = nil) {
         self.ogs = ogs
+        if let windows {
+            accountChanges = ogs.$user
+                .map { $0?.id }
+                .removeDuplicates()
+                .dropFirst()
+                .sink { [weak windows] _ in windows?.discardAccountHandoffs() }
+        }
     }
 
     func makeNavigation(gameWindow: GameWindowID? = nil) -> NavigationService {

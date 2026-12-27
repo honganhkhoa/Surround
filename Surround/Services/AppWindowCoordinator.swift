@@ -79,7 +79,7 @@ final class AppWindowCoordinator: ObservableObject {
     /// until UIKit attaches the window, just like a board handed over in memory.
     private struct Launch {
         let ticket: UUID
-        let handoff: GameWindowRequest?
+        var handoff: GameWindowRequest?
     }
     private var openings: [GameWindowID: Launch] = [:]
     private(set) var waiting: AppRoute?
@@ -217,6 +217,16 @@ final class AppWindowCoordinator: ObservableObject {
         launch(id)
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
             self?.cancel(id, ticket: ticket)
+        }
+    }
+
+    /// A sign-out followed by a quick sign-in can return to the same
+    /// numeric ID before UIKit attaches the requested scene. Retain the
+    /// reservation, but never give it the old board or a delayed Back.
+    /// A local demo is independent of the OGS session.
+    func discardAccountHandoffs() {
+        for id in openings.keys {
+            if case .game = id { openings[id]?.handoff = nil }
         }
     }
 

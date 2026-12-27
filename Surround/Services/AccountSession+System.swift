@@ -22,7 +22,7 @@ final class LiveAccount {
     private init() {
         let ogs = OGSService()
         ogs.superchatStore = .shared
-        session = AccountSession(ogs: ogs)
+        session = AccountSession(ogs: ogs, windows: .shared)
     }
 
     func update(window: UUID, phase: ScenePhase?) {

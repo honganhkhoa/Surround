@@ -42,6 +42,36 @@ final class AccountSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testSigningBackInCannotReviveAGameHandoffWhileTheWindowOpens() throws {
+        let windows = AppWindowCoordinator(focus: .init())
+        let session = AccountSession(ogs: OGSService(previewState: .init()), windows: windows)
+        let user = OGSUser(username: "first", id: 101)
+        session.ogs.user = user
+        let request = try XCTUnwrap(GameWindowRequest(game: NavigationProbe.game(41), accountID: user.id) {
+            XCTFail("The previous session cannot close a page")
+        })
+        let demo = GameWindowRequest(demo: NSObject(), id: UUID()) {}
+        windows.request(request) { XCTAssertEqual($0, .game(41)) }
+        windows.request(demo) { XCTAssertEqual($0, demo.id) }
+
+        session.ogs.user = OGSUser(username: "renamed", id: user.id)
+        XCTAssertEqual(windows.opening(request.id, for: user.id)?.ticket, request.ticket)
+        session.ogs.user = nil
+        session.ogs.user = user
+        XCTAssertNil(windows.opening(request.id, for: user.id))
+        XCTAssertEqual(windows.opening(demo.id, for: nil)?.ticket, demo.ticket)
+        windows.requestGameWindow(request.id) { _ in XCTFail("UIKit is still opening the first scene") }
+        let recipient = session.makeNavigation(gameWindow: request.id)
+        let owner = UUID()
+        windows.connect(recipient, owner: owner) {}
+        windows.confirm(request.id, ticket: request.ticket, in: recipient, account: user.id)
+        windows.disconnect(recipient.announcerWindow, owner: owner)
+        var reopened = false
+        windows.requestGameWindow(request.id) { _ in reopened = true }
+        XCTAssertTrue(reopened)
+    }
+
+    @MainActor
     func testOneRefreshAcrossWindowsAndOneBackgroundTransition() {
         let session = makeSession()
         let a = UUID(), b = UUID()
