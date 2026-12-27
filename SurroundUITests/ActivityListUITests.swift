@@ -129,6 +129,40 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(popover.exists, "Back keeps the popover")
     }
 
+    /// The first answer is lost. The offline service must not get another
+    /// request until the user explicitly chooses Accept a second time.
+    func testHomeAcceptExplainsAnUnconfirmedReplyAndWaitsForAnExplicitRetry() {
+        let app = launch(.challengeReceived, actions: .failOnce)
+        let game = ID.gameDetail(FixtureID.acceptedGameID(FixtureID.usualChallengeID))
+        let message = "Check your games and challenges before trying again."
+        let problem = app.staticTexts.matching(
+            NSPredicate(format: "label == %@ OR value == %@", message, message)
+        ).firstMatch
+        tap(cardButton("Accept", in: app), description: "Accept the offline challenge once", in: app)
+        XCTAssertTrue(problem.exists(within: 12))
+        XCTAssertFalse(query(game, in: app).exists)
+        keepScreenshot("Home challenge – first reply lost", in: app)
+        tap(app.buttons["OK"].firstMatch, description: "Acknowledge the missing reply", in: app)
+        XCTAssertTrue(waitForAbsence(problem, timeout: stateSettleTimeout))
+        let accept = cardButton("Accept", in: app)
+        XCTAssertTrue(accept.isEnabled)
+        XCTAssertFalse(query(game, in: app).exists)
+        tap(accept, description: "Retry the fixture challenge after checking Home", in: app)
+        element(game, in: app)
+        keepScreenshot("Home challenge – live game after explicit retry", in: app)
+    }
+
+    func testHomeAcceptStaysOnHomeForACorrespondenceInvitation() {
+        let app = launch(.nothingLeads, actions: .succeed)
+        let gameID = FixtureID.acceptedGameID(FixtureID.correspondenceChallengeID)
+        let accept = cardButton("Accept", in: app)
+        tap(accept, description: "Accept a correspondence invitation from Home", in: app)
+        element(ID.homeGame(gameID), in: app)
+        XCTAssertTrue(waitForAbsence(accept, timeout: stateSettleTimeout))
+        element(ID.screenHome, in: app)
+        XCTAssertFalse(query(ID.gameDetail(gameID), in: app).exists)
+    }
+
     func testAcceptingALiveChallengeOpensTheGame() {
         let usualID = "challenge-\(FixtureID.usualChallengeID)"
         let app = launch(.challengeReceived, open: .sheet, actions: .succeed)

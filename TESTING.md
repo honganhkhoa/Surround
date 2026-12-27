@@ -1130,6 +1130,31 @@ For a focused check of the Mac Home toolbar, replace the last argument above wit
 -only-testing:SurroundUITests/SurroundUITests/testPreferredSettingsMenuStartsFromSavedSetups
 ```
 
+For the challenge cards on Home and in New Game, run these offline journeys on Mac, iPad and iPhone.
+
+```sh
+-only-testing:SurroundUITests/ActivityListUITests/testHomeChallengeActionsFollowTheConnectionWhileTheProfileStaysAvailable \
+-only-testing:SurroundUITests/ActivityListUITests/testHomeAcceptExplainsAnUnconfirmedReplyAndWaitsForAnExplicitRetry \
+-only-testing:SurroundUITests/ActivityListUITests/testHomeAcceptStaysOnHomeForACorrespondenceInvitation \
+-only-testing:SurroundUITests/ProfileUITests/testChallengeIdentityOpensProfileWithoutAccepting \
+-only-testing:SurroundUITests/ProfileUITests/testRengoPlayerMenuOpensProfileForNonOrganizer
+```
+
+- Home offers the profile while offline. Accept and Reject are disabled
+  and read Reconnecting… until the window reconnects.
+- The lost-reply fixture fails once. Acknowledge the warning. Only the
+  second explicit Accept opens the live game. A correspondence invitation
+  adds the game to Home and leaves Home visible.
+- With VoiceOver, check that Accept and Join identify the right player,
+  board and clock. On Mac, compare the tooltip with the spoken value. The
+  profile entries must work independently of the challenge actions.
+
+`ChallengeBehaviorTests` covers the information attached to each action.
+`OGSServiceEventTests` checks both formats of the seek graph, the removal
+of stale offers and the order of live and correspondence games within
+each category. `OGSServiceIsolationTests` checks that a failed request
+releases its control and a reply from an earlier sign-in cannot open a game.
+
 For the shared form, run these selectors on iPad and iPhone.
 
 ```sh

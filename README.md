@@ -98,6 +98,21 @@ Advanced time settings keep a duration from a saved setup or rematch
 until you change it. For example, for a 37-second period, decreasing
 chooses 35 seconds and increasing chooses 40.
 
+#### Joining a game
+
+Open **New Game ▸ Open Challenges**. When only team games are available,
+the list opens on Rengo. After you choose a category, it stays selected
+as games come and go. On Mac, the switch stays above the scrolling list.
+
+Hover over Accept or Join, or focus it with VoiceOver, to check the
+player, board, rules and clock. While reconnecting, you can still open
+a player's profile. Wait for the connection to return before responding.
+
+If a reply is lost, check your games and challenges before trying again.
+Surround doesn't repeat the request. Accepting a live invitation opens
+the game. A correspondence invitation adds a game to Home. A game you
+choose from Open Challenges opens directly at either speed.
+
 #### Saving a game setup
 
 In **Preferred Settings**, select the pencil to edit a setup. You can
