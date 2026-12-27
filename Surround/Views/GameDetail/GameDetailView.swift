@@ -1532,7 +1532,9 @@ extension EnvironmentValues {
 private struct GameToolbarLayout: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if targetEnvironment(macCatalyst)
-    @FocusedValue(\.gameCommands) private var focusedGame
+    // A background window keeps its own staged stone when the menu bar
+    // starts following a different board or a field takes focus.
+    @State private var protectsStone = false
     @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     private var nextTurn: Game? {
         guard nav.gameWindow == nil, ogs.isLoggedIn, let next = ogs.turnCycle(from: game.ogsID).next else {
@@ -2313,7 +2315,6 @@ private struct GameToolbarLayout: ViewModifier {
     @ToolbarContentBuilder private func wideControlItems(_ slot: GameActiveGamesSlot) -> some ToolbarContent {
         #if targetEnvironment(macCatalyst)
         let turn = nextTurn
-        let protectsStone = focusedGame?.protectsStone(in: nav) == true
         let layout = MacGameModeLayout(windowWidth: windowWidth, conditional: showsConditionalMoves,
                                        flowingInk: SurroundTheme.current(storedID: gameThemeID).isFlowingInk,
                                        hasNext: turn != nil)
@@ -2351,6 +2352,7 @@ private struct GameToolbarLayout: ViewModifier {
         return content
             .environment(\.gameToolbarActions, toolbarActions)
             #if targetEnvironment(macCatalyst)
+            .onPreferenceChange(MacStagedStoneKey.self) { protectsStone = $0 }
             .modifier(MacGameLayoutFocus(
                 game: game, target: toolbarActions != nil && !zenMode ? gameLayout : nil
             ))
@@ -2981,6 +2983,15 @@ private struct GameToolbarOrientation: ViewModifier {
         #endif
     }
 }
+
+#if targetEnvironment(macCatalyst)
+struct MacStagedStoneKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+#endif
 
 struct GameDetailClocksInHeaderPreferenceKey: PreferenceKey {
     static var defaultValue = false

@@ -1788,6 +1788,11 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let other = scenes.containing(.any, identifier: id.gameDetail(Contract.homeStatesLowTimeGameID))
         app.typeKey(.tab, modifierFlags: [.control])
         XCTAssertTrue(live.firstMatch.exists(within: 5))
+        let board = element(id.gameBoard, in: app)
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025)).click()
+        let submit = live.firstMatch.buttons["Submit move"].firstMatch
+        let next = macToolbarItems(in: live.firstMatch).matching(identifier: "game.mac.nextTurn").firstMatch
+        XCTAssertTrue(pollUntil(timeout: 5) { submit.exists && next.exists && !next.isEnabled })
         app.typeKey("n", modifierFlags: [.shift, .command])
         XCTAssertTrue(pollUntil(timeout: 12) {
             scenes.count == 2 && live.count == 1 &&
@@ -1797,8 +1802,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 5) { live.count == 2 })
         app.typeKey(.tab, modifierFlags: [.control])
         XCTAssertTrue(pollUntil(timeout: 5) { other.count == 1 && live.count == 1 })
+        // The new window can cycle, even through a copy of the same
+        // game. The original still owns its staged stone and toolbar.
+        XCTAssertTrue(submit.exists && next.exists && !next.isEnabled)
         app.typeKey("w", modifierFlags: [.command])
         XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && live.count == 1 && other.count == 0 })
+        XCTAssertTrue(submit.exists && next.exists && !next.isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !submit.exists && next.isEnabled })
     }
 
     func testMacReplayingTheMainBookmarkRestoresPanelsButKeepsChatDraftsPrivate() {

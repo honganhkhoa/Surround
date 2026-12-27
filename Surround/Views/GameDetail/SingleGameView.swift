@@ -1353,6 +1353,9 @@ struct SingleGameView: View {
                         value: plan.clocksInHeader && plan.showsCurrentPlayerClockOnly)
             .preference(key: GameDetailOpponentHeaderPreferenceKey.self,
                         value: plan.hidesOpponentIdentity)
+            #if targetEnvironment(macCatalyst)
+            .preference(key: MacStagedStoneKey.self, value: pendingMove != nil)
+            #endif
             #if DEBUG && MAIN_APP
             .overlay(alignment: .topLeading) {
                 if SurroundUITestContract.isEnabled {
