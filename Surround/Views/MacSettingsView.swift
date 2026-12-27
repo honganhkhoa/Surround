@@ -358,7 +358,7 @@ struct MacSettingsView: View {
     }
 
     private var notificationOptions: MacNotificationOptions {
-        .init(production: OGSEnvironment.current == .production,
+        .init(production: OGSEnvironment.current.hasCompanionService,
               account: ogs.isLoggedIn ? ogs.user?.id : nil,
               eligible: CorrespondenceNotifications.canToggle(enabled: false, user: ogs.user, store: sgs),
               enabled: notificationsEnabled, access: notificationAccess)

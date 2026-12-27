@@ -473,7 +473,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         SystemPlatformServices.shared.configureAmbientAudioSession()
         
         UNUserNotificationCenter.current().delegate = self
-        if OGSEnvironment.current == .production, userDefaults[.notificationEnabled] == true {
+        if OGSEnvironment.current.hasCompanionService, userDefaults[.notificationEnabled] == true {
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
                 if granted {
                     DispatchQueue.main.async {

@@ -87,7 +87,7 @@ class SurroundService: NSObject, ObservableObject {
     }()
     #endif
 
-    /// The companion service only supports accounts from the production OGS site.
+    /// Production OGS and the paired simulator servers each have their own companion.
     private static var isAvailableForCurrentOGSEnvironment: Bool {
         OGSEnvironment.current.hasCompanionService
     }

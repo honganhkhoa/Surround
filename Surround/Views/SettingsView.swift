@@ -26,7 +26,7 @@ enum CorrespondenceNotifications {
 
     static func setEnabled(_ enabled: Bool, store: SurroundService) {
         savePreference(enabled, store: store)
-        guard enabled, !SurroundUITestContract.isEnabled else { return }
+        guard enabled, !SurroundUITestContract.isEnabled, OGSEnvironment.current.hasCompanionService else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
             if let error {
                 print(error)
@@ -136,7 +136,8 @@ struct SettingsView: View {
     }
     
     var canToggleNotifications: Bool {
-        CorrespondenceNotifications.canToggle(enabled: notificationEnabled, user: ogs.user, store: sgs)
+        guard OGSEnvironment.current.hasCompanionService else { return notificationEnabled }
+        return CorrespondenceNotifications.canToggle(enabled: notificationEnabled, user: ogs.user, store: sgs)
     }
 
     var notificationSupporterNotice: AttributedString {
@@ -155,7 +156,10 @@ struct SettingsView: View {
                     .leadingAlignedInScrollView()
             }.disabled(!canToggleNotifications)
         ) {
-            if !canToggleNotifications {
+            if OGSEnvironment.current == .beta {
+                Text("Push notifications are unavailable on OGS Beta.")
+                    .leadingAlignedInScrollView()
+            } else if !canToggleNotifications && OGSEnvironment.current.hasCompanionService {
                 Button(action: { showSupporterView = true }) {
                     Text(notificationSupporterNotice)
                         .foregroundColor(Color(.label))
@@ -169,7 +173,7 @@ struct SettingsView: View {
                 Toggle(String(localized: "A game starts", comment: "Correspondence games notification setting"), isOn: Setting(.notificationOnNewGame).binding)
                 Toggle(String(localized: "A game ends", comment: "Correspondence games notification setting"), isOn: Setting(.notiticationOnGameEnd).binding)
             }
-            .disabled(!notificationEnabled)
+            .disabled(!notificationEnabled || !OGSEnvironment.current.hasCompanionService)
         }
         .padding(.horizontal)
         .onChange(of: notificationEnabled) { _, enabled in

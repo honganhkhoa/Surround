@@ -1284,8 +1284,10 @@ installation that retains its data.
   clicking it should navigate. A tap focuses the dedicated game window
   first. On a multiwindow system, it next looks for a main window already
   showing that game, leaving the front window's unrelated board alone.
-  A board underneath a different tab or a sheet does not qualify. In
-  the remaining cases the last focused main window receives the route.
+  A matching board with a staged stone on Home can be uncovered behind
+  another tab. Keep sheets over a staged board in place. Route other games
+  to the last focused main window without a staged stone, opening a new
+  window if needed. Check the same protection with a widget link.
 - Check signed development and distribution push environments, cold
   and warm opens, denied permission, Dock correspondence counts and the
   macOS widget after a move, logout and account switch. Mac uses plain

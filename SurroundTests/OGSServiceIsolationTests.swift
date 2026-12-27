@@ -363,6 +363,18 @@ final class OGSServiceIsolationTests: XCTestCase {
     #endif
     #endif
 
+    func testOnlyTheMatchingOGSEnvironmentOffersTheCompanionService() {
+        XCTAssertTrue(OGSEnvironment.production.hasCompanionService)
+        XCTAssertFalse(OGSEnvironment.beta.hasCompanionService)
+        let unrelated = OGSEnvironment(rootURL: URL(string: "https://example.com")!)
+        XCTAssertFalse(unrelated.hasCompanionService)
+        #if OGS_BETA
+        XCTAssertFalse(OGSEnvironment.current.hasCompanionService)
+        #else
+        XCTAssertTrue(OGSEnvironment.current.hasCompanionService)
+        #endif
+    }
+
     func testMacPushRegistrationReadsTheSignedEnvironmentWithoutGuessing() {
         XCTAssertEqual(SurroundService.productionPush(mac: "development", iOS: "development"), false)
         XCTAssertEqual(SurroundService.productionPush(mac: "development", iOS: nil), false)
