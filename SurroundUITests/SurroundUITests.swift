@@ -2490,6 +2490,46 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         checkTitleBar()
     }
 
+    func testMacNewGameFitsTranslatedGameAndSpeedChoices() {
+        let id = SurroundUITestContract.AccessibilityID.self
+        for (language, title) in [("de", "Offene Herausforderungen"), ("pt-BR", "Por correspondência")] {
+            let app = launchMac([], size: CGSize(width: 900, height: 600), language: language)
+            tap(id.homeNewGame, in: app)
+            element(id.quickMatchRecap, in: app)
+            let choice = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "title == %@ OR label == %@", title, title)).firstMatch
+            let font = UIFont.systemFont(ofSize: 13, weight: .medium)
+            let textWidth = (title as NSString).size(withAttributes: [.font: font]).width
+            keepWindowScreenshots("New Game – \(language)", in: app)
+            XCTAssertTrue(pollUntil(timeout: 5) {
+                choice.exists && choice.frame.width >= textWidth
+            }, "The \(language) translation should fit without truncating \(title).")
+            app.terminate()
+        }
+    }
+
+    func testMacPanelDirectionsAndChatUseFrenchLabels() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1200, height: 760),
+                            language: "fr")
+        let window = mainWindow(app)
+        click(element(id.homeGame(Contract.fixtureGameID), in: app, matching: .button), name: "Open a game")
+        let board = element(id.gameBoard, in: app)
+        let chat = element(id.gameChatLog, in: app)
+        let toggle = macToolbarItem("Discussion", identifier: id.gameDisplayModePicker + ".chat", in: window)
+        XCTAssertTrue(pollUntil(timeout: 5) { toggle.exists && toggle.frame.width > 80 },
+                      "The French Chat label should have room beside its symbol.")
+        let layout = macToolbarItem("Disposition de la partie", identifier: "game.layout", in: window)
+        click(layout, name: "Choose panel positions")
+        // "Left" as a game status translates as "Quitté", a different word.
+        let left = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == 'Gauche' OR title == 'Gauche'")).firstMatch
+        keepWindowScreenshots("Game layout – French", in: app)
+        click(left, name: "Place the chat to the left of the board")
+        XCTAssertTrue(pollUntil(timeout: 8) { chat.frame.maxX <= board.frame.minX })
+    }
+
     func testMacNewGameUsesNativeSelectionsAndKeepsSearchActionsSeparate() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

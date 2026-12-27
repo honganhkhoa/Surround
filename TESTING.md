@@ -1126,12 +1126,16 @@ The Mac game and form checks also run offline.
 -only-testing:SurroundUITests/SurroundUITests/testMacGameLayoutMovesPanelsAndRemembersPositions \
 -only-testing:SurroundUITests/SurroundUITests/testMacChatVariationOpensInAnalysisOnlyOnRequest \
 -only-testing:SurroundUITests/SurroundUITests/testMacNewGameUsesNativeSelectionsAndKeepsSearchActionsSeparate \
+-only-testing:SurroundUITests/SurroundUITests/testMacNewGameFitsTranslatedGameAndSpeedChoices \
+-only-testing:SurroundUITests/SurroundUITests/testMacPanelDirectionsAndChatUseFrenchLabels \
 -only-testing:SurroundUITests/SurroundUITests/testMacStoreMenuKeepsOneFooterAcrossPages \
 -only-testing:SurroundUITests/SurroundUITests/testMacDemoTravelsWithItsBoardAndReturnsToHome \
 -only-testing:SurroundUITests/ActivityConversationUITests/testMacMessageToolsStayInTheToolbarAndSearchKeepsTheDraft
 ```
 
 The store journey visits Themes and Support in both directions and checks the controls in the footer. It never starts a purchase or restore. The demo journey resizes a window with a stone waiting for Submit, then plays, undoes and clears the local board. In the game layout journey, opening Analysis along the bottom and swapping the panels must survive a resize. Reopening a game should remember the chosen panel positions.
+
+The two translation checks choose their own app language for each launch. At the minimum window size, New Game should show the complete German challenge label and the Brazilian Portuguese correspondence option. In French, the Chat button must accommodate “Discussion” and choosing “Gauche” must move Chat to the left of the board.
 
 ## Mac and iPad window checks
 

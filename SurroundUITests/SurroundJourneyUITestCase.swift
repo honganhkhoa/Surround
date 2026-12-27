@@ -1159,10 +1159,11 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     /// A launch whose window content has `size`, at Home or `screen`.
     func launchMac(_ arguments: [String], size: CGSize,
                    screen: String? = SurroundUITestContract.AccessibilityID.screenHome,
+                   language: String? = nil,
                    file: StaticString = #filePath, line: UInt = #line) -> XCUIApplication {
         let app = launchApp(additionalLaunchArguments: arguments + [
             SurroundUITestContract.catalystWindowSizeLaunchArgument, "\(Int(size.width))x\(Int(size.height))",
-        ])
+        ], language: language)
         XCTAssertTrue(pollUntil(timeout: 15) { self.contentSize(in: app, isAbout: size) },
                       "The window's content is \(size): \(String(describing: contentSize(in: app)))",
                       file: file, line: line)
