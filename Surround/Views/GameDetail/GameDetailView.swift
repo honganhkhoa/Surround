@@ -1999,7 +1999,7 @@ private struct GameToolbarLayout: ViewModifier {
                         Text(verbatim: gameTitle).font(.system(size: 15, weight: .semibold))
                         Text(verbatim: macSubtitle)
                             .font(.system(size: 11))
-                            .foregroundStyle(theme.showsSceneArt ? theme.detailSecondaryForeground : Color.secondary)
+                            .foregroundStyle(theme.showsSceneArt ? theme.detailSecondaryForeground : SurroundTheme.macSecondaryLabel)
                     }
                     .lineLimit(1)
                     .modifier(MacToolbarHeading(theme: theme, height: MacGameToolbarClocks.height))

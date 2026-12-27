@@ -2846,6 +2846,38 @@ final class SurroundThemeTests: XCTestCase {
     }
 
     @MainActor
+    func testMacHomeMetadataAndTurnLabelsReadOnIdleAndHoveredRows() {
+        for style: UIUserInterfaceStyle in [.light, .dark] {
+            for level: UIAccessibilityContrast in [.normal, .high] {
+                let traits = UITraitCollection {
+                    $0.userInterfaceStyle = style
+                    $0.accessibilityContrast = level
+                }
+                func resolved(_ color: Color) -> Color {
+                    Color(uiColor: UIColor(color).resolvedColor(with: traits))
+                }
+                let theme = SurroundTheme.standard
+                let secondary = resolved(theme.detailSecondaryForeground)
+                let active = theme.homeChipAccent(style == .dark ? .black : .white)
+                let surfaces = [theme.panel, Color(uiColor: .systemBackground), Color(uiColor: .systemGroupedBackground)]
+                for surface in surfaces.map(resolved) {
+                    let hover = over(resolved(theme.foreground).opacity(0.065), surface, style)
+                    for row in [surface, hover] {
+                        for ink in [active, secondary] {
+                            let badge = over(ink.opacity(0.14), row, style)
+                            for backdrop in [row, badge] {
+                                let text = over(ink, backdrop, style)
+                                XCTAssertGreaterThanOrEqual(contrast(text, backdrop, style: style), 4.5,
+                                                            "\(style) \(level) \(ink) on \(backdrop)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
     func testMacChatVisibilityLabelsReadOnEveryTintedBubble() {
         for style: UIUserInterfaceStyle in [.light, .dark] {
             let scheme: ColorScheme = style == .dark ? .dark : .light

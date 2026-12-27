@@ -86,7 +86,7 @@ private struct ActivityNowSectionBody: View {
             VStack(alignment: .leading, spacing: plainNowRows ? 0 : 2) {
                 Text(verbatim: ActivityBarAccessibility.nowHeader)
                     .font(plainNowRows ? .caption.weight(.semibold) : .headline)
-                    .foregroundStyle(.secondary)
+                    .systemSecondaryText()
                     .lineLimit(1)
                     .padding(.horizontal, plainNowRows ? 10 : 12)
                     .frame(height: plainNowRows ? 20 : 40)
@@ -132,13 +132,13 @@ private struct ActivityNowSectionBody: View {
                 if section.plusN > 0 {
                     Text(verbatim: ActivityBarMetrics.countText(section.plusN))
                         .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .systemSecondaryText()
                         .fixedSize()
                 }
                 if !plainNowRows { Spacer(minLength: 4) }
                 Image(systemName: "chevron.forward")
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .systemSecondaryText()
             }
             .padding(.horizontal, plainNowRows ? 10 : 12)
             .frame(minHeight: ActivityBarMetrics.targetSize)
@@ -824,7 +824,7 @@ private struct ActivityNowRowFace: View {
                 if showsRank, let rank = model.rank, !rank.isEmpty {
                     Text(verbatim: rank)
                         .font(Font(detailFont as CTFont))
-                        .foregroundStyle(.secondary)
+                        .systemSecondaryText()
                         .lineLimit(1)
                         .fixedSize()
                 }
@@ -832,7 +832,7 @@ private struct ActivityNowRowFace: View {
             if !model.lineTwo.isEmpty {
                 Text(verbatim: model.lineTwo)
                     .font(Font(detailFont as CTFont).monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .systemSecondaryText()
                     .lineLimit(1)
                     .truncationMode(.tail)
             }

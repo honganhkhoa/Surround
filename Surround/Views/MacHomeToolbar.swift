@@ -91,7 +91,7 @@ struct MacHomeToolbar<PreferredSettings: View>: ToolbarContent {
                     Text("Home").font(.system(size: 15, weight: .semibold))
                     Text("\(moveCount) games on your move")
                         .font(.system(size: 11))
-                        .foregroundStyle(theme.showsSceneArt ? theme.detailSecondaryForeground : Color.secondary)
+                        .foregroundStyle(theme.showsSceneArt ? theme.detailSecondaryForeground : SurroundTheme.macSecondaryLabel)
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)

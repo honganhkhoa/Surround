@@ -1997,6 +1997,15 @@ extension SurroundTheme {
         }
     }
 
+    #if targetEnvironment(macCatalyst)
+    /// Small timestamps, ranks and clock labels must remain readable
+    /// on a gray window, a white card and the sidebar's material.
+    static let macSecondaryLabel = Color(uiColor: UIColor { traits in
+        let opacity: CGFloat = traits.accessibilityContrast == .high ? 0.92 : 0.76
+        return UIColor.label.resolvedColor(with: traits).withAlphaComponent(opacity)
+    })
+    #endif
+
     /// Secondary information in opaque detail panels needs its own pigment;
     /// hierarchical opacity becomes too faint over the meadow's cream.
     var detailSecondaryForeground: Color {
@@ -2014,7 +2023,11 @@ extension SurroundTheme {
         case .goldenCrumb: GoldenCrumb.detailSecondary
         case .summitMist: SummitMist.detailSecondary
         case .dahliaNursery: DahliaNursery.detailSecondary
+        #if targetEnvironment(macCatalyst)
+        default: Self.macSecondaryLabel
+        #else
         default: .secondary
+        #endif
         }
     }
 
@@ -3164,9 +3177,14 @@ extension SurroundTheme {
     /// dark for its black chip, so Home uses the canvas's lighter indigo there.
     func homeChipAccent(_ color: StoneColor) -> Color {
         guard self == .standard else { return clockAccent(color) }
+        #if targetEnvironment(macCatalyst)
+        // The same small type appears on a tinted turn badge in Live.
+        return Color(themeHex: color == .black ? 0xC2BFFF : 0x3F3AB2)
+        #else
         return color == .black
             ? Color(red: 165 / 255, green: 163 / 255, blue: 1)
             : Color(red: 88 / 255, green: 86 / 255, blue: 214 / 255)
+        #endif
     }
 
     /// Text links sit directly on Home's cards. Night Garden's bronze/lantern
@@ -4697,7 +4715,6 @@ struct GameDetailSurfaceStyle: ShapeStyle {
 }
 
 /// Material themes use a contrast-checked pigment on detail panels.
-/// Other themes retain their hierarchical secondary style.
 struct GameDetailSecondaryText: ViewModifier {
     @Environment(\.surroundTheme) private var theme
 
@@ -4705,12 +4722,20 @@ struct GameDetailSecondaryText: ViewModifier {
         if theme.isFlowingInk || theme.usesCustomDetailTint {
             content.foregroundStyle(theme.detailSecondaryForeground)
         } else {
-            content.foregroundStyle(.secondary)
+            content.systemSecondaryText()
         }
     }
 }
 
 extension View {
+    @ViewBuilder func systemSecondaryText() -> some View {
+        #if targetEnvironment(macCatalyst)
+        foregroundStyle(SurroundTheme.macSecondaryLabel)
+        #else
+        foregroundStyle(.secondary)
+        #endif
+    }
+
     func gameDetailSecondaryText() -> some View {
         modifier(GameDetailSecondaryText())
     }
