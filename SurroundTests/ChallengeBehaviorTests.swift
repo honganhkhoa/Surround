@@ -118,6 +118,49 @@ final class ChallengeBehaviorTests: XCTestCase {
         XCTAssertFalse(challenge.isUserEligible(user: ratedUser(id: 7, rank: 15)))
     }
 
+    func testOpenChallengeButtonsIdentifyTheHostAndTheTermsEvenOutOfRowContext() throws {
+        var challenge = OGSChallengeTemplate(game: .init(
+            width: 19, height: 13, ranked: false, komi: 4.5, handicap: 2, disableAnalysis: true,
+            name: "Saturday group", rules: .japanese,
+            timeControl: TimeControlSystem.Simple(perMove: 172_800).timeControlObject,
+            rengo: true
+        ))
+        challenge.game.timeControl.pauseOnWeekends = true
+        let host = ratedUser(id: 42, rank: 25)
+        challenge.challenger = host
+        let summary = challenge.openChallengeSummary
+        XCTAssertTrue(summary.hasPrefix(host.usernameAndRank))
+        for term in [
+            "Saturday group", "19×13", String(localized: "Unranked"), challenge.game.rules.fullName,
+            challenge.game.timeControl.systemName, challenge.game.timeControl.shortDescription,
+            String(localized: "Pause on weekend"), String(localized: "Analysis disabled"),
+            String(localized: "Handicap: ") + "2", String(localized: "Komi: ") + "4.5",
+        ] {
+            XCTAssertTrue(summary.contains(term), "\(term) in \(summary)")
+        }
+
+        challenge.game.handicap = -1
+        XCTAssertTrue(challenge.openChallengeSummary.contains(String(localized: "Handicap: ") + String(localized: "Auto")))
+        XCTAssertFalse(challenge.openChallengeSummary.contains(String(localized: "Komi: ")))
+
+        challenge.challenger = ratedUser(id: 43, rank: 25)
+        challenge.game.rengo = false
+        challenge.game.ranked = true
+        challenge.game.handicap = 0
+        challenge.game.komi = nil
+        challenge.game.disableAnalysis = false
+        challenge.game.timeControl = TimeControlSystem.Absolute(totalTime: 300).timeControlObject
+        let updated = challenge.openChallengeSummary
+        XCTAssertTrue(updated.contains("player-43"))
+        XCTAssertTrue(updated.contains(String(localized: "Ranked")))
+        for term in [
+            "player-42", "Saturday group", String(localized: "Analysis disabled"), String(localized: "Pause on weekend"),
+            String(localized: "Handicap: "), String(localized: "Komi: "),
+        ] {
+            XCTAssertFalse(updated.contains(term), "\(term) in \(updated)")
+        }
+    }
+
     func testRengoReadinessRequiresBothColorsAndAtLeastThreePlayers() {
         var detail = OGSChallengeTemplate.GameDetail(
             width: 19,

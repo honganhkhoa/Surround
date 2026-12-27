@@ -31,168 +31,138 @@ struct MainActionButton: View {
 
 struct OpenChallengesForm: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @EnvironmentObject var ogs: OGSService
     @Environment(\.colorScheme) private var colorScheme
-    var eligibleOpenChallenges: [OGSSeekgraphChallenge] {
-        didSet {
-            var _challengeIds = [Int]()
-            var _rengoIds = [Int]()
-            for challenge in eligibleOpenChallenges {
-                if challenge.rengo {
-                    _rengoIds.append(challenge.id)
-                } else {
-                    _challengeIds.append(challenge.id)
-                }
-            }
-            challengeIds = _challengeIds
-            rengoIds = _rengoIds
-        }
-    }
-    
-    @State var challengeIds = [Int]()
-    @State var rengoIds = [Int]()
-    @State var challengeType: ChallengeType =
-        SurroundUITestContract.compatibilityScene == .rengoOpenChallenges
-            ? .rengo
-            : .standard
-    
-    enum ChallengeType {
-        case standard
-        case rengo
-    }
-    
-    func sectionHeader(title: String) -> some View {
-        HStack {
-            Text(title)
-                .font(Font.title3.bold())
-            Spacer()
-        }
-        .padding(.vertical, 5)
-        .padding(.horizontal, 15)
-        .frame(maxWidth: .infinity)
-        .background(Color(UIColor.systemGray3).shadow(radius: 2))
-        .padding(.horizontal, -15)
-    }
+    let eligibleOpenChallenges: [OGSSeekgraphChallenge]
+    @State private var selection: OpenChallengeGroups.Kind? =
+        SurroundUITestContract.compatibilityScene == .rengoOpenChallenges ? .rengo : nil
 
     var body: some View {
-        var liveGameChallenges = [OGSSeekgraphChallenge]()
-        var correspondenceGameChallenges = [OGSSeekgraphChallenge]()
-        var liveRengoChallenges = [OGSSeekgraphChallenge]()
-        var correspondenceRengoChallenges = [OGSSeekgraphChallenge]()
-        for challenge in eligibleOpenChallenges {
-            if challenge.rengo {
-                if challenge.game.isCorrespondence {
-                    correspondenceRengoChallenges.append(challenge)
-                } else {
-                    liveRengoChallenges.append(challenge)
-                }
-            } else {
-                if challenge.game.isCorrespondence {
-                    correspondenceGameChallenges.append(challenge)
-                } else {
-                    liveGameChallenges.append(challenge)
-                }
-            }
-        }
-        let standardCount = liveGameChallenges.count + correspondenceGameChallenges.count
-        let rengoCount = liveRengoChallenges.count + correspondenceRengoChallenges.count
-        
-        return ScrollView {
-            VStack(spacing: 0) {
-                Spacer().frame(height: 10)
-                Picker("Challenge type", selection: $challengeType.animation(reduceMotion ? nil : .default)) {
-                    Text("Standard 1v1 (\(standardCount))").tag(ChallengeType.standard)
-                    Text("Rengo (\(rengoCount))", comment: "NewGameView  (rengoCount)").tag(ChallengeType.rengo)
-                }
-                .pickerStyle(SegmentedPickerStyle())
-                .padding(.horizontal)
-            }
-            
-            if challengeType == .standard {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 15, alignment: .top)], spacing: 15, pinnedViews: [.sectionHeaders]) {
-                    if liveGameChallenges.count > 0 {
-                        Section(header: sectionHeader(title: String(localized: "Live games"))) {
-                            Group {
-                                ForEach(liveGameChallenges) { challenge in
-                                    ChallengeCell(challenge: challenge)
-                                        .padding()
-                                        .background(
-                                            Color(
-                                                colorScheme == .light ? UIColor.systemBackground : UIColor.systemGray5
-                                            )
-                                            .shadow(radius: 2)
-                                        )
-                                        .id(challenge.id)
-                                }
-                            }
-                        }
-                    }
-                    if correspondenceGameChallenges.count > 0 {
-                        Section(header: sectionHeader(title: String(localized: "Correspondence games"))) {
-                            ForEach(correspondenceGameChallenges) { challenge in
-                                ChallengeCell(challenge: challenge)
-                                    .padding()
-                                    .background(
-                                        Color(
-                                            colorScheme == .light ? UIColor.systemBackground : UIColor.systemGray5
-                                        )
-                                        .shadow(radius: 2)
-                                    )
-                                    .id(challenge.id)
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal)
-                .animation(reduceMotion ? nil : .linear, value: self.challengeIds)
-            } else if challengeType == .rengo {
-                VStack(spacing: 0) {
+        let groups = OpenChallengeGroups(eligibleOpenChallenges, selection: selection)
+        VStack(spacing: 0) {
+            #if targetEnvironment(macCatalyst)
+            // Keep the switch available even at the bottom of a long list.
+            kindPicker(groups)
+                .frame(maxWidth: MacSegmentedWidths.newGame)
+                .padding(.vertical, 10)
+            #endif
+            ScrollView {
+                #if !targetEnvironment(macCatalyst)
+                kindPicker(groups)
+                    .padding(.top, 10)
+                #endif
+                if groups.kind == .rengo {
                     Text("A **rengo** game is played between two teams, one taking the Black stones and the other taking the White stones. Each player in a team must play in turn.")
                         .font(.subheadline)
                         .leadingAlignedInScrollView()
-                    Spacer().frame(height: 10)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 15, alignment: .top)], spacing: 15, pinnedViews: [.sectionHeaders]) {
-                        if liveRengoChallenges.count > 0 {
-                            Section(header: sectionHeader(title: String(localized: "Live rengo games"))) {
-                                Group {
-                                    ForEach(liveRengoChallenges) { challenge in
-                                        ChallengeCell(challenge: challenge)
-                                            .padding()
-                                            .background(
-                                                Color(
-                                                    colorScheme == .light ? UIColor.systemBackground : UIColor.systemGray5
-                                                )
-                                                .shadow(radius: 2)
-                                            )
-                                            .id(challenge.id)
-                                    }
-                                }
-                            }
-                        }
-                        if correspondenceRengoChallenges.count > 0 {
-                            Section(header: sectionHeader(title: String(localized: "Correspondence rengo games"))) {
-                                ForEach(correspondenceRengoChallenges) { challenge in
-                                    ChallengeCell(challenge: challenge)
-                                        .padding()
-                                        .background(
-                                            Color(
-                                                colorScheme == .light ? UIColor.systemBackground : UIColor.systemGray5
-                                            )
-                                            .shadow(radius: 2)
-                                        )
-                                        .id(challenge.id)
-                                }
-                            }
-                        }
-                    }
+                        .padding(.horizontal)
+                        .padding(.bottom, 6)
                 }
-                .padding(.horizontal)
-                .animation(reduceMotion ? nil : .linear, value: self.rengoIds)
+                if groups.live.isEmpty && groups.correspondence.isEmpty {
+                    if eligibleOpenChallenges.isEmpty {
+                        #if targetEnvironment(macCatalyst)
+                        emptyNotice(Text("There are currently no open challenges."))
+                        #endif
+                    } else if groups.kind == .rengo {
+                        emptyNotice(Text("No open Rengo games", comment: "Empty Rengo category in Open Challenges when one-on-one games are available."))
+                    } else {
+                        emptyNotice(Text("No open 1v1 challenges", comment: "Empty Standard category in Open Challenges when team games are available."))
+                    }
+                } else {
+                    grid(groups)
+                }
+            }
+            #if targetEnvironment(macCatalyst)
+            .id(groups.kind)
+            #endif
+            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.screenOpenChallenges)
+        }
+        .onChange(of: eligibleOpenChallenges.isEmpty, initial: true) { _, empty in
+            if !empty, selection == nil { selection = groups.kind }
+        }
+    }
+
+    private func kindPicker(_ groups: OpenChallengeGroups) -> some View {
+        let choice = Binding(get: { groups.kind }, set: { selection = $0 })
+        return Picker("Challenge type", selection: choice.animation(reduceMotion ? nil : .default)) {
+            Text("Standard 1v1 (\(groups.standardCount))").tag(OpenChallengeGroups.Kind.standard)
+            Text("Rengo (\(groups.rengoCount))", comment: "NewGameView  (rengoCount)").tag(OpenChallengeGroups.Kind.rengo)
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal)
+    }
+
+    private func emptyNotice(_ title: Text) -> some View {
+        title
+            .font(.headline)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, minHeight: 100)
+            .padding(.horizontal)
+    }
+
+    private func grid(_ groups: OpenChallengeGroups) -> some View {
+        let team = groups.kind == .rengo
+        #if targetEnvironment(macCatalyst)
+        let spacing: CGFloat = 12
+        #else
+        let spacing: CGFloat = 15
+        #endif
+        return LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 300), spacing: spacing, alignment: .top)],
+            spacing: spacing, pinnedViews: [.sectionHeaders]
+        ) {
+            if !groups.live.isEmpty {
+                Section {
+                    cards(groups.live)
+                } header: {
+                    sectionHeader(team ? String(localized: "Live rengo games") : String(localized: "Live games"))
+                }
+            }
+            if !groups.correspondence.isEmpty {
+                Section {
+                    cards(groups.correspondence)
+                } header: {
+                    sectionHeader(team ? String(localized: "Correspondence rengo games") : String(localized: "Correspondence games"))
+                }
             }
         }
-        .accessibilityIdentifier(
-            SurroundUITestContract.AccessibilityID.screenOpenChallenges
-        )
+        .padding(.horizontal)
+        #if targetEnvironment(macCatalyst)
+        .padding(.bottom, spacing)
+        #endif
+    }
+
+    private func cards(_ challenges: [OGSSeekgraphChallenge]) -> some View {
+        ForEach(challenges) { challenge in
+            #if targetEnvironment(macCatalyst)
+            MacFormGroup {
+                ChallengeCell(challenge: challenge).padding(12)
+            }
+            #else
+            ChallengeCell(challenge: challenge)
+                .padding()
+                .background(
+                    Color(colorScheme == .light ? UIColor.systemBackground : UIColor.systemGray5)
+                        .shadow(radius: 2)
+                )
+            #endif
+        }
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(verbatim: title)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 5)
+            #if targetEnvironment(macCatalyst)
+            .font(.subheadline.weight(.semibold))
+            .background(Color(uiColor: .systemBackground))
+            #else
+            .font(.title3.bold())
+            .padding(.horizontal, 15)
+            .background(Color(UIColor.systemGray3).shadow(radius: 2))
+            .padding(.horizontal, -15)
+            #endif
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -455,11 +425,7 @@ struct NewGameView: View {
                         eligibleOpenChallenges: eligibleOpenChallenges
                     )
                     #if targetEnvironment(macCatalyst)
-                    MacSheetFooter {
-                        if eligibleOpenChallenges.isEmpty {
-                            Text("There are currently no open challenges.").systemSecondaryText()
-                        }
-                    } actions: {
+                    MacSheetFooter {} actions: {
                         Button("Done") { nav.home.showingNewGameView = false }
                             .keyboardShortcut(.cancelAction)
                             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.newGameClose)

@@ -6772,6 +6772,40 @@ final class OGSServiceEventTests: XCTestCase {
     /// The live count and the keepalive share one rule. OGS's tag decides
     /// when present; without one the clock and board size do, and a clock
     /// system the client does not know counts as live.
+    func testOpenChallengesChooseAnAvailableCategoryOnceAndKeepEachClockGroupInOrder() throws {
+        let decoder = DictionaryDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        func offer(_ id: Int, team: Bool, correspondence: Bool) throws -> OGSSeekgraphChallenge {
+            var row = seekGraphChallengePayload(id: id)
+            row["rengo"] = team
+            row["time_control_parameters"] = ["system": "simple", "per_move": correspondence ? 172_800 : 30] as [String: Any]
+            return try decoder.decode(OGSSeekgraphChallenge.self, from: row)
+        }
+
+        let standard = try offer(57, team: false, correspondence: false)
+        let team = try offer(58, team: true, correspondence: true)
+        let another = try offer(14, team: true, correspondence: true)
+        let fast = try offer(90, team: true, correspondence: false)
+        XCTAssertEqual(OpenChallengeGroups([], selection: nil).kind, .standard)
+        XCTAssertEqual(OpenChallengeGroups([team], selection: nil).kind, .rengo)
+        let mixed = [team, standard, fast, another]
+        let initial = OpenChallengeGroups(mixed, selection: nil)
+        XCTAssertEqual(initial.kind, .standard)
+        XCTAssertEqual(initial.standardCount, 1)
+        XCTAssertEqual(initial.rengoCount, 3)
+        XCTAssertEqual(initial.live.map(\.id), [57])
+        XCTAssertTrue(initial.correspondence.isEmpty)
+        let teams = OpenChallengeGroups(mixed, selection: .rengo)
+        XCTAssertEqual(teams.live.map(\.id), [90])
+        XCTAssertEqual(teams.correspondence.map(\.id), [58, 14])
+
+        let updated = OpenChallengeGroups([standard], selection: teams.kind)
+        XCTAssertEqual(updated.kind, .rengo, "A disappearing offer must not switch the actions under the pointer.")
+        XCTAssertEqual(updated.standardCount, 1)
+        XCTAssertTrue(updated.live.isEmpty && updated.correspondence.isEmpty)
+        XCTAssertEqual(OpenChallengeGroups([fast], selection: .standard).kind, .standard)
+    }
+
     func testChallengeCardsGroupUntaggedClocksAndShowWeekendPausesOnlyForCorrespondence() throws {
         let decoder = DictionaryDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase

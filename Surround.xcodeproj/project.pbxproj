@@ -180,9 +180,11 @@
 		AA1500202026091500000001 /* PlayerProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1500022026091500000002 /* PlayerProfileView.swift */; };
 		AA1500202026091500000002 /* OGSPlayerProfileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1500032026091500000003 /* OGSPlayerProfileTests.swift */; };
 		AA1600112026091600000001 /* ChallengeDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1600012026091600000001 /* ChallengeDraft.swift */; };
+		CB272A112026122700000001 /* ChallengeCardModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB272A012026122700000001 /* ChallengeDraft.swift */; };
 		AA1600122026091600000002 /* StackRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1600022026091600000002 /* StackRouter.swift */; };
 		AA1600132026091600000003 /* StackRouterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1600032026091600000003 /* StackRouterTests.swift */; };
 		AA1600212026091600000001 /* ChallengeDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1600012026091600000001 /* ChallengeDraft.swift */; };
+		CB272A212026122700000001 /* ChallengeCardModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB272A012026122700000001 /* ChallengeDraft.swift */; };
 		AA1600222026091600000002 /* StackRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1600022026091600000002 /* StackRouter.swift */; };
 		AA1700112026091700000001 /* ProfileRating.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1700012026091700000001 /* ProfileRating.swift */; };
 		AA1700122026091700000002 /* PlayerProfileRatings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1700022026091700000002 /* PlayerProfileRatings.swift */; };
@@ -839,6 +841,7 @@
 		AA1500022026091500000002 /* PlayerProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerProfileView.swift; sourceTree = "<group>"; };
 		AA1500032026091500000003 /* OGSPlayerProfileTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OGSPlayerProfileTests.swift; sourceTree = "<group>"; };
 		AA1600012026091600000001 /* ChallengeDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChallengeDraft.swift; sourceTree = "<group>"; };
+		CB272A012026122700000001 /* ChallengeCardModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChallengeDraft.swift; sourceTree = "<group>"; };
 		AA1600022026091600000002 /* StackRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StackRouter.swift; sourceTree = "<group>"; };
 		AA1600032026091600000003 /* StackRouterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StackRouterTests.swift; sourceTree = "<group>"; };
 		AA1700012026091700000001 /* ProfileRating.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileRating.swift; sourceTree = "<group>"; };
@@ -1479,6 +1482,7 @@
 				C5A700012026110900000001 /* ConnectionStatusModel.swift */,
 				5C2E000A202611110000000A /* PrivateMessageComposerState.swift */,
 				AA1600012026091600000001 /* ChallengeDraft.swift */,
+				CB272A012026122700000001 /* ChallengeCardModel.swift */,
 				AA1700012026091700000001 /* ProfileRating.swift */,
 				AFA600012026100400000001 /* ProfileBiographyDocument.swift */,
 				BC042B3324AB2DD00050B2D1 /* OGS */,
@@ -2247,6 +2251,7 @@
 				AA1700122026091700000002 /* PlayerProfileRatings.swift in Sources */,
 				AFA600022026100400000002 /* ProfileBiographyWebView.swift in Sources */,
 				AA1600112026091600000001 /* ChallengeDraft.swift in Sources */,
+				CB272A112026122700000001 /* ChallengeCardModel.swift in Sources */,
 				AA1700112026091700000001 /* ProfileRating.swift in Sources */,
 				AFA600022026100400000001 /* ProfileBiographyDocument.swift in Sources */,
 				AA1600122026091600000002 /* StackRouter.swift in Sources */,
@@ -2435,6 +2440,7 @@
 				AA1600132026091600000003 /* StackRouterTests.swift in Sources */,
 				AA1600222026091600000002 /* StackRouter.swift in Sources */,
 				AA1600212026091600000001 /* ChallengeDraft.swift in Sources */,
+				CB272A212026122700000001 /* ChallengeCardModel.swift in Sources */,
 				AA1700212026091700000001 /* ProfileRating.swift in Sources */,
 				AFA600032026100400000001 /* ProfileBiographyDocument.swift in Sources */,
 				AE3100093A00000000000009 /* OGSService+Fixtures.swift in Sources */,

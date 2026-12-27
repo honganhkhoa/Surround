@@ -8,6 +8,13 @@
 import SwiftUI
 import Combine
 
+private extension View {
+    func openChallengeContext(_ challenge: any OGSChallenge) -> some View {
+        let summary = Text(verbatim: challenge.openChallengeSummary)
+        return accessibilityValue(summary).help(summary)
+    }
+}
+
 struct RengoPlayerCard: View {
     @EnvironmentObject var ogs: OGSService
     @Environment(\.openPlayerProfile) private var openPlayerProfile
@@ -351,6 +358,7 @@ struct RengoActions: View {
                                     Button(action: { joinRengoChallenge() }) {
                                         Text("Join", comment: "joinRengoChallenge").bold()
                                     }
+                                    .openChallengeContext(challenge)
                                 }
                             } else {
                                 Button(role: .destructive, action: { leave() }) {
@@ -633,6 +641,7 @@ struct ChallengeCell<SettingActions: View>: View {
                                         Text("Accept")
                                             .bold()
                                     }
+                                    .openChallengeContext(challenge)
                                     .activityCardAction(activityCellActions, .accept)
                                 }
                             }
@@ -711,26 +720,14 @@ struct ChallengeCell<SettingActions: View>: View {
         return VStack(alignment: .leading, spacing: 3) {
             Label{
                 HStack {
-                let rankStatus = game.ranked
-                    ? String(localized: "Ranked", comment: "ChallengeCell rank status")
-                    : String(localized: "Unranked", comment: "ChallengeCell rank status")
-                Text(
-                    String(
-                        localized: "\(game.width)×\(game.height) \(rankStatus)",
-                        comment: "ChallengeCell board size and rank status"
-                    )
-                )
+                    Text(verbatim: challenge.boardAndRankStatus)
                         .leadingAlignedInScrollView()
                         .minimumScaleFactor(0.7)
                         .lineLimit(1)
                     Spacer()
                     Text("Handicap: ").bold()
                         .offset(x: 8)
-                    if game.handicap == -1 {
-                        Text("Auto")
-                    } else {
-                        Text(verbatim: "\(game.handicap)")
-                    }
+                    Text(verbatim: challenge.handicapDescription)
                 }
             } icon: {
                 Image(systemName: "squareshape.split.3x3")

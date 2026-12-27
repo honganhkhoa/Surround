@@ -1403,6 +1403,19 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         element(SurroundUITestContract.AccessibilityID.gameDetail(gameID), in: app)
     }
 
+    private func assertOpenChallengeAction(_ name: String, host: String, in app: XCUIApplication) {
+        // Check the exact challenge from the profile. Another row may also
+        // have an Accept or Join button. Never press either during this test.
+        let action = app.buttons.matching(NSPredicate(
+            format: "label == %@ AND value BEGINSWITH %@",
+            name, host
+        )).firstMatch
+        XCTAssertTrue(action.exists(within: 5), "\(name) should identify \(host) after navigation.")
+        let summary = action.value as? String ?? ""
+        XCTAssertTrue(summary.contains("19×19"), summary)
+        XCTAssertTrue(summary.contains("Simple"), summary)
+    }
+
     func testChallengeIdentityOpensProfileWithoutAccepting() {
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
@@ -1418,8 +1431,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         navigateBackFromPlayerProfile(in: app)
         element(SurroundUITestContract.AccessibilityID.screenOpenChallenges, in: app)
         element(entryID, in: app, matching: .button)
-        XCTAssertTrue(app.buttons["Accept"].firstMatch.exists,
-                      "Viewing a challenger must leave their challenge available.")
+        assertOpenChallengeAction("Accept", host: "BambooPath", in: app)
         XCTAssertFalse(app.alerts.firstMatch.exists)
     }
 
@@ -1449,6 +1461,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         let playerLabel = avatar.label
         let username = playerLabel.range(of: " [", options: .backwards)
             .map { String(playerLabel[..<$0.lowerBound]) } ?? playerLabel
+        assertOpenChallengeAction("Join", host: username, in: app)
         tap(avatar, description: "Open the Rengo player's menu", in: app)
         let profileAction = requiredMenuButton(
             SurroundUITestContract.AccessibilityID.profileRengoEntry(challengeID, playerID),
