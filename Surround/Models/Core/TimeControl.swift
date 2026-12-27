@@ -362,6 +362,28 @@ struct TimeControl: Codable, Equatable, Hashable {
             self.pauseOnWeekends = pauseOnWeekends
         }
         
+        /// Goban clocks name the system once. Older responses may have only
+        /// time_control, or carry both fields with different values.
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            system = try container.decodeIfPresent(String.self, forKey: .system)
+            guard let name = try container.decodeIfPresent(String.self, forKey: .timeControl) ?? system else {
+                throw DecodingError.dataCorruptedError(forKey: .system, in: container, debugDescription: "Missing clock system")
+            }
+            timeControl = name
+            initialTime = try container.decodeIfPresent(Int.self, forKey: .initialTime)
+            timeIncrement = try container.decodeIfPresent(Int.self, forKey: .timeIncrement)
+            maxTime = try container.decodeIfPresent(Int.self, forKey: .maxTime)
+            mainTime = try container.decodeIfPresent(Int.self, forKey: .mainTime)
+            periods = try container.decodeIfPresent(Int.self, forKey: .periods)
+            periodTime = try container.decodeIfPresent(Int.self, forKey: .periodTime)
+            perMove = try container.decodeIfPresent(Int.self, forKey: .perMove)
+            stonesPerPeriod = try container.decodeIfPresent(Int.self, forKey: .stonesPerPeriod)
+            totalTime = try container.decodeIfPresent(Int.self, forKey: .totalTime)
+            speed = try container.decodeIfPresent(String.self, forKey: .speed)
+            pauseOnWeekends = try container.decodeIfPresent(Bool.self, forKey: .pauseOnWeekends)
+        }
+
         var timeControl: String
         var system: String?
         var initialTime: Int?
@@ -375,7 +397,7 @@ struct TimeControl: Codable, Equatable, Hashable {
         var totalTime: Int?
         /// Raw OGS wire value. Keep the transport representation separate from
         /// the app's supported speed classifications so future values remain
-        /// decodable without requiring a hand-written codec for every field.
+        /// decodable without coercing them to a known speed.
         var speed: String?
         var pauseOnWeekends: Bool?
 

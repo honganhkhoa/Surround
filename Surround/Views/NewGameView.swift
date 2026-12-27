@@ -81,13 +81,13 @@ struct OpenChallengesForm: View {
         var correspondenceRengoChallenges = [OGSSeekgraphChallenge]()
         for challenge in eligibleOpenChallenges {
             if challenge.rengo {
-                if challenge.game.timeControl.speed == .correspondence {
+                if challenge.game.isCorrespondence {
                     correspondenceRengoChallenges.append(challenge)
                 } else {
                     liveRengoChallenges.append(challenge)
                 }
             } else {
-                if challenge.game.timeControl.speed == .correspondence {
+                if challenge.game.isCorrespondence {
                     correspondenceGameChallenges.append(challenge)
                 } else {
                     liveGameChallenges.append(challenge)

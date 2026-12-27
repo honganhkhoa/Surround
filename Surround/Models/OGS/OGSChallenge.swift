@@ -312,6 +312,16 @@ protocol OGSChallengeGameDetail: Decodable, Hashable {
 }
 
 extension OGSChallengeGameDetail {
+    /// An explicit speed wins. Otherwise the same total time can be
+    /// correspondence on a small board and live on a large one.
+    var isCorrespondence: Bool {
+        timeControl.resolvedSpeed(boardWidth: width, boardHeight: height) == .correspondence
+    }
+
+    var pausesOnWeekends: Bool {
+        timeControl.pauseOnWeekends == true && isCorrespondence
+    }
+
     var rengoReadyToStart: Bool {
         guard rengo == true, let blackTeam = rengoBlackTeam, let whiteTeam = rengoWhiteTeam else {
             return false

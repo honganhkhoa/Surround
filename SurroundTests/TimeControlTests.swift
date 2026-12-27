@@ -104,6 +104,29 @@ final class TimeControlTests: XCTestCase {
             XCTAssertEqual(control.system, fixture.expected, fixture.json)
             XCTAssertEqual(control.speed, fixture.speed, fixture.json)
             XCTAssertEqual(control.pauseOnWeekends, fixture.pausesOnWeekends, fixture.json)
+
+            // Current Goban clocks can omit the legacy time_control key.
+            var current = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(fixture.json.utf8)) as? [String: Any])
+            current.removeValue(forKey: "time_control")
+            let dictionary = DictionaryDecoder()
+            dictionary.keyDecodingStrategy = .convertFromSnakeCase
+            XCTAssertEqual(try dictionary.decode(TimeControl.self, from: current), control)
+            let data = try JSONSerialization.data(withJSONObject: current)
+            XCTAssertEqual(try decoder.decode(TimeControl.self, from: data), control)
+        }
+    }
+
+    func testClockStillNeedsANameAndItsParameters() throws {
+        let dictionary = DictionaryDecoder()
+        dictionary.keyDecodingStrategy = .convertFromSnakeCase
+        let invalid: [[String: Any]] = [
+            ["per_move": 60], ["system": NSNull(), "time_control": NSNull()],
+            ["system": "byoyomi", "periods": 5, "main_time": 0],
+        ]
+        for payload in invalid {
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            XCTAssertThrowsError(try decoder.decode(TimeControl.self, from: data))
+            XCTAssertThrowsError(try dictionary.decode(TimeControl.self, from: payload))
         }
     }
 

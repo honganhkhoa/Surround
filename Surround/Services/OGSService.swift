@@ -1333,7 +1333,7 @@ class OGSService: ObservableObject {
     /// client does not know counts as live, so an open challenge with one is
     /// still kept alive.
     static func isWaitingLive<Detail: OGSChallengeGameDetail>(_ game: Detail) -> Bool {
-        game.timeControl.resolvedSpeed(boardWidth: game.width, boardHeight: game.height) != .correspondence
+        !game.isCorrespondence
     }
     #if DEBUG && (MAIN_APP || TESTING)
     /// An Activity state's service installs no observers, so it counts its

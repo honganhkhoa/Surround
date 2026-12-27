@@ -6772,6 +6772,29 @@ final class OGSServiceEventTests: XCTestCase {
     /// The live count and the keepalive share one rule. OGS's tag decides
     /// when present; without one the clock and board size do, and a clock
     /// system the client does not know counts as live.
+    func testChallengeCardsGroupUntaggedClocksAndShowWeekendPausesOnlyForCorrespondence() throws {
+        let decoder = DictionaryDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        func details(_ size: Int, pause: Bool = true, speed: String? = nil) throws -> OGSSeekgraphChallenge.GameDetail {
+            var payload = seekGraphChallengePayload(id: 66)
+            payload["width"] = size
+            payload["height"] = size
+            var clock: [String: Any] = [
+                "system": "absolute", "total_time": 200_000, "pause_on_weekends": pause,
+            ]
+            clock["speed"] = speed
+            payload["time_control_parameters"] = clock
+            return try decoder.decode(OGSSeekgraphChallenge.self, from: payload).game
+        }
+        XCTAssertTrue(try details(9).isCorrespondence)
+        XCTAssertTrue(try details(9).pausesOnWeekends)
+        XCTAssertFalse(try details(9, pause: false).pausesOnWeekends)
+        XCTAssertFalse(try details(9, speed: "live").pausesOnWeekends)
+        XCTAssertFalse(try details(19).isCorrespondence)
+        XCTAssertFalse(try details(19).pausesOnWeekends)
+        XCTAssertTrue(try details(19, speed: "correspondence").pausesOnWeekends)
+    }
+
     func testTheWaitingLiveRuleReadsUntaggedClocksAndKeepsUnknownOnesLive() {
         let decoder = DictionaryDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase

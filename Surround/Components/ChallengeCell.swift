@@ -757,7 +757,7 @@ struct ChallengeCell<SettingActions: View>: View {
                 VStack(alignment: .leading) {
                     Text(verbatim: "\(timeControl.systemName): \(timeControl.shortDescription)")
                         .leadingAlignedInScrollView()
-                    if (timeControl.pauseOnWeekends ?? false) && timeControl.speed == .correspondence {
+                    if game.pausesOnWeekends {
                         Text("Pause on weekend")
                     }
                 }
