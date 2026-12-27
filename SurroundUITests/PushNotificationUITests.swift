@@ -94,9 +94,16 @@ final class PushNotificationUITests: SurroundJourneyUITestCase {
 
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20), "The banner must bring the app to the front.")
         let game = app.descendants(matching: .any).matching(identifier: ID.gameDetail(push.gameID)).firstMatch
-        let opened = game.exists(within: 20)
-        keepScreenshot(opened ? "The game" : "No game", in: app)
-        XCTAssertTrue(opened, "The banner must open its own game.")
+        guard game.exists(within: 20) else {
+            keepScreenshot("No game", in: app)
+            XCTFail("The banner must open its own game.")
+            return
+        }
+        // The game can appear in the accessibility tree while Home's toolbar is still on screen.
+        let options = app.buttons.matching(identifier: ID.gameOptions).firstMatch
+        let ready = waitUntilHittable(options, timeout: stateSettleTimeout) && game.exists
+        keepScreenshot(ready ? "The game" : "Game controls unavailable", in: app)
+        XCTAssertTrue(ready, "The banner's game must stay open with a usable Options button.")
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: ID.gameDetail(push.otherGameID)).firstMatch.exists)
     }
 
