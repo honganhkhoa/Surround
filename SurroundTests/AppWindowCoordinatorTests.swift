@@ -213,6 +213,68 @@ final class AppWindowCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testTargetingADedicatedGameRevealsItsBoardOnly() throws {
+        let windows = AppWindowCoordinator(focus: .init())
+        let game = NavigationService(gameWindow: .game(22)), other = NavigationService(gameWindow: .game(23))
+        let board = StackRouter(), second = StackRouter(), sheet = StackRouter()
+        board.openRelatedGame = { _, _ in XCTFail("The original board already exists") }
+        second.openRelatedGame = { _, _ in XCTFail("The other board must stay put") }
+        game.hostAppeared(UUID(), of: board, inSelectedTab: true)
+        game.hostAppeared(UUID(), of: sheet, inSelectedTab: true)
+        other.hostAppeared(UUID(), of: second, inSelectedTab: true)
+        let user = OGSUser(username: "Black", id: 18)
+        for stack in [board, second, sheet] { stack.openProfile(user) }
+        board.openHistory(for: user)
+        var raised = 0
+        windows.connect(game, owner: UUID()) { raised += 1 }
+        windows.connect(other, owner: UUID()) { XCTFail("Wrong game window") }
+
+        let route = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 22))
+        windows.open(route)
+        XCTAssertTrue(board.path.isEmpty)
+        XCTAssertEqual(second.path, [.profile(playerID: user.id, selectionID: nil)])
+        XCTAssertEqual(sheet.path, second.path)
+        board.openProfile(user)
+        XCTAssertTrue(windows.handle(url: try XCTUnwrap(route.url()), from: other))
+        XCTAssertTrue(board.path.isEmpty)
+        XCTAssertEqual(raised, 2)
+        XCTAssertNil(game.pendingGameOpen)
+    }
+
+    @MainActor
+    func testTargetingAGameProtectsItsSheetConversationAndChallengeDraft() throws {
+        let windows = AppWindowCoordinator(focus: .init())
+        let game = NavigationService(gameWindow: .game(22))
+        let board = StackRouter(), host = UUID()
+        board.openRelatedGame = { _, _ in XCTFail("Unexpected launch") }
+        windows.connect(game, owner: UUID()) {}
+        let user = OGSUser(username: "White", id: 19)
+        board.openProfile(user)
+        let profile = board.path
+        game.hostAppeared(host, of: board, inSelectedTab: false)
+        XCTAssertTrue(windows.focusGame(.game(22)))
+        XCTAssertEqual(board.path, profile)
+        game.hostAppeared(host, of: board, inSelectedTab: true)
+        game.main.accountSheet = .settings
+        XCTAssertTrue(windows.focusGame(.game(22)))
+        XCTAssertEqual(board.path, profile)
+        game.main.accountSheet = nil
+        for covered in [profile + [.conversation(user.id)], [.profile(playerID: user.id, selectionID: UUID())]] {
+            board.swiftUIWrites(covered)
+            XCTAssertTrue(windows.focusGame(.game(22)))
+            XCTAssertEqual(board.path, covered)
+        }
+        board.swiftUIWrites(profile)
+        board.openChallenge(for: user)
+        let draft = try XCTUnwrap(board.drafts.values.first)
+        board.openProfile(playerID: 100)
+        let editing = board.path
+        XCTAssertTrue(windows.focusGame(.game(22)))
+        XCTAssertEqual(board.path, editing)
+        XCTAssertTrue(board.drafts[draft.id] === draft)
+    }
+
+    @MainActor
     func testAStaleDisconnectDoesNotCloseTheReplacementAndAClosedWindowIsReleased() throws {
         let windows = AppWindowCoordinator(focus: .init())
         let main = NavigationService()

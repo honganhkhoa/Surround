@@ -1235,6 +1235,18 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         })
         tap(avatar, in: app, matching: .button)
         assertLoadedProfile(named: "CopperKoi", in: app)
+        app.typeKey("o", modifierFlags: [.command])
+        let link = app.textFields["game.link.input"].firstMatch
+        XCTAssertTrue(link.exists(within: 5))
+        link.typeText("https://online-go.com/game/\(game)")
+        let reveal = app.buttons["game.link.open"].firstMatch
+        XCTAssertTrue(pollUntil(timeout: 5) { reveal.exists && reveal.isEnabled })
+        reveal.click()
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            scenes.count == 2 && home.count == 1 && profile.count == 0 && board.count == 1
+        })
+        tap(avatar, in: app, matching: .button)
+        assertLoadedProfile(named: "CopperKoi", in: app)
         let related = try XCTUnwrap(Contract.profileFixtureActiveGameIDs.first)
         let other = scenes.containing(.any, identifier: ids.gameDetail(related))
         let active = revealProfileControl(ids.profileActiveGame(related), in: app)

@@ -109,6 +109,7 @@ final class AppWindowCoordinator: ObservableObject {
     @discardableResult
     func focusGame(_ id: GameWindowID) -> Bool {
         guard let existing = preferred({ $0.gameWindow == id }) else { return false }
+        existing.navigation?.revealDedicatedGame()
         existing.activate()
         return true
     }

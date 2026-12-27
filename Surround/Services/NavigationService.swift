@@ -319,17 +319,37 @@ class NavigationService: ObservableObject {
         #endif
     }
 
+    @MainActor
+    private var canRevealGame: Bool {
+        canUseWindowCommands && demoGames.presentation == nil
+            && navigationHold?.isCovered != true && heldTap == nil && heldInternalNavigation == nil
+            && pendingGameOpen == nil && !isClearingTheWindow
+            && windowPresentations?.isMoving != true && windowPresentations?.names.isEmpty != false
+    }
+
+    /// A link or notification can target a game whose window is showing
+    /// one of the players. Return to the same board and its study. A form,
+    /// conversation or presentation stays exactly where the user left it.
+    @MainActor
+    func revealDedicatedGame() {
+        guard case .game = gameWindow, canRevealGame else { return }
+        let boards = presentedStacks.allObjects.filter { $0.isActive && $0.openRelatedGame != nil }
+        guard boards.count == 1, let board = boards.first,
+              board.path.allSatisfy({ route in
+                  switch route {
+                  case .profile(_, nil), .playerHistory, .playerActiveGames, .playerAbout: true
+                  default: false
+                  }
+              }) else { return }
+        board.reset(preserving: nil)
+    }
+
     /// A notification can bring this board forward without reloading it.
     /// Only a loaded page at the top of the selected tab qualifies. A
     /// hidden board, failed load or obstructing sheet still needs routing.
     @MainActor
     func displaysGame(_ id: Int) -> Bool {
-        guard gameWindow == nil, canUseWindowCommands, demoGames.presentation == nil,
-              navigationHold?.isCovered != true, heldTap == nil, heldInternalNavigation == nil,
-              pendingGameOpen == nil, !isClearingTheWindow,
-              windowPresentations?.isMoving != true, windowPresentations?.names.isEmpty != false else {
-            return false
-        }
+        guard gameWindow == nil, canRevealGame else { return false }
         let selected = stack(for: rootView)
         guard let top = selected.path.last else { return false }
         return selected.pages[top]?.game?.ogsID == id
