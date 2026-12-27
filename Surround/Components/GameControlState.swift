@@ -25,7 +25,10 @@ struct GamePlayAvailability: Equatable {
         guard isPlaying, connected else { return }
         actions.insert(canCancel ? .cancel : .resign)
         if needsScoreAcceptance { actions.insert(.acceptScore) }
-        guard inPlay else { return }
+        guard inPlay else {
+            if pending == nil { actions.insert(.enterCoordinate) }
+            return
+        }
         if canUndo, !hasUndoRequest, pending == nil { actions.insert(.undo) }
         guard turn else { return }
         if pending == nil, !hasUndoRequest { actions.insert(.enterCoordinate) }
@@ -43,9 +46,11 @@ struct BoardCoordinateRequest: Identifiable {
     let id = UUID()
     let position: BoardPosition
     let allowsSelfCapture: Bool
+    private let allowsPlacement: Bool
 
     init(game: Game) {
         position = game.currentPosition
+        allowsPlacement = game.gamePhase != .stoneRemoval
         allowsSelfCapture = game.gameData?.allowSelfCapture ?? false
     }
 
@@ -55,30 +60,87 @@ struct BoardCoordinateRequest: Identifiable {
     }
 
     func candidate(_ coordinate: String) -> (move: Move, position: BoardPosition)? {
-        guard let point = BoardPoint(coordinate: coordinate, width: position.width, height: position.height),
+        guard allowsPlacement,
+              let point = BoardPoint(coordinate: coordinate, width: position.width, height: position.height),
               let next = point.placement(on: position, allowsSelfCapture: allowsSelfCapture) else { return nil }
         return (point.move, next)
     }
 }
 
-/// The online board must also still belong to the player whose turn
-/// opened the sheet, including after a reconnect or an account change.
+/// A read-only proposal. A group can span empty points or cover many
+/// intersections. Keep the exact selection until the player sends it.
+struct ScoringSelection: Equatable {
+    let point: BoardPoint
+    let option: StoneRemovalOption
+    let state: PointState
+    let restoring: Bool
+    let points: Set<[Int]>
+
+    init?(coordinate: String, option: StoneRemovalOption, on board: BoardPosition) {
+        guard let point = BoardPoint(coordinate: coordinate, width: board.width, height: board.height) else { return nil }
+        self.init(point: point, option: option, on: board)
+    }
+
+    init?(point: BoardPoint, option: StoneRemovalOption, on board: BoardPosition) {
+        guard let points = option.points(at: point, on: board), !points.isEmpty else { return nil }
+        self.point = point
+        self.option = option
+        self.state = board[point.row, point.column]
+        self.restoring = board.removedStones?.contains([point.row, point.column]) == true
+        self.points = points
+    }
+
+    func coordinates(on board: BoardPosition) -> String {
+        points.map { BoardPoint(row: $0[0], column: $0[1]) }.sorted().compactMap {
+            $0.coordinate(width: board.width, height: board.height)
+        }.joined(separator: ", ")
+    }
+}
+
+/// A move belongs to the player whose turn opened the sheet. Both
+/// players can edit a score, but only while its proposal is current.
 struct GameCoordinateRequest: Identifiable {
+    private struct Proposal: Equatable {
+        let gameRevision: UInt64
+        let positionRevision: UInt64
+        let player: StoneColor?
+
+        init(_ game: Game) {
+            gameRevision = game.scoringRevision
+            positionRevision = game.currentPosition.scoringRevision
+            player = game.userStoneColor
+        }
+    }
+
     let gameID: GameID
     let accountID: Int
     let board: BoardCoordinateRequest
+    private let proposal: Proposal?
+    var isScoring: Bool { proposal != nil }
     var id: UUID { board.id }
 
     init(game: Game, accountID: Int) {
         self.gameID = game.ID
         self.accountID = accountID
         self.board = BoardCoordinateRequest(game: game)
+        self.proposal = game.gamePhase == .stoneRemoval ? Proposal(game) : nil
     }
 
     func matches(_ game: Game, account: Int?) -> Bool {
-        gameID == game.ID && accountID == account && board.matches(game)
-            && game.userStoneColor == board.position.nextToMove && game.isUserTurn && game.gamePhase == .play
-            && !game.hasCurrentUndoRequest && board.position.estimatedScores == nil
+        guard gameID == game.ID, accountID == account, board.matches(game),
+              board.position.estimatedScores == nil, let player = game.userStoneColor else { return false }
+        if let proposal {
+            return game.gamePhase == .stoneRemoval && proposal == Proposal(game)
+        }
+        return game.gamePhase == .play && game.isUserTurn && player == board.position.nextToMove
+            && !game.hasCurrentUndoRequest
+    }
+
+    func reviewedPoints(_ selection: ScoringSelection, in game: Game, account: Int?) -> Set<[Int]>? {
+        guard isScoring, matches(game, account: account),
+              selection == ScoringSelection(point: selection.point, option: selection.option, on: game.currentPosition)
+        else { return nil }
+        return selection.points
     }
 }
 
@@ -571,6 +633,7 @@ final class GameControlState: ObservableObject {
             let busy = self.request != nil || phase.busy
             if self.isBusy != busy { self.isBusy = busy }
             if busy, self.confirmation != nil { self.confirmation = nil }
+            if busy, self.coordinateRequest != nil { self.coordinateRequest = nil }
         }
     }
 

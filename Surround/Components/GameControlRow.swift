@@ -320,8 +320,10 @@ struct GamePlayControls {
         case .enterCoordinate:
             guard WindowCommandHost.isSupported, let account = ogs.user?.id,
                   state.matches(gameID: game.ID, accountID: account),
-                  game.gameData != nil, game.userStoneColor == game.currentPosition.nextToMove else { return }
-            state.coordinateRequest = GameCoordinateRequest(game: game, accountID: account)
+                  game.gameData != nil else { return }
+            let request = GameCoordinateRequest(game: game, accountID: account)
+            guard request.matches(game, account: account) else { return }
+            state.coordinateRequest = request
         case .submit:
             if let move = pendingMove.wrappedValue { submit(move) }
         case .clear: clear()
@@ -529,13 +531,13 @@ struct GameControlRow: View {
                         SurroundUITestContract.AccessibilityID.gameNext
                     )
                 }
-                if game.gamePhase == .play {
-                    if WindowCommandHost.isSupported && controls.availability.actions.contains(.enterCoordinate) {
-                        Button { controls.perform(.enterCoordinate) } label: {
-                            Label("Enter Coordinate…", systemImage: "keyboard")
-                        }
-                        .accessibilityIdentifier("game.menu.coordinate")
+                if WindowCommandHost.isSupported && controls.availability.actions.contains(.enterCoordinate) {
+                    Button { controls.perform(.enterCoordinate) } label: {
+                        Label("Enter Coordinate…", systemImage: "keyboard")
                     }
+                    .accessibilityIdentifier("game.menu.coordinate")
+                }
+                if game.gamePhase == .play {
                     Button(action: { controls.estimate() }) {
                         Label("Estimate score", systemImage: "dot.squareshape.split.2x2")
                     }.disabled(controls.blocked || (
@@ -822,6 +824,8 @@ struct GameControlPresentation: ViewModifier {
     var pendingMove: Binding<Move?>
     var pendingPosition: Binding<BoardPosition?>
     var showsLivePosition: Bool
+    var stoneRemovalOption: StoneRemovalOption
+    var stoneRemovalSelection: Binding<Set<[Int]>>
     @EnvironmentObject private var ogs: OGSService
     /// For the rematch sheet: a presented stack takes the window's navigation
     /// from its presenter (`takesNavigation(of:)`).
@@ -839,15 +843,26 @@ struct GameControlPresentation: ViewModifier {
     func body(content: Content) -> some View {
         content
             .sheet(item: $state.coordinateRequest) { request in
-                BoardCoordinateEntry(request: request.board) { coordinate in
-                    // Return only stages the stone. The usual Submit button
-                    // and the Game menu still own the network action.
-                    guard state.coordinateRequest?.id == request.id, coordinateStillApplies,
-                          let next = request.board.candidate(coordinate) else { return }
-                    state.typedStone = next.position
-                    pendingPosition.wrappedValue = next.position
-                    pendingMove.wrappedValue = next.move
-                    state.coordinateRequest = nil
+                if request.isScoring {
+                    ScoringCoordinateEntry(board: request.board.position, option: stoneRemovalOption) { selection in
+                        guard state.coordinateRequest?.id == request.id, coordinateStillApplies,
+                              let points = request.reviewedPoints(selection, in: game, account: ogs.user?.id)
+                        else { return }
+                        state.coordinateRequest = nil
+                        // Use the same pending marks, network request and recovery as a click.
+                        stoneRemovalSelection.wrappedValue = points
+                    }
+                } else {
+                    BoardCoordinateEntry(request: request.board) { coordinate in
+                        // Return only stages the stone. The usual Submit button
+                        // and the Game menu still own the network action.
+                        guard state.coordinateRequest?.id == request.id, coordinateStillApplies,
+                              let next = request.board.candidate(coordinate) else { return }
+                        state.typedStone = next.position
+                        pendingPosition.wrappedValue = next.position
+                        pendingMove.wrappedValue = next.move
+                        state.coordinateRequest = nil
+                    }
                 }
             }
             .onChange(of: coordinateStillApplies) { _, applies in

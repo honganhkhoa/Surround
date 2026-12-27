@@ -136,7 +136,12 @@ final class GameControlStateTests: XCTestCase {
         XCTAssertEqual(actions(stone, blocked: true), [])
         XCTAssertEqual(actions(playing: false), [.estimate])
         XCTAssertEqual(actions(handicap: true, cancelledInstead: true), [.enterCoordinate, .cancel, .estimate])
-        XCTAssertEqual(actions(scoring: true), [.resign, .acceptScore])
+        XCTAssertEqual(actions(scoring: true), [.enterCoordinate, .resign, .acceptScore])
+        XCTAssertTrue(actions(turn: false, scoring: true).contains(.enterCoordinate))
+        for unavailable in [actions(stone, scoring: true), actions(playing: false, scoring: true),
+                            actions(scoring: true, blocked: true), actions(scoring: true, preview: true)] {
+            XCTAssertFalse(unavailable.contains(.enterCoordinate))
+        }
         XCTAssertEqual(actions(scoring: true, connected: false), [])
         XCTAssertFalse(actions(estimate: false).contains(.estimate))
     }
@@ -170,6 +175,98 @@ final class GameControlStateTests: XCTestCase {
         state.updateContext(gameID: game.ID, accountID: nil)
         XCTAssertNil(state.coordinateRequest)
         XCTAssertTrue(socket.moves.isEmpty)
+    }
+
+    func testScoringCoordinatesAndBoardReadingAgreeOnDeadStonesAndNeutralPoints() throws {
+        let board = BoardPosition(width: 10, height: 2)
+        board[1, 0] = .hasStone(.black)
+        board[1, 1] = .hasStone(.black)
+        board[1, 3] = .hasStone(.white)
+        board[1, 9] = .hasStone(.white)
+        let marks: Set<[Int]> = [[1, 3], [1, 2], [0, 9]]
+        board.removedStones = marks
+        let row = try XCTUnwrap(BoardRowReading(rowNumber: 1, on: board))
+        XCTAssertEqual(row.black, "A1, B1")
+        XCTAssertEqual(row.white, "D1, K1")
+        XCTAssertEqual(row.dead, "D1")
+        XCTAssertEqual(row.neutral, "C1")
+        XCTAssertEqual(BoardRowReading(rowNumber: 2, on: board)?.neutral, "K2")
+        XCTAssertNil(BoardRowReading(rowNumber: 0, on: board))
+        XCTAssertNil(BoardRowReading(rowNumber: 3, on: board))
+
+        func select(_ name: String, _ scope: StoneRemovalOption = .toggleGroup) -> ScoringSelection? {
+            ScoringSelection(coordinate: name, option: scope, on: board)
+        }
+        let black = try XCTUnwrap(select(" b1 "))
+        XCTAssertEqual(black.points, [[1, 0], [1, 1]])
+        XCTAssertEqual(black.coordinates(on: board), row.black)
+        XCTAssertEqual(black.state, .hasStone(.black))
+        XCTAssertFalse(black.restoring)
+        XCTAssertEqual(select("B1", .toggleSinglePoint)?.points, [[1, 1]])
+        let white = try XCTUnwrap(select("D1"))
+        XCTAssertEqual(white.points, [[1, 3]], "Leave the live white stone at K1 alone")
+        XCTAssertEqual(white.state, .hasStone(.white))
+        XCTAssertTrue(white.restoring)
+        let neutral = try XCTUnwrap(select("K2"))
+        XCTAssertEqual(neutral.state, .empty)
+        XCTAssertTrue(neutral.restoring)
+        XCTAssertEqual(neutral.coordinates(on: board), "K2, C1")
+        XCTAssertFalse(try XCTUnwrap(select("A2")).restoring)
+        for invalid in ["I1", "L2", "A0", "A3", "pass", "A1, B1"] {
+            XCTAssertNil(select(invalid))
+        }
+        XCTAssertEqual(board.removedStones, marks)
+    }
+
+    @MainActor
+    func testReviewingScoringByCoordinateNeverPlaysAndRejectsAStaleProposal() throws {
+        let (game, service, socket, _) = try scoringFixture()
+        let account = try XCTUnwrap(service.user?.id)
+        let original = game.currentPosition
+        let marks: Set<[Int]> = [[1, 2]]
+        original.removedStones = marks
+        let request = GameCoordinateRequest(game: game, accountID: account)
+        XCTAssertTrue(request.isScoring)
+        XCTAssertFalse(game.isUserTurn, "Scoring is available to both players")
+        XCTAssertTrue(request.matches(game, account: account))
+        XCTAssertNil(request.board.candidate("A1"))
+        let selection = try XCTUnwrap(ScoringSelection(coordinate: "A1", option: .toggleSinglePoint, on: original))
+        XCTAssertEqual(request.reviewedPoints(selection, in: game, account: account), [[original.height - 1, 0]])
+        XCTAssertNil(request.reviewedPoints(selection, in: game, account: account + 1))
+        original.removedStones = []
+        XCTAssertNil(request.reviewedPoints(selection, in: game, account: account))
+        original.removedStones = marks
+        XCTAssertNil(request.reviewedPoints(selection, in: game, account: account), "A new proposal needs a new review")
+        let reopened = GameCoordinateRequest(game: game, accountID: account)
+        game.gamePhase = .play
+        XCTAssertNil(reopened.reviewedPoints(selection, in: game, account: account))
+        XCTAssertFalse(socket.commands.contains { $0 == "game/move" || $0.contains("/removed_stones/") })
+    }
+
+    @MainActor
+    func testSendingReviewedPointsEndsTheOtherWindowsReviewWithoutAcceptingTheScore() throws {
+        let (game, service, socket, _) = try scoringFixture()
+        let account = try XCTUnwrap(service.user?.id)
+        let board = game.currentPosition
+        let point = [board.height - 1, 0]
+        board.removedStones = [point]
+        let other = GameControlState(), sender = GameControlState()
+        other.observeScoring(for: game, using: service)
+        other.coordinateRequest = GameCoordinateRequest(game: game, accountID: account)
+        let review = GameCoordinateRequest(game: game, accountID: account)
+        let selection = try XCTUnwrap(ScoringSelection(coordinate: "A1", option: .toggleSinglePoint, on: board))
+        let approved = try XCTUnwrap(review.reviewedPoints(selection, in: game, account: account))
+        XCTAssertTrue(selection.restoring)
+        XCTAssertNotNil(other.coordinateRequest)
+        XCTAssertTrue(socket.removedStonePayloads.isEmpty)
+        let initial = socket.commands.count
+        sender.toggleRemovedStones(approved, game: game, using: service) {}
+        XCTAssertNil(other.coordinateRequest)
+        XCTAssertEqual(Array(socket.commands.dropFirst(initial)), ["game/removed_stones/set"])
+        let payload = try XCTUnwrap(socket.removedStonePayloads.first)
+        XCTAssertEqual(payload["removed"] as? Int, 0)
+        XCTAssertEqual(payload["stones"] as? String, BoardPosition.positionString(fromPoints: [point]))
+        XCTAssertEqual(board.removedStones, [point], "Wait for OGS before changing the proposal")
     }
 
     @MainActor

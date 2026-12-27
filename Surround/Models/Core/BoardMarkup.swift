@@ -42,6 +42,16 @@ struct BoardHitGrid: Equatable {
 enum StoneRemovalOption: Int {
     case toggleGroup
     case toggleSinglePoint
+
+    /// A typed point and a press on the same intersection must select
+    /// exactly the same stones, including any existing scoring marks.
+    func points(at point: BoardPoint, on board: BoardPosition) -> Set<[Int]>? {
+        guard (0..<board.height).contains(point.row), (0..<board.width).contains(point.column) else { return nil }
+        switch self {
+        case .toggleGroup: return board.groupForStoneRemoval(atRow: point.row, column: point.column)
+        case .toggleSinglePoint: return [[point.row, point.column]]
+        }
+    }
 }
 
 /// Keep a press tied to the position and grid where it began. SwiftUI
@@ -63,12 +73,8 @@ enum BoardPress: Equatable {
         func scoringPoints(at point: BoardPoint?, on board: BoardPosition) -> Set<[Int]>? {
             guard let point, position == ObjectIdentifier(board),
                   case let .score(option, removed) = action,
-                  removed == (board.removedStones ?? []),
-                  (0..<board.height).contains(point.row), (0..<board.width).contains(point.column) else { return nil }
-            switch option {
-            case .toggleGroup: return board.groupForStoneRemoval(atRow: point.row, column: point.column)
-            case .toggleSinglePoint: return [[point.row, point.column]]
-            }
+                  removed == (board.removedStones ?? []) else { return nil }
+            return option.points(at: point, on: board)
         }
     }
 
@@ -119,6 +125,37 @@ extension BoardPoint {
     func placement(on board: BoardPosition, allowsSelfCapture: Bool) -> BoardPosition? {
         guard (0..<board.height).contains(row), (0..<board.width).contains(column) else { return nil }
         return try? board.makeMove(move: move, allowsSelfCapture: allowsSelfCapture)
+    }
+}
+
+/// The board uses zero-based rows from the top. The printed Go
+/// coordinates and VoiceOver row numbers both start at the bottom.
+struct BoardRowReading: Equatable {
+    let black: String
+    let white: String
+    let dead: String
+    let neutral: String
+
+    init?(rowNumber: Int, on board: BoardPosition) {
+        guard rowNumber > 0, rowNumber <= board.height else { return nil }
+        let row = board.height - rowNumber
+        var black = [String](), white = [String](), dead = [String](), neutral = [String]()
+        for column in 0..<board.width {
+            guard let name = BoardPoint(row: row, column: column)
+                .coordinate(width: board.width, height: board.height) else { continue }
+            let marked = board.removedStones?.contains([row, column]) == true
+            switch board[row, column] {
+            case .hasStone(let color):
+                if color == .black { black.append(name) } else { white.append(name) }
+                if marked { dead.append(name) }
+            case .empty:
+                if marked { neutral.append(name) }
+            }
+        }
+        self.black = black.joined(separator: ", ")
+        self.white = white.joined(separator: ", ")
+        self.dead = dead.joined(separator: ", ")
+        self.neutral = neutral.joined(separator: ", ")
     }
 }
 

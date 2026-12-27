@@ -5,13 +5,50 @@
 
 import SwiftUI
 
+private func coordinateInstruction(on board: BoardPosition) -> Text {
+    let upperRight = BoardPoint(row: 0, column: board.width - 1)
+        .coordinate(width: board.width, height: board.height) ?? ""
+    return Text("A1 is at the bottom left. The top right is \(upperRight). Skip the letter I.")
+}
+
+/// Return reads the latest field value, including when typing and
+/// pressing Return before SwiftUI next updates the button state.
+private struct CoordinateField: View {
+    @Binding var input: String
+    let message: Text
+    let submit: () -> Bool
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextField("Coordinate", text: $input, prompt: Text(verbatim: "D4").fieldExample())
+                .textFieldStyle(.roundedBorder)
+                .font(.body.monospaced())
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.characters)
+                .submitLabel(.done)
+                .focused($focused)
+                .onSubmit {
+                    if !submit() { Task { @MainActor in focused = true } }
+                }
+                .accessibilityHint(message)
+                .accessibilityIdentifier("game.coordinate.field")
+            message
+                .font(.callout)
+                .systemSecondaryText()
+                .frame(minHeight: 38, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .onAppear { focused = true }
+    }
+}
+
 /// A keyboard alternative to clicking the board. The position is the
 /// original, the marker is a preview, and neither can send a move.
 struct BoardCoordinateEntry: View {
     let request: BoardCoordinateRequest
     let choose: (String) -> Void
     @Environment(\.dismiss) private var dismiss
-    @FocusState private var focused: Bool
     @State private var input = ""
 
     private var board: BoardPosition { request.position }
@@ -25,14 +62,8 @@ struct BoardCoordinateEntry: View {
         return [[board.height - point.row - 1, point.column]]
     }
 
-    private var instruction: Text {
-        let upperRight = BoardPoint(row: 0, column: board.width - 1)
-            .coordinate(width: board.width, height: board.height) ?? ""
-        return Text("A1 is at the bottom left. The top right is \(upperRight). Skip the letter I.")
-    }
-
     private func status(legal: Bool) -> Text {
-        guard !input.isEmpty else { return instruction }
+        guard !input.isEmpty else { return coordinateInstruction(on: board) }
         guard let point, let name = point.coordinate(width: board.width, height: board.height) else {
             return Text("Enter a coordinate on this board.")
         }
@@ -58,30 +89,10 @@ struct BoardCoordinateEntry: View {
                     .accessibilityHidden(true)
                 EmptyView()
             }
-            VStack(alignment: .leading, spacing: 6) {
-                TextField("Coordinate", text: $input, prompt: Text(verbatim: "D4").fieldExample())
-                    .textFieldStyle(.roundedBorder)
-                    .font(.body.monospaced())
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.characters)
-                    .submitLabel(.done)
-                    .focused($focused)
-                    .onSubmit {
-                        // Read the edited value here. Return ends editing
-                        // even when the default button is disabled.
-                        guard request.candidate(input) != nil else {
-                            Task { @MainActor in focused = true }
-                            return
-                        }
-                        choose(input)
-                    }
-                    .accessibilityHint(status(legal: legal))
-                    .accessibilityIdentifier("game.coordinate.field")
-                status(legal: legal)
-                    .font(.callout)
-                    .systemSecondaryText()
-                    .frame(minHeight: 38, alignment: .topLeading)
-                    .fixedSize(horizontal: false, vertical: true)
+            CoordinateField(input: $input, message: status(legal: legal)) {
+                guard request.candidate(input) != nil else { return false }
+                choose(input)
+                return true
             }
             HStack {
                 Spacer()
@@ -100,19 +111,152 @@ struct BoardCoordinateEntry: View {
         .padding(24)
         .frame(idealWidth: 396, maxWidth: 460)
         .presentationSizing(.fitted)
-        .onAppear { focused = true }
+    }
+}
+
+/// Scoring can affect more than the entered point. Return goes to a
+/// separate review, with no default button that can send the change.
+struct ScoringCoordinateEntry: View {
+    let board: BoardPosition
+    let send: (ScoringSelection) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var input = ""
+    @State private var option: StoneRemovalOption
+    @State private var review: ScoringSelection?
+    @AccessibilityFocusState private var readingReview: Bool
+
+    init(board: BoardPosition, option: StoneRemovalOption, send: @escaping (ScoringSelection) -> Void) {
+        self.board = board
+        _option = State(initialValue: option)
+        self.send = send
+    }
+
+    private var selection: ScoringSelection? {
+        ScoringSelection(coordinate: input, option: option, on: board)
+    }
+
+    private func action(for change: ScoringSelection) -> Text {
+        switch change.state {
+        case .empty:
+            return change.restoring ? Text("Clear neutral marks") : Text("Mark as neutral")
+        case .hasStone(let color):
+            let stones = color == .black ? Text("Black") : Text("White")
+            let edit = change.restoring ? Text("Mark as alive") : Text("Mark as dead")
+            return Text("\(stones) · \(edit)")
+        }
+    }
+
+    private func status(for change: ScoringSelection?) -> Text {
+        guard !input.isEmpty else { return coordinateInstruction(on: board) }
+        guard let change else { return Text("Enter a coordinate on this board.") }
+        return Text("\(action(for: change)) · \(Text("Intersections (\(change.points.count))"))")
+    }
+
+    private func showReview() -> Bool {
+        guard review == nil, let selection else { return false }
+        review = selection
+        return true
+    }
+
+    private func diagram(_ proposal: ScoringSelection?) -> some View {
+        let marks = proposal?.points.map { [board.height - $0[0] - 1, $0[1]] } ?? []
+        return BoardView(boardPosition: board, showsCoordinate: true, highlightCoordinates: marks)
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func reviewDetails(_ change: ScoringSelection) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            action(for: change).font(.headline)
+            Text("Intersections (\(change.points.count))")
+                .font(.callout)
+                .systemSecondaryText()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityFocused($readingReview)
+        .accessibilityIdentifier("game.scoring.summary")
+        .onAppear { readingReview = true }
+        ScrollView {
+            Text(verbatim: change.coordinates(on: board))
+                .font(.body.monospaced())
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("game.scoring.points")
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: 64)
+    }
+
+    var body: some View {
+        let proposal = review ?? selection
+        VStack(alignment: .leading, spacing: 14) {
+            Group {
+                if review == nil { Text("Enter Coordinate") }
+                else { Text("Review Scoring Change") }
+            }
+            .font(.title2.bold())
+            .accessibilityAddTraits(.isHeader)
+            .fixedSize(horizontal: false, vertical: true)
+            ViewThatFits(in: .vertical) {
+                diagram(proposal).frame(height: 262)
+                diagram(proposal).frame(height: 184)
+                EmptyView()
+            }
+            if let review {
+                reviewDetails(review)
+            } else {
+                Picker("Stone removal option", selection: $option) {
+                    Text("Toggle group").tag(StoneRemovalOption.toggleGroup)
+                    Text("Toggle single point").tag(StoneRemovalOption.toggleSinglePoint)
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("game.scoring.scope")
+                CoordinateField(input: $input, message: status(for: proposal), submit: showReview)
+            }
+            HStack {
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("game.scoring.cancel")
+                Spacer()
+                if let review {
+                    Button("Back") { self.review = nil }
+                        .accessibilityIdentifier("game.scoring.back")
+                    Button("Send Change") { send(review) }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .help("Send Change (⌘↩)")
+                        .accessibilityIdentifier("game.scoring.send")
+                } else {
+                    Button("Review Change") { _ = showReview() }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(proposal == nil)
+                        .accessibilityIdentifier("game.scoring.review")
+                }
+            }
+            #if targetEnvironment(macCatalyst)
+            .tint(SurroundTheme.standard.prominentActionFill)
+            #endif
+        }
+        .padding(24)
+        .frame(idealWidth: 410, maxWidth: 480)
+        .presentationSizing(.fitted)
     }
 }
 
 /// The canvas has no text of its own. Keep one accessible board, with
 /// adjustable rows, instead of putting up to 625 points in the tab order.
 struct BoardReading: View {
-    let position: BoardPosition
+    @ObservedObject var position: BoardPosition
     let pending: Move?
     let showsPreview: Bool
     let testValue: String?
     let enterCoordinate: (() -> Void)?
     var identifier = SurroundUITestContract.AccessibilityID.gameBoard
+    var scoring = false
     @State private var rowNumber = 0
 
     private func coordinate(for move: Move?) -> String? {
@@ -124,6 +268,7 @@ struct BoardReading: View {
         let number = pending == nil ? position.lastMoveNumber
             : position.previousPosition?.lastMoveNumber ?? position.lastMoveNumber
         let size = Text("\(position.width) by \(position.height), move \(number)")
+        if scoring { return Text("\(size), scoring") }
         if let pending = coordinate(for: pending) {
             return Text("\(size), pending stone at \(pending)")
         }
@@ -134,23 +279,17 @@ struct BoardReading: View {
         return size
     }
 
-    private func stones(in row: Int, color: StoneColor) -> String {
-        (0..<position.width).compactMap { column in
-            guard position[row, column] == .hasStone(color) else { return nil }
-            return BoardPoint(row: row, column: column).coordinate(width: position.width, height: position.height)
-        }.joined(separator: ", ")
-    }
-
     private var value: Text {
         if let testValue { return Text(verbatim: testValue) }
-        guard rowNumber > 0, rowNumber <= position.height else { return overview }
-        let row = position.height - rowNumber
-        let black = stones(in: row, color: .black)
-        let white = stones(in: row, color: .white)
-        if black.isEmpty && white.isEmpty { return Text("Row \(rowNumber), empty") }
-        if black.isEmpty { return Text("Row \(rowNumber), White at \(white)") }
-        if white.isEmpty { return Text("Row \(rowNumber), Black at \(black)") }
-        return Text("Row \(rowNumber), Black at \(black), White at \(white)")
+        guard let row = BoardRowReading(rowNumber: rowNumber, on: position) else { return overview }
+        var description: Text
+        if row.black.isEmpty && row.white.isEmpty { description = Text("Row \(rowNumber), empty") }
+        else if row.black.isEmpty { description = Text("Row \(rowNumber), White at \(row.white)") }
+        else if row.white.isEmpty { description = Text("Row \(rowNumber), Black at \(row.black)") }
+        else { description = Text("Row \(rowNumber), Black at \(row.black), White at \(row.white)") }
+        if !row.dead.isEmpty { description = Text("\(description), marked dead at \(row.dead)") }
+        if !row.neutral.isEmpty { description = Text("\(description), neutral points at \(row.neutral)") }
+        return description
     }
 
     var body: some View {
@@ -161,7 +300,8 @@ struct BoardReading: View {
             .accessibilityIdentifier(identifier)
             .accessibilityLabel(showsPreview ? Text("Board preview") : Text("Go board"))
             .accessibilityValue(value)
-            .accessibilityHint("Adjust to read the stones on each row.")
+            .accessibilityHint(scoring ? Text("Adjust to hear stones and scoring marks by row.")
+                                       : Text("Adjust to read the stones on each row."))
             .accessibilityAdjustableAction { direction in
                 switch direction {
                 case .increment: rowNumber = rowNumber < position.height ? rowNumber + 1 : 0

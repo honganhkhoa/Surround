@@ -58,8 +58,14 @@ clicks and taps. Escape clears it first, then exits Zen mode. Text fields keep
 their normal editing keys. Pass, resignation, cancellation and accepting
 removed stones each require confirmation.
 
+During scoring, either player can use ⌘L to select a group or a single
+point. Press Return to review the affected intersections. Escape cancels.
+**Send Change** (⌘Return) updates the marks. Accepting the score is a
+separate step. If the proposal changes, reopen it to review the new marks.
+
 VoiceOver reads the board as one element. Adjust its value to hear the
-stones on each row. The board also offers coordinate entry on your turn.
+stones on each row, including dead stones and neutral points. The board
+also offers coordinate entry on your turn and during scoring.
 On Mac, try it in **Help ▸ Demo Game**. Use the keyboard button below the
 board or press ⌘L. You can play both colors locally, even while signed out.
 

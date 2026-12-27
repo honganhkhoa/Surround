@@ -462,7 +462,8 @@ struct SingleGameView: View {
         return BoardReading(position: preview ?? pendingPosition ?? game.currentPosition,
                             pending: preview == nil ? pendingMove : nil, showsPreview: preview != nil,
                             testValue: testBoardValue,
-                            enterCoordinate: acceptsEntry ? { controls.perform(.enterCoordinate) } : nil)
+                            enterCoordinate: acceptsEntry ? { controls.perform(.enterCoordinate) } : nil,
+                            scoring: preview == nil && game.gamePhase == .stoneRemoval)
     }
 
     private var testBoardValue: String? {
@@ -1450,7 +1451,9 @@ struct SingleGameView: View {
             game: game,
             pendingMove: $pendingMove,
             pendingPosition: $pendingPosition,
-            showsLivePosition: isChatRouteActive && !showsAnalysisPanel && !showsChatPreview
+            showsLivePosition: isChatRouteActive && !showsAnalysisPanel && !showsChatPreview,
+            stoneRemovalOption: stoneRemovalOption,
+            stoneRemovalSelection: stoneRemovalSelection
         ))
         .onChange(of: isChatRouteActive) { _, _ in tellChatWhetherItShows() }
         #if SURROUND_ANIMATION_DIAGNOSTICS
