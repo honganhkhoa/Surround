@@ -39,14 +39,37 @@ struct BoardHitGrid: Equatable {
     }
 }
 
+enum StoneRemovalOption: Int {
+    case toggleGroup
+    case toggleSinglePoint
+}
+
 /// Keep a press tied to the position and grid where it began. SwiftUI
 /// may continue sending drag updates after the window or game changes.
 enum BoardPress: Equatable {
+    enum Action: Equatable {
+        case play(allowsSelfCapture: Bool)
+        case score(StoneRemovalOption, removed: Set<[Int]>)
+    }
+
     struct Target: Equatable {
         let position: ObjectIdentifier
         let frame: CGRect
         let grid: BoardHitGrid
-        let allowsSelfCapture: Bool
+        let action: Action
+
+        /// The opponent can edit the proposal without replacing the
+        /// position. Recheck it here even before SwiftUI redraws.
+        func scoringPoints(at point: BoardPoint?, on board: BoardPosition) -> Set<[Int]>? {
+            guard let point, position == ObjectIdentifier(board),
+                  case let .score(option, removed) = action,
+                  removed == (board.removedStones ?? []),
+                  (0..<board.height).contains(point.row), (0..<board.width).contains(point.column) else { return nil }
+            switch option {
+            case .toggleGroup: return board.groupForStoneRemoval(atRow: point.row, column: point.column)
+            case .toggleSinglePoint: return [[point.row, point.column]]
+            }
+        }
     }
 
     case idle, tracking(Target), cancelled

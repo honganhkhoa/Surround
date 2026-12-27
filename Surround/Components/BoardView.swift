@@ -15,11 +15,6 @@ func stoneSize(geometry: GeometryProxy, boardSize: Int, displayScale: CGFloat) -
     )
 }
 
-enum StoneRemovalOption: Int {
-    case toggleGroup
-    case toggleSinglePoint
-}
-
 #if DEBUG
 /// Draw the production interaction layers deterministically in the audit.
 /// Gestures and game state continue to use their normal bindings.
@@ -172,14 +167,15 @@ private struct BoardPointerPreview: ViewModifier {
                     }
                 }
                 .onContinuousHover { phase in
-                    guard let target, case .active(let location) = phase,
+                    guard let target, case .play(let allowsSelfCapture) = target.action,
+                          case .active(let location) = phase,
                           let point = target.grid.point(at: location) else {
                         clear()
                         return
                     }
                     guard point != candidate else { return }
                     candidate = point
-                    legal = point.placement(on: board, allowsSelfCapture: target.allowsSelfCapture) != nil
+                    legal = point.placement(on: board, allowsSelfCapture: allowsSelfCapture) != nil
                 }
                 .onChange(of: target) { _, _ in clear() }
                 .onDisappear(perform: clear)
@@ -194,6 +190,48 @@ private struct BoardPointerPreview: ViewModifier {
     }
 }
 #endif
+
+/// Both play and scoring use the release location. Hover feedback can
+/// lag the last drag event and must never decide which action gets sent.
+private struct BoardPressGesture: ViewModifier {
+    let target: BoardPress.Target?
+    let changed: (BoardPoint?) -> Void
+    let ended: (BoardPoint?) -> Void
+    let clear: () -> Void
+    @GestureState private var pressing = false
+    @State private var press = BoardPress.idle
+
+    func body(content: Content) -> some View {
+        content
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($pressing) { _, active, _ in active = true }
+                    .onChanged { value in
+                        guard press.update(on: target) else { return }
+                        changed(target?.grid.point(at: value.location))
+                    }
+                    .onEnded { value in
+                        defer { clear() }
+                        guard press.end(on: target) else { return }
+                        ended(target?.grid.point(at: value.location))
+                    }
+            )
+            .onChange(of: target) { _, updated in
+                if press != .idle && !press.update(on: updated) { clear() }
+            }
+            .onChange(of: pressing) { _, active in
+                // A system interruption can end a gesture without onEnded.
+                if !active { cancel() }
+            }
+            .onDisappear(perform: cancel)
+    }
+
+    private func cancel() {
+        guard press != .idle else { return }
+        press = .idle
+        clear()
+    }
+}
 
 struct Goban: View {
     @Environment(\.displayScale) private var displayScale
@@ -221,8 +259,6 @@ struct Goban: View {
 
     @Setting(.hapticsFeedback) var hapticsFeedbback: Bool
     @Environment(\.scenePhase) private var scenePhase
-    @GestureState private var pressing = false
-    @State private var press = BoardPress.idle
 
     private func clearFeedback() {
         highlightedRow = -1
@@ -239,7 +275,7 @@ struct Goban: View {
         let target = pointerBoard.flatMap { board -> BoardPress.Target? in
             guard scenePhase == .active else { return nil }
             return BoardPress.Target(position: ObjectIdentifier(board), frame: geometry.frame(in: .global),
-                                     grid: hitGrid, allowsSelfCapture: allowsSelfCapture)
+                                     grid: hitGrid, action: .play(allowsSelfCapture: allowsSelfCapture))
         }
         let padded = appearance.gridStyle.usesPaddedCells(at: size)
         let engraved = appearance.gridStyle.usesEngraving(at: size)
@@ -397,57 +433,30 @@ struct Goban: View {
         .modifier(BoardPointerPreview(board: pointerBoard,
                                       target: hasPendingStone || hoveredPoint.wrappedValue != nil ? nil : target))
         #endif
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .updating($pressing) { _, active, _ in active = true }
-                .onChanged({ value in
-                    guard press.update(on: target) else { return }
-                    #if MAIN_APP
-                    if self.selectionFeedbackGenerator == nil && self.hapticsFeedbback {
-                        self.selectionFeedbackGenerator = SystemPlatformServices.shared
-                            .makeSelectionFeedbackGenerator()
-                        BoardTouchHaptics().touchBegan()
-                    }
-                    #endif
-                    _ = selectPoint(nil)
-                    let point = hitGrid.point(at: value.location)
-                    highlightedRow = point?.row ?? -1
-                    highlightedColumn = point?.column ?? -1
-                    if let point {
-                        if hoveredPoint.wrappedValue != point {
-                            hoveredPoint.wrappedValue = point
-                            #if MAIN_APP
-                            self.selectionFeedbackGenerator?.selectionChanged()
-                            #endif
-                        }
-                    } else {
-                        hoveredPoint.wrappedValue = nil
-                    }
-                })
-                .onEnded { value in
-                    defer { clearFeedback() }
-                    guard press.end(on: target) else { return }
-                    let point = hitGrid.point(at: value.location)
-                    // A quick tap can end before hover validation is rendered.
-                    // Commit the release point directly instead of consulting that state.
-                    let didSelectPoint = selectPoint(point)
-                    #if MAIN_APP
-                    if self.hapticsFeedbback {
-                        BoardTouchHaptics().touchEnded(placingPendingStone: didSelectPoint)
-                    }
-                    #endif
-                }
-        )
-        .onChange(of: target) { _, updated in
-            if press != .idle && !press.update(on: updated) { clearFeedback() }
-        }
-        .onChange(of: pressing) { _, active in
-            // A system interruption can end the gesture without onEnded.
-            if !active && press != .idle {
-                press = .idle
-                clearFeedback()
+        .modifier(BoardPressGesture(target: target, changed: { point in
+            #if MAIN_APP
+            if selectionFeedbackGenerator == nil && hapticsFeedbback {
+                selectionFeedbackGenerator = SystemPlatformServices.shared.makeSelectionFeedbackGenerator()
+                BoardTouchHaptics().touchBegan()
             }
-        }
+            #endif
+            _ = selectPoint(nil)
+            highlightedRow = point?.row ?? -1
+            highlightedColumn = point?.column ?? -1
+            if hoveredPoint.wrappedValue != point {
+                hoveredPoint.wrappedValue = point
+                #if MAIN_APP
+                if point != nil { selectionFeedbackGenerator?.selectionChanged() }
+                #endif
+            }
+        }, ended: { point in
+            let didSelectPoint = selectPoint(point)
+            #if MAIN_APP
+            if hapticsFeedbback {
+                BoardTouchHaptics().touchEnded(placingPendingStone: didSelectPoint)
+            }
+            #endif
+        }, clear: clearFeedback))
     }
 }
 
@@ -1614,7 +1623,8 @@ struct StoneRemovalOverlay: View {
     var geometry: GeometryProxy
     @Binding var highlightedRow: Int
     @Binding var highlightedColumn: Int
-    @State var hoveredGroup = Set<[Int]>()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var hoveredGroup = Set<[Int]>()
     var stoneRemovalSelectedPoints: Binding<Set<[Int]>> = .constant(Set<[Int]>())
 
     var body: some View {
@@ -1622,6 +1632,11 @@ struct StoneRemovalOverlay: View {
         let height = boardPosition.height
         let size = stoneSize(geometry: geometry, boardSize: max(width, height), displayScale: displayScale)
         let marker = StoneMarkerGeometry(cellSize: size)
+        let target = scenePhase == .active ? BoardPress.Target(
+            position: ObjectIdentifier(boardPosition), frame: geometry.frame(in: .global),
+            grid: BoardHitGrid(width: width, height: height, cell: size),
+            action: .score(stoneRemovalOption, removed: boardPosition.removedStones ?? [])
+        ) : nil
 
         let toBeRemovedPath = CGMutablePath()
         let toBeAddedPath = CGMutablePath()
@@ -1671,41 +1686,27 @@ struct StoneRemovalOverlay: View {
         }
         .frame(width: size * CGFloat(width), height: size * CGFloat(height))
         .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged({ value in
-                    let newRow = Int((value.location.y / size - 0.5).rounded())
-                    let newColumn = Int((value.location.x / size - 0.5).rounded())
-                    
-                    if newColumn >= 0 && newColumn < width && newRow >= 0 && newRow < height {
-                        if newRow != highlightedRow || newColumn != highlightedColumn {
-                            highlightedRow = newRow
-                            highlightedColumn = newColumn
-                            if !hoveredGroup.contains([newRow, newColumn]) {
-                                if stoneRemovalOption == .toggleGroup {
-                                    hoveredGroup = self.boardPosition.groupForStoneRemoval(atRow: newRow, column: newColumn)
-                                } else {
-                                    hoveredGroup = Set<[Int]>([[newRow, newColumn]])
-                                }
-                            }
-                        }
-                    } else {
-                        highlightedRow = -1
-                        highlightedColumn = -1
-                        hoveredGroup.removeAll()
-                    }
-                })
-                .onEnded { _ in
-                    stoneRemovalSelectedPoints.wrappedValue = hoveredGroup
-                    highlightedRow = -1
-                    highlightedColumn = -1
-                }
-        )
-        .onChange(of: stoneRemovalSelectedPoints.wrappedValue) { _, newSelectedPoints in
-            if newSelectedPoints.count == 0 {
-                hoveredGroup.removeAll()
+        .modifier(BoardPressGesture(target: target, changed: { point in
+            guard let point else {
+                clearFeedback()
+                return
             }
-        }
+            guard point.row != highlightedRow || point.column != highlightedColumn else { return }
+            highlightedRow = point.row
+            highlightedColumn = point.column
+            if !hoveredGroup.contains([point.row, point.column]) {
+                hoveredGroup = target?.scoringPoints(at: point, on: boardPosition) ?? []
+            }
+        }, ended: { point in
+            guard let group = target?.scoringPoints(at: point, on: boardPosition), !group.isEmpty else { return }
+            stoneRemovalSelectedPoints.wrappedValue = group
+        }, clear: clearFeedback))
+    }
+
+    private func clearFeedback() {
+        highlightedRow = -1
+        highlightedColumn = -1
+        hoveredGroup.removeAll()
     }
 }
 

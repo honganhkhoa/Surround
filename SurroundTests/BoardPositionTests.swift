@@ -64,7 +64,7 @@ class BoardPositionTests: XCTestCase {
         func target(_ position: BoardPosition, cell: CGFloat = 28, x: CGFloat = 0,
                     selfCapture: Bool = false) -> BoardPress.Target {
             BoardPress.Target(position: ObjectIdentifier(position), frame: CGRect(x: x, y: 0, width: 532, height: 532),
-                              grid: BoardHitGrid(width: 19, height: 19, cell: cell), allowsSelfCapture: selfCapture)
+                              grid: BoardHitGrid(width: 19, height: 19, cell: cell), action: .play(allowsSelfCapture: selfCapture))
         }
 
         let start = target(board)
@@ -86,6 +86,38 @@ class BoardPositionTests: XCTestCase {
         XCTAssertTrue(press.update(on: start))
         XCTAssertTrue(press.update(on: start))
         XCTAssertTrue(press.end(on: start))
+    }
+
+    func testScoringUsesTheReleasePointAndDropsAChangedProposal() {
+        let board = Self.position(fromVisualStrings: ["bbw", "--w"])
+        let grid = BoardHitGrid(width: 3, height: 2, cell: 28)
+        func scoring(_ option: StoneRemovalOption = .toggleGroup) -> BoardPress.Target {
+            BoardPress.Target(position: ObjectIdentifier(board),
+                              frame: CGRect(x: 12, y: 18, width: 84, height: 56), grid: grid,
+                              action: .score(option, removed: board.removedStones ?? []))
+        }
+        let group = scoring(), single = scoring(.toggleSinglePoint)
+        let black = grid.point(at: CGPoint(x: 14, y: 14))
+        let white = grid.point(at: CGPoint(x: 70, y: 42))
+        XCTAssertEqual(group.scoringPoints(at: black, on: board), [[0, 0], [0, 1]])
+        XCTAssertEqual(group.scoringPoints(at: white, on: board), [[0, 2], [1, 2]])
+        XCTAssertEqual(single.scoringPoints(at: white, on: board), [[1, 2]])
+        XCTAssertEqual(group.scoringPoints(at: BoardPoint(row: 1, column: 0), on: board), [[1, 0], [1, 1]])
+        XCTAssertNil(group.scoringPoints(at: grid.point(at: CGPoint(x: 84, y: 42)), on: board))
+        XCTAssertNil(group.scoringPoints(at: black, on: BoardPosition(width: 3, height: 2)))
+
+        var press = BoardPress.idle
+        XCTAssertTrue(press.update(on: group))
+        XCTAssertFalse(press.end(on: single), "A different removal tool requires a new gesture.")
+        XCTAssertTrue(press.update(on: group))
+        board.removedStones = [[0, 0]]
+        XCTAssertNil(group.scoringPoints(at: black, on: board), "The same object now holds a different proposal.")
+        XCTAssertFalse(press.end(on: scoring()))
+        XCTAssertEqual(scoring().scoringPoints(at: black, on: board), [[0, 0]])
+        XCTAssertTrue(press.update(on: scoring()))
+        XCTAssertFalse(press.update(on: nil))
+        XCTAssertFalse(press.end(on: scoring()), "Returning to the window cannot send the interrupted edit.")
+        XCTAssertEqual(board.removedStones, [[0, 0]])
     }
 
     func testPreviewChecksLegalityWithoutAlteringThePosition() throws {
