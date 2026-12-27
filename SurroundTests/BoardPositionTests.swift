@@ -58,6 +58,36 @@ class BoardPositionTests: XCTestCase {
         XCTAssertNil(BoardHitGrid(width: 9, height: 9, cell: 8).point(at: CGPoint(x: CGFloat.nan, y: 1)))
     }
 
+    func testBoardPressMustFinishOnItsOriginalGridAndPosition() {
+        let board = BoardPosition(width: 19, height: 19)
+        let other = BoardPosition(width: 19, height: 19)
+        func target(_ position: BoardPosition, cell: CGFloat = 28, x: CGFloat = 0,
+                    selfCapture: Bool = false) -> BoardPress.Target {
+            BoardPress.Target(position: ObjectIdentifier(position), frame: CGRect(x: x, y: 0, width: 532, height: 532),
+                              grid: BoardHitGrid(width: 19, height: 19, cell: cell), allowsSelfCapture: selfCapture)
+        }
+
+        let start = target(board)
+        var press = BoardPress.idle
+        XCTAssertFalse(press.end(on: start))
+        XCTAssertTrue(press.update(on: start))
+        XCTAssertTrue(press.end(on: start), "A quick click only needs one drag update.")
+        let changes: [BoardPress.Target?] = [
+            target(other), target(board, cell: 28.5), target(board, x: 280), target(board, selfCapture: true), nil
+        ]
+        for replacement in changes {
+            XCTAssertTrue(press.update(on: start))
+            XCTAssertFalse(press.end(on: replacement))
+            XCTAssertTrue(press.update(on: start))
+            XCTAssertFalse(press.update(on: replacement))
+            XCTAssertFalse(press.update(on: start), "Resizing back must not revive a cancelled gesture.")
+            XCTAssertFalse(press.end(on: start))
+        }
+        XCTAssertTrue(press.update(on: start))
+        XCTAssertTrue(press.update(on: start))
+        XCTAssertTrue(press.end(on: start))
+    }
+
     func testPreviewChecksLegalityWithoutAlteringThePosition() throws {
         let original = ["--wb-", "-w-wb", "--wb-"]
         let board = Self.position(fromVisualStrings: original)

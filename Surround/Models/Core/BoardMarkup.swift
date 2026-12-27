@@ -3,6 +3,7 @@
 //  Surround
 //
 
+import CoreGraphics
 import Foundation
 
 struct BoardPoint: Hashable, Comparable {
@@ -35,6 +36,34 @@ struct BoardHitGrid: Equatable {
 
     func center(of point: BoardPoint) -> CGPoint {
         CGPoint(x: (CGFloat(point.column) + 0.5) * cell, y: (CGFloat(point.row) + 0.5) * cell)
+    }
+}
+
+/// Keep a press tied to the position and grid where it began. SwiftUI
+/// may continue sending drag updates after the window or game changes.
+enum BoardPress: Equatable {
+    struct Target: Equatable {
+        let position: ObjectIdentifier
+        let frame: CGRect
+        let grid: BoardHitGrid
+        let allowsSelfCapture: Bool
+    }
+
+    case idle, tracking(Target), cancelled
+
+    mutating func update(on target: Target?) -> Bool {
+        if case .idle = self, let target { self = .tracking(target) }
+        guard case .tracking(let original) = self, original == target else {
+            self = .cancelled
+            return false
+        }
+        return true
+    }
+
+    mutating func end(on target: Target?) -> Bool {
+        defer { self = .idle }
+        guard case .tracking(let original) = self else { return false }
+        return original == target
     }
 }
 

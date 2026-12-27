@@ -51,8 +51,9 @@ work on an iPad with a hardware keyboard.
 
 Hover over a legal point to preview a stone. Click the point or choose
 **Game ▸ Enter Coordinate…** and enter a point such as D4. A1 is at the
-bottom left and the letters skip I. Typing a coordinate always leaves a
-stone for you to review, even if you enabled automatic submission for
+bottom left and the letters skip I. If the board moves, resizes or changes
+position during a drag, release and choose the point again. Typing a coordinate
+always leaves a stone for you to review, even if you enabled automatic submission for
 clicks and taps. Escape clears it first, then exits Zen mode. Text fields keep
 their normal editing keys. Pass, resignation, cancellation and accepting
 removed stones each require confirmation.

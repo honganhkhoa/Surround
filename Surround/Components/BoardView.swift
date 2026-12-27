@@ -149,30 +149,17 @@ private struct FeltBoardRim: View, Equatable {
 /// The pointer owns a candidate intersection only. In particular it has
 /// no binding to the pending position that can trigger automatic submission.
 private struct BoardPointerPreview: ViewModifier {
-    let grid: BoardHitGrid
     let board: BoardPosition?
-    let allowsSelfCapture: Bool
-    let suppressed: Bool
-    @Environment(\.scenePhase) private var scenePhase
+    let target: BoardPress.Target?
     @Environment(\.boardAppearance) private var appearance
     @State private var candidate: BoardPoint?
     @State private var legal = false
 
-    private struct Context: Equatable {
-        let position: ObjectIdentifier
-        let grid: BoardHitGrid
-        let allowsSelfCapture: Bool
-        let active: Bool
-    }
-
     func body(content: Content) -> some View {
         if let board, WindowCommandHost.isSupported {
-            let active = !suppressed && scenePhase == .active
-            let context = Context(position: ObjectIdentifier(board), grid: grid,
-                                  allowsSelfCapture: allowsSelfCapture, active: active)
             content
                 .overlay(alignment: .topLeading) {
-                    if active, legal, let candidate {
+                    if let grid = target?.grid, legal, let candidate {
                         let diameter = max(0, grid.cell - 2 * appearance.stonePadding(at: grid.cell))
                         let detailed = usesDetailedStoneRendering(at: grid.cell)
                         Stone(color: board.nextToMove, shadowRadius: detailed ? 1 : 0)
@@ -185,16 +172,16 @@ private struct BoardPointerPreview: ViewModifier {
                     }
                 }
                 .onContinuousHover { phase in
-                    guard active, case .active(let location) = phase,
-                          let point = grid.point(at: location) else {
+                    guard let target, case .active(let location) = phase,
+                          let point = target.grid.point(at: location) else {
                         clear()
                         return
                     }
                     guard point != candidate else { return }
                     candidate = point
-                    legal = point.placement(on: board, allowsSelfCapture: allowsSelfCapture) != nil
+                    legal = point.placement(on: board, allowsSelfCapture: target.allowsSelfCapture) != nil
                 }
-                .onChange(of: context) { _, _ in clear() }
+                .onChange(of: target) { _, _ in clear() }
                 .onDisappear(perform: clear)
         } else {
             content
@@ -233,10 +220,27 @@ struct Goban: View {
     #endif
 
     @Setting(.hapticsFeedback) var hapticsFeedbback: Bool
-    
+    @Environment(\.scenePhase) private var scenePhase
+    @GestureState private var pressing = false
+    @State private var press = BoardPress.idle
+
+    private func clearFeedback() {
+        highlightedRow = -1
+        highlightedColumn = -1
+        hoveredPoint.wrappedValue = nil
+        #if MAIN_APP
+        selectionFeedbackGenerator = nil
+        #endif
+    }
+
     var body: some View {
         let size = stoneSize(geometry: geometry, boardSize: max(width, height), displayScale: displayScale)
         let hitGrid = BoardHitGrid(width: width, height: height, cell: size)
+        let target = pointerBoard.flatMap { board -> BoardPress.Target? in
+            guard scenePhase == .active else { return nil }
+            return BoardPress.Target(position: ObjectIdentifier(board), frame: geometry.frame(in: .global),
+                                     grid: hitGrid, allowsSelfCapture: allowsSelfCapture)
+        }
         let padded = appearance.gridStyle.usesPaddedCells(at: size)
         let engraved = appearance.gridStyle.usesEngraving(at: size)
         let engravedInk = engraved ? appearance.engravedInk : nil
@@ -390,12 +394,14 @@ struct Goban: View {
         .frame(width: size * CGFloat(width), height: size * CGFloat(height))
         .contentShape(Rectangle())
         #if MAIN_APP
-        .modifier(BoardPointerPreview(grid: hitGrid, board: pointerBoard, allowsSelfCapture: allowsSelfCapture,
-                                      suppressed: hasPendingStone || hoveredPoint.wrappedValue != nil))
+        .modifier(BoardPointerPreview(board: pointerBoard,
+                                      target: hasPendingStone || hoveredPoint.wrappedValue != nil ? nil : target))
         #endif
         .gesture(
             DragGesture(minimumDistance: 0)
+                .updating($pressing) { _, active, _ in active = true }
                 .onChanged({ value in
+                    guard press.update(on: target) else { return }
                     #if MAIN_APP
                     if self.selectionFeedbackGenerator == nil && self.hapticsFeedbback {
                         self.selectionFeedbackGenerator = SystemPlatformServices.shared
@@ -419,21 +425,29 @@ struct Goban: View {
                     }
                 })
                 .onEnded { value in
+                    defer { clearFeedback() }
+                    guard press.end(on: target) else { return }
                     let point = hitGrid.point(at: value.location)
                     // A quick tap can end before hover validation is rendered.
                     // Commit the release point directly instead of consulting that state.
                     let didSelectPoint = selectPoint(point)
-                    highlightedRow = -1
-                    highlightedColumn = -1
-                    hoveredPoint.wrappedValue = nil
                     #if MAIN_APP
                     if self.hapticsFeedbback {
                         BoardTouchHaptics().touchEnded(placingPendingStone: didSelectPoint)
                     }
-                    self.selectionFeedbackGenerator = nil
                     #endif
                 }
         )
+        .onChange(of: target) { _, updated in
+            if press != .idle && !press.update(on: updated) { clearFeedback() }
+        }
+        .onChange(of: pressing) { _, active in
+            // A system interruption can end the gesture without onEnded.
+            if !active && press != .idle {
+                press = .idle
+                clearFeedback()
+            }
+        }
     }
 }
 

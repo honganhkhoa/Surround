@@ -1185,6 +1185,12 @@ selectors with the signed Mac command above.
 -only-testing:SurroundUITests/SurroundUITests/testMacOpenGameLinkValidatesTheHostBeforeNavigating
 ```
 
+The Mac hover test checks the same point before and after a window resize.
+`BoardPositionTests.testBoardPressMustFinishOnItsOriginalGridAndPosition`
+covers a change *during* a press, including a return to the original size.
+On a simulator, `testAnalyzeBoardQuickTaps` and `testAnalyzeBoardDragOutsideCancels`
+cover a quick release and a drag off the board.
+
 On the plain offline fixture, add `--surround-ui-incoming-game-chat` to
 enable Receive Game Chat in the Superchat (Debug) menu. Control-Option-
 Command-G delivers a variation, then a reply. The pointer test checks
