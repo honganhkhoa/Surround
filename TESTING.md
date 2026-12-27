@@ -1200,6 +1200,7 @@ selectors with the signed Mac command above.
 -only-testing:SurroundUITests/SurroundUITests/testMacMovesAnalysisOnlyWhenNoPendingStoneOrDraftWouldBeLost \
 -only-testing:SurroundUITests/SurroundUITests/testMacNarrowGameWindowPreservesTheBoardAndLeavesHomeAlone \
 -only-testing:SurroundUITests/SurroundUITests/testMacMovesTheLiveDemoWithItsTrialAndUnsubmittedStone \
+-only-testing:SurroundUITests/SurroundUITests/testScoringCoordinatesReviewEveryPointAndOnlySendAnExplicitEdit \
 -only-testing:SurroundUITests/SurroundUITests/testDemoKeyboardPreviewsOnlyLegalStonesAndAwaitsSubmit \
 -only-testing:SurroundUITests/SurroundUITests/testMacDeniedNotificationPermissionLeavesTheSwitchOff \
 -only-testing:SurroundUITests/SurroundUITests/testMacNewWindowStartsAtHomeAndLeavesTheOtherGameAlone \
@@ -1256,6 +1257,7 @@ device and multitasking mode that can create a second scene.
 -only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardOpensAGameLinkAndReturnsToTheSameBoard \
 -only-testing:SurroundUITests/SurroundUITests/testOpeningALinkRevealsThePendingStoneOnAnotherTab \
 -only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardStagesAndClearsACoordinate \
+-only-testing:SurroundUITests/SurroundUITests/testScoringCoordinatesReviewEveryPointAndOnlySendAnExplicitEdit \
 -only-testing:SurroundUITests/SurroundUITests/testDemoKeyboardPreviewsOnlyLegalStonesAndAwaitsSubmit \
 -only-testing:SurroundUITests/SurroundUITests/testIPadGameShortcutsEnterAndLeaveZenInTheSelectedTab \
 -only-testing:SurroundUITests/SurroundUITests/testIPadTurnShortcutsProtectAPendingStoneAcrossTabs \
@@ -1265,6 +1267,13 @@ device and multitasking mode that can create a second scene.
 On both Mac and iPad, Command-L opens Enter Coordinate when it is the
 player's turn. Type A19 and press Return to stage the stone. Command-L
 must then be unavailable, and Escape must restore the live board.
+
+During scoring, Command-L opens a review for either player. The scoring
+fixture gives White two marked stones at E2 and F2 and marks A1 as neutral.
+A second plain Return leaves the review open. Escape cancels. Send Change
+restores both stones and leaves the neutral point alone. The offline socket
+echoes the new set of marks locally so you can inspect it by reopening the
+sheet. On a simulator, use the visible Cancel and Send Change buttons.
 
 In the demo the first ten moves are already on the board. D4 is occupied.
 Enter A19, review the stone, then press Command-Return to play move 11.

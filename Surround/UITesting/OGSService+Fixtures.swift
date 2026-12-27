@@ -2391,6 +2391,12 @@ extension OGSService {
                     }
                     gameData.timeControl = timeControl
                     gameData.phase = phase
+                    if gameID == SurroundUITestContract.homeStatesStoneRemovalGameID,
+                       ProcessInfo.processInfo.arguments.contains(SurroundUITestContract.scoringReviewLaunchArgument) {
+                        // White E2 and F2 are dead. A1 is a neutral point.
+                        gameData.removed = BoardPosition.positionString(fromPoints: [[17, 4], [17, 5], [18, 0]])
+                        gameData.autoScoringDone = true
+                    }
                     let toMove: StoneColor = userToMove ? .white : .black
                     gameData.clock.currentPlayerColor = toMove
                     gameData.clock.currentPlayerId = toMove == .white

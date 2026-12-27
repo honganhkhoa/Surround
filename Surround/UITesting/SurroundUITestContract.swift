@@ -59,6 +59,8 @@ enum SurroundUITestContract {
         "--surround-catalyst-accessibility-traits"
     static let replayMainWindowLaunchArgument =
         "--surround-ui-replay-main-window"
+    static let scoringReviewLaunchArgument =
+        "--surround-ui-scoring-review"
     static let boardReadingLaunchArgument =
         "--surround-ui-read-board"
     static let incomingGameChatLaunchArgument =

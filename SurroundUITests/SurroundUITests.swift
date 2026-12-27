@@ -1399,6 +1399,107 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 8) { !submit.exists && board.value as? String == original })
     }
 
+    func testScoringCoordinatesReviewEveryPointAndOnlySendAnExplicitEdit() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let arguments = [Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument,
+                         Contract.scoringReviewLaunchArgument]
+        let game = id.homeGame(Contract.homeStatesStoneRemovalGameID)
+        #if targetEnvironment(macCatalyst)
+        let app = launchMac(arguments, size: CGSize(width: 980, height: 660), language: "en")
+        click(element(game, in: app), name: "Scoring game")
+        #else
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Window commands on iPad and Mac")
+        let app = launchApp(additionalLaunchArguments: arguments, language: "en")
+        tap(game, in: app)
+        #endif
+        let board = element(id.gameBoard, in: app)
+        let original = try XCTUnwrap(board.value as? String)
+        XCTAssertTrue(original.contains("scoring"))
+        let field = app.textFields["game.coordinate.field"].firstMatch
+        let review = app.buttons["game.scoring.review"].firstMatch
+        let send = app.buttons["game.scoring.send"].firstMatch
+        func open() {
+            app.typeKey("l", modifierFlags: [.command])
+            XCTAssertTrue(field.exists(within: 5))
+            XCTAssertTrue(review.exists)
+            XCTAssertFalse(review.isEnabled)
+            XCTAssertFalse(send.exists)
+        }
+        func read(_ key: String) -> String {
+            let text = element(key, in: app)
+            return [text.label, text.value as? String ?? "", text.title].joined(separator: " ")
+        }
+        func preview(_ name: String) {
+            field.typeText(name)
+            XCTAssertTrue(pollUntil(timeout: 5) { review.isEnabled })
+            XCTAssertFalse(send.exists)
+            pressReturn(in: field, app: app)
+            XCTAssertTrue(send.exists(within: 5))
+            XCTAssertFalse(field.exists)
+        }
+
+        open()
+        field.typeText("I2")
+        XCTAssertFalse(review.isEnabled)
+        app.typeKey("a", modifierFlags: [.command])
+        preview("e2")
+        XCTAssertTrue(read("game.scoring.summary").contains("Mark as alive"))
+        XCTAssertTrue(read("game.scoring.points").contains("E2, F2"))
+        #if targetEnvironment(macCatalyst)
+        keepWindowScreenshots("Review two dead stones", in: app)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(send.exists, "A second Return must leave the review open")
+        click(element("game.scoring.back", in: app), name: "Edit selection")
+        #else
+        keepScreenshot("Review two dead stones", in: app)
+        tap("game.scoring.back", in: app)
+        #endif
+        XCTAssertTrue(field.exists(within: 5))
+        app.typeKey("a", modifierFlags: [.command])
+        preview("A1")
+        XCTAssertTrue(read("game.scoring.summary").contains("Clear neutral marks"))
+        XCTAssertTrue(read("game.scoring.points").contains("A1"))
+        #if targetEnvironment(simulator)
+        tap("game.scoring.cancel", in: app)
+        #else
+        app.typeKey(.escape, modifierFlags: [])
+        #endif
+        XCTAssertTrue(pollUntil(timeout: 5) { !send.exists })
+        XCTAssertEqual(board.value as? String, original)
+
+        // A local socket echoes only an explicit edit. It must change E2
+        // and F2 together, without clearing the separate mark at A1.
+        open()
+        preview("E2")
+        XCTAssertTrue(read("game.scoring.summary").contains("Mark as alive"))
+        #if targetEnvironment(simulator)
+        tap("game.scoring.send", in: app)
+        #else
+        app.typeKey(.return, modifierFlags: [.command])
+        #endif
+        XCTAssertTrue(pollUntil(timeout: 5) { !send.exists })
+        open()
+        preview("F2")
+        XCTAssertTrue(read("game.scoring.summary").contains("Mark as dead"))
+        XCTAssertTrue(read("game.scoring.points").contains("E2"))
+        #if targetEnvironment(macCatalyst)
+        click(element("game.scoring.back", in: app), name: "Check remaining mark")
+        #else
+        tap("game.scoring.back", in: app)
+        #endif
+        XCTAssertTrue(field.exists(within: 5))
+        app.typeKey("a", modifierFlags: [.command])
+        preview("A1")
+        XCTAssertTrue(read("game.scoring.summary").contains("Clear neutral marks"))
+        #if targetEnvironment(macCatalyst)
+        app.typeKey(.escape, modifierFlags: [])
+        #else
+        tap("game.scoring.cancel", in: app)
+        #endif
+        XCTAssertTrue(pollUntil(timeout: 5) { !send.exists })
+    }
+
     func testDemoKeyboardPreviewsOnlyLegalStonesAndAwaitsSubmit() throws {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

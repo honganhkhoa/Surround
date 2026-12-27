@@ -445,7 +445,10 @@ final class OGSOfflineNoOpWebsocket: OGSWebsocketProtocol {
     var drift = 0.0
     var latency = 0.0
 
-    init(status: OGSWebsocketStatus = .connected) {
+    private var scoringMarks: [Int: Set<[Int]>]
+
+    init(status: OGSWebsocketStatus = .connected, scoringMarks: [Int: Set<[Int]>] = [:]) {
+        self.scoringMarks = scoringMarks
         self.status = status
         opened = status == .connected
         authenticated = status == .connected
@@ -461,6 +464,21 @@ final class OGSOfflineNoOpWebsocket: OGSWebsocketProtocol {
         data: Any?,
         resultCallback: OGSWebsocketResultCallback?
     ) {
+        // Only games explicitly seeded for offline scoring get an echo.
+        // The live client receives the complete proposal after each edit.
+        if command == "game/removed_stones/set", let payload = data as? [String: Any],
+           let gameID = payload["game_id"] as? Int, var marks = scoringMarks[gameID],
+           let removed = payload["removed"] as? Int, (0...1).contains(removed),
+           let stones = payload["stones"] as? String {
+            let points = BoardPosition.points(fromPositionString: stones)
+            if removed == 1 { marks.formUnion(points) } else { marks.subtract(points) }
+            scoringMarks[gameID] = marks
+            let all = BoardPosition.positionString(fromPoints: marks)
+            DispatchQueue.main.async { [weak self] in
+                self?.serverEventCallback?("game/\(gameID)/removed_stones", ["all_removed": all])
+            }
+            return
+        }
         if command == "game/conditional_moves/set",
            let payload = data as? [String: Any],
            let gameID = payload["game_id"] as? Int,
@@ -1769,7 +1787,10 @@ class OGSService: ObservableObject {
             httpClient: OGSOfflineRejectingHTTPClient(),
             preferences: userDefaults,
             ogsWebsocket: OGSOfflineNoOpWebsocket(
-                status: previewState.socketStatus
+                status: previewState.socketStatus,
+                scoringMarks: previewState.activeGames.compactMapValues {
+                    $0.gamePhase == .stoneRemoval ? $0.currentPosition.removedStones : nil
+                }
             ),
             connectsAutomatically: false,
             usesSurroundOverviewService: false,
