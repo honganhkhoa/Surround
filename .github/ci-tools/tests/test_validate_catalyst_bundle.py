@@ -1,6 +1,7 @@
 """Negative packaging checks. These use synthetic plists, never a signing identity."""
 
 from pathlib import Path
+import json
 import plistlib
 import subprocess
 import sys
@@ -24,6 +25,7 @@ class CatalystBundleTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
+        self.catalog = None
         self.app = Path(directory.name) / "Surround.app"
         self.widget = self.app / "Contents/PlugIns/Widget.appex"
         self.main = {
@@ -48,10 +50,56 @@ class CatalystBundleTests(unittest.TestCase):
         for bundle, info in ((self.app, self.main), (self.widget, self.child)):
             (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
         command = [self.executable, channel, profile, self.app]
+        if self.catalog:
+            command.append(self.catalog)
         result = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0 if expected is None else 1, result.stdout + result.stderr)
         if expected:
             self.assertIn(expected, result.stdout)
+
+    def add_catalog(self):
+        self.catalog = self.app.parent / "Localizable.xcstrings"
+        translated = {"stringUnit": {"state": "translated", "value": "Gửi tin nhắn"}}
+        self.catalog.write_text(json.dumps({"sourceLanguage": "en", "strings": {
+            "Send message": {"localizations": {"vi": translated}},
+            "Old": {"extractionState": "stale", "localizations": {"vi": translated}},
+            "Unread": {"localizations": {"en": {"stringUnit": {"state": "new", "value": "Unread"}}}},
+            "%lld games": {"localizations": {"vi": {"variations": {
+                "plural": {"other": {"stringUnit": {"state": "translated", "value": "%lld ván"}}}
+            }}}},
+            "Range": {"localizations": {"vi": {
+                "stringUnit": {"state": "translated", "value": "%#@below@"},
+                "substitutions": {"below": {"argNum": 1, "formatSpecifier": "lld"}},
+            }}},
+        }}), encoding="utf-8")
+        for bundle in (self.app, self.widget):
+            folder = bundle / "Contents/Resources/vi.lproj"
+            folder.mkdir()
+            (folder / "Localizable.strings").write_bytes(
+                plistlib.dumps({"Send message": "Gửi tin nhắn"}, fmt=plistlib.FMT_BINARY))
+            (folder / "Localizable.stringsdict").write_bytes(plistlib.dumps({
+                "%lld games": {"NSStringLocalizedFormatKey": "%#@value@"},
+                "Range": {"NSStringLocalizedFormatKey": "%1$#@below@"},
+            }))
+
+    def test_catalog_checks_each_product_without_falling_back_to_another_language(self):
+        self.add_catalog()
+        self.run_check()
+        root = self.widget / "Contents/Resources"
+        (root / "vi.lproj").rename(root / "en.lproj")
+        self.run_check("Missing vi.lproj in com.honganhkhoa.Surround.SurroundWidgets")
+
+    def test_catalog_rejects_a_stale_translation_and_a_missing_plural(self):
+        self.add_catalog()
+        label = self.app / "Contents/Resources/vi.lproj/Localizable.strings"
+        label.write_bytes(plistlib.dumps({"Send message": "Send message"}))
+        self.run_check("vi translation of Send message")
+        label.write_bytes(plistlib.dumps({"Send message": "Gửi tin nhắn"}))
+        table = self.widget / "Contents/Resources/vi.lproj/Localizable.stringsdict"
+        entries = plistlib.loads(table.read_bytes())
+        del entries["%lld games"]
+        table.write_bytes(plistlib.dumps(entries))
+        self.run_check("Missing vi plural for %lld games")
 
     def test_production_and_beta_need_their_own_identifiers_and_schemes(self):
         self.run_check()

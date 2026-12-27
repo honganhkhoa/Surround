@@ -828,7 +828,8 @@ jobs:
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
             CODE_SIGN_ENTITLEMENTS= SWIFT_EMIT_LOC_STRINGS=YES
           xcrun swift .github/ci-tools/validate-catalyst-bundle.swift production build \
-            "$RUNNER_TEMP/Surround-Catalyst/Build/Products/Debug-maccatalyst/Surround.app"
+            "$RUNNER_TEMP/Surround-Catalyst/Build/Products/Debug-maccatalyst/Surround.app" \
+            Surround/Localizable.xcstrings
           python3 .github/ci-tools/tests/test_validate_catalyst_bundle.py
 
       - name: Report Catalyst localization coverage

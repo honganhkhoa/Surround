@@ -34,6 +34,61 @@ func checkAPIReasons(in contents: URL) throws {
     }
 }
 
+/// A resource present in the source catalog can still be missing from one target.
+/// Read each language's own table so fallback to English cannot hide that loss.
+struct Catalog {
+    struct Tables {
+        var values: [String: String] = [:]
+        var plurals: Set<String> = []
+    }
+    private var languages: [String: Tables] = [:]
+
+    init(_ url: URL) throws {
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: url))
+        guard let entries = (json as? Plist)?["strings"] as? [String: Plist] else {
+            throw Issue("Expected an Xcode string catalog at \(url.path)")
+        }
+        for (key, entry) in entries {
+            guard entry["extractionState"] as? String != "stale", entry["shouldTranslate"] as? Bool != false,
+                  let translations = entry["localizations"] as? [String: Plist] else { continue }
+            for (language, translation) in translations {
+                // Xcode expands substitutions into positional format strings.
+                // Only literal translations can be compared directly.
+                if translation["substitutions"] != nil || (translation["variations"] as? Plist)?["plural"] != nil {
+                    languages[language, default: Tables()].plurals.insert(key)
+                } else if let unit = translation["stringUnit"] as? Plist,
+                          unit["state"] as? String == "translated", let value = unit["value"] as? String {
+                    languages[language, default: Tables()].values[key] = value
+                }
+            }
+        }
+        try require(!languages.isEmpty, "No translations found in \(url.path)")
+    }
+
+    func check(_ contents: URL, id: String) throws {
+        let resources = contents.appendingPathComponent("Resources")
+        let folders = try FileManager.default.contentsOfDirectory(atPath: resources.path)
+        for (language, tables) in languages.sorted(by: { $0.key < $1.key }) {
+            let folder = language + ".lproj"
+            try require(folders.contains(folder), "Missing \(folder) in \(id)")
+            let path = resources.appendingPathComponent(folder)
+            if !tables.values.isEmpty {
+                let strings = try plist(at: path.appendingPathComponent("Localizable.strings"))
+                for (key, value) in tables.values.sorted(by: { $0.key < $1.key }) {
+                    try require(strings[key] as? String == value, "Check \(language) translation of \(key) in \(id)")
+                }
+            }
+            if !tables.plurals.isEmpty {
+                let plurals = try plist(at: path.appendingPathComponent("Localizable.stringsdict"))
+                for key in tables.plurals.sorted() {
+                    let format = (plurals[key] as? Plist)?["NSStringLocalizedFormatKey"] as? String
+                    try require(format?.isEmpty == false, "Missing \(language) plural for \(key) in \(id)")
+                }
+            }
+        }
+    }
+}
+
 enum Signing: String {
     case build, development, distribution
 }
@@ -77,7 +132,7 @@ func signingInfo(_ bundle: URL, id: String, appID: String, signing: Signing) thr
     return team
 }
 
-func check(_ app: URL, beta: Bool, signing: Signing) throws {
+func check(_ app: URL, beta: Bool, signing: Signing, catalog: Catalog?) throws {
     let id = "com.honganhkhoa.Surround" + (beta ? ".Beta" : "")
     let scheme = beta ? "surround-beta" : "surround"
     let plugins = app.appendingPathComponent("Contents/PlugIns")
@@ -94,6 +149,7 @@ func check(_ app: URL, beta: Bool, signing: Signing) throws {
         try require(info["CFBundleSupportedPlatforms"] as? [String] == ["MacOSX"]
                     && info["LSMinimumSystemVersion"] as? String == "26.0", "Check Mac platform and minimum on \(bundleID)")
         try checkAPIReasons(in: contents)
+        try catalog?.check(contents, id: bundleID)
         return (info, try signingInfo(url, id: bundleID, appID: id, signing: signing))
     }
     let (main, mainTeam) = try inspect(app, id)
@@ -115,12 +171,13 @@ func check(_ app: URL, beta: Bool, signing: Signing) throws {
 }
 
 let args = CommandLine.arguments
-guard args.count == 4, ["production", "beta"].contains(args[1]), let signing = Signing(rawValue: args[2]) else {
-    print("Usage: xcrun swift validate-catalyst-bundle.swift production|beta build|development|distribution path/to/Surround.app")
+guard (4...5).contains(args.count), ["production", "beta"].contains(args[1]), let signing = Signing(rawValue: args[2]) else {
+    print("Usage: xcrun swift validate-catalyst-bundle.swift production|beta build|development|distribution path/to/Surround.app [path/to/Localizable.xcstrings]")
     exit(2)
 }
 do {
-    try check(URL(fileURLWithPath: args[3]), beta: args[1] == "beta", signing: signing)
+    let catalog = args.count == 5 ? try Catalog(URL(fileURLWithPath: args[4])) : nil
+    try check(URL(fileURLWithPath: args[3]), beta: args[1] == "beta", signing: signing, catalog: catalog)
 } catch {
     print("Catalyst bundle check failed — \(error)")
     exit(1)

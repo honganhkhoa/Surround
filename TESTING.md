@@ -1394,12 +1394,19 @@ Use the bundle checker against the app inside a build or export. Pass
 
 ```sh
 xcrun swift .github/ci-tools/validate-catalyst-bundle.swift production development \
-  "$derivedData/Build/Products/Debug-maccatalyst/Surround.app"
+  "$derivedData/Build/Products/Debug-maccatalyst/Surround.app" \
+  Surround/Localizable.xcstrings
 ```
 
 CI uses `build` to inspect the app and its sole WidgetKit extension, the
 channel identifiers, URL scheme, versions, minimum OS, multiple-window
-support and privacy resources. Signed checks also validate both code
+support and privacy resources. Pass the matching source catalog as the
+optional last argument to check both products’ language folders, translated
+string values and plural entries. CI includes this packaging check even
+when the separate source coverage report is informational. For a build
+from another revision, use that revision’s catalog.
+
+Signed checks also validate both code
 signatures, common team, app group, sandbox and outgoing network access,
 and the app's push environment. Use `distribution` on the exported app
 to catch development push signing or an enabled debugger entitlement.
