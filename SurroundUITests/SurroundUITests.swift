@@ -3572,6 +3572,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let guide = element("help.shortcuts", in: app)
         element("help.shortcuts.coordinate", in: app)
         element("help.shortcuts.submit", in: app)
+        element("help.shortcuts.scoring.review", in: app)
+        element("help.shortcuts.scoring.send", in: app)
         keepWindowScreenshots("Keyboard Shortcuts", in: app)
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(pollUntil(timeout: 5) { !guide.exists })

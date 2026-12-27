@@ -194,6 +194,12 @@ private struct MacKeyboardHelp: View {
                 if let command = step.command { row(command.title, command.keys) }
             }
         }
+        MacFormGroup {
+            row("Review Scoring Change", "↩")
+                .accessibilityIdentifier("help.shortcuts.scoring.review")
+            row("Send Change", "⌘↩")
+                .accessibilityIdentifier("help.shortcuts.scoring.send")
+        }
     }
 
     @ViewBuilder private var destinations: some View {
