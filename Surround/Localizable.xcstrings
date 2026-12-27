@@ -18141,13 +18141,13 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "取り除く石に同意…"
+            "value" : "死に石を確認…"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "제거할 돌 확인…"
+            "value" : "사석 확인…"
           }
         },
         "ms" : {
@@ -18177,7 +18177,7 @@
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chấp nhận các quân cờ bị loại…"
+            "value" : "Xác nhận quân chết…"
           }
         },
         "zh-Hans" : {
@@ -18224,13 +18224,13 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "現在死に石としてマークされている石に同意しますか？"
+            "value" : "現在の死に石の指定に同意しますか？"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "현재 사석으로 표시된 돌을 승인하시겠습니까?"
+            "value" : "현재 사석으로 표시된 돌에 동의하시겠습니까?"
           }
         },
         "ms" : {
@@ -18260,7 +18260,7 @@
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chấp nhận các quân cờ đang được đánh dấu là quân chết?"
+            "value" : "Xác nhận các quân chết đã đánh dấu?"
           }
         },
         "zh-Hans" : {
@@ -21182,7 +21182,7 @@
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hiển thị Phân tích ở dưới"
+            "value" : "Hiển thị bảng Phân tích ở dưới"
           }
         },
         "zh-Hans" : {
@@ -63711,7 +63711,7 @@
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hiển thị Xem lại ở dưới"
+            "value" : "Hiển thị bảng Xem lại ở dưới"
           }
         },
         "zh-Hans" : {
@@ -75879,7 +75879,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sélectionnez %@ pour les noirs."
+            "value" : "Sélectionnez %@ pour la pierre noire."
           }
         },
         "id" : {
@@ -75897,7 +75897,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "흑이 둘 곳으로 %@을(를) 선택하세요."
+            "value" : "흑돌을 둘 곳으로 %@ 지점을 선택하세요."
           }
         },
         "ms" : {
@@ -75961,7 +75961,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sélectionnez %@ pour les blancs."
+            "value" : "Sélectionnez %@ pour la pierre blanche."
           }
         },
         "id" : {
@@ -75979,7 +75979,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "백이 둘 곳으로 %@을(를) 선택하세요."
+            "value" : "백돌을 둘 곳으로 %@ 지점을 선택하세요."
           }
         },
         "ms" : {
