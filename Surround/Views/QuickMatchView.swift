@@ -56,6 +56,7 @@ private struct QuickMatchActionArea: View {
     let isCancelling: Bool
     let canFind: Bool
     let canCancel: Bool
+    let inline: Bool
     let disabledReason: String?
     let onFind: () -> Void
     let onCancel: () -> Void
@@ -125,95 +126,23 @@ private struct QuickMatchActionArea: View {
     }
     #else
     var body: some View {
+        let layout = inline
+            ? AnyLayout(HStackLayout(spacing: 14))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 9))
         VStack(alignment: .leading, spacing: 9) {
-            recapText
-                .font(.subheadline.weight(.semibold))
-                .monospacedDigit()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .ignore)
-                .accessibilityIdentifier(
-                    SurroundUITestContract.AccessibilityID.quickMatchRecap
-                )
-                .accessibilityLabel(Text(verbatim: accessibleRecap))
-                .accessibilityAddTraits(.updatesFrequently)
-
-            if isSearching {
-                HStack(spacing: 10) {
-                    if reduceMotion {
-                        Image(systemName: "hourglass")
-                            .foregroundStyle(.tint)
-                            .accessibilityHidden(true)
-                    } else {
-                        SearchSpinner(tint: .accentColor)
-                            .accessibilityHidden(true)
-                    }
-
-                    Text(isCancelling ? "Cancelling…" : "Searching for a game…")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.tint)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityFocused($statusIsFocused)
-                        .accessibilityIdentifier(
-                            SurroundUITestContract.AccessibilityID
-                                .quickMatchSearching
-                        )
-
-                    if !isCancelling {
-                        Button("Withdraw", role: .destructive, action: onCancel)
-                            .fontWeight(.bold)
-                            .disabled(!canCancel)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .accessibilityLabel("Withdraw live game search")
-                            .accessibilityFocused($cancelIsFocused)
-                            .focused($keyboardFocus, equals: .cancel)
-                            .accessibilityIdentifier(
-                                SurroundUITestContract.AccessibilityID.quickMatchCancel
-                            )
-                    }
-                }
-                .padding(.horizontal, 14)
-                .frame(minHeight: 50)
-                .background(Color.accentColor.opacity(0.12))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Color.accentColor, lineWidth: 1)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .focusable(isCancelling)
-                .focused($keyboardFocus, equals: .status)
-            } else {
-                Button(action: onFind) {
-                    HStack(spacing: 8) {
-                        if isSubmitting {
-                            if reduceMotion {
-                                Image(systemName: "hourglass")
-                                    .accessibilityHidden(true)
-                            } else {
-                                SearchSpinner(tint: .primary)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        Text(isSubmitting ? String(localized: "Starting searches…") : findTitle)
-                    }
-                    .font(.body.weight(.bold))
-                    .foregroundStyle(isSubmitting ? Color.primary : (canFind ? Color.white : Color.secondary))
-                    .frame(maxWidth: .infinity, minHeight: 50)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .background(
-                    canFind
-                        ? Color.accentColor
-                        : Color(uiColor: .secondarySystemFill)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .disabled(!canFind)
-                .accessibilityHint(Text(verbatim: isSubmitting ? "" : accessibleRecap))
-                .accessibilityFocused($findIsFocused)
-                .focused($keyboardFocus, equals: .find)
-                .accessibilityIdentifier(
-                    SurroundUITestContract.AccessibilityID.quickMatchFind
-                )
+            layout {
+                recapText
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityIdentifier(
+                        SurroundUITestContract.AccessibilityID.quickMatchRecap
+                    )
+                    .accessibilityLabel(Text(verbatim: accessibleRecap))
+                    .accessibilityAddTraits(.updatesFrequently)
+                searchControl
+                    .frame(maxWidth: inline ? (isSearching ? 330 : 220) : .infinity)
             }
 
             if let disabledReason {
@@ -239,6 +168,88 @@ private struct QuickMatchActionArea: View {
         }
         .onChange(of: isCancelling) { _, _ in
             moveFocusToCurrentAction()
+        }
+    }
+
+    @ViewBuilder
+    private var searchControl: some View {
+        if isSearching {
+            HStack(spacing: 10) {
+                if reduceMotion {
+                    Image(systemName: "hourglass")
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                } else {
+                    SearchSpinner(tint: .accentColor)
+                        .accessibilityHidden(true)
+                }
+
+                Text(isCancelling ? "Cancelling…" : "Searching for a game…")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.tint)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityFocused($statusIsFocused)
+                    .accessibilityIdentifier(
+                        SurroundUITestContract.AccessibilityID
+                            .quickMatchSearching
+                    )
+
+                if !isCancelling {
+                    Button("Withdraw", role: .destructive, action: onCancel)
+                        .fontWeight(.bold)
+                        .disabled(!canCancel)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .accessibilityLabel("Withdraw live game search")
+                        .accessibilityFocused($cancelIsFocused)
+                        .focused($keyboardFocus, equals: .cancel)
+                        .accessibilityIdentifier(
+                            SurroundUITestContract.AccessibilityID.quickMatchCancel
+                        )
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 50)
+            .background(Color.accentColor.opacity(0.12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.accentColor, lineWidth: 1)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .focusable(isCancelling)
+            .focused($keyboardFocus, equals: .status)
+        } else {
+            Button(action: onFind) {
+                HStack(spacing: 8) {
+                    if isSubmitting {
+                        if reduceMotion {
+                            Image(systemName: "hourglass")
+                                .accessibilityHidden(true)
+                        } else {
+                            SearchSpinner(tint: .primary)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    Text(isSubmitting ? String(localized: "Starting searches…") : findTitle)
+                }
+                .font(.body.weight(.bold))
+                .foregroundStyle(isSubmitting ? Color.primary : (canFind ? Color.white : Color.secondary))
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .background(
+                canFind
+                    ? Color.accentColor
+                    : Color(uiColor: .secondarySystemFill)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .disabled(!canFind)
+            .accessibilityHint(Text(verbatim: isSubmitting ? "" : accessibleRecap))
+            .accessibilityFocused($findIsFocused)
+            .focused($keyboardFocus, equals: .find)
+            .accessibilityIdentifier(
+                SurroundUITestContract.AccessibilityID.quickMatchFind
+            )
         }
     }
 
@@ -580,7 +591,7 @@ struct QuickMatchForm<Header: View>: View {
         }
     }
 
-    private var actionArea: some View {
+    private func actionArea(inline: Bool = false) -> some View {
         QuickMatchActionArea(
             recap: recap,
             accessibleRecap: accessibleRecap,
@@ -594,6 +605,7 @@ struct QuickMatchForm<Header: View>: View {
                 && !restorationBlocksFind
                 && !isSubmitting,
             canCancel: isConnected && cancellingEntryID == nil,
+            inline: inline,
             disabledReason: activeLiveEntry != nil
                 ? (!isConnected
                     ? String(localized: "Reconnect to OGS to cancel this search.")
@@ -609,19 +621,37 @@ struct QuickMatchForm<Header: View>: View {
     }
 
     var body: some View {
+        #if targetEnvironment(macCatalyst)
+        form()
+        #else
+        GeometryReader { geometry in
+            // A landscape phone can fit both cards across, but not a
+            // full-width row of boards below the pinned search controls.
+            let short = geometry.size.height < 420
+            let wide = geometry.size.width >= 630
+            let inline = short && wide && dynamicTypeSize <= .xxLarge
+            form(inline: inline, scrollsAction: short && !inline)
+        }
+        #endif
+    }
+
+    private func form(inline: Bool = false, scrollsAction: Bool = false) -> some View {
         VStack(spacing: 0) {
             #if targetEnvironment(macCatalyst)
             header
             #else
             VStack(spacing: 0) {
                 header
-                actionArea
+                if !scrollsAction { actionArea(inline: inline) }
             }
             .background(Color(.systemGray6).shadow(radius: 2))
             .zIndex(1)
             #endif
 
             ScrollView {
+                #if !targetEnvironment(macCatalyst)
+                if scrollsAction { actionArea() }
+                #endif
                 VStack(alignment: .leading, spacing: 14) {
                     if let serverNotice {
                         Label {
@@ -642,7 +672,7 @@ struct QuickMatchForm<Header: View>: View {
                             #if targetEnvironment(macCatalyst)
                             macOptions
                             #else
-                            if horizontalSizeClass == .compact {
+                            if horizontalSizeClass == .compact && !inline {
                                 VStack(spacing: 14) {
                                     boardSizeSection
                                     gameSpeedSection
@@ -747,7 +777,7 @@ struct QuickMatchForm<Header: View>: View {
             .background(Color(uiColor: .systemBackground))
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchScroll)
             #if targetEnvironment(macCatalyst)
-            actionArea
+            actionArea()
             #endif
         }
         .tint(.accentColor)

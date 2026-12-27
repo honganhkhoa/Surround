@@ -4259,6 +4259,20 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             in: app
         )
 
+        #if !targetEnvironment(macCatalyst)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            let id = SurroundUITestContract.AccessibilityID.self
+            let viewport = element(id.quickMatchScroll, in: app, matching: .scrollView)
+            if viewport.frame.width >= 760 {
+                let board = element(id.quickMatchBoardSize(13), in: app)
+                let speed = element(id.quickMatchSpeedTab("correspondence"), in: app, matching: .button)
+                XCTAssertTrue(board.isHittable && speed.isHittable,
+                              "On a wide landscape phone, board size and game speed should both be reachable before scrolling.")
+                keepScreenshot("Quick Match – landscape board and speed choices", in: app)
+            }
+        }
+        #endif
+
         tap(
             SurroundUITestContract.AccessibilityID.quickMatchBoardSize(13),
             in: app
