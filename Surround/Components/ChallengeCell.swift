@@ -14,6 +14,16 @@ private extension View {
     }
 }
 
+#if targetEnvironment(macCatalyst)
+private func rengoTeamName(_ color: StoneColor?) -> String {
+    switch color {
+    case .black: String(localized: "Black")
+    case .white: String(localized: "White")
+    case nil: String(localized: "Unassigned", comment: "Rengo team list on Mac. A player has not yet been assigned to either team.")
+    }
+}
+#endif
+
 struct RengoPlayerCard: View {
     @EnvironmentObject var ogs: OGSService
     @Environment(\.openPlayerProfile) private var openPlayerProfile
@@ -41,10 +51,13 @@ struct RengoPlayerCard: View {
         return "draft-\(draftAccessibilityID.uuidString)"
     }
 
+    #if !targetEnvironment(macCatalyst)
+    @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     private var avatar: some View {
-        AsyncImage(url: player.iconURL(ofSize: 40)) { $0.resizable() } placeholder: { Color.gray }
+        AsyncImage(url: allowsRemoteActivity ? player.iconURL(ofSize: 40) : nil) { $0.resizable() } placeholder: { Color.gray }
             .frame(width: 40, height: 40)
     }
+    #endif
     
     private func assignPlayer(to newColor: StoneColor?) {
         guard canManageTeams, let challenge = challenge as? OGSSeekgraphChallenge else { return }
@@ -90,21 +103,37 @@ struct RengoPlayerCard: View {
                         .requiresChallengeConnection()
                     }
                 } label: {
+                    #if targetEnvironment(macCatalyst)
+                    // Catalyst renders only the menu arrow for an arbitrary
+                    // SwiftUI image hierarchy. Give the menu a native title.
+                    Text(verbatim: player.usernameAndRank)
+                    #else
                     avatar
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
+                    #endif
                 }
                 .accessibilityLabel(Text(verbatim: player.usernameAndRank))
                 .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileRengoMenu(challengeAccessibilityID, player.id))
+                #if targetEnvironment(macCatalyst)
+                .help(Text(verbatim: player.usernameAndRank))
+                .accessibilityValue(Text(verbatim: rengoTeamName(color)))
+                #endif
             } else {
+                #if targetEnvironment(macCatalyst)
+                Text(verbatim: player.usernameAndRank)
+                #else
                 avatar
+                #endif
             }
             if !request.isPending {
+                #if !targetEnvironment(macCatalyst)
                 if !Setting(.hidesRank).wrappedValue {
                     Text(verbatim: "[\(player.formattedRank)]")
                         .font(.caption).bold()
                         .foregroundColor(player.nameLabelColor)
                 }
+                #endif
             } else {
                 ProgressView()
             }
@@ -121,6 +150,83 @@ struct RengoPlayersDetail: View {
     
     @Namespace var playerCards
 
+    private func member(_ id: Int) -> OGSUser? {
+        if let player = ogs.cachedUsersById[id] { return player }
+        if let host = challenge.challenger, host.id == id { return host }
+        if let user = ogs.user, user.id == id { return user }
+        return nil
+    }
+
+    @ViewBuilder
+    private func players(_ ids: [Int], color: StoneColor?) -> some View {
+        ForEach(ids, id: \.self) { id in
+            if let player = member(id) {
+                RengoPlayerCard(challenge: challenge, player: player, color: color)
+                    .matchedGeometryEffect(id: id, in: playerCards)
+            } else {
+                Text("Loading profile…")
+                    .font(.subheadline)
+            }
+        }
+    }
+
+    #if targetEnvironment(macCatalyst)
+    /// An empty team needs only its label and count. Menu titles stay in
+    /// the card even when a player has no avatar or images are offline.
+    private func team(_ ids: [Int], color: StoneColor?) -> some View {
+        GridRow(alignment: .top) {
+            HStack(spacing: 6) {
+                Stone(color: color, shadowRadius: 1)
+                    .frame(width: 16, height: 16)
+                Text(verbatim: rengoTeamName(color))
+                Text(verbatim: ids.count.formatted())
+                    .monospacedDigit()
+            }
+            .font(.subheadline.weight(.medium))
+            .frame(minHeight: 24)
+            .accessibilityElement(children: .combine)
+
+            VStack(alignment: .leading, spacing: 4) {
+                players(ids, color: color)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+    #else
+    @ViewBuilder
+    private func team(_ ids: [Int], color: StoneColor?) -> some View {
+        HStack {
+            Stone(color: color, shadowRadius: 2)
+                .frame(width: 15, height: 15)
+            HStack(spacing: 2) {
+                Text(verbatim: "\(ids.count)×")
+                Image(systemName: "person.fill")
+            }
+            .font(.subheadline)
+            Spacer()
+        }
+        ScrollView(.horizontal) {
+            HStack(spacing: 5) {
+                Spacer().frame(width: 0)
+                Rectangle()
+                    .fill(color == .black ? Color.black : color == .white ? Color.white : Color.gray)
+                    .border(.black, width: color == .white ? 0.5 : 0)
+                    .frame(width: 3, height: 40)
+                players(ids, color: color)
+                Spacer()
+            }
+        }
+        .padding(.trailing, -16)
+    }
+    #endif
+
+    @ViewBuilder
+    private func teams(black: [Int], white: [Int], nominees: [Int], showNominees: Bool) -> some View {
+        team(black, color: .black)
+        team(white, color: .white)
+        if showNominees { team(nominees, color: nil) }
+    }
+
     private func casualAttributedNotice() -> AttributedString {
         var casualText = AttributedString(localized: "**Casual**")
         casualText.font = .subheadline.bold()
@@ -134,8 +240,10 @@ struct RengoPlayersDetail: View {
         if let blackTeam = challenge.game.rengoBlackTeam, let whiteTeam = challenge.game.rengoWhiteTeam, let nominees = challenge.game.rengoNominees, let userId = ogs.user?.id {
             VStack(alignment: .leading, spacing: 0) {
                 Label(challenge.game.name, systemImage: "person.2.fill")
-                .font(.body.bold())
-                .foregroundColor(Color(.systemPurple))
+                    .font(.body.bold())
+                    #if !targetEnvironment(macCatalyst)
+                    .foregroundColor(Color(.systemPurple))
+                    #endif
                 Spacer().frame(height: 10)
                 if challenge.game.rengoCasualMode ?? false {
                     let casualText = casualAttributedNotice()
@@ -155,78 +263,17 @@ struct RengoPlayersDetail: View {
                         .leadingAlignedInScrollView()
                         .padding(.bottom, 10)
                 }
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Stone(color: .black, shadowRadius: 2)
-                            .frame(width: 15, height: 15)
-                        HStack(spacing: 2) {
-                            Text(verbatim: "\(blackTeam.count)×")
-                            Image(systemName: "person.fill")
-                        }
-                        .font(.subheadline)
-                        Spacer()
+                let showNominees = !nominees.isEmpty || challenge.challenger?.id == userId
+                Group {
+                    #if targetEnvironment(macCatalyst)
+                    Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 4) {
+                        teams(black: blackTeam, white: whiteTeam, nominees: nominees, showNominees: showNominees)
                     }
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 5) {
-                            Spacer().frame(width: 0)
-                            Rectangle().fill(.black).frame(width: 3, height: 40)
-                            ForEach(blackTeam, id: \.self) { playerId in
-                                if let player = ogs.cachedUsersById[playerId] {
-                                    RengoPlayerCard(challenge: challenge, player: player, color: .black)
-                                        .matchedGeometryEffect(id: player.id, in: playerCards)
-                                }
-                            }
-                            Spacer()
-                        }
-                    }.padding(.trailing, -16)
-                    HStack {
-                        Stone(color: .white, shadowRadius: 2)
-                            .frame(width: 15, height: 15)
-                        HStack(spacing: 2) {
-                            Text(verbatim: "\(whiteTeam.count)×")
-                            Image(systemName: "person.fill")
-                        }
-                        .font(.subheadline)
-                        Spacer()
+                    #else
+                    VStack(alignment: .leading, spacing: 5) {
+                        teams(black: blackTeam, white: whiteTeam, nominees: nominees, showNominees: showNominees)
                     }
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 5) {
-                            Spacer().frame(width: 0)
-                            Rectangle().fill(.white).border(.black, width: 0.5 ).frame(width: 3, height: 40)
-                            ForEach(whiteTeam, id: \.self) { playerId in
-                                if let player = ogs.cachedUsersById[playerId] {
-                                    RengoPlayerCard(challenge: challenge, player: player, color: .white)
-                                        .matchedGeometryEffect(id: player.id, in: playerCards)
-                                }
-                            }
-                            Spacer()
-                        }
-                    }.padding(.trailing, -16)
-                    if nominees.count > 0 || challenge.challenger?.id == userId {
-                        HStack {
-                            Stone(color: nil, shadowRadius: 2)
-                                .frame(width: 15, height: 15)
-                            HStack(spacing: 2) {
-                                Text(verbatim: "\(nominees.count)×")
-                                Image(systemName: "person.fill")
-                            }
-                            .font(.subheadline)
-                            Spacer()
-                        }
-                        ScrollView(.horizontal) {
-                            HStack(spacing: 5) {
-                                Spacer().frame(width: 0)
-                                Rectangle().fill(.gray).frame(width: 3, height: 40)
-                                ForEach(nominees, id: \.self) { playerId in
-                                    if let player = ogs.cachedUsersById[playerId] {
-                                        RengoPlayerCard(challenge: challenge, player: player, color: nil)
-                                            .matchedGeometryEffect(id: player.id, in: playerCards)
-                                    }
-                                }
-                                Spacer()
-                            }
-                        }.padding(.trailing, -16)
-                    }
+                    #endif
                 }
                 .animation(reduceMotion ? nil : .easeInOut, value: challenge.game.rengoWhiteTeam)
                 .animation(reduceMotion ? nil : .easeInOut, value: challenge.game.rengoBlackTeam)
@@ -341,9 +388,15 @@ struct RengoActions: View {
                     Spacer()
                 }
                 if userId == host.id {
+                    #if targetEnvironment(macCatalyst)
+                    Text("Use the player menus to assign teams.", comment: "Mac Rengo organizer instruction. Each player's name opens a menu with team assignments.")
+                        .font(.subheadline)
+                        .leadingAlignedInScrollView()
+                    #else
                     Text("Tap on avatars to assign players into teams.")
                         .font(.subheadline)
                         .leadingAlignedInScrollView()
+                    #endif
                 } else if participants.firstIndex(of: userId) != nil {
                     Text("Waiting for players to join and the organizer to start the game.")
                         .font(.subheadline)

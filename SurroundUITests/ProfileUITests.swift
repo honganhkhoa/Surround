@@ -1403,14 +1403,42 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         element(SurroundUITestContract.AccessibilityID.gameDetail(gameID), in: app)
     }
 
+    /// Catalyst exposes a sheet heading and Back button, while the
+    /// mobile profile pushes a navigation bar above the challenge list.
+    private func returnFromChallengeProfile(_ username: String, in app: XCUIApplication) {
+        #if targetEnvironment(macCatalyst)
+        let header = element(SurroundUITestContract.AccessibilityID.profileLoaded, in: app)
+        XCTAssertTrue(header.staticTexts.matching(NSPredicate(
+            format: "label == %@ OR label BEGINSWITH %@", username, username + " ["
+        )).firstMatch.exists(within: 10))
+        let back = element("BackButton", in: app, matching: .button)
+        let titles = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label == %@ OR title == %@", username, username
+        ))
+        let titleRow = back.frame
+        XCTAssertTrue(titles.allElementsBoundByIndex.contains {
+            !$0.frame.isEmpty && (titleRow.minY...titleRow.maxY).contains($0.frame.midY)
+        }, "The sheet title should identify the player next to Back.")
+        tap(back, description: "Return to Open Challenges", in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !header.exists })
+        #else
+        assertLoadedProfile(named: username, in: app)
+        navigateBackFromPlayerProfile(in: app)
+        element(SurroundUITestContract.AccessibilityID.screenOpenChallenges, in: app)
+        #endif
+    }
+
     private func revealOpenChallenge(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
+        #if targetEnvironment(macCatalyst)
+        // The Mac list exposes the cards directly, including pop-up
+        // buttons, without a named scroll view around them.
+        let control = element(identifier, in: app)
+        scrollIntoTappableArea(control, in: app)
+        #else
         let list = app.scrollViews[SurroundUITestContract.AccessibilityID.screenOpenChallenges].firstMatch
         XCTAssertTrue(list.exists(within: 10))
         let control = list.buttons[identifier].firstMatch
         XCTAssertTrue(control.exists(within: 10))
-        #if targetEnvironment(macCatalyst)
-        scrollIntoTappableArea(control, in: app)
-        #else
         if app.frame.height < 420 {
             // Keep the search banner and pickers in the scrollable content.
             // Pinning all three left only 180 pt for the list on iPhone.
@@ -1438,8 +1466,8 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         // Check the exact challenge from the profile. Another row may also
         // have an Accept or Join button. Never press either during this test.
         let action = app.buttons.matching(NSPredicate(
-            format: "label == %@ AND value BEGINSWITH %@",
-            name, host
+            format: "(label == %@ OR title == %@) AND value BEGINSWITH %@",
+            name, name, host
         )).firstMatch
         XCTAssertTrue(action.exists(within: 5), "\(name) should identify \(host) after navigation.")
         let summary = action.value as? String ?? ""
@@ -1457,9 +1485,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         let entry = revealOpenChallenge(entryID, in: app)
         keepScreenshot("Challenge card – compact profile target", in: app)
         tap(entry, description: "View the challenger", in: app)
-        assertLoadedProfile(named: "BambooPath", in: app)
-        navigateBackFromPlayerProfile(in: app)
-        element(SurroundUITestContract.AccessibilityID.screenOpenChallenges, in: app)
+        returnFromChallengeProfile("BambooPath", in: app)
         element(entryID, in: app, matching: .button)
         assertOpenChallengeAction("Accept", host: "BambooPath", in: app)
         XCTAssertFalse(app.alerts.firstMatch.exists)
@@ -1472,7 +1498,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.CompatibilityScene.rengoOpenChallenges.rawValue,
         ])
         let prefix = SurroundUITestContract.AccessibilityID.profileRengoMenuPrefix
-        let avatars = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+        let avatars = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
         XCTAssertTrue(avatars.firstMatch.exists(within: 10))
         // The fixture's twenty challenges are grouped and sorted by clock.
         // Exercise the first visible participant, without hunting a specific
@@ -1489,21 +1515,31 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             return
         }
         let playerLabel = avatar.label
+        #if targetEnvironment(macCatalyst)
+        XCTAssertFalse(playerLabel.isEmpty)
+        XCTAssertTrue(["Black", "White", "Unassigned"].contains(avatar.value as? String ?? ""))
+        XCTAssertGreaterThan(avatar.frame.width, 60, "The player menu needs room for its visible name.")
+        #endif
         let username = playerLabel.range(of: " [", options: .backwards)
             .map { String(playerLabel[..<$0.lowerBound]) } ?? playerLabel
         assertOpenChallengeAction("Join", host: username, in: app)
         tap(avatar, description: "Open the Rengo player's menu", in: app)
+        #if targetEnvironment(macCatalyst)
+        // The native menu item uses its title in place of the SwiftUI ID.
+        let profileAction = app.menuItems["View Profile"].firstMatch
+        XCTAssertTrue(profileAction.exists(within: 5))
+        XCTAssertEqual(menuID, SurroundUITestContract.AccessibilityID.profileRengoMenu(challengeID, playerID))
+        #else
         let profileAction = requiredMenuButton(
             SurroundUITestContract.AccessibilityID.profileRengoEntry(challengeID, playerID),
             title: "View Profile", in: app
         )
+        #endif
         XCTAssertFalse(app.buttons["Move to White team"].exists)
         XCTAssertFalse(app.menuItems["Move to White team"].exists,
                        "A nonorganizer must not gain team-management actions.")
         tap(profileAction, description: "View the Rengo player's profile", in: app)
-        assertLoadedProfile(named: username, in: app)
-        navigateBackFromPlayerProfile(in: app)
-        element(SurroundUITestContract.AccessibilityID.screenOpenChallenges, in: app)
+        returnFromChallengeProfile(username, in: app)
         element(menuID, in: app)
     }
 
