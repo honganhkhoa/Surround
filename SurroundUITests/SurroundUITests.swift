@@ -3113,8 +3113,23 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let demo = app.windows.containing(.any, identifier: id.demoBoard)
         XCTAssertTrue(pollUntil(timeout: 12) { demo.count == 1 && settings.exists })
         XCTAssertFalse(settings.descendants(matching: .any).matching(identifier: id.demoBoard).firstMatch.exists)
+        let board = element(id.demoBoard, in: app)
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        let submit = element(id.demoSubmit, in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { submit.isEnabled })
+        let next = "Next Game That Needs You"
+        XCTAssertFalse(macCommand("Go", next, in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey("2", modifierFlags: [.command])
+        element(id.screenPublicGames, in: app)
+        XCTAssertFalse(macCommand("Go", "Previous Game That Needs You", in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey("1", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 5) { submit.exists && submit.isEnabled })
         closeMacDemo(in: app)
         XCTAssertTrue(pollUntil(timeout: 8) { home.count == 1 && demo.count == 0 && settings.exists })
+        XCTAssertTrue(macCommand("Go", next, in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
     }
 
     func testMacReopeningSettingsReturnsTheDemoToTheRequestingWindow() {

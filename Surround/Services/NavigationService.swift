@@ -1143,10 +1143,23 @@ class NavigationService: ObservableObject {
     /// A turn shortcut can replace Home's game even from another tab.
     var hasStagedHomeStone: Bool { stack(for: .home).hasStagedStone }
 
+    #if targetEnvironment(macCatalyst)
+    var hasHomeDemo: Bool { stack(for: .home).path.contains(.macDemo) }
+    #endif
+
+    /// A turn replaces Home's stack. Popping a demo ends its trial and
+    /// loses its local board. A demo on another tab stays there untouched.
+    var canCycleTurns: Bool {
+        #if targetEnvironment(macCatalyst)
+        guard !hasHomeDemo else { return false }
+        #endif
+        return gameWindow == nil && !hasStagedHomeStone
+    }
+
     /// Like a click on Home or a switch from the game picker. Leave
     /// unrelated tabs alone, including the conversation under a profile.
     func visitTurn(_ game: Game) {
-        guard !hasStagedHomeStone else { return }
+        guard canCycleTurns else { return }
         let home = stack(for: .home)
         select(.home)
         if home.isOnTop(.homeGame) {

@@ -271,8 +271,7 @@ struct WindowCommandHost: ViewModifier {
     private var state: WindowCommandState? {
         guard ogs.superchatCover == nil, nav.canUseWindowCommands else { return nil }
         let current = stack.path.last.flatMap { stack.pages[$0]?.gameID }
-        let signedInMain = nav.gameWindow == nil && ogs.isLoggedIn
-        let canCycle = signedInMain && !nav.hasStagedHomeStone
+        let canCycle = ogs.isLoggedIn && nav.canCycleTurns
         let turns = canCycle ? ogs.turnCycle(from: current) : GameTurnCycle(waiting: [], current: nil)
         return WindowCommandState(root: nav.rootView, signedIn: ogs.isLoggedIn, top: stack.path.last,
                                   turns: turns, accountID: ogs.user?.id)

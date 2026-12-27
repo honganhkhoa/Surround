@@ -1262,7 +1262,7 @@ Check the following behaviors when reviewing a change to game windows.
 | Start a variation or annotate a position. Open a link for another game, then one for this board | The study stays in its original tab. A different game can open separately. Returning to the study keeps the selected branch and marks. |
 | Leave a challenge form open on another tab, then open a Home widget link | On a multi-window system, the form and its values survive. When closing New Game, check that another window’s challenge list still updates. |
 | Leave a demo stone pending, then switch tabs | Move Game to New Window is unavailable on an empty tab. Returning to the demo restores the command. The new demo window retains the trial and pending stone, and cannot move again. |
-| Close the last main window while Mac Settings is open. Try a demo from Gameplay | A new main window presents the demo. Settings stays open. Returning from the demo reveals Home. |
+| Close the last main window while Mac Settings is open. Try a demo from Gameplay | A new main window presents the demo. Settings stays open. Turn shortcuts stay disabled for this Home demo, even from another tab. Back reveals Home and restores turn cycling. |
 | Reopen the app with window restoration enabled | Restore the main destination for the matching account and each game’s panel mode. A pending notification takes priority. No online move is submitted or replayed. |
 
 ### Mac accessibility reports

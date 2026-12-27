@@ -172,6 +172,46 @@ final class StackRouterTests: XCTestCase {
     }
 
     @MainActor
+    func testTurnCycleKeepsTheHomeDemoEvenFromAnotherTab() {
+        let nav = NavigationService(), other = NavigationService()
+        let home = nav.stack(for: .home)
+        let board = NSObject(), next = NavigationProbe.game(42)
+        nav.demoGames.open(board)
+        nav.updateMacDemoRoute()
+        XCTAssertFalse(nav.canCycleTurns)
+        nav.visitTurn(next)
+        XCTAssertTrue(nav.demoGames.presentation === board)
+        nav.select(.publicGames)
+        nav.visitTurn(next)
+        XCTAssertEqual(nav.rootView, .publicGames)
+        XCTAssertEqual(home.path, [.macDemo])
+        XCTAssertTrue(nav.demoGames.presentation === board)
+        other.visitTurn(next)
+        XCTAssertEqual(other.stack(for: .home).pages[.homeGame]?.gameID, 42)
+        XCTAssertTrue(nav.returnToMacDemo())
+        nav.goBack(from: .macDemo, in: .home)
+        XCTAssertTrue(nav.canCycleTurns)
+        nav.visitTurn(next)
+        XCTAssertEqual(home.pages[.homeGame]?.gameID, 42)
+    }
+
+    @MainActor
+    func testATurnCanStillOpenWhenTheDemoLivesOnAnotherTab() {
+        let nav = NavigationService()
+        let board = NSObject()
+        nav.select(.publicGames)
+        nav.demoGames.open(board)
+        nav.updateMacDemoRoute()
+        XCTAssertTrue(nav.canCycleTurns)
+        nav.visitTurn(NavigationProbe.game(42))
+        XCTAssertEqual(nav.rootView, .home)
+        XCTAssertEqual(nav.stack(for: .home).pages[.homeGame]?.gameID, 42)
+        XCTAssertTrue(nav.returnToMacDemo())
+        XCTAssertEqual(nav.rootView, .publicGames)
+        XCTAssertTrue(nav.demoGames.presentation === board)
+    }
+
+    @MainActor
     func testMacLinkAndActivityOpenBothRetireAnOffscreenDemo() throws {
         for isLink in [true, false] {
             let nav = NavigationService()

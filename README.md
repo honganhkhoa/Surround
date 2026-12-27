@@ -91,8 +91,10 @@ Surround brings it forward. To take your analysis with you and return the main
 window to its previous screen, choose **Window ▸ Move Game to New Window**.
 Finish any chat draft and submit or clear a pending stone first. A local
 demo can move with its trial theme and its unsubmitted stone. If you
-switch tabs, return to the demo to move it. On Mac, **Settings ▸ Gameplay**
-can open a demo even after you close the last main window.
+switch tabs, return to the demo to move it. A demo on Home pauses turn
+shortcuts in that window until you close the demo or move it to its own
+window. On Mac, **Settings ▸ Gameplay** can open a demo even after you
+close the last main window.
 
 If you have two views of a game, sending a move in either one pauses
 play in both until the server answers and the board catches up. If the

@@ -1539,7 +1539,8 @@ private struct GameToolbarLayout: ViewModifier {
     @State private var protectsStone = false
     @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     private var nextTurn: Game? {
-        guard nav.gameWindow == nil, ogs.isLoggedIn, let next = ogs.turnCycle(from: game.ogsID).next else {
+        guard nav.gameWindow == nil, !nav.hasHomeDemo, ogs.isLoggedIn,
+              let next = ogs.turnCycle(from: game.ogsID).next else {
             return nil
         }
         return ogs.activeGames[next]
