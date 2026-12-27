@@ -466,6 +466,29 @@ final class ChallengeTests: XCTestCase {
         XCTAssertEqual(saved.challenge.game.maxRank, 17)
     }
 
+    func testBoardDimensionsIgnoreLateRepeatsFromThePreviousSizeMode() {
+        let draft = ChallengeDraft()
+        draft.setSizeStep(1, for: .height, standard: true)
+        XCTAssertEqual([draft.boardWidth, draft.boardHeight], [13, 13])
+        draft.isRanked = false
+        draft.standardBoardSize = false
+        draft.setSizeStep(2, for: .width, standard: true)
+        XCTAssertEqual([draft.boardWidth, draft.boardHeight], [13, 13])
+
+        draft.setSizeStep(20, for: .width, standard: false)
+        draft.setSizeStep(18, for: .height, standard: false)
+        draft.setSizeStep(26, for: .height, standard: false)
+        XCTAssertEqual([draft.boardWidth, draft.boardHeight], [20, 18])
+
+        draft.standardBoardSize = true
+        XCTAssertEqual([draft.boardWidth, draft.boardHeight], [19, 19])
+        draft.setSizeStep(0, for: .height, standard: true)
+        draft.setSizeStep(2, for: .width, standard: false)
+        draft.setSizeStep(20, for: .height, standard: false)
+        draft.setSizeStep(3, for: .height, standard: true)
+        XCTAssertEqual([draft.boardWidth, draft.boardHeight], [9, 9])
+    }
+
     func testEditorDetectsUntaggedCorrespondenceClocksWithoutRewritingTheTag() throws {
         var setting = ChallengeDraft.defaultChallengeTemplate
         let clock = TimeControlSpeed.correspondence.defaultTimeOptions[0].timeControlObject

@@ -54,6 +54,30 @@ final class ChallengeDraft: ObservableObject, Identifiable {
 
     static let standardSizes = [9, 13, 19]
 
+    enum Dimension { case width, height }
+    static let customSizes = 2...25
+
+    func length(_ dimension: Dimension) -> Int {
+        dimension == .width ? boardWidth : boardHeight
+    }
+
+    /// Standard controls send a preset index. Custom controls send an
+    /// intersection count. Ignore a late repeat from the other mode.
+    func setSizeStep(_ step: Int, for dimension: Dimension, standard: Bool) {
+        guard standard == standardBoardSize else { return }
+        if standard {
+            guard Self.standardSizes.indices.contains(step) else { return }
+            boardWidth = Self.standardSizes[step]
+            boardHeight = boardWidth
+        } else {
+            guard !isRanked, Self.customSizes.contains(step) else { return }
+            switch dimension {
+            case .width: boardWidth = step
+            case .height: boardHeight = step
+            }
+        }
+    }
+
     private func applyRankedSettings() {
         isPrivate = false
         standardBoardSize = true

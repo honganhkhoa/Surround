@@ -229,6 +229,26 @@ struct CustomGameForm: View {
         }
     }
     
+    private func boardSizeControl(_ title: Text, _ dimension: ChallengeDraft.Dimension) -> some View {
+        let standard = draft.standardBoardSize
+        let sizes = ChallengeDraft.standardSizes
+        let value = Binding<Int>(
+            get: {
+                let length = draft.length(dimension)
+                return standard ? (sizes.firstIndex(of: length) ?? sizes.count - 1) : length
+            },
+            set: { draft.setSizeStep($0, for: dimension, standard: standard) }
+        )
+        let reading = Text(verbatim: String(draft.length(dimension)))
+        return VStack(alignment: .leading, spacing: 0) {
+            title.font(.subheadline).bold()
+            GameSettingStepper(title, value: value, in: standard ? 0...(sizes.count - 1) : ChallengeDraft.customSizes,
+                               reading: reading) {
+                reading
+            }
+        }
+    }
+
     var boardSizeOptions: some View {
         GroupBox(label: Text("Board size")) {
             Picker(selection: $draft.standardBoardSize.animation(reduceMotion ? nil : .default), label: Text("Standard board size")) {
@@ -241,39 +261,11 @@ struct CustomGameForm: View {
                 BoardView(boardPosition: BoardPosition(width: draft.boardWidth, height: draft.boardHeight))
                     .aspectRatio(1, contentMode: .fill)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Width").font(.subheadline).bold()
-                    GameSettingStepper(
-                        Text("Width"),
-                        value: Binding(
-                            get: { draft.standardBoardSize ? ([9, 13, 19].firstIndex(of: draft.boardWidth) ?? 2) : draft.boardWidth },
-                            set: {
-                                draft.boardWidth = (draft.standardBoardSize ? [9, 13, 19][$0] : $0)
-                                if draft.standardBoardSize { draft.boardHeight = draft.boardWidth }
-                            }
-                        ),
-                        in: draft.standardBoardSize ? 0...2 : 2...25,
-                        reading: Text(verbatim: String(draft.boardWidth))
-                    ) {
-                        Text(verbatim: String(draft.boardWidth))
-                    }
+                    boardSizeControl(Text("Width"), .width)
                     Spacer().frame(height: 10)
                     Divider()
                     Spacer().frame(height: 10)
-                    Text("Height").font(.subheadline).bold()
-                    GameSettingStepper(
-                        Text("Height"),
-                        value: Binding(
-                            get: { draft.standardBoardSize ? ([9, 13, 19].firstIndex(of: draft.boardHeight) ?? 2) : draft.boardHeight },
-                            set: {
-                                draft.boardHeight = (draft.standardBoardSize ? [9, 13, 19][$0] : $0)
-                                if draft.standardBoardSize { draft.boardWidth = draft.boardHeight }
-                            }
-                        ),
-                        in: draft.standardBoardSize ? 0...2 : 2...25,
-                        reading: Text(verbatim: String(draft.boardHeight))
-                    ) {
-                        Text(verbatim: String(draft.boardHeight))
-                    }
+                    boardSizeControl(Text("Height"), .height)
                 }
             }
             if draft.isRanked {
