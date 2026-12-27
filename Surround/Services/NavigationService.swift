@@ -89,7 +89,15 @@ struct AppRoute: Equatable {
     }
 }
 
-/// A unique request to resolve and present a game from an external route.
+/// An accepted game belongs to the window that asked for it. Its
+/// sheet may have closed while OGS was replying.
+struct ChallengeOpening: Equatable {
+    let session: UUID
+    let newGame: UUID?
+    let activity: UUID?
+}
+
+/// A unique request to resolve and present a game.
 /// A new identifier is created even when the same game is tapped repeatedly,
 /// allowing a `.task(id:)` consumer to retry or replace in-flight work.
 struct PendingGameOpen: Identifiable, Equatable {
@@ -104,6 +112,7 @@ struct PendingGameOpen: Identifiable, Equatable {
     /// (`NavigationService.finishGameOpen(_:with:look:)`), so there is
     /// nothing left to fetch.
     fileprivate(set) var gameHasCome = false
+    fileprivate(set) var challenge: ChallengeOpening?
 
     init(rootView: RootView, ogsGameID: Int, clearsItsTab: Bool = false, id: UUID = UUID()) {
         self.id = id
@@ -593,6 +602,7 @@ class NavigationService: ObservableObject {
                 guard let self else { return }
                 // A profile can open a conversation in Settings or a
                 // dedicated game window, with no MainView in that scene.
+                self.challengeSession = UUID()
                 self.conversationDrafts.discardDrafts(exceptAccount: accountID)
                 for stack in self.stacks { stack.forgetGameEdits() }
                 self.stack(for: .privateMessages).reset(preserving: nil)
@@ -687,7 +697,7 @@ class NavigationService: ObservableObject {
     /// window is covered or being cleared for it.
     enum Open {
         case route(AppRoute)
-        case gameOpen(AppRoute, closesNewGame: Bool)
+        case gameOpen(AppRoute, closesNewGame: Bool, challenge: ChallengeOpening? = nil)
         case activeGame(Game)
         case messagesInbox
     }
@@ -815,7 +825,7 @@ class NavigationService: ObservableObject {
     private func changesHomesGameInPlace(_ navigation: Open) -> Bool {
         guard rootView == .home, stack(for: .home).isOnTop(.homeGame) else { return false }
         switch navigation {
-        case .gameOpen(let route, _), .route(let route):
+        case .gameOpen(let route, _, _), .route(let route):
             return route.rootView == .home && route.ogsGameID != nil
         case .activeGame:
             return true
@@ -850,6 +860,7 @@ class NavigationService: ObservableObject {
     /// outlive it, and a sheet's did each time (seen on iPadOS 18.6, 26.5
     /// and 27.2).
     func windowClosed() {
+        challengeSession = UUID()
         reportAccountPhase(nil)
         #if targetEnvironment(macCatalyst)
         if macStore != nil { macStore = nil }
@@ -1015,6 +1026,34 @@ class NavigationService: ObservableObject {
         begin(.route(route))
     }
 
+    private var challengeSession = UUID()
+
+    /// Capture the initiating window before sending Accept or Start. If the
+    /// player has since opened another form or is working on a different
+    /// game, the new board stays available on Home.
+    func openerForChallenge(closesNewGame: Bool) -> (Int) -> Void {
+        let origin = ChallengeOpening(
+            session: challengeSession, newGame: home.newGamePresentation, activity: main.activity?.id
+        )
+        return { [weak self] id in
+            guard let route = AppRoute(rootView: .home, ogsGameID: id) else { return }
+            self?.begin(.gameOpen(route, closesNewGame: closesNewGame, challenge: origin))
+        }
+    }
+
+    private func canOpenChallenge(_ origin: ChallengeOpening) -> Bool {
+        guard origin.session == challengeSession,
+              home.newGamePresentation == nil || home.newGamePresentation == origin.newGame,
+              main.activity == nil || main.activity?.id == origin.activity,
+              !home.showingPreferredSettings, !home.showingSettings, main.accountSheet == nil,
+              MainActor.assumeIsolated({ demoGames.presentation == nil }) else { return false }
+        #if targetEnvironment(macCatalyst)
+        guard macStore == nil else { return false }
+        #endif
+        let stack = stack(for: .home)
+        return !stack.hasChallengeDraft && !stack.hasStagedStone && !stack.hasStudy()
+    }
+
     /// Opens a game, as Activity's rows and Accept do, and leaves every other
     /// tab's stack as it is. The open's own tab returns to the game it shows,
     /// if it shows one, and keeps its other screens until the game is there
@@ -1044,6 +1083,12 @@ class NavigationService: ObservableObject {
     /// Every open goes through here: it waits while the window is covered or
     /// being cleared for it (`holdsInternal(_:)`), and otherwise runs now.
     private func begin(_ open: Open) {
+        if case .gameOpen(_, _, let origin?) = open {
+            // Check before clearing UIKit sheets and again on replay.
+            guard pendingGameOpen == nil, canOpenChallenge(origin) else { return }
+        } else {
+            challengeSession = UUID()
+        }
         if holdsInternal(open) { return }
         run(open)
     }
@@ -1073,14 +1118,14 @@ class NavigationService: ObservableObject {
             } else {
                 select(route.rootView)
             }
-        case .gameOpen(let route, let closesNewGame):
+        case .gameOpen(let route, let closesNewGame, let origin):
             guard let gameID = route.ogsGameID else { return }
             // The game opens in the window, so the Activity list over it goes
             // with the open, and waited with it while the window was covered.
             if main.activity != nil { main.activity = nil }
             closeDemoGame()
             if closesNewGame { home.showingNewGameView = false }
-            startGameOpen(gameID, in: route.rootView, clearsItsTab: false)
+            startGameOpen(gameID, in: route.rootView, clearsItsTab: false, challenge: origin)
         case .activeGame(let game):
             closeTrackedPresentations()
             pendingGameOpen = nil
@@ -1110,10 +1155,13 @@ class NavigationService: ObservableObject {
     /// shows the game once it is there (`finishGameOpen(_:with:)`). With
     /// `clearsItsTab`, as for a link, the screens over the tab's list go too
     /// if the game has to be fetched (`StackRouter.clearTab(for:)`).
-    private func startGameOpen(_ gameID: Int, in tab: RootView, clearsItsTab: Bool) {
+    private func startGameOpen(_ gameID: Int, in tab: RootView, clearsItsTab: Bool,
+                               challenge: ChallengeOpening? = nil) {
         select(tab)
         if let route = Self.gameRoute(of: tab) { stack(for: tab).returnTo(route) }
-        pendingGameOpen = PendingGameOpen(rootView: tab, ogsGameID: gameID, clearsItsTab: clearsItsTab)
+        var open = PendingGameOpen(rootView: tab, ogsGameID: gameID, clearsItsTab: clearsItsTab)
+        open.challenge = challenge
+        pendingGameOpen = open
     }
 
     /// The other tabs an open sends back to their roots, and whether each
@@ -1247,6 +1295,10 @@ class NavigationService: ObservableObject {
     /// the person chooses the tab again, and after ten seconds.
     func finishGameOpen(_ request: PendingGameOpen, with game: Game, look: Int = 1) {
         guard pendingGameOpen?.id == request.id else { return }
+        if let origin = request.challenge, !canOpenChallenge(origin) {
+            pendingGameOpen = nil
+            return
+        }
         let isLeaving = rootView != request.rootView && stack(for: request.rootView).isOnScreen
         if isLeaving, look < Self.longestClearing {
             if pendingGameOpen?.gameHasCome == false { pendingGameOpen?.gameHasCome = true }
@@ -1285,6 +1337,7 @@ class NavigationService: ObservableObject {
     /// popover of the control of Home's game is not such a stack: its picker
     /// and its live rows change Home's game in place, a pick on Home.
     func gameIsPicked(on rootView: RootView) {
+        if rootView == .home { challengeSession = UUID() }
         endOpenThatWaits()
         if pendingGameOpen?.rootView == rootView { pendingGameOpen = nil }
     }

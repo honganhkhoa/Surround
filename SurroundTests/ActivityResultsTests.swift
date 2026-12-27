@@ -142,7 +142,11 @@ final class ActivityResultsTests: XCTestCase {
 
         var spoken: [String] { announcements.compactMap(\.speech) }
 
-        func openGame(_ gameID: Int, closesNewGame: Bool) { events.append(.open(gameID, closesNewGame: closesNewGame)) }
+        var onOpen: ((Int) -> Void)?
+        func openerForChallenge(closesNewGame: Bool) -> (Int) -> Void {
+            if let onOpen { return onOpen }
+            return { [weak self] in self?.events.append(.open($0, closesNewGame: closesNewGame)) }
+        }
         func announce(_ announcement: AppAnnouncement) { events.append(.announce(announcement)) }
     }
 
@@ -603,6 +607,17 @@ final class ActivityResultsTests: XCTestCase {
         XCTAssertEqual(store.hiddenIDs, ["waiting-open-22"], "OGS confirmed it gone, so no list shows it again.")
         scheduler.turn()
         XCTAssertEqual(navigator.spoken, ["Withdrawn"])
+    }
+
+    func testLiveRepliesUseTheWindowChosenBeforeTheRequest() {
+        var opened = [Int]()
+        navigator.onOpen = { opened.append($0) }
+        accept(23, live: true)
+        start(24, live: true)
+        navigator.onOpen = { _ in XCTFail("A reply must not look up a new destination.") }
+        succeed(client.acceptReplies.last, with: 923)
+        succeed(client.startReplies.last, with: 924)
+        XCTAssertEqual(opened, [923, 924])
     }
 
     func testALiveAcceptAfterTheListClosedStillOpensTheGame() {

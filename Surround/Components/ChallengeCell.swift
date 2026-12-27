@@ -355,16 +355,13 @@ struct RengoActions: View {
     }
 
     private func startRengoGame() {
+        let open = nav.openerForChallenge(closesNewGame: challenge.challenged == nil)
         request.perform(using: ogs, ogs.startRengoGame(challenge: challenge)) { newGameID in
             // Only a live Rengo game should take the organizer to the board.
             guard ActivityModel.isRealtime(
                 challenge.game.timeControl, width: challenge.game.width, height: challenge.game.height
             ) else { return }
-            if let route = AppRoute(rootView: .home, ogsGameID: newGameID) {
-                withAnimation(reduceMotion ? nil : .default) {
-                    nav.requestGameOpen(route, closesNewGame: challenge.challenged == nil)
-                }
-            }
+            withAnimation(reduceMotion ? nil : .default) { open(newGameID) }
         }
     }
 
@@ -555,17 +552,14 @@ struct ChallengeCell<SettingActions: View>: View {
     }
 
     private func acceptChallenge(challenge: any OGSSubmittedChallenge) {
+        let open = nav.openerForChallenge(closesNewGame: challenge.challenged == nil)
         request.perform(using: ogs, ogs.acceptChallenge(challenge: challenge)) { newGameID in
             // Always open an offer the player picked. A direct correspondence
             // invitation stays on the current screen until the list refreshes.
             guard challenge.challenged == nil || ActivityModel.isRealtime(
                 challenge.game.timeControl, width: challenge.game.width, height: challenge.game.height
             ) else { return }
-            if let route = AppRoute(rootView: .home, ogsGameID: newGameID) {
-                withAnimation(reduceMotion ? nil : .default) {
-                    nav.requestGameOpen(route, closesNewGame: challenge.challenged == nil)
-                }
-            }
+            withAnimation(reduceMotion ? nil : .default) { open(newGameID) }
         }
     }
 

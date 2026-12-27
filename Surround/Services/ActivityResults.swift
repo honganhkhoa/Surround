@@ -20,9 +20,8 @@ import Foundation
 
 /// What the results store asks of its window.
 protocol ActivityNavigating: AnyObject {
-    /// Opens a game, which closes the window's Activity list with it.
-    /// `closesNewGame` closes New game too.
-    func openGame(_ gameID: Int, closesNewGame: Bool)
+    /// Captures this window's destination at the start of the request.
+    func openerForChallenge(closesNewGame: Bool) -> (Int) -> Void
     /// Speaks once per app, on behalf of this window.
     func announce(_ announcement: AppAnnouncement)
 }
@@ -154,6 +153,7 @@ final class ActivityResults: ObservableObject {
         let request: Request
         /// The row's tries before this one: none, unless it is a Retry.
         let earlier: Tries
+        let openGame: ((Int) -> Void)?
     }
 
     /// A row's latest attempt in one session.
@@ -381,7 +381,7 @@ final class ActivityResults: ObservableObject {
         lastAttemptID += 1
         let earlier = isRetry ? records[session]?[itemID]?.tries ?? Tries() : Tries()
         let attempt = Attempt(id: lastAttemptID, session: session, itemID: itemID, request: request,
-                              earlier: earlier)
+                              earlier: earlier, openGame: navigator?.openerForChallenge(closesNewGame: true))
         let time = now()
         if records[session] != nil {
             records[session]?[itemID] = Record(
@@ -580,10 +580,8 @@ final class ActivityResults: ObservableObject {
             if attempt.request.hidesOnSuccess, !hiddenIDs.contains(itemID) {
                 hiddenIDs.insert(itemID)
             }
-            // The user's own action, so the game opens even after the list
-            // closed; the open itself says what happened. The list closes
-            // with the open, so while the window is covered both wait.
-            navigator?.openGame(gameID, closesNewGame: true)
+            // A closed list is fine. Its replacement belongs to another action.
+            attempt.openGame?(gameID)
         case .succeeded(let outcome):
             // The announcement waits before the result publishes, so a row
             // that takes VoiceOver focus as it publishes can claim it.

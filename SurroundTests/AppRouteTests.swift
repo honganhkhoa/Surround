@@ -841,6 +841,104 @@ final class AppRouteTests: XCTestCase {
     }
 
     @MainActor
+    func testChallengeReplyOpensFromItsOwnOrDismissedSheet() throws {
+        for dismissed in [false, true] {
+            let navigation = NavigationService()
+            navigation.home.showingNewGameView = true
+            let open = navigation.openerForChallenge(closesNewGame: true)
+            if dismissed { navigation.home.showingNewGameView = false }
+            open(42)
+            XCTAssertFalse(navigation.home.showingNewGameView)
+            let request = try XCTUnwrap(navigation.pendingGameOpen)
+            XCTAssertEqual(request.ogsGameID, 42)
+            navigation.finishGameOpen(request, with: makeGame(42))
+            XCTAssertEqual(navigation.homesGame?.ogsID, 42)
+        }
+    }
+
+    @MainActor
+    func testChallengeReplyCannotClearANewerSheetOrAReusedWindow() {
+        let (navigation, window) = coveredWindow()
+        navigation.home.showingNewGameView = true
+        let open = navigation.openerForChallenge(closesNewGame: true)
+        navigation.home.showingNewGameView = false
+        navigation.home.showingNewGameView = true
+        let replacement = navigation.home.newGamePresentation
+        open(42)
+        XCTAssertEqual(navigation.home.newGamePresentation, replacement)
+        XCTAssertNil(navigation.pendingGameOpen)
+        XCTAssertTrue(window.dismissals.isEmpty, "Check the origin before asking UIKit to close anything.")
+
+        navigation.home.showingNewGameView = false
+        navigation.home.showingPreferredSettings = true
+        open(42)
+        XCTAssertTrue(navigation.home.showingPreferredSettings)
+        XCTAssertTrue(window.dismissals.isEmpty)
+        navigation.home.showingPreferredSettings = false
+        window.goes()
+        navigation.windowClosed()
+        open(42)
+        XCTAssertNil(navigation.pendingGameOpen)
+        navigation.openerForChallenge(closesNewGame: false)(43)
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 43)
+    }
+
+    @MainActor
+    func testChallengeReplyRechecksTheActivityListWhenTheCoverLowers() {
+        let cover = Cover()
+        let navigation = window(store: SuperchatStore(preferences: nil), cover: cover)
+        func activity() -> ActivityRequest {
+            ActivityRequest(source: .nowSection, style: .popover,
+                            anchor: CGRect(x: 8, y: 8, width: 44, height: 44))
+        }
+        navigation.main.activity = activity()
+        navigation.openerForChallenge(closesNewGame: true)(42)
+        XCTAssertNotNil(navigation.heldInternalNavigation)
+        let replacement = activity()
+        navigation.main.activity = replacement
+        cover.isRaised = false
+        navigation.replayHeldNavigation()
+        XCTAssertEqual(navigation.main.activity, replacement)
+        XCTAssertNil(navigation.pendingGameOpen)
+        navigation.openerForChallenge(closesNewGame: true)(43)
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 43)
+        XCTAssertNil(navigation.main.activity)
+    }
+
+    @MainActor
+    func testChallengeReplyProtectsLaterGameChoicesAndEditsThroughLoading() throws {
+        let navigation = NavigationService()
+        let stale = navigation.openerForChallenge(closesNewGame: false)
+        navigation.showHomeGame(makeGame(41))
+        stale(42)
+        XCTAssertNil(navigation.pendingGameOpen)
+        let stack = navigation.stack(for: .home)
+        let page = try XCTUnwrap(stack.pages[.homeGame])
+        for kind in [StackRouter.GameEdit.Kind.stone, .study] {
+            for whileLoading in [false, true] {
+                let open = navigation.openerForChallenge(closesNewGame: false)
+                if whileLoading { open(42) }
+                let owner = UUID()
+                stack.reportGameEdit(.init(ticket: page.ticket, kind: kind), owner: owner)
+                if whileLoading {
+                    let request = try XCTUnwrap(navigation.pendingGameOpen)
+                    navigation.finishGameOpen(request, with: makeGame(42))
+                } else {
+                    open(42)
+                }
+                XCTAssertNil(navigation.pendingGameOpen)
+                XCTAssertEqual(navigation.homesGame?.ogsID, 41)
+                stack.reportGameEdit(nil, owner: owner)
+            }
+        }
+        let open = navigation.openerForChallenge(closesNewGame: false)
+        navigation.demoGames.open(NSObject())
+        open(42)
+        XCTAssertNotNil(navigation.demoGames.presentation)
+        XCTAssertNil(navigation.pendingGameOpen)
+    }
+
+    @MainActor
     func testRepeatedGameRouteCreatesUniqueRetryToken() throws {
         let navigation = NavigationService()
         let route = try XCTUnwrap(
