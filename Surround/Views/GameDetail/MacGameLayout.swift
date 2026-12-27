@@ -197,6 +197,8 @@ struct MacGamePanelHandle: ViewModifier {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
+            // Catalyst otherwise exposes the grip and title as duplicate drag targets.
+            .accessibilityElement(children: .combine)
             .contentShape(Rectangle())
             .help("Drag to move this panel.")
             .onHover { hovered = $0 }

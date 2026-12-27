@@ -2416,6 +2416,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let live = try XCTUnwrap(board.value as? String)
         func move(_ title: String, to destination: XCUICoordinate) {
             let heading = element("game.panel.\(title)", in: app)
+            XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "game.panel.\(title)").count, 1)
             heading.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 .click(forDuration: 0.2, thenDragTo: destination)
         }
@@ -2922,6 +2923,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let toggle = macToolbarItem("Discussion", identifier: id.gameDisplayModePicker + ".chat", in: window)
         XCTAssertTrue(pollUntil(timeout: 5) { toggle.exists && toggle.frame.width > 80 },
                       "The French Chat label should have room beside its symbol.")
+        let send = app.buttons.matching(identifier: id.gameChatSend)
+            .matching(NSPredicate(format: "label == 'Envoyer un message' OR title == 'Envoyer un message'"))
+        XCTAssertTrue(send.firstMatch.waitForExistence(timeout: 5), "The Send button should name the action.")
         let layout = macToolbarItem("Disposition de la partie", identifier: "game.layout", in: window)
         click(layout, name: "Choose panel positions")
         // "Left" as a game status translates as "Quitté", a different word.

@@ -1146,8 +1146,10 @@ struct NewChatInput: View {
                     }
                     #if targetEnvironment(macCatalyst)
                     .buttonStyle(.borderless)
+                    .help("Send message")
                     #endif
                     .disabled(!canSend)
+                    .accessibilityLabel("Send message")
                     .accessibilityIdentifier(
                         SurroundUITestContract.AccessibilityID.gameChatSend
                     )
