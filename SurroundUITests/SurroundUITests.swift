@@ -1587,7 +1587,15 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         keepScreenshot("iPad returns to the pending stone", in: app)
         clearPendingStone(in: app)
         XCTAssertTrue(pollUntil(timeout: 8) { !submit.exists && board.value as? String == live })
+        #if targetEnvironment(simulator)
+        // Like Escape, XCTest's special Tab can leave this board unchanged
+        // even though direct Control-Tab works. Use the first waiting game
+        // in Activity after clearing, with the same destination assertion.
+        tap(id.gameActiveGamesButton, in: app)
+        tap(id.activityRow("correspondence-games"), in: app)
+        #else
         app.typeKey(.tab, modifierFlags: [.control])
+        #endif
         element(id.gameDetail(Contract.homeStatesLowTimeGameID), in: app)
     }
 
