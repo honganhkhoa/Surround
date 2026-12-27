@@ -2302,6 +2302,29 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 5) { !analysis.isSelected && chat.isSelected })
     }
 
+    func testMacChatKeepsTheUnreadCountWhenOnlyItsIconFits() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.gameAnalysis.rawValue,
+            Contract.themeLaunchArgument, "flowingInk",
+        ], size: CGSize(width: 1200, height: 760), screen: id.gameBoard)
+        let chat = gameChatControl(in: app)
+        XCTAssertTrue(chat.exists(within: 5))
+        let count = try XCTUnwrap(chat.value as? String)
+        XCTAssertGreaterThan(Int(count) ?? 0, 0)
+        let fullWidth = chat.frame.width
+        resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            chat.frame.width < fullWidth && chat.frame.width >= 32 && chat.value as? String == count
+        })
+        keepWindowScreenshots("Unread chat in the smallest toolbar slot", in: app)
+        click(chat, name: "Read game chat")
+        element(id.gameChatLog, in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { chat.isSelected && (chat.value as? String ?? "").isEmpty })
+    }
+
     func testMacGameModeButtons() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

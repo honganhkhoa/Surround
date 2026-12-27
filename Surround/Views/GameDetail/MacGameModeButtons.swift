@@ -135,18 +135,24 @@ struct MacGameModeButtons: View {
         .environment(\.colorScheme, theme.colorScheme ?? colorScheme)
     }
 
+    private static let unreadColor = Color(red: 0.78, green: 0.1, blue: 0.15)
+
+    private func unreadCount(_ unread: Int) -> some View {
+        Text(verbatim: unread > 99 ? "99+" : unread.formatted())
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(.white)
+    }
+
     private func panel(_ title: LocalizedStringKey, symbol: String, width: CGFloat, selected: Bool,
                        unread: Int = 0, shortcut: String, set: @escaping (Bool) -> Void) -> some View {
         Button { set(!selected) } label: {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 5) {
                     if unread > 0 {
-                        Text(verbatim: unread > 99 ? "99+" : unread.formatted())
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
+                        unreadCount(unread)
                             .padding(.horizontal, 4)
-                            .frame(minWidth: 17, minHeight: 17)
-                            .background(Color(red: 0.78, green: 0.1, blue: 0.15), in: Capsule())
+                            .frame(minWidth: 18, minHeight: 18)
+                            .background(Self.unreadColor, in: Capsule())
                     } else {
                         Image(systemName: symbol)
                     }
@@ -156,9 +162,22 @@ struct MacGameModeButtons: View {
                 .fixedSize()
                 if unread == 0 {
                     Text(title).padding(.horizontal, MacGameModeLayout.labelInset).fixedSize()
+                    Image(systemName: symbol).font(.system(size: 15, weight: .medium))
+                } else {
+                    // A bubble keeps both the label and the count recognizable
+                    // in the smallest 36 pt slot, without overhanging a clock.
+                    Image(systemName: "message.fill")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 26, height: 24)
+                        .foregroundStyle(Self.unreadColor)
+                        .overlay {
+                            unreadCount(unread)
+                                .minimumScaleFactor(0.88)
+                                .frame(width: 22)
+                                .offset(y: -1.5)
+                        }
                 }
-                Image(systemName: unread > 0 ? "message.badge" : symbol)
-                    .font(.system(size: 15, weight: .medium))
             }
         }
         .buttonStyle(MacGameModeButtonStyle(width: width, selected: selected))
