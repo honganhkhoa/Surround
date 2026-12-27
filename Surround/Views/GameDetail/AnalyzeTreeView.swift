@@ -164,8 +164,6 @@ struct AnalyzeTreeSlice: View {
                                 .frame(width: metrics.cell, height: metrics.cell)
                                 .contentShape(Rectangle())
                                 #endif
-                                .help(description.help)
-                                .position(center)
                                 .onTapGesture {
                                     self.selectedPosition = position
                                 }
@@ -179,6 +177,10 @@ struct AnalyzeTreeSlice: View {
                                 .accessibilityIdentifier(
                                     accessibilityIdentifier(for: position)
                                 )
+                                #if targetEnvironment(macCatalyst)
+                                .help(description.help)
+                                #endif
+                                .position(center)
                                 // Recreate the platform accessibility element
                                 // after server-confirmed membership changes.
                                 .id(isConditionalVariation)
@@ -193,7 +195,6 @@ struct AnalyzeTreeSlice: View {
                                 .frame(width: metrics.cell, height: metrics.cell)
                                 .contentShape(Rectangle())
                                 #endif
-                                .help("Initial position")
                                 .onTapGesture {
                                     self.selectedPosition = position
                                 }
@@ -201,6 +202,9 @@ struct AnalyzeTreeSlice: View {
                                 .accessibilityLabel("Initial position")
                                 .accessibilityAddTraits(.isButton)
                                 .accessibilityAddTraits(isSelected(position) ? .isSelected : [])
+                                #if targetEnvironment(macCatalyst)
+                                .help("Initial position")
+                                #endif
                                 .position(x: metrics.center, y: metrics.center)
                         }
                     }
