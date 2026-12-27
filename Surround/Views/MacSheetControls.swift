@@ -17,10 +17,11 @@ struct GameSettingStepper<Value: Strideable, Label: View>: View {
     @Environment(\.isEnabled) private var isEnabled
     private let name: Text
     private let reading: Text
+    private let alignValue: Bool
     #endif
 
     init(_ name: Text, value: Binding<Value>, in range: ClosedRange<Value>, step: Value.Stride = 1,
-         reading: @autoclosure () -> Text, @ViewBuilder label: () -> Label) {
+         reading: @autoclosure () -> Text, alignValue: Bool = false, @ViewBuilder label: () -> Label) {
         self.value = value
         self.range = range
         self.step = step
@@ -28,11 +29,35 @@ struct GameSettingStepper<Value: Strideable, Label: View>: View {
         #if targetEnvironment(macCatalyst)
         self.name = name
         self.reading = reading()
+        self.alignValue = alignValue
+        #endif
+    }
+
+    private var stepper: some View {
+        Stepper(value: value, in: range, step: step) { label }
+    }
+
+    @ViewBuilder
+    private var control: some View {
+        #if targetEnvironment(macCatalyst)
+        if alignValue {
+            HStack(spacing: 8) {
+                name
+                Spacer(minLength: 12)
+                reading.monospacedDigit()
+                stepper.labelsHidden().fixedSize()
+            }
+            .frame(maxWidth: .infinity, minHeight: 26)
+        } else {
+            stepper
+        }
+        #else
+        stepper
         #endif
     }
 
     var body: some View {
-        Stepper(value: value, in: range, step: step) { label }
+        control
             #if targetEnvironment(macCatalyst)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(name)
@@ -58,6 +83,76 @@ struct GameSettingStepper<Value: Strideable, Label: View>: View {
         value.wrappedValue = min(range.upperBound, max(range.lowerBound, next))
     }
     #endif
+}
+
+/// The advanced rules and clocks share one selection pattern. Keep the
+/// mobile list edge to edge and group the options inside a Mac sheet.
+struct GameSettingOptions<Rows: View>: View {
+    @ViewBuilder let rows: () -> Rows
+
+    var body: some View {
+        #if targetEnvironment(macCatalyst)
+        MacFormGroup { rows() }
+            .frame(maxWidth: 580)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
+        #else
+        VStack(alignment: .leading, spacing: 0) { rows() }
+        #endif
+    }
+}
+
+struct GameSettingChoice<Details: View>: View {
+    let title: String
+    let selected: Bool
+    let choose: () -> Void
+    @ViewBuilder let details: () -> Details
+
+    var body: some View {
+        Button(action: choose) {
+            HStack(spacing: 8) {
+                #if targetEnvironment(macCatalyst)
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .foregroundStyle(selected ? Color.accentColor : .secondary)
+                    .frame(width: 16)
+                    .accessibilityHidden(true)
+                Text(verbatim: title)
+                    .fontWeight(selected ? .semibold : .regular)
+                Spacer(minLength: 0)
+                #else
+                Text(verbatim: title).font(.headline)
+                Spacer(minLength: 0)
+                if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+                #endif
+            }
+            #if targetEnvironment(macCatalyst)
+            .macFormRow()
+            #else
+            .padding(.horizontal)
+            .padding(.vertical, 12)
+            .frame(minHeight: 44)
+            #endif
+            .contentShape(Rectangle())
+        }
+        #if targetEnvironment(macCatalyst)
+        .buttonStyle(.plain)
+        #endif
+        .accessibilityLabel(Text(verbatim: title))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+
+        if selected {
+            details()
+                #if targetEnvironment(macCatalyst)
+                .padding(.leading, 36)
+                .padding(.trailing, 14)
+                .padding(.bottom, 12)
+                #else
+                .padding(.horizontal)
+                .padding(.bottom)
+                #endif
+        }
+    }
 }
 
 #if targetEnvironment(macCatalyst)

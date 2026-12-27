@@ -34,7 +34,7 @@ private struct TimeStepper: View {
                         if next != current { value.wrappedValue = next }
                     }
                 ),
-                in: steps.bounds, reading: Text(verbatim: duration)
+                in: steps.bounds, reading: Text(verbatim: duration), alignValue: true
             ) {
                 Text(timeLabel(prefix: "\(name): ", value: duration))
             }
@@ -154,7 +154,7 @@ struct TimeControlAdjustmentSteppers: View {
                     GameSettingStepper(
                         Text("Periods"),
                         value: Binding(get: { timeControl.periods ?? periods }, set: { timeControl.periods = $0 }),
-                        in: 1...300, reading: Text(verbatim: String(periods))
+                        in: 1...300, reading: Text(verbatim: String(periods)), alignValue: true
                     ) {
                         Text(timeLabel(prefix: String(localized: "Periods: "), value: "\(periods)"))
                     }
@@ -174,7 +174,7 @@ struct TimeControlAdjustmentSteppers: View {
                             get: { timeControl.stonesPerPeriod ?? stonePerPeriod },
                             set: { timeControl.stonesPerPeriod = $0 }
                         ),
-                        in: 1...50, reading: Text(verbatim: String(stonePerPeriod))
+                        in: 1...50, reading: Text(verbatim: String(stonePerPeriod)), alignValue: true
                     ) {
                         Text(timeLabel(prefix: String(localized: "Stone per period: "), value: "\(stonePerPeriod)"))
                     }
@@ -216,6 +216,52 @@ struct TimeSystemPickerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var draft: ChallengeDraft
 
+    private var speedPicker: some View {
+        Picker("Game speed", selection: $draft.timeControlSpeed.animation(reduceMotion ? nil : .default)) {
+            Text("Live").tag(TimeControlSpeed.live)
+            Text("Correspondence").tag(TimeControlSpeed.correspondence)
+        }
+        .pickerStyle(.segmented)
+        #if targetEnvironment(macCatalyst)
+        .labelsHidden()
+        .frame(maxWidth: MacSegmentedWidths.speed)
+        #endif
+    }
+
+    @ViewBuilder
+    private var speedOption: some View {
+        if draft.timeControlSpeed == .live {
+            Toggle("Blitz", isOn: $draft.isBlitz)
+        } else if draft.timeControlSpeed == .correspondence {
+            Toggle("Pause on weekend", isOn: $draft.pauseOnWeekend)
+        }
+    }
+
+    private var speedControls: some View {
+        #if targetEnvironment(macCatalyst)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) {
+                speedPicker
+                speedOption.fixedSize()
+            }
+            VStack(spacing: 8) {
+                speedPicker
+                speedOption
+            }
+        }
+        .frame(maxWidth: 580)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 16)
+        #else
+        VStack(alignment: .leading, spacing: 10) {
+            speedPicker
+            speedOption.font(.subheadline)
+        }
+        .padding(.horizontal)
+        .padding(.bottom, 20)
+        #endif
+    }
+
     var body: some View {
         let speed = draft.finalTimeControlSpeed
         let defaultOptions = speed.defaultTimeOptions
@@ -225,63 +271,33 @@ struct TimeSystemPickerView: View {
         )
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Picker(selection: $draft.timeControlSpeed.animation(reduceMotion ? nil : .default), label: Text("Game speed")) {
-                    Text("Live").tag(TimeControlSpeed.live)
-                    Text("Correspondence").tag(TimeControlSpeed.correspondence)
-                }
-                .pickerStyle(SegmentedPickerStyle())
-                .padding(.horizontal)
-                if draft.timeControlSpeed == .live {
-                    Spacer().frame(height: 10)
-                    Toggle(isOn: $draft.isBlitz) {
-                        Text("Blitz").font(.subheadline)
-                    }.padding(.horizontal)
-                } else if draft.timeControlSpeed == .correspondence {
-                    Spacer().frame(height: 10)
-                    Toggle(isOn: $draft.pauseOnWeekend) {
-                        Text("Pause on weekend").font(.subheadline)
-                    }.padding(.horizontal)
-                }
-                Spacer().frame(height: 20)
+                speedControls
+                #if !targetEnvironment(macCatalyst)
                 Divider()
-                ForEach(defaultOptions, id: \.self) { option in
-                    let selected = option.timeControlObject.timeControl == clock.wrappedValue.timeControl
-                    VStack(alignment: .leading, spacing: 0) {
-                        Button(action: {
-                            withAnimation(reduceMotion ? nil : .default) {
-                                draft.selectClock(option)
-                            }
-                        }) {
-                            HStack {
-                                Text(option.name).font(.headline)
-                                    .padding()
-                                Spacer()
-                                if selected {
-                                    Image(systemName: "checkmark")
-                                        .padding()
-                                }
-                            }
-                        }
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        if selected {
-                            VStack(alignment: .leading) {
-                                TimeControlAdjustmentSteppers(
-                                    timeControl: clock,
-                                    timeControlSpeed: speed
-                                )
+                #endif
+                GameSettingOptions {
+                    ForEach(defaultOptions, id: \.self) { option in
+                        let selected = option.timeControlObject.timeControl == clock.wrappedValue.timeControl
+                        GameSettingChoice(title: option.name, selected: selected) {
+                            withAnimation(reduceMotion ? nil : .default) { draft.selectClock(option) }
+                        } details: {
+                            VStack(alignment: .leading, spacing: 8) {
+                                TimeControlAdjustmentSteppers(timeControl: clock, timeControlSpeed: speed)
                                 clock.wrappedValue.system.descriptionText
+                                    .fixedSize(horizontal: false, vertical: true)
                                 if let estimate = draft.differentEstimatedSpeed {
                                     GameSpeedEstimate(speed: estimate)
                                 }
                             }
+                            #if !targetEnvironment(macCatalyst)
                             .font(.subheadline)
-                            .padding(.horizontal)
-                            .padding(.bottom)
+                            #endif
                         }
-                        Divider()
+                        if option != defaultOptions.last { Divider() }
                     }
                 }
-            }.padding(.vertical)
+            }
+            .padding(.vertical)
         }
         .navigationBarTitle("Advanced time settings")
         .navigationBarTitleDisplayMode(.inline)

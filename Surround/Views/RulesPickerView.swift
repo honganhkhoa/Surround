@@ -13,21 +13,12 @@ struct RulesPickerView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 0) {
+            GameSettingOptions {
                 ForEach(OGSRule.allCases, id: \.self) { rule in
-                    Button(action: { withAnimation(reduceMotion ? nil : .default) { draft.rulesSet = rule }}) {
-                        HStack {
-                            Text(rule.fullName).bold()
-                            Spacer()
-                            if draft.rulesSet == rule {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                        .padding(.horizontal)
-                        .padding(.vertical, 10)
-                    }
-                    if draft.rulesSet == rule {
-                        VStack(spacing: 0) {
+                    GameSettingChoice(title: rule.fullName, selected: draft.rulesSet == rule) {
+                        withAnimation(reduceMotion ? nil : .default) { draft.rulesSet = rule }
+                    } details: {
+                        VStack(alignment: .leading, spacing: 0) {
                             Toggle(isOn: $draft.standardKomi.animation(reduceMotion ? nil : .default)) {
                                 if draft.standardKomi && draft.handicap >= 0 {
                                     Text("Standard komi: **\(draft.komi, specifier: "%.1f")**")
@@ -37,13 +28,17 @@ struct RulesPickerView: View {
                                         .font(.subheadline)
                                 }
                             }
+                            #if targetEnvironment(macCatalyst)
+                            .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                            #endif
                             .disabled(!draft.allowsCustomKomi)
                             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.rulesStandardKomi)
                             if !draft.standardKomi {
                                 Spacer().frame(height: 10)
                                 GameSettingStepper(
                                     Text("Komi"), value: $draft.komi, in: -36.5...36.5, step: 0.5,
-                                    reading: Text(draft.komi, format: .number.precision(.fractionLength(1)))
+                                    reading: Text(draft.komi, format: .number.precision(.fractionLength(1))),
+                                    alignValue: true
                                 ) {
                                     Text("Custom komi: **\(draft.komi, specifier: "%.1f")**")
                                         .font(.subheadline)
@@ -63,10 +58,8 @@ struct RulesPickerView: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
-                        .padding(.horizontal)
-                        .padding(.bottom)
                     }
-                    Divider()
+                    if rule != OGSRule.allCases.last { Divider() }
                 }
             }
         }
