@@ -906,6 +906,54 @@ final class AppRouteTests: XCTestCase {
     }
 
     @MainActor
+    func testAnEarlierInvitationCannotReplaceANewerAcceptedGame() throws {
+        for loading in [false, true] {
+            let navigation = NavigationService()
+            let first = navigation.openerForChallenge(closesNewGame: false)
+            let second = navigation.openerForChallenge(closesNewGame: false)
+            if loading { first(41) }
+            let previous = navigation.pendingGameOpen
+            second(42)
+            let selected = try XCTUnwrap(navigation.pendingGameOpen)
+            XCTAssertEqual(selected.ogsGameID, 42)
+            if let previous {
+                navigation.finishGameOpen(previous, with: makeGame(41))
+                XCTAssertEqual(navigation.pendingGameOpen?.id, selected.id)
+            }
+            navigation.finishGameOpen(selected, with: makeGame(42))
+            if !loading { first(41) }
+            XCTAssertNil(navigation.pendingGameOpen)
+            XCTAssertEqual(navigation.homesGame?.ogsID, 42)
+        }
+    }
+
+    @MainActor
+    func testChallengeRepliesKeepTheMostRecentSuccessfulChoiceUnderACover() {
+        let cover = Cover()
+        let navigation = window(store: SuperchatStore(preferences: nil), cover: cover)
+        let first = navigation.openerForChallenge(closesNewGame: false)
+        let second = navigation.openerForChallenge(closesNewGame: false)
+        _ = navigation.openerForChallenge(closesNewGame: false) // No game came back.
+        second(42)
+        first(41)
+        cover.isRaised = false
+        navigation.replayHeldNavigation()
+        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 42)
+    }
+
+    @MainActor
+    func testPickingAPublicGamePreventsALateInvitationFromTakingFocus() {
+        let navigation = NavigationService()
+        let open = navigation.openerForChallenge(closesNewGame: false)
+        navigation.select(.publicGames)
+        navigation.showPublicGame(makeGame(41))
+        open(42)
+        XCTAssertNil(navigation.pendingGameOpen)
+        XCTAssertEqual(navigation.rootView, .publicGames)
+        XCTAssertEqual(navigation.publicGamesGame?.ogsID, 41)
+    }
+
+    @MainActor
     func testChallengeReplyProtectsLaterGameChoicesAndEditsThroughLoading() throws {
         let navigation = NavigationService()
         let stale = navigation.openerForChallenge(closesNewGame: false)

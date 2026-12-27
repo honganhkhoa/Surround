@@ -126,7 +126,9 @@ Surround doesn't repeat the request. Accepting a live invitation opens
 the game. A correspondence invitation adds a game to Home. A game you
 choose from Open Challenges opens directly at either speed. If you've
 already picked another game, started a study or opened a new challenge
-form, find the accepted game on Home when you're ready.
+form, find the accepted game on Home when you're ready. If two games
+are accepted in one window, the last one you chose stays in front even
+when the replies arrive in reverse order.
 
 #### Organizing a Rengo game
 

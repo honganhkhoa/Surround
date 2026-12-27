@@ -1161,7 +1161,10 @@ For challenge cards on Home and in New Game, run these offline journeys on iPad 
   challenge removal, a closed card and a new sign-in.
 - `AppRouteTests` and `ActivityResultsTests` cover the original window
   closing, a new game or sheet taking its place, and a local edit made
-  while an accepted game loads.
+  while an accepted game loads. Accept two games in the same window
+  and deliver their replies in reverse order. The second choice must
+  stay in front even if its board is loading or a moderator message
+  covers the window. A later pick in Public Games keeps focus.
 
 `ChallengeBehaviorTests` covers the information attached to each action.
 `OGSServiceEventTests` checks both formats of the seek graph, the removal

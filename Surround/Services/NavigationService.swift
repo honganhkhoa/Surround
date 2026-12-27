@@ -92,7 +92,7 @@ struct AppRoute: Equatable {
 /// An accepted game belongs to the window that asked for it. Its
 /// sheet may have closed while OGS was replying.
 struct ChallengeOpening: Equatable {
-    let session: UUID
+    let sequence: UInt64
     let newGame: UUID?
     let activity: UUID?
 }
@@ -602,7 +602,7 @@ class NavigationService: ObservableObject {
                 guard let self else { return }
                 // A profile can open a conversation in Settings or a
                 // dedicated game window, with no MainView in that scene.
-                self.challengeSession = UUID()
+                self.discardChallengeOpenings()
                 self.conversationDrafts.discardDrafts(exceptAccount: accountID)
                 for stack in self.stacks { stack.forgetGameEdits() }
                 self.stack(for: .privateMessages).reset(preserving: nil)
@@ -860,7 +860,7 @@ class NavigationService: ObservableObject {
     /// outlive it, and a sheet's did each time (seen on iPadOS 18.6, 26.5
     /// and 27.2).
     func windowClosed() {
-        challengeSession = UUID()
+        discardChallengeOpenings()
         reportAccountPhase(nil)
         #if targetEnvironment(macCatalyst)
         if macStore != nil { macStore = nil }
@@ -1026,14 +1026,23 @@ class NavigationService: ObservableObject {
         begin(.route(route))
     }
 
-    private var challengeSession = UUID()
+    // One window can accept different games in parallel. Order them by
+    // the player's choices. A failed request or a decline opens nothing
+    // and leaves an earlier successful request eligible.
+    private var challengeSequence: UInt64 = 0
+    private var earliestChallengeToOpen: UInt64 = 0
+
+    private func discardChallengeOpenings() {
+        earliestChallengeToOpen = challengeSequence + 1
+    }
 
     /// Capture the initiating window before sending Accept or Start. If the
     /// player has since opened another form or is working on a different
     /// game, the new board stays available on Home.
     func openerForChallenge(closesNewGame: Bool) -> (Int) -> Void {
+        challengeSequence += 1
         let origin = ChallengeOpening(
-            session: challengeSession, newGame: home.newGamePresentation, activity: main.activity?.id
+            sequence: challengeSequence, newGame: home.newGamePresentation, activity: main.activity?.id
         )
         return { [weak self] id in
             guard let route = AppRoute(rootView: .home, ogsGameID: id) else { return }
@@ -1042,7 +1051,7 @@ class NavigationService: ObservableObject {
     }
 
     private func canOpenChallenge(_ origin: ChallengeOpening) -> Bool {
-        guard origin.session == challengeSession,
+        guard origin.sequence >= earliestChallengeToOpen,
               home.newGamePresentation == nil || home.newGamePresentation == origin.newGame,
               main.activity == nil || main.activity?.id == origin.activity,
               !home.showingPreferredSettings, !home.showingSettings, main.accountSheet == nil,
@@ -1085,9 +1094,16 @@ class NavigationService: ObservableObject {
     private func begin(_ open: Open) {
         if case .gameOpen(_, _, let origin?) = open {
             // Check before clearing UIKit sheets and again on replay.
-            guard pendingGameOpen == nil, canOpenChallenge(origin) else { return }
+            guard canOpenChallenge(origin) else { return }
+            if let pendingGameOpen {
+                // Only a newer accepted game can replace another acceptance
+                // that is still loading. A link or a direct pick takes priority.
+                guard let previous = pendingGameOpen.challenge,
+                      previous.sequence < origin.sequence else { return }
+            }
+            earliestChallengeToOpen = origin.sequence
         } else {
-            challengeSession = UUID()
+            discardChallengeOpenings()
         }
         if holdsInternal(open) { return }
         run(open)
@@ -1330,14 +1346,16 @@ class NavigationService: ObservableObject {
     /// of Home's game. The pick takes the place of an open still on its way
     /// to that tab, such as a link's game being fetched, which would replace
     /// the pick when it arrived, and of an open that waits for the window to
-    /// be cleared. An open on its way to another tab stays: its game shows
-    /// there, and the window stays here. A game picked on a stack in a sheet
+    /// be cleared. An accepted invitation yields to a later pick on any
+    /// tab. Other opens on their way to another tab can finish there
+    /// without switching tabs. A game picked on a stack in a sheet
     /// or a popover, as on a profile there, is not one: it goes with its
     /// presentation as the window is cleared, and the open still runs. The
     /// popover of the control of Home's game is not such a stack: its picker
     /// and its live rows change Home's game in place, a pick on Home.
     func gameIsPicked(on rootView: RootView) {
-        if rootView == .home { challengeSession = UUID() }
+        // An invitation from before this pick must not switch back to Home.
+        discardChallengeOpenings()
         endOpenThatWaits()
         if pendingGameOpen?.rootView == rootView { pendingGameOpen = nil }
     }
