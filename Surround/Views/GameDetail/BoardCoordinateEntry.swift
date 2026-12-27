@@ -66,10 +66,15 @@ struct BoardCoordinateEntry: View {
                     .textInputAutocapitalization(.characters)
                     .submitLabel(.done)
                     .focused($focused)
-                    // UIKit can keep the handler installed when editing
-                    // began. Both receivers validate the current input and
-                    // position again, including after an invalid coordinate.
-                    .onSubmit { choose(input) }
+                    .onSubmit {
+                        // Read the edited value here. Return ends editing
+                        // even when the default button is disabled.
+                        guard request.candidate(input) != nil else {
+                            Task { @MainActor in focused = true }
+                            return
+                        }
+                        choose(input)
+                    }
                     .accessibilityHint(status(legal: legal))
                     .accessibilityIdentifier("game.coordinate.field")
                 status(legal: legal)

@@ -74,7 +74,11 @@ private struct OpenGameLink: View {
     static var example: String { "\(OGSEnvironment.current.rootURL.absoluteString)/game/12345" }
 
     private func open() {
-        guard let link = OGSGameLink(text) else { return }
+        guard let link = OGSGameLink(text) else {
+            // Restore the insertion point after Return ends editing.
+            Task { @MainActor in editing = true }
+            return
+        }
         complete(link)
         dismiss()
     }
