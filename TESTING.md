@@ -1268,6 +1268,11 @@ On both Mac and iPad, Command-L opens Enter Coordinate when it is the
 player's turn. Type A19 and press Return to stage the stone. Command-L
 must then be unavailable, and Escape must restore the live board.
 
+Mac journey tests read the board’s text through an extra accessibility
+element in the offline fixture. Catalyst gives XCTest a numeric slider
+value for the real adjustable board. Its spoken description is available
+to VoiceOver. Launch without the board text probe for accessibility audits.
+
 During scoring, Command-L opens a review for either player. The scoring
 fixture gives White two marked stones at E2 and F2 and marks A1 as neutral.
 A second plain Return leaves the review open. Escape cancels. Send Change

@@ -91,6 +91,9 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
             SurroundUITestContract.launchArgument,
         ] + additionalLaunchArguments
         #if DEBUG
+        #if targetEnvironment(macCatalyst)
+        app.launchArguments.append(SurroundUITestContract.boardTextProbeLaunchArgument)
+        #endif
         app.launchArguments += SurroundUITestContract.noticesHostProbeArguments(ProcessInfo.processInfo.environment)
         // A journey's outage says "Reconnecting…" however long its launch
         // and its steps take: `post(.passUnreachableDelay)` passes its 30 s

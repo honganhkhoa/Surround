@@ -292,14 +292,36 @@ struct BoardReading: View {
         return description
     }
 
-    var body: some View {
+    private var board: some View {
         Color.clear
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .allowsHitTesting(false)
             .accessibilityElement(children: .ignore)
-            .accessibilityIdentifier(identifier)
             .accessibilityLabel(showsPreview ? Text("Board preview") : Text("Go board"))
             .accessibilityValue(value)
+    }
+
+    var body: some View {
+        #if DEBUG && MAIN_APP && targetEnvironment(macCatalyst)
+        // AXSlider publishes the text as AXValueDescription. XCTest gives
+        // tests only AXValue, which is numeric. Keep the adjustable control
+        // present and expose its exact text separately in offline journeys.
+        if SurroundUITestContract.isEnabled,
+           ProcessInfo.processInfo.arguments.contains(SurroundUITestContract.boardTextProbeLaunchArgument) {
+            ZStack {
+                board.accessibilityIdentifier(identifier)
+                adjustable.accessibilityIdentifier(identifier + ".rows")
+            }
+        } else {
+            adjustable.accessibilityIdentifier(identifier)
+        }
+        #else
+        adjustable.accessibilityIdentifier(identifier)
+        #endif
+    }
+
+    private var adjustable: some View {
+        board
             .accessibilityHint(scoring ? Text("Adjust to hear stones and scoring marks by row.")
                                        : Text("Adjust to read the stones on each row."))
             .accessibilityAdjustableAction { direction in

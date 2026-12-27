@@ -63,6 +63,8 @@ enum SurroundUITestContract {
         "--surround-ui-scoring-review"
     static let boardReadingLaunchArgument =
         "--surround-ui-read-board"
+    static let boardTextProbeLaunchArgument =
+        "--surround-ui-board-text-probe"
     static let incomingGameChatLaunchArgument =
         "--surround-ui-incoming-game-chat"
     static let appStoreScreenshotWidgetProofTokenLaunchArgument =

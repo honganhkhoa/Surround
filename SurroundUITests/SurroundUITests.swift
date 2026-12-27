@@ -2015,7 +2015,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Live board")
         let board = element(id.gameBoard, in: app)
         let original = try XCTUnwrap(board.value as? String)
-        XCTAssertEqual(board.label, "Go board")
+        let rows = element(id.gameBoard + ".rows", in: app)
+        XCTAssertEqual(rows.elementType, .slider)
+        XCTAssertEqual(rows.frame, board.frame)
+        XCTAssertEqual(rows.label, "Go board")
         XCTAssertTrue(original.contains("19 by 19"))
         XCTAssertTrue(original.contains("last move at"))
         try stageAndClearCoordinate(in: app, on: board)
@@ -2023,7 +2026,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         element(id.gameAnalyzeControlBar, in: app)
         app.typeKey(.leftArrow, modifierFlags: [])
         XCTAssertTrue(pollUntil(timeout: 5) {
-            board.label == "Board preview" && board.value as? String != original
+            rows.label == "Board preview" && board.value as? String != original
         })
     }
 
