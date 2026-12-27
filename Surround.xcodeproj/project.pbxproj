@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		00BD378E16374AEE97A0C90C /* GameDetailLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 409392721D4541B59A6E13B6 /* GameDetailLayout.swift */; };
 		0BBE9E97B9304CA190073BCA /* MessagesNavigationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 655B546EB86C4BD48EE74240 /* MessagesNavigationUITests.swift */; };
+		E172F27644444F62A08257C3 /* FloatingControlSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34843D5D77BB4B9ABFB65D61 /* FloatingControlSurface.swift */; };
 		1373C1F45AB341E3BE209866 /* FriendshipControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06D2A58E5E3E4C3695A597A0 /* FriendshipControls.swift */; };
 		1A57865CFAAC482C8638C865 /* FinishedGamePreviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F7C61D62C184BB98B5E7338 /* FinishedGamePreviewTests.swift */; };
 		274ACDD01C764687872BE0D2 /* MessagesLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0A4377DA93A47D3BEA90CC7 /* MessagesLayoutTests.swift */; };
@@ -707,6 +708,7 @@
 /* Begin PBXFileReference section */
 		016FC8994EDC8E17F051FE6F /* OGSBlockedPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OGSBlockedPlayer.swift; sourceTree = "<group>"; };
 		0189D12871764C28AF2D6CE0 /* GameDetailDesignFixtureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameDetailDesignFixtureTests.swift; sourceTree = "<group>"; };
+		34843D5D77BB4B9ABFB65D61 /* FloatingControlSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingControlSurface.swift; sourceTree = "<group>"; };
 		06D2A58E5E3E4C3695A597A0 /* FriendshipControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendshipControls.swift; sourceTree = "<group>"; };
 		07613D00CC3F4C05A355028B /* MessagesFoldLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesFoldLayout.swift; sourceTree = "<group>"; };
 		0C4C93033626462FA2E9EDC6 /* GameDetailIPadArtboardAuditTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameDetailIPadArtboardAuditTests.swift; sourceTree = "<group>"; };
@@ -1554,6 +1556,7 @@
 				5C3E001C202611120000001C /* AutomatchEntryCell.swift */,
 				BC5EEBF6259C42EC00675761 /* ChatLine.swift */,
 				BC5EEC5D25A41D7900675761 /* ChatLog.swift */,
+				34843D5D77BB4B9ABFB65D61 /* FloatingControlSurface.swift */,
 				06D2A58E5E3E4C3695A597A0 /* FriendshipControls.swift */,
 				BC3CD7DD25EF56AD00C931EB /* PrivateMessageLog.swift */,
 				5C0E00022026110900000002 /* SceneCover.swift */,
@@ -2273,6 +2276,7 @@
 				BC55D2D624B81E90003E20E7 /* HomeView.swift in Sources */,
 				FC2610290000000000000002 /* SearchSpinner.swift in Sources */,
 				BCAE413A24D1234500B5DB74 /* se_wrapper.cpp in Sources */,
+				E172F27644444F62A08257C3 /* FloatingControlSurface.swift in Sources */,
 				1373C1F45AB341E3BE209866 /* FriendshipControls.swift in Sources */,
 				BC3ECFC72B9EAE5500F4E546 /* PreferredSettingsView.swift in Sources */,
 				BC042B4624AB2DD10050B2D1 /* GameCell.swift in Sources */,

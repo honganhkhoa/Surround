@@ -142,7 +142,7 @@ struct PublicGamesList: View {
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        .glassEffect(.regular.interactive(), in: Circle())
+                        .modifier(FloatingControlSurface(shape: Circle(), theme: theme))
                         .help("Refresh public games")
                         .disabled(!canRefresh)
                         .accessibilityIdentifier("publicGames.refresh")

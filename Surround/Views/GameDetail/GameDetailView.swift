@@ -425,7 +425,7 @@ struct GameDetailView: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .modifier(GameChromeButtonSurface())
+                    .modifier(FloatingControlSurface(shape: Circle()))
                     .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameZenExit)
                     .surroundUITestZenShortcut()
                 }
@@ -597,7 +597,7 @@ struct GameDetailView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .modifier(GameChromeButtonSurface())
+            .modifier(FloatingControlSurface(shape: Circle()))
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameSidebarToggle)
             .padding(.leading, 16)
             .padding(.top, chromeBandTop + 8)
@@ -628,7 +628,7 @@ struct GameDetailView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .modifier(GameChromeButtonSurface())
+            .modifier(FloatingControlSurface(shape: Circle()))
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameBack)
             .padding(.top, max(0, 144 - 22 - geometry.frame(in: .global).minY))
             // Out of the content into the bar's inset (negative padding wider
@@ -2410,26 +2410,6 @@ private struct GameToolbarLayout: ViewModifier {
             ))
             .modifier(GameControlCycleHook())
             #endif
-    }
-}
-
-/// Our own chrome where a hidden navigation bar leaves its corner: Exit Zen,
-/// the Zen circle and its countdown, and the Duo sidebar button.
-struct GameChromeButtonSurface<SurfaceShape: Shape>: ViewModifier {
-    var shape: SurfaceShape
-
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, macCatalyst 26.0, *) {
-            content.glassEffect(.regular.interactive(), in: shape)
-        } else {
-            content.background(.regularMaterial, in: shape)
-        }
-    }
-}
-
-extension GameChromeButtonSurface where SurfaceShape == Circle {
-    init() {
-        self.init(shape: Circle())
     }
 }
 

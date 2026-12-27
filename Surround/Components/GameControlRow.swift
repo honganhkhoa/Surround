@@ -73,6 +73,7 @@ private struct GameControlGlass<Surface: Shape>: ViewModifier {
     /// version (iOS 18 resolved the accent to grey by itself; iOS 26+ glass
     /// kept its tint, so a disabled Accept looked active).
     var disabled = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.surroundTheme) private var theme
@@ -129,13 +130,13 @@ private struct GameControlGlass<Surface: Shape>: ViewModifier {
         } else if #available(iOS 26, *) {
             if prominent {
                 content.glassEffect(.regular.tint(disabled ? prominentFill : (theme.actionGlassTint ?? prominentFill))
-                    .interactive(interactive && !disabled), in: shape)
+                    .interactive(interactive && !disabled && !reduceMotion), in: shape)
             } else {
                 // Scene decorations can pass beneath More. Give its ink
                 // a stable surface that follows the current appearance.
                 content.glassEffect((theme == .nightGarden || theme == .christmasKeepsakes || theme == .sakuraStream || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb || theme == .summitMist || theme == .dahliaNursery
                     ? Glass.regular.tint(theme.panel.opacity(0.9)) : .clear)
-                    .interactive(interactive), in: shape)
+                    .interactive(interactive && !reduceMotion), in: shape)
             }
         } else if prominent {
             if theme.usesLightSceneSurfaces && !disabled {
@@ -1017,7 +1018,7 @@ private struct GameScoringRecoveryStatus: View {
         .buttonStyle(.borderless)
         .padding(.leading, 8)
         .frame(height: 44)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .modifier(GameNoticeSurface(cornerRadius: 10))
         .modifier(SummitMistAtmosphereExclusion(cornerRadius: 10))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("game.scoring.recovery")

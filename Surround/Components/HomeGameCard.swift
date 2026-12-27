@@ -845,6 +845,7 @@ struct MacHomeGameCard: View {
 /// The board is the row's button; the rest of the row opens the game with
 /// a tap, so the conditional-moves line keeps its own button.
 private struct HomeBoardButton: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ObservedObject var game: Game
     var opensGame: () -> Void
     var accessibilityIdentifier: String
@@ -856,7 +857,7 @@ private struct HomeBoardButton: View {
                 ZStack {
                     PositionBoardView(boardPosition: game.currentPosition).equatable()
                     if game.gameData == nil {
-                        Rectangle().fill(GameDetailSurfaceStyle(role: .panel).opacity(0.65))
+                        Rectangle().fill(GameDetailSurfaceStyle(role: .panel).opacity(reduceTransparency ? 1 : 0.65))
                         ProgressView()
                             .accessibilityLabel(Text("Loading game…"))
                     }

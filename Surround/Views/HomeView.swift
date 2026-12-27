@@ -1082,10 +1082,7 @@ struct HomeView: View {
             if openingGameRequestID != nil {
                 ProgressView("Opening game…")
                     .padding()
-                    .background(
-                        .regularMaterial,
-                        in: RoundedRectangle(cornerRadius: 12)
-                    )
+                    .modifier(GameNoticeSurface(cornerRadius: 12))
                     .accessibilityIdentifier(
                         SurroundUITestContract.AccessibilityID.openingGame
                     )
@@ -1649,13 +1646,23 @@ private struct ThemeNativeTitleStyle: UIViewControllerRepresentable {
 /// Text set on a theme's scene rather than on a card: a thin halo in the
 /// page color edges the glyphs, and a feathered patch of it, sized to the
 /// words, quiets the art just behind them. It keeps text readable over the
-/// scene's brightest and darkest details without hiding the art. Plain
-/// pages need neither.
+/// scene's brightest and darkest details. Use a solid backing for higher
+/// contrast or reduced transparency. Plain pages need neither.
 struct HomeSceneLegibility: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.surroundTheme) private var theme
 
     func body(content: Content) -> some View {
-        if theme.showsSceneArt {
+        if theme.showsSceneArt && (reduceTransparency || contrast == .increased) {
+            content
+                .background {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(theme.pageBackground)
+                        .padding(-4)
+                        .allowsHitTesting(false)
+                }
+        } else if theme.showsSceneArt {
             content
                 .shadow(color: theme.pageBackground.opacity(0.9), radius: 1)
                 .background {

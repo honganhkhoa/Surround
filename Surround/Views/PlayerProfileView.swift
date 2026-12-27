@@ -201,7 +201,7 @@ struct PlayerProfileView: View {
                             }
                             .fixedSize()
                             .buttonStyle(.plain)
-                            .glassEffect(.regular.interactive())
+                            .modifier(FloatingControlSurface(shape: Capsule()))
                             .help("Edit on OGS")
                             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileEdit)
                         }

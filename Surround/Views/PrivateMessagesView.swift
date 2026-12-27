@@ -173,7 +173,7 @@ struct PrivateMessagesView: View {
                                         .contentShape(Circle())
                                 }
                                 .buttonStyle(.plain)
-                                .glassEffect(.regular.interactive(), in: Circle())
+                                .modifier(FloatingControlSurface(shape: Circle()))
                                 .help("New Message")
                                 .accessibilityIdentifier("messages.compose")
                             }

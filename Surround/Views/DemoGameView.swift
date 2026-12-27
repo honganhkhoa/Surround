@@ -833,7 +833,7 @@ private struct DemoGameContent: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .modifier(GameChromeButtonSurface())
+        .modifier(FloatingControlSurface(shape: Circle()))
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
     }
@@ -864,7 +864,7 @@ private struct DemoGameContent: View {
                     .padding(.vertical, 6)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
-                    .modifier(GameChromeButtonSurface(shape: RoundedRectangle(cornerRadius: 22)))
+                    .modifier(FloatingControlSurface(shape: RoundedRectangle(cornerRadius: 22)))
             }
             if withBoardActions {
                 roundButton("arrow.uturn.backward", label: Text("Undo", comment: "Button in the demo game that takes back the last stone"), id: ID.demoUndo) {

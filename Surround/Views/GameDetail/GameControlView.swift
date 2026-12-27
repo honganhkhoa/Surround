@@ -750,7 +750,7 @@ private struct GameControlZenCircleLabel: View {
     private var circle: some View {
         GameControlOpponent(user: face.opponent, color: face.opponentColor).equatable()
             .frame(width: GameControlZenMetrics.circle, height: GameControlZenMetrics.circle)
-            .modifier(GameChromeButtonSurface())
+            .modifier(FloatingControlSurface(shape: Circle()))
     }
 
     /// The countdown in a 22 pt glass capsule, with a red outline and red
@@ -771,7 +771,7 @@ private struct GameControlZenCircleLabel: View {
         }
         .padding(.horizontal, GameControlZenMetrics.countdownPadding)
         .frame(height: GameControlZenMetrics.countdownHeight)
-        .modifier(GameChromeButtonSurface(shape: Capsule()))
+        .modifier(FloatingControlSurface(shape: Capsule()))
         .overlay {
             if face.warns {
                 Capsule().strokeBorder(Color.gameControlWarning, lineWidth: 1.5)

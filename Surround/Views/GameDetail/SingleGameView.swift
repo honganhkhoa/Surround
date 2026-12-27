@@ -73,6 +73,7 @@ struct SingleGameView: View {
     @Environment(\.appReviewCoordinator) private var appReviewCoordinator
     @Environment(\.gameToolbarActions) private var toolbarActions
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.initialWindowStudy) private var initialWindowStudy
     @Environment(\.attachedGameWindows) private var attachedGameWindows
     @Environment(\.openWindow) private var openWindow
@@ -439,7 +440,7 @@ struct SingleGameView: View {
                 )
             }
             if game.gameData == nil {
-                Color(UIColor.systemBackground).opacity(0.65)
+                Color(UIColor.systemBackground).opacity(reduceTransparency ? 1 : 0.65)
                 ProgressView("Loading game…")
             }
             boardReading

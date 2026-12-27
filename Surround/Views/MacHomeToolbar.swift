@@ -174,7 +174,7 @@ private struct MacHomeActions<PreferredSettings: View>: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .modifier(MacThemesSurface())
+        .modifier(FloatingControlSurface(shape: Capsule(), theme: theme))
         .help("Themes")
         .accessibilityLabel("Themes")
         .accessibilityValue(count > 0 ? Text("\(count) new") : Text(""))
@@ -211,24 +211,6 @@ private struct MacHomeActions<PreferredSettings: View>: View {
         }
         .buttonStyle(.plain)
         .modifier(HomeActionSurface())
-    }
-}
-
-private struct MacThemesSurface: ViewModifier {
-    @Environment(\.surroundTheme) private var theme
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    @ViewBuilder func body(content: Content) -> some View {
-        if reduceTransparency || contrast == .increased {
-            content
-                .foregroundStyle(theme.foreground)
-                .background(theme.panel, in: Capsule())
-                .overlay { Capsule().strokeBorder(theme.foreground, lineWidth: contrast == .increased ? 2 : 1) }
-        } else {
-            content.glassEffect(reduceMotion ? .regular : .regular.interactive())
-        }
     }
 }
 #endif
