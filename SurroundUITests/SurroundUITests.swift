@@ -1367,6 +1367,66 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 8) { !submit.exists && board.value as? String == original })
     }
 
+    func testDemoKeyboardPreviewsOnlyLegalStonesAndAwaitsSubmit() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let arguments = [Contract.demoGameLaunchArgument, "frostPine", Contract.themeAccessLaunchArgument, "free",
+                         Contract.boardReadingLaunchArgument]
+        #if targetEnvironment(macCatalyst)
+        let app = launchMac(arguments, size: CGSize(width: 980, height: 660), screen: id.screenDemoGame, language: "en")
+        #else
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Window commands on iPad and Mac")
+        let app = launchApp(additionalLaunchArguments: arguments, language: "en")
+        element(id.screenDemoGame, in: app)
+        #endif
+        let board = element(id.demoBoard, in: app)
+        let opening = try XCTUnwrap(board.value as? String)
+        XCTAssertTrue(opening.contains("move 10"))
+        let field = app.textFields["game.coordinate.field"].firstMatch
+        let select = app.buttons["game.coordinate.select"].firstMatch
+        let submit = app.buttons[id.demoSubmit].firstMatch
+        #if targetEnvironment(macCatalyst)
+        // These are the fixture's isolated preferences. The same clicks
+        // must still play automatically once the typed stone is cleared.
+        let tabs = element(id.demoTabs, in: app)
+        tabs.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).click()
+        click(element(id.demoSetting("autoSubmit"), in: app), name: "Automatically submit clicks")
+        XCTAssertTrue(pollUntil(timeout: 5) { !submit.exists })
+        #endif
+        func stageA19() {
+            app.typeKey("l", modifierFlags: [.command])
+            XCTAssertTrue(field.exists(within: 5))
+            field.typeText("D4") // White already occupies the point in the demo.
+            XCTAssertTrue(select.exists(within: 5))
+            XCTAssertFalse(select.isEnabled)
+            app.typeKey("a", modifierFlags: [.command])
+            field.typeText("A19")
+            XCTAssertTrue(pollUntil(timeout: 5) { select.isEnabled })
+            app.typeKey(.return, modifierFlags: [])
+            XCTAssertTrue(pollUntil(timeout: 8) {
+                !field.exists && submit.exists && submit.isEnabled &&
+                    (board.value as? String)?.contains("move 10, pending stone at A19") == true
+            })
+        }
+        stageA19()
+        keepScreenshot("The demo awaits Submit for a typed coordinate", in: app)
+        #if targetEnvironment(macCatalyst)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !submit.exists && board.value as? String == opening })
+        stageA19()
+        #endif
+        app.typeKey(.return, modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            (board.value as? String)?.contains("move 11, last move at A19") == true
+        })
+        #if targetEnvironment(macCatalyst)
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            !submit.exists && (board.value as? String)?.contains("move 12, last move at K10") == true
+        })
+        #endif
+    }
+
     func testOpeningALinkRevealsThePendingStoneOnAnotherTab() throws {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

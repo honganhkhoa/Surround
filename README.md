@@ -59,6 +59,8 @@ removed stones each require confirmation.
 
 VoiceOver reads the board as one element. Adjust its value to hear the
 stones on each row. The board also offers coordinate entry on your turn.
+On Mac, try it in **Help ▸ Demo Game**. Use the keyboard button below the
+board or press ⌘L. You can play both colors locally, even while signed out.
 
 #### Arranging the board on Mac
 

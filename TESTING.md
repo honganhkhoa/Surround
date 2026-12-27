@@ -1170,6 +1170,7 @@ selectors with the signed Mac command above.
 -only-testing:SurroundUITests/SurroundUITests/testMacMovesAnalysisOnlyWhenNoPendingStoneOrDraftWouldBeLost \
 -only-testing:SurroundUITests/SurroundUITests/testMacNarrowGameWindowPreservesTheBoardAndLeavesHomeAlone \
 -only-testing:SurroundUITests/SurroundUITests/testMacMovesTheLiveDemoWithItsTrialAndUnsubmittedStone \
+-only-testing:SurroundUITests/SurroundUITests/testDemoKeyboardPreviewsOnlyLegalStonesAndAwaitsSubmit \
 -only-testing:SurroundUITests/SurroundUITests/testMacDeniedNotificationPermissionLeavesTheSwitchOff \
 -only-testing:SurroundUITests/SurroundUITests/testMacNewWindowStartsAtHomeAndLeavesTheOtherGameAlone \
 -only-testing:SurroundUITests/SurroundUITests/testMacReplayingTheMainBookmarkRestoresPanelsButKeepsChatDraftsPrivate \
@@ -1201,6 +1202,7 @@ device and multitasking mode that can create a second scene.
 -only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardOpensAGameLinkAndReturnsToTheSameBoard \
 -only-testing:SurroundUITests/SurroundUITests/testOpeningALinkRevealsThePendingStoneOnAnotherTab \
 -only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardStagesAndClearsACoordinate \
+-only-testing:SurroundUITests/SurroundUITests/testDemoKeyboardPreviewsOnlyLegalStonesAndAwaitsSubmit \
 -only-testing:SurroundUITests/SurroundUITests/testIPadGameShortcutsEnterAndLeaveZenInTheSelectedTab \
 -only-testing:SurroundUITests/SurroundUITests/testIPadTurnShortcutsProtectAPendingStoneAcrossTabs \
 -only-testing:SurroundUITests/SurroundUITests/testIPadGameRowOffersShareAndOpensADedicatedGame
@@ -1209,6 +1211,11 @@ device and multitasking mode that can create a second scene.
 On both Mac and iPad, Command-L opens Enter Coordinate when it is the
 player's turn. Type A19 and press Return to stage the stone. Command-L
 must then be unavailable, and Escape must restore the live board.
+
+In the demo the first ten moves are already on the board. D4 is occupied.
+Enter A19, review the stone, then press Command-Return to play move 11.
+The Mac check enables automatic submission first. A typed coordinate still
+waits for approval. Clicking K10 should then play White's reply immediately.
 
 The iPad keyboard checks enter Zen with Control-Command-Z, leave it with
 Escape and return to the same game after changing tabs. A stone
