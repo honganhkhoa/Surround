@@ -45,6 +45,7 @@ struct MacSettingsView: View {
     @EnvironmentObject private var nav: NavigationService
     @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     @Environment(\.scenePhase) private var phase
+    @Environment(\.colorScheme) private var scheme
     @ObservedObject private var preferences = userDefaults
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
     private var themeID = SurroundTheme.standard.rawValue
@@ -120,7 +121,8 @@ struct MacSettingsView: View {
                             Image(systemName: pane.icon).font(.system(size: 16))
                             Text(pane.title).font(.caption).lineLimit(1).minimumScaleFactor(0.8)
                         }
-                        .foregroundStyle(current ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(current ? SurroundTheme.macAccentLabel(on: scheme)
+                                                 : SurroundTheme.macSecondaryLabel)
                         .frame(maxWidth: .infinity, minHeight: 46)
                         .background(.primary.opacity(current ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 8))
                         .contentShape(Rectangle())
@@ -243,7 +245,7 @@ struct MacSettingsView: View {
                 HStack {
                     Text("Theme")
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .systemSecondaryText()
                         .accessibilityAddTraits(.isHeader)
                         .padding(.leading, 12)
                     Spacer()
@@ -254,7 +256,7 @@ struct MacSettingsView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
-                            .background(.tint, in: Capsule())
+                            .background(SurroundTheme.standard.prominentActionFill, in: Capsule())
                             .accessibilityIdentifier(ID.themeNewCount)
                     }
                     Button("All Themes…") { sheet = .store(.themes) }
@@ -553,7 +555,7 @@ private struct MacSettingsGroup<Rows: View, Footer: View>: View {
             if let title {
                 Text(title)
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .systemSecondaryText()
                     .padding(.leading, 12)
                     .accessibilityAddTraits(.isHeader)
             }
@@ -569,7 +571,7 @@ private struct MacSettingsGroup<Rows: View, Footer: View>: View {
             if Footer.self != EmptyView.self {
                 VStack(alignment: .leading, spacing: 5) { footer() }
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .systemSecondaryText()
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 12)
             }

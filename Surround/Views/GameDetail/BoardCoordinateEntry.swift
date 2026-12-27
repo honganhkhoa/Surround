@@ -48,7 +48,7 @@ struct BoardCoordinateEntry: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Enter Coordinate").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text("Review the stone on the board before submitting your move.")
-                .foregroundStyle(.secondary)
+                .systemSecondaryText()
                 .fixedSize(horizontal: false, vertical: true)
             ViewThatFits(in: .vertical) {
                 BoardView(boardPosition: board, showsCoordinate: true, highlightCoordinates: marker)
@@ -59,7 +59,7 @@ struct BoardCoordinateEntry: View {
                 EmptyView()
             }
             VStack(alignment: .leading, spacing: 6) {
-                TextField("Coordinate", text: $input, prompt: Text(verbatim: "D4"))
+                TextField("Coordinate", text: $input, prompt: Text(verbatim: "D4").fieldExample())
                     .textFieldStyle(.roundedBorder)
                     .font(.body.monospaced())
                     .autocorrectionDisabled()
@@ -79,7 +79,7 @@ struct BoardCoordinateEntry: View {
                     .accessibilityIdentifier("game.coordinate.field")
                 status(legal: legal)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .systemSecondaryText()
                     .frame(minHeight: 38, alignment: .topLeading)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -89,6 +89,9 @@ struct BoardCoordinateEntry: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Select Stone") { choose(input) }
                     .buttonStyle(.borderedProminent)
+                    #if targetEnvironment(macCatalyst)
+                    .tint(SurroundTheme.standard.prominentActionFill)
+                    #endif
                     .keyboardShortcut(.defaultAction)
                     .disabled(!legal)
                     .accessibilityIdentifier("game.coordinate.select")

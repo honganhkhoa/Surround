@@ -2846,7 +2846,7 @@ final class SurroundThemeTests: XCTestCase {
     }
 
     @MainActor
-    func testMacHomeMetadataAndTurnLabelsReadOnIdleAndHoveredRows() {
+    func testMacHomeAndSettingsLabelsReadOnIdleHoveredAndSelectedRows() {
         for style: UIUserInterfaceStyle in [.light, .dark] {
             for level: UIAccessibilityContrast in [.normal, .high] {
                 let traits = UITraitCollection {
@@ -2862,6 +2862,9 @@ final class SurroundThemeTests: XCTestCase {
                 let surfaces = [theme.panel, Color(uiColor: .systemBackground), Color(uiColor: .systemGroupedBackground)]
                 for surface in surfaces.map(resolved) {
                     let hover = over(resolved(theme.foreground).opacity(0.065), surface, style)
+                    let selection = over(resolved(theme.foreground).opacity(0.1), surface, style)
+                    let tab = SurroundTheme.macAccentLabel(on: style == .dark ? .dark : .light)
+                    XCTAssertGreaterThanOrEqual(contrast(over(tab, selection, style), selection, style: style), 4.5)
                     for row in [surface, hover] {
                         for ink in [active, secondary] {
                             let badge = over(ink.opacity(0.14), row, style)

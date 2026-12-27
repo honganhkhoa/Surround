@@ -1275,7 +1275,7 @@ private struct DemoGameContent: View {
                                 .accessibilityIdentifier(ID.demoSetting(key))
                         }
                         Divider()
-                        gameplayNote.foregroundStyle(.secondary)
+                        gameplayNote.foregroundStyle(worn.detailSecondaryForeground)
                     }
                     .font(.system(size: 13))
                     .padding(.top, 8)

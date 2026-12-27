@@ -85,7 +85,7 @@ private struct OpenGameLink: View {
             Label("Open Game Link", systemImage: "link")
                 .font(.headline)
             VStack(alignment: .leading, spacing: 6) {
-                TextField(text: $text, prompt: Text(verbatim: Self.example)) { Text("Game link") }
+                TextField(text: $text, prompt: Text(verbatim: Self.example).fieldExample()) { Text("Game link") }
                     .textFieldStyle(.roundedBorder)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -97,7 +97,7 @@ private struct OpenGameLink: View {
                 if !text.isEmpty && OGSGameLink(text) == nil {
                     Text("Use a game link like \(Self.example)")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .systemSecondaryText()
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("game.link.invalid")
                 }
@@ -107,6 +107,10 @@ private struct OpenGameLink: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Open game", action: open)
+                    #if targetEnvironment(macCatalyst)
+                    .buttonStyle(.borderedProminent)
+                    .tint(SurroundTheme.standard.prominentActionFill)
+                    #endif
                     .keyboardShortcut(.defaultAction)
                     .disabled(OGSGameLink(text) == nil)
                     .accessibilityIdentifier("game.link.open")

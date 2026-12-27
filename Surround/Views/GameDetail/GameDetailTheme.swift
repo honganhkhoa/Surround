@@ -2004,6 +2004,11 @@ extension SurroundTheme {
         let opacity: CGFloat = traits.accessibilityContrast == .high ? 0.92 : 0.76
         return UIColor.label.resolvedColor(with: traits).withAlphaComponent(opacity)
     })
+
+    /// Short labels on a tinted selection or an inactive window.
+    static func macAccentLabel(on scheme: ColorScheme) -> Color {
+        Color(themeHex: scheme == .dark ? 0xC2BFFF : 0x3F3AB2)
+    }
     #endif
 
     /// Secondary information in opaque detail panels needs its own pigment;
@@ -3190,7 +3195,7 @@ extension SurroundTheme {
         guard self == .standard else { return clockAccent(color) }
         #if targetEnvironment(macCatalyst)
         // The same small type appears on a tinted turn badge in Live.
-        return Color(themeHex: color == .black ? 0xC2BFFF : 0x3F3AB2)
+        return Self.macAccentLabel(on: color == .black ? .dark : .light)
         #else
         return color == .black
             ? Color(red: 165 / 255, green: 163 / 255, blue: 1)
@@ -4735,6 +4740,17 @@ struct GameDetailSecondaryText: ViewModifier {
         } else {
             content.systemSecondaryText()
         }
+    }
+}
+
+extension Text {
+    /// Coordinate and game-link examples carry input instructions.
+    func fieldExample() -> Text {
+        #if targetEnvironment(macCatalyst)
+        foregroundStyle(SurroundTheme.macSecondaryLabel)
+        #else
+        self
+        #endif
     }
 }
 
