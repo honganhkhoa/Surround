@@ -3493,6 +3493,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             first.exists && second.exists && first.isHittable && second.isHittable
         }, "Both saved setups should be usable before scrolling.")
         XCTAssertLessThan(first.frame.maxX, second.frame.minX)
+        XCTAssertEqual(first.frame.midY, second.frame.midY, accuracy: 1)
+        XCTAssertTrue((first.value as? String)?.contains("Live 9×9") == true)
+        XCTAssertTrue((second.value as? String)?.contains("Correspondence 19×19") == true)
         XCTAssertLessThan(max(first.frame.maxY, second.frame.maxY), done.frame.minY)
         keepWindowScreenshots("Preferred Settings – actions above the footer", in: app)
     }

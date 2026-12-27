@@ -107,97 +107,132 @@ struct PreferredSettingsView: View {
     }
 
     private func preferredSettingsList(_ settings: [OGSChallengeTemplate]) -> some View {
-        // Two cards share the 640 pt Mac sheet. Leave room for a scrollbar
-        // without changing the column breakpoints on iPad and iPhone.
-        #if targetEnvironment(macCatalyst)
-        let column = GridItem(.adaptive(minimum: 292), spacing: 12, alignment: .top)
-        #else
-        let column = GridItem(.adaptive(minimum: 300), spacing: 15, alignment: .top)
-        #endif
-        return ScrollView {
-            LazyVGrid(columns: [column], spacing: 15) {
-                Section {
-                    ForEach(Array(settings.enumerated()), id: \.0) { index, setting in
-                        preferredSettingCard(setting)
-                            .accessibilityIdentifier(
-                                SurroundUITestContract.AccessibilityID
-                                    .preferredSetting(index)
-                            )
+        ScrollView {
+            #if targetEnvironment(macCatalyst)
+            // The sheet is 640 pt wide. Lay out one pair at a time so a
+            // weekend pause or a long name moves both rows of actions down.
+            LazyVStack(spacing: 12) {
+                ForEach(Array(stride(from: 0, to: settings.count, by: 2)), id: \.self) { first in
+                    HStack(alignment: .top, spacing: 12) {
+                        preferredSettingCard(settings[first], index: first)
+                        if first + 1 < settings.count {
+                            preferredSettingCard(settings[first + 1], index: first + 1)
+                        } else {
+                            Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true)
+                        }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            #if targetEnvironment(macCatalyst)
+            .frame(maxWidth: 616)
             .padding(12)
             #else
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 15, alignment: .top)], spacing: 15) {
+                ForEach(Array(settings.enumerated()), id: \.0) { index, setting in
+                    preferredSettingCard(setting, index: index)
+                }
+            }
             .padding()
             #endif
         }
     }
 
-    private func preferredSettingCard(_ setting: OGSChallengeTemplate) -> some View {
+    private func preferredSettingCard(_ setting: OGSChallengeTemplate, index: Int) -> some View {
         let busy = openChallengeCancellableBySetting[setting] != nil || deleteSettingCancellableBySetting[setting] != nil
-        return VStack {
-            ChallengeCell(challenge: setting, hidePlayerDetails: true) {
-                HStack(spacing: 8) {
-                    if !setting.rengo {
-                        cardIconButton(
-                            "Edit preferred setting", systemName: "pencil",
-                            foreground: .accentColor,
-                            background: Color(UIColor.systemGray6)
-                        ) {
-                            settingBeingEdited = setting
-                        }
-                    }
+        let summary = Text(verbatim: setting.preferredSettingSummary)
+        let details = ChallengeCell(challenge: setting, hidePlayerDetails: true) {
+            HStack(spacing: 8) {
+                if !setting.rengo {
                     cardIconButton(
-                        "Remove preferred setting", systemName: "trash",
-                        foreground: .red,
-                        background: Color.red.opacity(0.14),
-                        isLoading: self.deleteSettingCancellableBySetting[setting] != nil
+                        "Edit preferred setting", systemName: "pencil",
+                        foreground: .accentColor, background: Color(UIColor.systemGray6)
                     ) {
-                        settingToRemove = setting
+                        settingBeingEdited = setting
                     }
+                    .accessibilityValue(summary)
                 }
-                .disabled(busy)
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 12)
-            Divider()
-            Button(action: {
-                createChallenge(for: setting, opponent: nil)
-            }) {
-                HStack {
-                    if self.openChallengeCancellableBySetting[setting] != nil {
-                        ProgressView()
-                    } else {
-                        Text("Create open challenge")
-                    }
-                    Spacer()
+                cardIconButton(
+                    "Remove preferred setting", systemName: "trash",
+                    foreground: .red, background: Color.red.opacity(0.14),
+                    isLoading: deleteSettingCancellableBySetting[setting] != nil
+                ) {
+                    settingToRemove = setting
                 }
-                .font(.subheadline.bold())
-                .padding(.horizontal)
-                .padding(.vertical, 5)
+                .accessibilityValue(summary)
             }
             .disabled(busy)
-            if !setting.rengo {
-                Divider()
-                Button(action: {
-                    let submit = challengeSubmission(for: setting)
-                    stackRouter.openSavedSettingsOpponentPicker { submit($0) }
-                }) {
-                    HStack {
-                        Text("Select your opponent ")
-                        Spacer()
-                        Image(systemName: "chevron.forward")
-                    }
-                    .font(.subheadline.bold())
-                    .padding(.horizontal)
-                    .padding(.vertical, 5)
-                }
-                .disabled(busy)
-            }
+        }
+        let actions = settingActions(setting, summary: summary).disabled(busy)
+        let identifier = SurroundUITestContract.AccessibilityID.preferredSetting(index)
+        #if targetEnvironment(macCatalyst)
+        return MacFormGroup {
+            details.padding(12)
+            Spacer(minLength: 0)
+            Divider()
+            VStack(spacing: 8) { actions }
+                .padding(12)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityIdentifier(identifier)
+        #else
+        return VStack {
+            details
+                .padding(.horizontal)
+                .padding(.vertical, 12)
+            Divider()
+            actions
         }
         .padding(.bottom, 5)
         .background(cardBackground)
+        .accessibilityIdentifier(identifier)
+        #endif
+    }
+
+    @ViewBuilder
+    private func settingActions(_ setting: OGSChallengeTemplate, summary: Text) -> some View {
+        Button {
+            createChallenge(for: setting, opponent: nil)
+        } label: {
+            HStack {
+                if openChallengeCancellableBySetting[setting] != nil {
+                    ProgressView()
+                } else {
+                    Text("Create open challenge")
+                }
+                Spacer(minLength: 0)
+            }
+            .font(.subheadline.bold())
+            #if !targetEnvironment(macCatalyst)
+            .padding(.horizontal)
+            #endif
+            .padding(.vertical, 5)
+        }
+        .accessibilityLabel("Create open challenge")
+        .accessibilityValue(summary)
+        .help(summary)
+        if !setting.rengo {
+            #if !targetEnvironment(macCatalyst)
+            Divider()
+            #endif
+            Button {
+                let submit = challengeSubmission(for: setting)
+                stackRouter.openSavedSettingsOpponentPicker { submit($0) }
+            } label: {
+                HStack {
+                    Text("Select your opponent ")
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.forward")
+                        .accessibilityHidden(true)
+                }
+                .font(.subheadline.bold())
+                #if !targetEnvironment(macCatalyst)
+                .padding(.horizontal)
+                #endif
+                .padding(.vertical, 5)
+            }
+            .accessibilityValue(summary)
+            .help(summary)
+        }
     }
 
     private func remove(_ setting: OGSChallengeTemplate) {
