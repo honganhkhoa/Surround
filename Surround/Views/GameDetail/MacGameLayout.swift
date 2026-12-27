@@ -190,10 +190,11 @@ struct MacGamePanelHandle: ViewModifier {
         content
             .padding(.trailing, 24)
             .overlay(alignment: .trailing) {
-                Image(systemName: "circle.grid.2x3.fill")
+                Image(systemName: "circle.grid.3x3.fill")
                     .font(.system(size: 12))
                     .foregroundStyle(hovered || dragging ? Color.primary : Color.secondary)
                     .padding(.trailing, 12)
+                    .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
             .contentShape(Rectangle())
