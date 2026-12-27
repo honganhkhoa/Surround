@@ -427,7 +427,7 @@ To check the first draft on iPadOS 18, run `testMoreMenuExposesOfferedUndoWithou
 
 `GameDetailClockStateTests` checks the read-only display projection for the supported time systems, pre-start and first-move clocks, pauses, sudden death, disconnection snapshots, confirmed scoring marks, and finished results. For native visual review, add `--surround-game-detail-clock-state <state>` to an offline `active-game-board` compatibility launch. Supported states are `byoyomi-main`, `byoyomi-overtime`, `sudden-death`, `fischer`, `canadian-main`, `canadian-overtime`, `simple`, `absolute`, `untimed`, `not-started`, `first-move`, `paused`, `disconnected` (opponent auto-resign countdown), `stone-removal`, `finished-points`, `finished-resignation`, `finished-timeout`, `draw`, `annulled`, and `canceled`, plus `estimate-white`, `estimate-black`, and `estimate-even` for deterministic +3.5 White, +0.5 Black, and tied estimates. These estimate fixtures keep Black’s clock running and leave the authoritative score untouched. This opt-in flag leaves the default screenshot scenes unchanged. `GameContinuityUITests/testEstimateLeadSurvivesChatAndClearsBackToTurn` checks the full clock, the portrait Chat title chip, and restoring the turn status after Clear estimates; its screenshots retain each state for visual review.
 
-The pending-move/pass journey verifies the confirmation can be dismissed without changing the game and that a tentative move survives native rotation with Submit still available. The offline UI transport does not acknowledge game commands; authoritative submission and scoring-recovery behavior is covered by the service/state tests, not inferred from these visual journeys. Playback coverage includes Back to live while checking that editing and sharing controls remain absent.
+The pending-move/pass journey verifies the confirmation can be dismissed without changing the game and that a tentative move survives native rotation with Submit still available. The offline UI transport leaves game commands unanswered except for the scoring review fixture’s local change to the marks. The service and state tests cover authoritative submission and recovery. Playback coverage includes Back to live while checking that editing and sharing controls remain absent.
 
 
 `GameControlStateTests` drives scoring deadlines, disconnections, and refresh responses without wall-clock waits or live commands. Recovery must never replay a scoring command or unlock from cached overview data; a fresh authoritative game snapshot or live scoring-phase exit unlocks controls, including updates delivered without a manual refresh. Explicit refresh retries start a new bounded recovery episode, while automatic recovery remains coalesced. Toggle confirmations match only the requested intersections so unrelated concurrent markings cannot leave controls waiting. `AppReviewPolicyTests` separately verifies that abandoning move observation releases its pending token without recording success or failure.
@@ -1200,6 +1200,7 @@ selectors with the signed Mac command above.
 -only-testing:SurroundUITests/SurroundUITests/testMacMovesAnalysisOnlyWhenNoPendingStoneOrDraftWouldBeLost \
 -only-testing:SurroundUITests/SurroundUITests/testMacNarrowGameWindowPreservesTheBoardAndLeavesHomeAlone \
 -only-testing:SurroundUITests/SurroundUITests/testMacMovesTheLiveDemoWithItsTrialAndUnsubmittedStone \
+-only-testing:SurroundUITests/SurroundUITests/testKeyboardExtendsAnAnalysisBranchWithoutStagingALiveStone \
 -only-testing:SurroundUITests/SurroundUITests/testScoringCoordinatesReviewEveryPointAndOnlySendAnExplicitEdit \
 -only-testing:SurroundUITests/SurroundUITests/testDemoKeyboardPreviewsOnlyLegalStonesAndAwaitsSubmit \
 -only-testing:SurroundUITests/SurroundUITests/testMacDeniedNotificationPermissionLeavesTheSwitchOff \
@@ -1257,6 +1258,7 @@ device and multitasking mode that can create a second scene.
 -only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardOpensAGameLinkAndReturnsToTheSameBoard \
 -only-testing:SurroundUITests/SurroundUITests/testOpeningALinkRevealsThePendingStoneOnAnotherTab \
 -only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardStagesAndClearsACoordinate \
+-only-testing:SurroundUITests/SurroundUITests/testKeyboardExtendsAnAnalysisBranchWithoutStagingALiveStone \
 -only-testing:SurroundUITests/SurroundUITests/testScoringCoordinatesReviewEveryPointAndOnlySendAnExplicitEdit \
 -only-testing:SurroundUITests/SurroundUITests/testDemoKeyboardPreviewsOnlyLegalStonesAndAwaitsSubmit \
 -only-testing:SurroundUITests/SurroundUITests/testIPadGameShortcutsEnterAndLeaveZenInTheSelectedTab \
@@ -1267,6 +1269,12 @@ device and multitasking mode that can create a second scene.
 On both Mac and iPad, Command-L opens Enter Coordinate when it is the
 player's turn. Type A19 and press Return to stage the stone. Command-L
 must then be unavailable, and Escape must restore the live board.
+
+With the stone tool selected in Analysis, enter A19 using Command-L.
+The coordinate sheet should say Add to Analysis. The next sheet must
+report A19 as occupied. Escape cancels the second entry. Check that the
+arrow keys follow the new branch and that closing Analysis restores the
+original board with no pending move. Playback must keep entry disabled.
 
 Mac journey tests read the board’s text through an extra accessibility
 element in the offline fixture. Catalyst gives XCTest a numeric slider

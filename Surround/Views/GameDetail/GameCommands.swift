@@ -104,6 +104,7 @@ struct GameCommandTarget {
     let toolbar: GameToolbarActions
     let session: ChatSessionState
     let analysis: AnalysisNavigation?
+    let enterAnalysisCoordinate: (() -> Void)?
     let setCoordinates: (Bool) -> Void
     let estimateAnalysis: () -> Void
     let isVisible: () -> Bool
@@ -111,7 +112,8 @@ struct GameCommandTarget {
 
     var selection: Selection {
         let game = controls.game
-        let available = controls.availability.actions
+        var available = controls.availability.actions
+        if enterAnalysisCoordinate != nil { available.insert(.enterCoordinate) }
         let steps = analysis.map { actions in
             Set(AnalysisNavigation.Step.allCases.filter { actions.destination(for: $0) != nil })
         } ?? []
@@ -282,7 +284,13 @@ struct GameCommands: Commands {
         if let localBoard, let scene {
             localBoard.play(action, in: scene)
         } else {
-            run(needsBoardFocus: true) { $0.controls.perform(action) }
+            run(needsBoardFocus: true) { target in
+                if action == .enterCoordinate, target.analysis != nil {
+                    target.enterAnalysisCoordinate?()
+                } else {
+                    target.controls.perform(action)
+                }
+            }
         }
     }
 

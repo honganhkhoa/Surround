@@ -178,6 +178,64 @@ final class GameControlStateTests: XCTestCase {
     }
 
     @MainActor
+    func testAnalysisCoordinatesOnlyExtendTheSelectedLocalBranch() throws {
+        let (game, service, socket) = try liveMoveFixture()
+        let account = try XCTUnwrap(service.user?.id)
+        let live = game.currentPosition
+        var events = 0
+        let observer = game.moveApplied.sink { _ in events += 1 }
+        defer { observer.cancel() }
+
+        let request = try XCTUnwrap(AnalysisCoordinateRequest(game: game, account: account, selected: live))
+        XCTAssertTrue(request.board.isAnalysis)
+        XCTAssertFalse(request.board.matches(game), "A local request cannot become a live submission.")
+        XCTAssertNil(request.add("I1", in: game, account: account, selected: live))
+        XCTAssertNil(request.add("pass", in: game, account: account, selected: live))
+        XCTAssertNil(request.add("D4", in: game, account: account + 1, selected: live))
+        XCTAssertNil(request.add("D4", in: game, account: account, selected: nil))
+        XCTAssertTrue(game.moveTree.nextPositionsByPosition[ObjectIdentifier(live), default: []].isEmpty)
+
+        let first = try XCTUnwrap(request.add("d4", in: game, account: account, selected: live))
+        XCTAssertTrue(first.previousPosition === live)
+        XCTAssertEqual(first.lastMove, .placeStone(5, 3))
+        XCTAssertNil(request.add("E4", in: game, account: account, selected: first))
+        let reply = try XCTUnwrap(AnalysisCoordinateRequest(game: game, account: account, selected: first))
+        XCTAssertNil(reply.add("D4", in: game, account: account, selected: first))
+        let second = try XCTUnwrap(reply.add("e4", in: game, account: account, selected: first))
+        XCTAssertEqual(game.moveTree.variation(to: second)?.moves, [.placeStone(5, 3), .placeStone(5, 4)])
+        XCTAssertTrue(game.currentPosition === live)
+        XCTAssertEqual(events, 0)
+        XCTAssertTrue(socket.moves.isEmpty)
+
+        XCTAssertNotNil(game.moveTree.removeBranch(startingAt: first))
+        XCTAssertNil(reply.add("F4", in: game, account: account, selected: first))
+        XCTAssertNil(AnalysisCoordinateRequest(game: game, account: account, selected: first))
+    }
+
+    @MainActor
+    func testAnalysisCoordinatesRejectPlaybackAndAnotherWindowsCopyOfTheGame() throws {
+        var payload = try liveGamePayload()
+        payload["disable_analysis"] = true
+        let (game, service, _) = try openWindow(on: payload)
+        XCTAssertFalse(game.analysisAvailable)
+        XCTAssertNil(AnalysisCoordinateRequest(game: game, account: service.user?.id, selected: game.currentPosition))
+
+        let (other, otherService, _) = try liveMoveFixture()
+        let account = try XCTUnwrap(otherService.user?.id)
+        let sameID = Game(ogsGame: try XCTUnwrap(other.gameData))
+        let position = other.currentPosition
+        let request = try XCTUnwrap(AnalysisCoordinateRequest(game: other, account: account, selected: position))
+        XCTAssertEqual(sameID.ID, other.ID)
+        XCTAssertNil(request.add("A1", in: sameID, account: account, selected: position))
+        XCTAssertNil(request.add("A1", in: other, account: account, selected: sameID.currentPosition))
+        other.moveTree = MoveTree(position: position)
+        XCTAssertNil(request.add("A1", in: other, account: account, selected: position))
+        let replacement = try XCTUnwrap(AnalysisCoordinateRequest(game: other, account: account, selected: position))
+        position.nextToMove = .white
+        XCTAssertNil(replacement.add("A1", in: other, account: account, selected: position))
+    }
+
+    @MainActor
     func testTypedAndPointerHandicapPlacementsKeepBlackOnMoveUntilTheLastStone() throws {
         var payload = try liveGamePayload()
         payload["handicap"] = 3

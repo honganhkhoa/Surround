@@ -46,16 +46,18 @@ struct BoardCoordinateRequest: Identifiable {
     let id = UUID()
     let position: BoardPosition
     let placementRule: BoardPosition.PlacementRule
+    let isAnalysis: Bool
     private let allowsPlacement: Bool
 
-    init(game: Game) {
-        position = game.currentPosition
-        allowsPlacement = game.gamePhase != .stoneRemoval
+    init(game: Game, analyzing selection: BoardPosition? = nil) {
+        position = selection ?? game.currentPosition
+        isAnalysis = selection != nil
+        allowsPlacement = isAnalysis || game.gamePhase != .stoneRemoval
         placementRule = game.placementRule(from: position)
     }
 
     func matches(_ game: Game) -> Bool {
-        position === game.currentPosition
+        !isAnalysis && position === game.currentPosition
             && placementRule == game.placementRule(from: position)
     }
 
@@ -64,6 +66,39 @@ struct BoardCoordinateRequest: Identifiable {
               let point = BoardPoint(coordinate: coordinate, width: position.width, height: position.height),
               let next = point.placement(on: position, rule: placementRule) else { return nil }
         return (point.move, next)
+    }
+}
+
+/// A local move belongs to a particular window's tree and selection.
+/// Even at the live point, adding it always takes the analysis path.
+struct AnalysisCoordinateRequest: Identifiable {
+    let board: BoardCoordinateRequest
+    private let owner: ObjectIdentifier
+    private let tree: ObjectIdentifier
+    private let accountID: Int?
+    private let revision: UInt64
+    var id: UUID { board.id }
+
+    init?(game: Game, account: Int?, selected: BoardPosition) {
+        guard game.analysisAvailable, game.moveTree.contains(selected) else { return nil }
+        board = BoardCoordinateRequest(game: game, analyzing: selected)
+        owner = ObjectIdentifier(game)
+        tree = ObjectIdentifier(game.moveTree)
+        accountID = account
+        revision = selected.scoringRevision
+    }
+
+    func matches(_ game: Game, account: Int?, selected: BoardPosition?) -> Bool {
+        guard let selected, selected === board.position, selected.scoringRevision == revision,
+              accountID == account, owner == ObjectIdentifier(game),
+              tree == ObjectIdentifier(game.moveTree), game.moveTree.contains(selected) else { return false }
+        return game.analysisAvailable && board.placementRule == game.placementRule(from: selected)
+    }
+
+    func add(_ coordinate: String, in game: Game, account: Int?, selected: BoardPosition?) -> BoardPosition? {
+        guard matches(game, account: account, selected: selected),
+              let move = board.candidate(coordinate)?.move else { return nil }
+        return try? game.makeMove(move: move, fromAnalyticsPosition: board.position)
     }
 }
 

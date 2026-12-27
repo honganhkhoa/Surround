@@ -183,6 +183,7 @@ struct AnalyzeControlBar: View {
     var estimate: Estimate? = nil
     var estimateScore: () -> Void = {}
     var clearEstimate: () -> Void = {}
+    var enterCoordinate: (() -> Void)? = nil
 
     // Home can switch games in place, keeping this bar and its state.
     // The confirmation belongs to the exact branch that requested it.
@@ -428,6 +429,13 @@ struct AnalyzeControlBar: View {
             }
             .disabled(navigation.destination(for: .live) == nil)
             .accessibilityIdentifier("game.analyze.live.menu")
+
+            if let enterCoordinate {
+                Button(action: enterCoordinate) {
+                    Label("Enter Coordinate…", systemImage: "keyboard")
+                }
+                .accessibilityIdentifier("game.analyze.coordinate")
+            }
 
             Button(action: shareVariation) {
                 Label("Share variation in chat", systemImage: "message")

@@ -190,6 +190,8 @@ private struct MacKeyboardHelp: View {
             row("Board Coordinates", "⌥⌘B")
         }
         MacFormGroup {
+            row("Add to Analysis", "⌘L")
+                .accessibilityIdentifier("help.shortcuts.analysis.coordinate")
             ForEach(AnalysisNavigation.Step.menuOrder, id: \.self) { step in
                 if let command = step.command { row(command.title, command.keys) }
             }

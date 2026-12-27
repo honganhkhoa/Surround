@@ -78,7 +78,9 @@ struct BoardCoordinateEntry: View {
         let legal = request.candidate(input) != nil
         VStack(alignment: .leading, spacing: 16) {
             Text("Enter Coordinate").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text("Review the stone on the board before submitting your move.")
+            (request.isAnalysis
+                ? Text("Explore a move in this variation. The game stays unchanged.")
+                : Text("Review the stone on the board before submitting your move."))
                 .systemSecondaryText()
                 .fixedSize(horizontal: false, vertical: true)
             ViewThatFits(in: .vertical) {
@@ -98,14 +100,18 @@ struct BoardCoordinateEntry: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Select Stone") { choose(input) }
-                    .buttonStyle(.borderedProminent)
-                    #if targetEnvironment(macCatalyst)
-                    .tint(SurroundTheme.standard.prominentActionFill)
-                    #endif
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!legal)
-                    .accessibilityIdentifier("game.coordinate.select")
+                    .accessibilityIdentifier("game.coordinate.cancel")
+                Button { choose(input) } label: {
+                    if request.isAnalysis { Text("Add to Analysis") }
+                    else { Text("Select Stone") }
+                }
+                .buttonStyle(.borderedProminent)
+                #if targetEnvironment(macCatalyst)
+                .tint(SurroundTheme.standard.prominentActionFill)
+                #endif
+                .keyboardShortcut(.defaultAction)
+                .disabled(!legal)
+                .accessibilityIdentifier("game.coordinate.select")
             }
         }
         .padding(24)

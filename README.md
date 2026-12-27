@@ -52,11 +52,16 @@ work on an iPad with a hardware keyboard.
 Hover over a legal point to preview a stone. Click the point or choose
 **Game ▸ Enter Coordinate…** and enter a point such as D4. A1 is at the
 bottom left and the letters skip I. If the board moves, resizes or changes
-position during a drag, release and choose the point again. Typing a coordinate
+position during a drag, release and choose the point again. During play, typing a coordinate
 always leaves a stone for you to review, even if you enabled automatic submission for
 clicks and taps. Escape clears it first, then exits Zen mode. Text fields keep
 their normal editing keys. Pass, resignation, cancellation and accepting
 removed stones each require confirmation.
+
+In **Analysis**, select the stone tool and use ⌘L or **More analysis actions ▸
+Enter Coordinate…** to add a move to the selected variation. Return adds the
+move locally. Use ← and → to step through it or ⌘→ to return to the live
+position. Closing Analysis leaves the game unchanged. Playback is read-only.
 
 During scoring, either player can use ⌘L to select a group or a single
 point. Press Return to review the affected intersections. Escape cancels.

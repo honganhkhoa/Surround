@@ -94,7 +94,8 @@ struct SingleGameView: View {
 
     private var gameEdit: StackRouter.GameEdit? {
         guard WindowCommandHost.isSupported,
-              pendingMove != nil || currentGameVariationShareDraft.wrappedValue != nil || windowStudy.hasEdits(in: game.moveTree),
+              pendingMove != nil || analysisEntry != nil || currentGameVariationShareDraft.wrappedValue != nil
+                || windowStudy.hasEdits(in: game.moveTree),
               let route = owningStackRoute, let page = stackRouter.pages[route],
               page.game?.ID == game.ID else { return nil }
         return .init(ticket: page.ticket, kind: pendingMove != nil ? .stone : .study)
@@ -139,6 +140,7 @@ struct SingleGameView: View {
     @State var analyticsPendingMove: Move? = nil
     @State var analyticsPendingPosition: BoardPosition? = nil
     @State private var analyzeBoardTool = AnalyzeBoardTool.moves
+    @State private var analysisEntry: AnalysisCoordinateRequest?
     @State private var analyzeMarkupsByPosition =
         [ObjectIdentifier: BoardMarkups]()
     
@@ -352,7 +354,7 @@ struct SingleGameView: View {
     private var allowsChatHover: Bool {
         showsChatPanel && isChatRouteActive && !hasBoardEdits && !blocksLiveGameActions
             && !analysisEstimate.isActive && game.currentPosition.estimatedScores == nil
-            && gameControlState.confirmation == nil && gameControlState.coordinateRequest == nil
+            && gameControlState.confirmation == nil && gameControlState.coordinateRequest == nil && analysisEntry == nil
     }
 
     private var displayedChatItem: ChatLogSelection? {
@@ -409,18 +411,11 @@ struct SingleGameView: View {
                     markups: analyzeMarkupsBinding(for: analyticsPosition),
                     showsEstimate: estimateBoard != nil
                 )
-                .onChange(of: analyticsPendingMove) { _, newMove in
-                    if let newMove = newMove {
-                        interaction.setAnalyzing(true)
-                        if let newPosition = try? game.makeMove(move: newMove, fromAnalyticsPosition: analyticsPosition) {
-                            self.analyticsPosition = newPosition
-                            analyticsPendingMove = nil
-                            analyticsPendingPosition = nil
-                            // Analysis moves stay silent; the stone still
-                            // lands with the commit's impact.
-                            SystemMoveCommitHaptics.shared.playCommit()
-                        }
-                    }
+                .onChange(of: analyticsPendingMove) { _, move in
+                    guard let move,
+                          let next = try? game.makeMove(move: move, fromAnalyticsPosition: analyticsPosition)
+                    else { return }
+                    selectAnalysisMove(next)
                 }
             } else {
                 BoardView(
@@ -455,15 +450,52 @@ struct SingleGameView: View {
         .transformEnvironment(\.excludesBoardsFromSceneShadows) { $0 = $0 || theme == .summitMist || theme == .dahliaNursery }
     }
 
+    // An editor for a local variation never occupies the live game's
+    // coordinate request, pending stone or submission state.
+    private var editableAnalysisPosition: BoardPosition? {
+        guard WindowCommandHost.isSupported, showsAnalysisPanel, isChatRouteActive,
+              !showsChatPreview, !analysisEstimate.isActive, analyzeBoardTool == .moves,
+              game.analysisAvailable, game.gameData != nil, ogs.superchatCover == nil,
+              !hasBoardEdits, !blocksLiveGameActions, !conditionalMoveRequest.isBusy,
+              gameControlState.confirmation == nil, gameControlState.rematchPresentation == nil,
+              gameControlState.coordinateRequest == nil, let analyticsPosition,
+              game.moveTree.contains(analyticsPosition) else { return nil }
+        return analyticsPosition
+    }
+
+    private var enterAnalysisCoordinate: (() -> Void)? {
+        guard analysisEntry == nil, let selected = editableAnalysisPosition else { return nil }
+        let account = ogs.user?.id
+        return {
+            guard analysisEntry == nil, selected === editableAnalysisPosition, account == ogs.user?.id else { return }
+            analysisEntry = AnalysisCoordinateRequest(game: game, account: account, selected: selected)
+        }
+    }
+
+    private var analysisEntryApplies: Bool {
+        analysisEntry?.matches(game, account: ogs.user?.id, selected: editableAnalysisPosition) ?? true
+    }
+
+    private func selectAnalysisMove(_ position: BoardPosition) {
+        interaction.setAnalyzing(true)
+        analyticsPosition = position
+        analyticsPendingMove = nil
+        analyticsPendingPosition = nil
+        // Local moves are silent, with the same impact for a click or Return.
+        SystemMoveCommitHaptics.shared.playCommit()
+    }
+
     private var boardReading: BoardReading {
         let preview = displayedChatItem?.preview.position ?? (showsAnalysisPanel ? analyticsPosition : nil)
         let controls = gameActions.playControls(using: ogs, review: appReviewCoordinator)
-        let acceptsEntry = WindowCommandHost.isSupported && preview == nil
-            && controls.availability.actions.contains(.enterCoordinate)
+        var enter = enterAnalysisCoordinate
+        if WindowCommandHost.isSupported, preview == nil, controls.availability.actions.contains(.enterCoordinate) {
+            enter = { controls.perform(.enterCoordinate) }
+        }
         return BoardReading(position: preview ?? pendingPosition ?? game.currentPosition,
                             pending: preview == nil ? pendingMove : nil, showsPreview: preview != nil,
                             testValue: testBoardValue,
-                            enterCoordinate: acceptsEntry ? { controls.perform(.enterCoordinate) } : nil,
+                            enterCoordinate: enter,
                             scoring: preview == nil && game.gamePhase == .stoneRemoval)
     }
 
@@ -712,7 +744,8 @@ struct SingleGameView: View {
             currentPosition: game.currentPosition,
             estimate: analysisEstimateChip,
             estimateScore: estimateSelectedPosition,
-            clearEstimate: { analysisEstimate.clear() }
+            clearEstimate: { analysisEstimate.clear() },
+            enterCoordinate: enterAnalysisCoordinate
         )
     }
 
@@ -944,7 +977,7 @@ struct SingleGameView: View {
             && !chatSession.hasUnsentDraft && !chatSession.isSending && variationShareDraft.wrappedValue == nil
             && !blocksLiveGameActions && !conditionalMoveRequest.isBusy
             && gameControlState.confirmation == nil && gameControlState.rematchPresentation == nil
-            && gameControlState.coordinateRequest == nil
+            && gameControlState.coordinateRequest == nil && analysisEntry == nil
     }
 
     private var windowStudy: GameWindowStudy {
@@ -978,7 +1011,7 @@ struct SingleGameView: View {
     private var commandTarget: GameCommandTarget? {
         guard let toolbarActions, isChatRouteActive, isVisibleForAppReview,
               gameControlState.confirmation == nil, gameControlState.rematchPresentation == nil,
-              gameControlState.coordinateRequest == nil else { return nil }
+              gameControlState.coordinateRequest == nil, analysisEntry == nil else { return nil }
         let analysis = showsAnalysisPanel && !showsChatPreview ? AnalysisNavigation(
             moveTree: game.moveTree, selectedPosition: analysisPositionSelection,
             preferredNextPositionByPosition: $preferredNextPositionByPosition,
@@ -987,9 +1020,10 @@ struct SingleGameView: View {
         return GameCommandTarget(
             nav: navigation, controls: gameActions.playControls(using: ogs, review: appReviewCoordinator),
             toolbar: toolbarActions, session: chatSession, analysis: analysis,
+            enterAnalysisCoordinate: enterAnalysisCoordinate,
             setCoordinates: { showsBoardCoordinates = $0 },
             estimateAnalysis: estimateSelectedPosition,
-            isVisible: { isVisibleForAppReview && isChatRouteActive },
+            isVisible: { isVisibleForAppReview && isChatRouteActive && analysisEntry == nil },
             windowActions: windowActions,
             coordinates: showsBoardCoordinates
         )
@@ -1447,6 +1481,18 @@ struct SingleGameView: View {
     private var presentedGameContent: some View {
         gameContent
         .modifier(GameCommandFocus(target: commandTarget))
+        .sheet(item: $analysisEntry) { request in
+            BoardCoordinateEntry(request: request.board) { coordinate in
+                guard analysisEntry?.id == request.id,
+                      let next = request.add(coordinate, in: game, account: ogs.user?.id,
+                                             selected: editableAnalysisPosition) else { return }
+                analysisEntry = nil
+                selectAnalysisMove(next)
+            }
+        }
+        .onChange(of: analysisEntryApplies) { _, applies in
+            if !applies { analysisEntry = nil }
+        }
         .modifier(GameControlPresentation(
             state: gameControlState,
             game: game,

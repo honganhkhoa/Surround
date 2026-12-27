@@ -1399,6 +1399,62 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 8) { !submit.exists && board.value as? String == original })
     }
 
+    func testKeyboardExtendsAnAnalysisBranchWithoutStagingALiveStone() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let arguments = [Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument]
+        let game = id.homeGame(Contract.fixtureGameID)
+        #if targetEnvironment(macCatalyst)
+        let app = launchMac(arguments, size: CGSize(width: 1080, height: 700), language: "en")
+        click(element(game, in: app), name: "Live board")
+        #else
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Hardware keyboard on iPad or Mac")
+        let app = launchApp(additionalLaunchArguments: arguments, language: "en")
+        tap(game, in: app)
+        #endif
+        let board = element(id.gameBoard, in: app)
+        let live = try XCTUnwrap(board.value as? String)
+        let submit = app.buttons["Submit move"].firstMatch
+        let field = app.textFields["game.coordinate.field"].firstMatch
+        let choose = app.buttons["game.coordinate.select"].firstMatch
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        app.typeKey("l", modifierFlags: [.command])
+        XCTAssertTrue(field.exists(within: 5))
+        XCTAssertTrue(choose.exists(within: 5))
+        XCTAssertTrue([choose.label, choose.title].contains("Add to Analysis"))
+        field.typeText("a19")
+        XCTAssertTrue(pollUntil(timeout: 5) { choose.isEnabled })
+        pressReturn(in: field, app: app)
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            !field.exists && (board.value as? String)?.contains("last move at A19") == true
+        })
+        XCTAssertFalse(submit.exists)
+        let branch = try XCTUnwrap(board.value as? String)
+        XCTAssertNotEqual(branch, live)
+        app.typeKey("l", modifierFlags: [.command])
+        XCTAssertTrue(field.exists(within: 5))
+        field.typeText("A19")
+        XCTAssertFalse(choose.isEnabled, "The sheet must read the local stone.")
+        pressReturn(in: field, app: app)
+        XCTAssertTrue(field.exists)
+        #if targetEnvironment(macCatalyst)
+        keepWindowScreenshots("Occupied point in a local analysis branch", in: app)
+        app.typeKey(.escape, modifierFlags: [])
+        #else
+        keepScreenshot("Occupied point in a local analysis branch", in: app)
+        tap("game.coordinate.cancel", in: app)
+        #endif
+        XCTAssertTrue(pollUntil(timeout: 5) { !field.exists && board.value as? String == branch })
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live })
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == branch })
+        app.typeKey("a", modifierFlags: [.command, .option])
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live && !submit.exists })
+        try stageAndClearCoordinate(in: app, on: board)
+    }
+
     func testScoringCoordinatesReviewEveryPointAndOnlySendAnExplicitEdit() throws {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
@@ -2698,6 +2754,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         bottom.click()
         let board = element(id.gameBoard, in: app)
         XCTAssertTrue(pollUntil(timeout: 8) { bar.frame.minY >= board.frame.maxY })
+        app.typeKey("l", modifierFlags: [.command])
+        XCTAssertFalse(app.textFields["game.coordinate.field"].firstMatch.exists)
+        XCTAssertFalse(macCommand("Game", "Enter Coordinate…", in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
         keepWindowScreenshots("Playback below a game with Analysis disabled", in: app)
     }
 
