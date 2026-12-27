@@ -7830,6 +7830,11 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
         tapAnalysisPosition(selectedIdentifier, in: app)
         assertSelected(selectedIdentifier, in: app)
+        let selectedMove = element(selectedIdentifier, in: app, matching: .button)
+        XCTAssertEqual(selectedMove.label, "Move 46")
+        let details = String(describing: selectedMove.value)
+        XCTAssertTrue(details.contains("White at F17"), details)
+        XCTAssertTrue(details.contains("Variation"), details)
 
         tap(
             SurroundUITestContract.AccessibilityID.gameAnalyzePreviousBranch,

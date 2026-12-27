@@ -7,6 +7,36 @@
 
 import SwiftUI
 
+/// A move number can identify several nodes. Name each by its stone and its
+/// visible line in the tree, including passes and free handicap placements.
+private struct AnalysisMoveText {
+    let label: Text
+    let value: Text
+    var help: Text { Text("\(label), \(value)") }
+
+    init(position: BoardPosition, color: StoneColor, level: Int, conditional: Bool) {
+        label = Text("Move \(position.lastMoveNumber)")
+        let stone = color == .black ? Text("Black") : Text("White")
+        let move: Text
+        switch position.lastMove {
+        case .placeStone(let row, let column):
+            let point = BoardPoint(row: row, column: column)
+            if let name = point.coordinate(width: position.width, height: position.height) {
+                move = Text("\(stone) at \(name)")
+            } else {
+                move = stone
+            }
+        case .pass:
+            move = color == .black ? Text("Black passed") : Text("White passed")
+        case nil:
+            move = stone
+        }
+        let line = level == 0 ? Text("Main line") : Text("Variation \(level)")
+        let detail = Text("\(move), \(line)")
+        value = conditional ? Text("\(detail), \(Text("Conditional"))") : detail
+    }
+}
+
 struct AnalyzeTreeSlice: View {
     struct SelectionFrame: Equatable {
         let position: ObjectIdentifier
@@ -73,6 +103,10 @@ struct AnalyzeTreeSlice: View {
                         if let lastMoveColor = position.lastMoveColor, let level = moveTree.levelByBoardPosition[ObjectIdentifier(position)] {
                             let isConditionalVariation = moveTree
                                 .isConditionalVariationPosition(position)
+                            let description = AnalysisMoveText(
+                                position: position, color: lastMoveColor, level: level,
+                                conditional: isConditionalVariation
+                            )
                             let branch = metrics.branchCenter(level)
                             let center = point(metrics.center, branch)
                             if let previousPosition = position.previousPosition, let previousLevel = moveTree.levelByBoardPosition[ObjectIdentifier(previousPosition)] {
@@ -130,22 +164,18 @@ struct AnalyzeTreeSlice: View {
                                 .frame(width: metrics.cell, height: metrics.cell)
                                 .contentShape(Rectangle())
                                 #endif
+                                .help(description.help)
                                 .position(center)
                                 .onTapGesture {
                                     self.selectedPosition = position
                                 }
                                 .accessibilityElement(children: .ignore)
-                                .accessibilityLabel(
-                                    Text("Move \(lastMoveNumber)")
-                                )
+                                .accessibilityLabel(description.label)
                                 .accessibilityAddTraits(.isButton)
                                 .accessibilityAddTraits(
                                     isSelected(position) ? .isSelected : []
                                 )
-                                .accessibilityValue(
-                                    Text("Conditional"),
-                                    isEnabled: isConditionalVariation
-                                )
+                                .accessibilityValue(description.value)
                                 .accessibilityIdentifier(
                                     accessibilityIdentifier(for: position)
                                 )
@@ -163,9 +193,14 @@ struct AnalyzeTreeSlice: View {
                                 .frame(width: metrics.cell, height: metrics.cell)
                                 .contentShape(Rectangle())
                                 #endif
+                                .help("Initial position")
                                 .onTapGesture {
                                     self.selectedPosition = position
                                 }
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("Initial position")
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityAddTraits(isSelected(position) ? .isSelected : [])
                                 .position(x: metrics.center, y: metrics.center)
                         }
                     }
@@ -244,6 +279,9 @@ struct BackgroundSlice: View {
                                 .frame(width: side - 6, height: side - 6)
                         }
                         .frame(width: side, height: side)
+                        .help(Text("Move \(lastMoveNumber)"))
+                        // The same main-line position already has a labeled button.
+                        .accessibilityHidden(true)
                         .position(vertical ? CGPoint(x: preview, y: center) : CGPoint(x: center, y: preview))
                         .onTapGesture {
                             self.selectedPosition = position

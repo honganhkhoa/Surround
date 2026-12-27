@@ -500,6 +500,7 @@ struct AnalyzeControlBar: View {
         }
         .contentShape(RoundedRectangle(cornerRadius: 10))
         .hoverEffect(.highlight)
+        .help("More analysis actions")
         .accessibilityIdentifier(
             SurroundUITestContract.AccessibilityID.gameAnalyzeActionsMenu
         )
