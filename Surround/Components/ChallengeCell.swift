@@ -504,15 +504,28 @@ struct ChallengeCell<SettingActions: View>: View {
         }
     }
 
-    private func rulesAttributedLabel(for rulesName: String) -> AttributedString {
-        var rulesLabel = AttributedString(String(localized: "Rules: "))
-        rulesLabel.font = .subheadline.bold()
+    private func termText(_ term: ChallengeTerm) -> Text {
+        var label = AttributedString(term.label)
+        label.font = .subheadline.bold()
+        label.append(AttributedString(term.value))
+        return Text(label)
+    }
 
-        var rulesNameLabel = AttributedString(rulesName)
-        rulesNameLabel.font = .subheadline
-        rulesLabel.append(rulesNameLabel)
-
-        return rulesLabel
+    /// Prefer one line. Keep each term intact and wrap at the normal
+    /// type size if the card is narrow or the labels are long.
+    private func detailPair(_ first: Text, _ second: Text) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                first
+                Spacer(minLength: 10)
+                second
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                first
+                second
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
         
     private func withdrawOrDeclineChallenge(challenge: any OGSSubmittedChallenge) {
@@ -807,47 +820,29 @@ struct ChallengeCell<SettingActions: View>: View {
     var gameDetails: some View {
         let game = challenge.game
         return VStack(alignment: .leading, spacing: 3) {
-            Label{
-                HStack {
-                    Text(verbatim: challenge.boardAndRankStatus)
-                        .leadingAlignedInScrollView()
-                        .minimumScaleFactor(0.7)
-                        .lineLimit(1)
-                    Spacer()
-                    Text("Handicap: ").bold()
-                        .offset(x: 8)
-                    Text(verbatim: challenge.handicapDescription)
-                }
+            Label {
+                detailPair(Text(verbatim: challenge.boardAndRankStatus), termText(challenge.handicapTerm))
             } icon: {
                 Image(systemName: "squareshape.split.3x3")
             }
             Label {
-                HStack {
-                    let rulesLabel = rulesAttributedLabel(for: game.rules.fullName)
-                    Text(rulesLabel)
-                        .leadingAlignedInScrollView()
-                        .minimumScaleFactor(0.7)
-                        .lineLimit(1)
-                    if challenge.useCustomKomi {
-                        Spacer()
-                        Text("Komi: ").bold()
-                            .offset(x: 8)
-                        Text(verbatim: String(format: "%.1f", game.komi!))
-                    }
+                let rules = termText(ChallengeTerm(String(localized: "Rules: "), game.rules.fullName))
+                if let komi = challenge.komiTerm {
+                    detailPair(rules, termText(komi))
+                } else {
+                    rules.fixedSize(horizontal: false, vertical: true)
                 }
             } icon: {
                 Image(systemName: "text.badge.checkmark")
             }
-            let timeControl = game.timeControl
             Label {
-                VStack(alignment: .leading) {
-                    Text(verbatim: "\(timeControl.systemName): \(timeControl.shortDescription)")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: challenge.clockDescription)
                         .leadingAlignedInScrollView()
                     if game.pausesOnWeekends {
                         Text("Pause on weekend")
                     }
                 }
-                
             } icon: {
                 Image(systemName: "clock")
             }
@@ -890,7 +885,7 @@ struct ChallengeCell<SettingActions: View>: View {
                         Spacer().frame(height: 10)
                     }
                     .font(Font.subheadline.bold())
-                    .foregroundColor(Color(.systemOrange))
+                    .foregroundStyle(Color.readableWarning)
                     Spacer()
                 }
             }
@@ -909,15 +904,15 @@ struct ChallengeWarningLines: View {
     var namesAutomaticHandicap = false
 
     var body: some View {
-        if challenge.useCustomKomi {
-            Label("Custom komi: \(challenge.game.komi!, specifier: "%.1f")", systemImage: "exclamationmark.triangle.fill")
+        if challenge.useCustomKomi, let komi = challenge.game.komi {
+            Label("Custom komi: \(komi, specifier: "%.1f")", systemImage: "exclamationmark.triangle.fill")
         }
         if challenge.hasHandicap {
             Label("Has handicap: \(challenge.game.handicap)", systemImage: "exclamationmark.triangle.fill")
         }
         if namesAutomaticHandicap, challenge.hasAutomaticHandicap {
             // "Handicap: Auto", as the challenge card's details say it.
-            Label(String(localized: "Handicap: ") + String(localized: "Auto"),
+            Label(challenge.handicapTerm.text,
                   systemImage: "exclamationmark.triangle.fill")
         }
         if challenge.game.timeControl.system.isUnusual {

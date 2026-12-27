@@ -17,14 +17,24 @@ extension OGSChallenge {
         )
     }
 
-    var handicapDescription: String {
-        hasAutomaticHandicap ? String(localized: "Auto") : String(game.handicap)
+    var handicapTerm: ChallengeTerm {
+        let value = hasAutomaticHandicap ? String(localized: "Auto") : String(game.handicap)
+        return ChallengeTerm(String(localized: "Handicap: "), value)
+    }
+
+    var komiTerm: ChallengeTerm? {
+        guard useCustomKomi, let komi = game.komi else { return nil }
+        return ChallengeTerm(String(localized: "Komi: "), komi.formatted(.number.precision(.fractionLength(1))))
+    }
+
+    var clockDescription: String {
+        let clock = game.timeControl
+        return [clock.systemName, clock.shortDescription].filter { !$0.isEmpty }.joined(separator: ": ")
     }
 
     /// Several identical actions can be visible at once. Keep the opponent,
     /// terms and any restrictions with the button when navigating by control.
     func actionSummary(for viewerID: Int? = nil) -> String {
-        let clock = game.timeControl
         let sent = viewerID != nil && challenger?.id == viewerID
         let opponent = sent ? challenged : challenger
         var parts = [opponent?.usernameAndRank ?? ""]
@@ -37,18 +47,29 @@ extension OGSChallenge {
             parts.append(mine == .black ? String(localized: "You play as Black") : String(localized: "You play as White"))
         }
         parts.append(boardAndRankStatus)
-        parts.append([clock.systemName, clock.shortDescription].filter { !$0.isEmpty }.joined(separator: ": "))
+        parts.append(clockDescription)
         if game.pausesOnWeekends { parts.append(String(localized: "Pause on weekend")) }
         parts.append(game.rules.fullName)
-        if hasHandicap || hasAutomaticHandicap {
-            parts.append(String(localized: "Handicap: ") + handicapDescription)
-        }
-        if useCustomKomi, let komi = game.komi {
-            parts.append(String(localized: "Komi: ") + String(format: "%.1f", komi))
-        }
+        if hasHandicap || hasAutomaticHandicap { parts.append(handicapTerm.text) }
+        if let komiTerm { parts.append(komiTerm.text) }
         if game.disableAnalysis { parts.append(String(localized: "Analysis disabled")) }
         return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
+}
+
+/// Keep the visible details and the button's spoken summary in sync.
+struct ChallengeTerm {
+    let label: String
+    let value: String
+
+    init(_ label: String, _ value: String) {
+        // Some translations omit a space after a narrow colon. A full-width
+        // colon already provides its own space.
+        self.label = label.hasSuffix(":") ? label + " " : label
+        self.value = value
+    }
+
+    var text: String { label + value }
 }
 
 /// Select the first available kind once. A later seek graph refresh must

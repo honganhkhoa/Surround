@@ -713,7 +713,7 @@ struct ActivityChallengeRow: View {
                         ChallengeWarningLines(challenge: challenge, namesAutomaticHandicap: isGameOverCard)
                     }
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color(.systemOrange))
+                    .foregroundStyle(Color.readableWarning)
                     .accessibilityElement(children: .combine)
                 }
                 if dynamicTypeSize.isAccessibilitySize {

@@ -7320,6 +7320,14 @@ private struct ThemeStarField: View {
 }
 
 extension Color {
+    /// Orange text for warnings on system backgrounds and grouped cards.
+    /// The system orange is too light on a white or light gray surface.
+    static let readableWarning = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 1, green: 0.70, blue: 0.25, alpha: 1)
+            : UIColor(red: 0.63, green: 0.29, blue: 0, alpha: 1)
+    })
+
     /// An sRGB color from a 0xRRGGBB literal, as the theme designs specify.
     init(themeHex value: UInt32) {
         self.init(.sRGB,

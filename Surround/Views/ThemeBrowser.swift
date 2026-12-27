@@ -779,7 +779,7 @@ struct ThemePageView: View {
         Group {
             if state == .failed {
                 Text("The purchase could not be completed. Try again.", comment: "Under the buy button after a theme's purchase failed")
-                    .foregroundStyle(Color.supportWarning)
+                    .foregroundStyle(Color.readableWarning)
             } else if state == .waitingForApproval {
                 Text("\(theme.title) will unlock when the purchase is approved.", comment: "Under the buy button while an Ask to Buy purchase waits for approval; %@ is a theme name")
                     .foregroundStyle(.secondary)
@@ -788,7 +788,7 @@ struct ThemePageView: View {
             } else if product == nil {
                 VStack(spacing: 4) {
                     Text("Prices could not be loaded from the App Store.", comment: "Under the buy button when the App Store could not be reached")
-                        .foregroundStyle(Color.supportWarning)
+                        .foregroundStyle(Color.readableWarning)
                     Button {
                         store.fetchProducts()
                     } label: {

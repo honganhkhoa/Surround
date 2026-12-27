@@ -134,13 +134,13 @@ final class ChallengeBehaviorTests: XCTestCase {
             "Saturday group", "19×13", String(localized: "Unranked"), challenge.game.rules.fullName,
             challenge.game.timeControl.systemName, challenge.game.timeControl.shortDescription,
             String(localized: "Pause on weekend"), String(localized: "Analysis disabled"),
-            String(localized: "Handicap: ") + "2", String(localized: "Komi: ") + "4.5",
+            challenge.handicapTerm.text, try XCTUnwrap(challenge.komiTerm).text,
         ] {
             XCTAssertTrue(summary.contains(term), "\(term) in \(summary)")
         }
 
         challenge.game.handicap = -1
-        XCTAssertTrue(challenge.actionSummary().contains(String(localized: "Handicap: ") + String(localized: "Auto")))
+        XCTAssertTrue(challenge.actionSummary().contains(challenge.handicapTerm.text))
         XCTAssertFalse(challenge.actionSummary().contains(String(localized: "Komi: ")))
 
         challenge.challenger = ratedUser(id: 43, rank: 25)
@@ -159,6 +159,26 @@ final class ChallengeBehaviorTests: XCTestCase {
         ] {
             XCTAssertFalse(updated.contains(term), "\(term) in \(updated)")
         }
+    }
+
+    func testChallengeTermsKeepSpacingAndFormatKomiLikeTheEditor() throws {
+        XCTAssertEqual(ChallengeTerm("Komi:", "4,5").text, "Komi: 4,5")
+        XCTAssertEqual(ChallengeTerm("Komi: ", "4.5").text, "Komi: 4.5")
+        XCTAssertEqual(ChallengeTerm("コミ：", "4.5").text, "コミ：4.5")
+        var setup = OGSChallengeTemplate(game: .init(
+            width: 13, height: 13, ranked: false, handicap: 0, disableAnalysis: false,
+            name: "Study", rules: .japanese,
+            timeControl: TimeControlSystem.Simple(perMove: 60).timeControlObject
+        ))
+        for value in [-0.5, 0, 4.5, 7] {
+            setup.game.komi = value
+            let term = try XCTUnwrap(setup.komiTerm)
+            XCTAssertEqual(term.value, value.formatted(.number.precision(.fractionLength(1))))
+            XCTAssertTrue(setup.actionSummary().contains(term.text))
+        }
+        setup.game.komi = nil
+        XCTAssertNil(setup.komiTerm)
+        XCTAssertFalse(setup.actionSummary().contains(String(localized: "Komi: ")))
     }
 
     func testInvitationActionsIdentifyTheOtherPlayerAndTheLocalColor() {

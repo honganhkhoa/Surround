@@ -35,16 +35,6 @@ struct SupportHighlight: ViewModifier {
     }
 }
 
-extension Color {
-    /// The App Store could not be reached, or a purchase failed: an orange
-    /// dark enough to read on a light group, and light enough on a dark one.
-    static let supportWarning = Color(UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 1, green: 0.70, blue: 0.25, alpha: 1)
-            : UIColor(red: 0.63, green: 0.29, blue: 0, alpha: 1)
-    })
-}
-
 /// A row that is one button: it answers a press, and leaves how a waiting
 /// row looks to the row.
 struct SupportRowButtonStyle: ButtonStyle {
@@ -334,7 +324,7 @@ struct SupporterView: View {
             Divider()
             Text("The tiers could not be loaded from the App Store.", comment: "On Support Surround in place of the tiers, when the App Store could not be reached")
                 .font(.subheadline)
-                .foregroundStyle(Color.supportWarning)
+                .foregroundStyle(Color.readableWarning)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 12)
             Button {
