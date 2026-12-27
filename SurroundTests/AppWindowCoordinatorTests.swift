@@ -554,6 +554,58 @@ final class AppWindowCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testLinkAndNotificationWaitForTheRequestedGameInsteadOfReplacingAForm() throws {
+        let windows = AppWindowCoordinator(focus: .init())
+        let main = NavigationService(), key = GameWindowID.game(73)
+        windows.connect(main, owner: UUID()) { XCTFail("The new game form is still open") }
+        main.home.showingNewGameView = true
+        windows.requestGameWindow(key) { XCTAssertEqual($0, key) }
+        let route = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 73))
+        windows.open(route)
+        XCTAssertEqual(windows.waiting, route)
+        XCTAssertTrue(windows.handle(url: try XCTUnwrap(route.url()), from: main))
+        XCTAssertEqual(windows.waiting, route)
+        XCTAssertNil(main.pendingGameOpen)
+
+        var raised = 0
+        let game = NavigationService(gameWindow: key)
+        windows.connect(game, owner: UUID()) { raised += 1 }
+        windows.deliverWaitingRoute()
+        windows.deliverWaitingRoute()
+        XCTAssertEqual(raised, 1)
+        XCTAssertTrue(main.home.showingNewGameView)
+        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertNil(windows.waiting)
+    }
+
+    @MainActor
+    func testAbandonedGameLaunchDeliversOnlyTheLatestMatchingTap() throws {
+        let windows = AppWindowCoordinator(focus: .init())
+        let main = NavigationService()
+        var raised = 0
+        windows.connect(main, owner: UUID()) { raised += 1 }
+        let first = try XCTUnwrap(GameWindowRequest(game: NavigationProbe.game(71), accountID: 7) {
+            XCTFail("No handoff was confirmed")
+        })
+        let second = try XCTUnwrap(GameWindowRequest(game: NavigationProbe.game(72), accountID: 7) {
+            XCTFail("No handoff was confirmed")
+        })
+        windows.request(first) { _ in }
+        windows.request(second) { _ in }
+        windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 71)))
+        windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 72)))
+        windows.cancel(.game(71), ticket: first.ticket)
+        windows.cancel(.game(72), ticket: first.ticket)
+        XCTAssertEqual(raised, 0)
+        XCTAssertEqual(windows.waiting?.ogsGameID, 72)
+        windows.cancel(.game(72), ticket: second.ticket)
+        windows.cancel(.game(72), ticket: second.ticket)
+        XCTAssertEqual(raised, 1)
+        XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 72)
+        XCTAssertNil(windows.waiting)
+    }
+
+    @MainActor
     func testRecipientClosingBeforeConfirmationReleasesTheRequestAndProtectsTheSource() throws {
         let windows = AppWindowCoordinator(focus: .init())
         let key = GameWindowID.game(59)

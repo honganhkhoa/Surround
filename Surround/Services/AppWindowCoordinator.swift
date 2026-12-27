@@ -198,6 +198,11 @@ final class AppWindowCoordinator: ObservableObject {
     func cancel(_ id: GameWindowID, ticket: UUID) {
         guard openings[id]?.ticket == ticket else { return }
         openings[id] = nil
+        // A failed scene activation must not swallow a later notification.
+        // A newer route has already replaced or cleared the waiting one.
+        if case .game(let number) = id, waiting?.ogsGameID == number {
+            deliverWaitingRoute()
+        }
     }
 
     func confirm(_ id: GameWindowID, ticket: UUID, in window: NavigationService, account: Int?) {
@@ -219,7 +224,15 @@ final class AppWindowCoordinator: ObservableObject {
 
     func open(_ route: AppRoute, from source: NavigationService? = nil) {
         waiting = nil
-        if let id = route.ogsGameID, focusGame(.game(id)) { return }
+        if let id = route.ogsGameID {
+            if focusGame(.game(id)) { return }
+            // A tap can arrive between Open in New Window and the first
+            // attachment. Keep the existing window and its draft intact.
+            if openings[.game(id)] != nil {
+                waiting = route
+                return
+            }
+        }
 
         // An external route resets the other tabs, even for the widget's
         // link to Home without a game. Keep a pending stone in its window.
