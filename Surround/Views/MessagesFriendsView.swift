@@ -256,6 +256,10 @@ struct MessagesFriendsSection: View {
 
     private var showsGrid: Bool { isExpanded && hasOverflow }
 
+    private var friendWidth: CGFloat {
+        MessagesStyle.mac ? MacFriendStrip.cellWidth(in: viewportWidth, minimum: cellWidth) : cellWidth
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: MessagesStyle.rowGap) {
             if hasOverflow {
@@ -321,13 +325,13 @@ struct MessagesFriendsSection: View {
 
     private var friendsStrip: some View {
         ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: MessagesStyle.mac ? MacFriendStrip.gap : 10) {
                 ForEach(orderedFriends, id: \.id) { friend in
                     friendButton(friend)
                 }
             }
             .fixedSize(horizontal: true, vertical: true)
-            .padding(.horizontal, MessagesStyle.mac ? 8 : 12)
+            .padding(.horizontal, MessagesStyle.mac ? MacFriendStrip.gap : 12)
             .padding(.vertical, MessagesStyle.mac ? 6 : 10)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowContentWidth = $0 }
         }
@@ -348,15 +352,18 @@ struct MessagesFriendsSection: View {
                             .stroke(friend.id == selectedPeerID ? MessagesStyle.accent : .clear, lineWidth: 2)
                     }
                 Text(verbatim: friend.username)
-                    .font(.caption2)
+                    .font(MessagesStyle.mac ? .caption : .caption2)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
             }
-            .frame(width: cellWidth)
+            .frame(width: friendWidth)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        #if targetEnvironment(macCatalyst)
+        .help(Text(verbatim: friend.username))
+        #endif
         .accessibilityLabel(Text("Message \(friend.username)"))
         .accessibilityAddTraits(friend.id == selectedPeerID ? .isSelected : [])
         .accessibilityIdentifier("messages.friend.message.\(friend.id)")

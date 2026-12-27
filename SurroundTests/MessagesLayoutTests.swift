@@ -2,6 +2,20 @@ import SwiftUI
 import XCTest
 
 final class MessagesLayoutTests: XCTestCase {
+    func testMacFriendsFillWholeColumnsInTheInbox() {
+        XCTAssertEqual(MacFriendStrip.cellWidth(in: 0, minimum: 55), 55)
+        XCTAssertEqual(MacFriendStrip.cellWidth(in: 280, minimum: 55), 60)
+        for minimum in [CGFloat(55), 62, 72.5, 98] {
+            for width in stride(from: CGFloat(258), through: 580, by: 0.5) {
+                let cell = MacFriendStrip.cellWidth(in: width, minimum: minimum)
+                let gap = MacFriendStrip.gap
+                let columns = floor((width - gap) / (minimum + gap))
+                XCTAssertGreaterThanOrEqual(cell, minimum)
+                XCTAssertEqual(gap + columns * (cell + gap), width, accuracy: 0.01)
+            }
+        }
+    }
+
     func testMacToolbarReservesRoomForPeerAndGameWhileResizing() {
         for width in stride(from: CGFloat(580), through: 1600, by: 1) {
             let panes = MessagesColumnLayout(size: CGSize(width: width, height: 600), mac: true)

@@ -33,6 +33,19 @@ struct MessagesColumnLayout: Equatable {
     }
 }
 
+/// Match the expanded grid. Equal spacing at the edges and between
+/// friends puts the start of the first offscreen name at the clip edge.
+enum MacFriendStrip {
+    static let gap: CGFloat = 8
+
+    static func cellWidth(in viewport: CGFloat, minimum: CGFloat) -> CGFloat {
+        let available = viewport - gap
+        let columns = floor(available / (minimum + gap))
+        guard columns > 0 else { return minimum }
+        return available / columns - gap
+    }
+}
+
 /// Keep the Mac toolbar aligned with the panes. Reserve space for Catalyst's
 /// gaps and the native game icon before deciding which labels will fit.
 struct MacMessageToolbar: Equatable {
