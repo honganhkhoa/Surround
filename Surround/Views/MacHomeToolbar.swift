@@ -31,6 +31,28 @@ struct MacToolbarControls<Content: View>: UIViewRepresentable {
     }
 }
 
+/// A translucent shadow still lets mountain ridges cross small subtitle
+/// text. Use the theme's panel and ink only where the title sits on art.
+struct MacToolbarHeading: ViewModifier {
+    let theme: SurroundTheme
+    let height: CGFloat
+
+    func body(content: Content) -> some View {
+        if theme.showsSceneArt {
+            content
+                .foregroundStyle(theme.foreground)
+                .padding(.horizontal, 9)
+                .frame(height: height)
+                .background(theme.panel, in: RoundedRectangle(cornerRadius: 10))
+                .environment(\.colorScheme, theme.colorScheme ?? colorScheme)
+        } else {
+            content
+        }
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
+}
+
 /// The two halves of New Game use Home's normal composer and saved game
 /// settings menu. Both stay available while the boards scroll underneath.
 struct MacHomeToolbar<PreferredSettings: View>: ToolbarContent {
@@ -69,12 +91,13 @@ struct MacHomeToolbar<PreferredSettings: View>: ToolbarContent {
                     Text("Home").font(.system(size: 15, weight: .semibold))
                     Text("\(moveCount) games on your move")
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.showsSceneArt ? theme.detailSecondaryForeground : Color.secondary)
                 }
-                .modifier(HomeSceneLegibility())
-                .environment(\.surroundTheme, theme)
-                .padding(.leading, 15)
-                .fixedSize()
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .modifier(MacToolbarHeading(theme: theme, height: 34))
+                .padding(.leading, theme.showsSceneArt ? 6 : 15)
+                .frame(width: 172, alignment: .leading)
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isHeader)
             }

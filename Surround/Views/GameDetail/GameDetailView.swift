@@ -1995,11 +1995,12 @@ private struct GameToolbarLayout: ViewModifier {
                 } else {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(verbatim: gameTitle).font(.system(size: 15, weight: .semibold))
-                        Text(verbatim: macSubtitle).font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(verbatim: macSubtitle)
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.showsSceneArt ? theme.detailSecondaryForeground : Color.secondary)
                     }
                     .lineLimit(1)
-                    .modifier(HomeSceneLegibility())
-                    .environment(\.surroundTheme, theme)
+                    .modifier(MacToolbarHeading(theme: theme, height: MacGameToolbarClocks.height))
                     .frame(width: MacGameToolbarClocks.width, alignment: .leading)
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
