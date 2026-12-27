@@ -233,6 +233,13 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
         keepScreenshot("Largest-text native landscape after Zen round trip", in: app)
     }
 
+    private func visibleGameBack(in app: XCUIApplication) -> XCUIElement? {
+        visibleBack(NSPredicate(
+            format: "identifier IN %@ OR (identifier != %@ AND (label == %@ OR label == %@))",
+            ["BackButton", ID.gameBack], ID.gameActiveGamesButton, "Active games", "Back"
+        ), in: app, description: "the game's Back")
+    }
+
     private func primaryHomeGameEntry(in app: XCUIApplication) -> XCUIElement {
         let home = app.scrollViews.matching(identifier: ID.screenHome).firstMatch
         XCTAssertTrue(home.exists(within: 10))
@@ -242,11 +249,14 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
         func viewport() -> CGRect {
             // Home's scroll AX frame includes the sidebar and native chrome.
             // Its wrappers expose the actual clipped content column.
-            app.descendants(matching: .any).matching(identifier: ID.screenHome)
+            let frame = app.descendants(matching: .any).matching(identifier: ID.screenHome)
                 .allElementsBoundByIndex.map(\.frame)
                 .filter { !$0.isEmpty && $0.intersects(app.frame) }
                 .reduce(app.frame) { $0.intersection($1) }
-                .insetBy(dx: 8, dy: 8)
+            // The phone's scroll frame extends behind both bars. Drag
+            // within the middle of the screen, clear of the floating tabs.
+            let inset = UIDevice.current.userInterfaceIdiom == .phone ? frame.height / 4 : 8
+            return frame.insetBy(dx: 8, dy: inset)
         }
         for _ in 0..<4 {
             let visible = viewport()
@@ -1074,24 +1084,37 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
     }
 
     func testFocusedChatTabRoundTripKeepsDraftWithoutRestoringKeyboard() {
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let gameID = SurroundUITestContract.screenshotPrimaryGameID
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
             SurroundUITestContract.compatibilitySceneLaunchArgument,
             SurroundUITestContract.CompatibilityScene.home.rawValue,
-        ])
-        let gameEntry = primaryHomeGameEntry(in: app)
-        tap(gameEntry, description: "Open the fixture game", in: app)
-        element(ID.gameBoard, in: app)
-        let draft = "Keep this draft while checking Settings"
+        ], orientation: phone ? .portrait : .landscapeLeft)
+        func openGame() {
+            let entry = phone
+                ? elementAfterScrolling(ID.homeGame(gameID), in: app)
+                : primaryHomeGameEntry(in: app)
+            tap(entry, description: "Open the fixture game", in: app)
+            element(ID.gameBoard, in: app)
+        }
+
+        openGame()
+        let draft = "Keep this draft while checking Public Games"
         typeDraft(draft, in: app)
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            selectMainNavigation(ID.navigationPublicGames, in: app)
-            element(ID.screenPublicGames, in: app)
-            selectMainNavigation(ID.navigationHome, in: app)
-        } else {
-            tap(ID.navigationSettings, in: app)
-            element(ID.screenSettings, in: app)
-            tap(ID.navigationHome, in: app)
+        if phone {
+            // Game Detail hides the phone's tab bar. Go back while the
+            // field is focused, then reopen the game after switching tabs.
+            guard let back = visibleGameBack(in: app) else { return }
+            tap(back, description: "Back to Home with a focused draft", in: app)
+            element(ID.screenHome, in: app)
+        }
+        selectMainNavigation(ID.navigationPublicGames, in: app)
+        element(ID.screenPublicGames, in: app)
+        selectMainNavigation(ID.navigationHome, in: app)
+        if phone {
+            openGame()
+            openGameChat(in: app)
         }
         assertProperty("value", equals: draft,
                        of: element(ID.gameChatInput, in: app, matching: .textField))
@@ -1618,10 +1641,7 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
         }, "Send takes the draft.")
 
         // Only from Home's page does Back lead to Home.
-        guard let back = visibleBack(NSPredicate(
-            format: "identifier IN %@ OR (identifier != %@ AND (label == %@ OR label == %@))",
-            ["BackButton", ID.gameBack], ID.gameActiveGamesButton, "Active games", "Back"
-        ), in: app, description: "the game's Back") else { return }
+        guard let back = visibleGameBack(in: app) else { return }
         tap(back, description: "Back to Home", in: app)
         element(ID.screenHome, in: app)
     }
@@ -1645,6 +1665,31 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
             tap(back, description: "Back to the chat", in: app)
             XCTAssertTrue(pollUntil(timeout: 10) { !profile.exists && chatLog.exists }, "Back leads to the chat again")
         }
+    }
+
+    func testHomeNameAndConditionalMovesHaveSeparateTargetsInLandscape() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Landscape phone row")
+        let gameID = SurroundUITestContract.screenshotPrimaryGameID
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.compatibilityScreenshotLaunchArgument,
+            SurroundUITestContract.compatibilitySceneLaunchArgument,
+            SurroundUITestContract.CompatibilityScene.home.rawValue,
+        ], orientation: .landscapeLeft)
+        let name = primaryHomeGameEntry(in: app)
+        let plan = element(ID.homeConditionalButton(gameID), in: app, matching: .button)
+        XCTAssertLessThanOrEqual(name.frame.maxY, plan.frame.minY)
+        tap(name, description: "Opponent above the conditional moves button", in: app)
+        element(ID.gameDetail(gameID), in: app)
+        element(ID.gameBoard, in: app)
+        keepScreenshot("Landscape Home – the name opened the game", in: app)
+
+        guard let back = visibleGameBack(in: app) else { return }
+        tap(back, description: "Return to the game row", in: app)
+        _ = primaryHomeGameEntry(in: app)
+        tap(plan, description: "Conditional moves below the opponent", in: app)
+        element(ID.homeConditionalPopover(gameID), in: app)
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: ID.gameDetail(gameID)).firstMatch.exists)
+        keepScreenshot("Landscape Home – the button opened the plan", in: app)
     }
     #endif
 }

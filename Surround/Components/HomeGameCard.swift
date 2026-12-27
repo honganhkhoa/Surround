@@ -444,9 +444,21 @@ struct HomeGameRow: View {
     private func details(_ facts: HomeGameFacts) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             if let opponent = facts.opponent {
-                HomePlayerName(player: opponent, surface: nil, extra: facts.opponentTeamExtra,
-                               accessibilityIdentifier: navigationAccessibilityIdentifier.isEmpty
-                                ? "" : "\(navigationAccessibilityIdentifier).playerInfo")
+                let identifier = navigationAccessibilityIdentifier.isEmpty
+                    ? "" : "\(navigationAccessibilityIdentifier).playerInfo"
+                if facts.note == .conditionalMoves, game.ogsID != nil {
+                    // Give the two adjacent actions their own hit areas.
+                    // Otherwise a tap on the name can open Conditional moves.
+                    Button(action: opensGame) {
+                        HomePlayerName(player: opponent, surface: nil, extra: facts.opponentTeamExtra)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(identifier)
+                } else {
+                    HomePlayerName(player: opponent, surface: nil, extra: facts.opponentTeamExtra,
+                                   accessibilityIdentifier: identifier)
+                }
             }
             if let note = facts.note {
                 HomeGameNoteLine(game: game, note: note)
