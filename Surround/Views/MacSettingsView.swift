@@ -82,6 +82,7 @@ struct MacSettingsView: View {
     @State private var sheet: Sheet?
     @State private var pendingDestination: MacSettingsDestination?
     @State private var selection = Pane.general
+    private static let paneInset: CGFloat = 24
 
     private enum Pane: String, CaseIterable {
         case general, appearance, gameplay, notifications, account
@@ -118,12 +119,15 @@ struct MacSettingsView: View {
                         selection = pane
                     } label: {
                         VStack(spacing: 4) {
-                            Image(systemName: pane.icon).font(.system(size: 16))
+                            // The symbols have different intrinsic heights.
+                            Image(systemName: pane.icon)
+                                .font(.system(size: 16))
+                                .frame(height: 20)
                             Text(pane.title).font(.caption).lineLimit(1).minimumScaleFactor(0.8)
                         }
                         .foregroundStyle(current ? SurroundTheme.macAccentLabel(on: scheme)
                                                  : SurroundTheme.macSecondaryLabel)
-                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 46)
                         .background(.primary.opacity(current ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 8))
                         .contentShape(Rectangle())
                     }
@@ -133,7 +137,7 @@ struct MacSettingsView: View {
                     .accessibilityIdentifier("settings.mac.tab.\(pane.rawValue)")
                 }
             }
-            .padding(.horizontal, 52)
+            .padding(.horizontal, Self.paneInset)
             .padding(.bottom, 8)
             Divider()
             ScrollView {
@@ -146,7 +150,7 @@ struct MacSettingsView: View {
                     case .account: account
                     }
                 }
-                .padding(.horizontal, 24)
+                .padding(.horizontal, Self.paneInset)
                 .padding(.vertical, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .contain)
