@@ -141,8 +141,15 @@ struct PreferredSettingsView: View {
     }
 
     private func preferredSettingsList(_ settings: [OGSChallengeTemplate]) -> some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 15, alignment: .top)], spacing: 15) {
+        // Two cards share the 640 pt Mac sheet. Leave room for a scrollbar
+        // without changing the column breakpoints on iPad and iPhone.
+        #if targetEnvironment(macCatalyst)
+        let column = GridItem(.adaptive(minimum: 292), spacing: 12, alignment: .top)
+        #else
+        let column = GridItem(.adaptive(minimum: 300), spacing: 15, alignment: .top)
+        #endif
+        return ScrollView {
+            LazyVGrid(columns: [column], spacing: 15) {
                 Section {
                     ForEach(Array(settings.enumerated()), id: \.0) { index, setting in
                         preferredSettingCard(setting)
@@ -153,7 +160,11 @@ struct PreferredSettingsView: View {
                     }
                 }
             }
+            #if targetEnvironment(macCatalyst)
+            .padding(12)
+            #else
             .padding()
+            #endif
         }
     }
 
@@ -303,7 +314,7 @@ struct PreferredSettingsView: View {
                 } actions: {
                     Button("Done") { nav.home.showingPreferredSettings = false }
                         .keyboardShortcut(.defaultAction)
-                        .accessibilityIdentifier("preferredSettings.done")
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.preferredSettingsDone)
                 }
                 .background(.background)
             }

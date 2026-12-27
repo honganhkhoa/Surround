@@ -1200,7 +1200,9 @@ struct HomeView: View {
             AppNavigationStack {
                 PreferredSettingsView(startsCreatingNewSetting: preferredSettingsStartsWithNewSetting)
                     .navigationTitle("Preferred Settings")
-                    #if !targetEnvironment(macCatalyst)
+                    #if targetEnvironment(macCatalyst)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #else
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button(action: { nav.home.showingPreferredSettings = false }) {

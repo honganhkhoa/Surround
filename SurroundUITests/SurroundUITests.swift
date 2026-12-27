@@ -3443,8 +3443,21 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         tap(id.homePreferredSettings, in: app)
         let edit = macPreferredSettingMenuItem(id.homePreferredSettingsEdit, title: "Edit Preferred Settings", in: app)
         edit.click()
-        element(id.screenPreferredSettings, in: app)
-        element(id.preferredSetting(0), in: app)
+        let done = element(id.preferredSettingsDone, in: app, matching: .button)
+        func opponentButton(_ index: Int) -> XCUIElement {
+            app.buttons.matching(NSPredicate(
+                format: "identifier == %@ AND (label BEGINSWITH %@ OR title BEGINSWITH %@)",
+                id.preferredSetting(index), "Select your opponent", "Select your opponent"
+            )).firstMatch
+        }
+        let first = opponentButton(0)
+        let second = opponentButton(1)
+        XCTAssertTrue(pollUntil(timeout: stateSettleTimeout) {
+            first.exists && second.exists && first.isHittable && second.isHittable
+        }, "Both saved setups should be usable before scrolling.")
+        XCTAssertLessThan(first.frame.maxX, second.frame.minX)
+        XCTAssertLessThan(max(first.frame.maxY, second.frame.maxY), done.frame.minY)
+        keepWindowScreenshots("Preferred Settings – actions above the footer", in: app)
     }
 
     private func macPreferredSettingMenuItem(_ identifier: String, title: String, in app: XCUIApplication,

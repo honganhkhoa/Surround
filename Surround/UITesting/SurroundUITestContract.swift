@@ -1248,6 +1248,7 @@ enum SurroundUITestContract {
         static let screenCustomGame = "screen.customGame"
         static let screenGameOptions = "screen.gameOptions"
         static let screenPreferredSettings = "screen.preferredSettings"
+        static let preferredSettingsDone = "preferredSettings.done"
 
         static func themeOption(_ theme: String) -> String {
             "theme.option.\(theme)"
