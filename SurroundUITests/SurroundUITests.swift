@@ -1348,6 +1348,27 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    // On the iPad simulator, XCTest can report a successful typeKey for
+    // Return or Escape without delivering it. Submit through the text
+    // input system there. Keep real key events on Mac and physical iPad.
+    private func pressReturn(in field: XCUIElement, app: XCUIApplication) {
+        #if targetEnvironment(simulator)
+        field.typeText("\n")
+        #else
+        app.typeKey(.return, modifierFlags: [])
+        #endif
+    }
+
+    private func clearPendingStone(in app: XCUIApplication) {
+        #if targetEnvironment(simulator)
+        tap(SurroundUITestContract.AccessibilityID.gameActionsMenu, in: app)
+        let clear = requiredMenuButton("game.pending.clear", title: "Clear pending stone", in: app)
+        tap(clear, description: "Clear the pending stone", in: app)
+        #else
+        app.typeKey(.escape, modifierFlags: [])
+        #endif
+    }
+
     private func stageAndClearCoordinate(in app: XCUIApplication, on board: XCUIElement) throws {
         let original = try XCTUnwrap(board.value as? String)
         let field = app.textFields["game.coordinate.field"].firstMatch
@@ -1355,7 +1376,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         app.typeKey("l", modifierFlags: [.command])
         XCTAssertTrue(field.exists(within: 5))
         field.typeText("a19")
-        app.typeKey(.return, modifierFlags: [])
+        pressReturn(in: field, app: app)
         XCTAssertTrue(pollUntil(timeout: 8) {
             !field.exists && submit.exists && (board.value as? String)?.contains("pending stone at A19") == true
         })
@@ -1363,7 +1384,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         app.typeKey("l", modifierFlags: [.command])
         XCTAssertFalse(field.exists)
         XCTAssertTrue(submit.isEnabled)
-        app.typeKey(.escape, modifierFlags: [])
+        clearPendingStone(in: app)
         XCTAssertTrue(pollUntil(timeout: 8) { !submit.exists && board.value as? String == original })
     }
 
@@ -1399,10 +1420,13 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             field.typeText("D4") // White already occupies the point in the demo.
             XCTAssertTrue(select.exists(within: 5))
             XCTAssertFalse(select.isEnabled)
+            pressReturn(in: field, app: app)
+            XCTAssertTrue(field.exists)
+            XCTAssertFalse(select.isEnabled)
             app.typeKey("a", modifierFlags: [.command])
             field.typeText("A19")
             XCTAssertTrue(pollUntil(timeout: 5) { select.isEnabled })
-            app.typeKey(.return, modifierFlags: [])
+            pressReturn(in: field, app: app)
             XCTAssertTrue(pollUntil(timeout: 8) {
                 !field.exists && submit.exists && submit.isEnabled &&
                     (board.value as? String)?.contains("move 10, pending stone at A19") == true
@@ -1418,7 +1442,11 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(element("demo.coordinate", in: app).isHittable)
         stageA19()
         #endif
+        #if targetEnvironment(simulator)
+        tap(submit, description: "Play the reviewed coordinate", in: app)
+        #else
         app.typeKey(.return, modifierFlags: [.command])
+        #endif
         XCTAssertTrue(pollUntil(timeout: 8) {
             (board.value as? String)?.contains("move 11, last move at A19") == true
         })
@@ -1461,7 +1489,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let field = app.textFields["game.link.input"].firstMatch
         XCTAssertTrue(field.exists(within: 5))
         field.typeText("https://online-go.com/game/\(game)")
-        app.typeKey(.return, modifierFlags: [])
+        pressReturn(in: field, app: app)
         XCTAssertTrue(pollUntil(timeout: 8) {
             !field.exists && board.exists && board.value as? String == staged && submit.isHittable
         })
@@ -1522,7 +1550,11 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         app.typeKey("z", modifierFlags: [.control, .command])
         let exit = element(id.gameZenExit, in: app)
         keepScreenshot("iPad Zen from the Game menu", in: app)
+        #if targetEnvironment(simulator)
+        app.typeKey("z", modifierFlags: [.control, .command])
+        #else
         app.typeKey(.escape, modifierFlags: [])
+        #endif
         XCTAssertTrue(pollUntil(timeout: 8) { !exit.exists && board.value as? String == live })
         element(id.gameZenEnter, in: app)
     }
@@ -1553,7 +1585,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             submit.exists && submit.isEnabled && (board.value as? String)?.contains("pending stone at A19") == true
         })
         keepScreenshot("iPad returns to the pending stone", in: app)
-        app.typeKey(.escape, modifierFlags: [])
+        clearPendingStone(in: app)
         XCTAssertTrue(pollUntil(timeout: 8) { !submit.exists && board.value as? String == live })
         app.typeKey(.tab, modifierFlags: [.control])
         element(id.gameDetail(Contract.homeStatesLowTimeGameID), in: app)

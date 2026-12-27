@@ -1224,6 +1224,14 @@ placed on Home must stay at A19 even if the player tries the previous
 game shortcut in Public Games. Escape clears the stone and allows the
 next game shortcut again.
 
+On the iPad simulator, XCTest can report Return and Escape without
+delivering them to the app. The simulator journeys submit text with a
+newline, toggle Zen with Control-Command-Z, clear the stone through More
+actions and use the demo's Submit button. Repeat the steps above with a
+hardware keyboard or direct simulator key events for those shortcuts.
+After pressing Return on occupied D4, correct it to A19 without touching
+the field again. The Mac and physical iPad journeys use the actual keys.
+
 The last journey relaunches after opening a dedicated game. A new
 offline test starts on its own requested main screen even if iPadOS hands
 it a game window from the previous test. The fixture marks its own game
