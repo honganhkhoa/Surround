@@ -2210,11 +2210,19 @@ extension OGSService {
             if startsOffline {
                 state.socketStatus = .reconnecting
             }
+            let rehearsesScoring = !isCapture && ProcessInfo.processInfo.arguments.contains(
+                SurroundUITestContract.scoringReviewLaunchArgument
+            )
             let service = OGSService(
                 environment: .current,
                 httpClient: SurroundUITestRejectingHTTPClient(),
                 preferences: userDefaults,
-                ogsWebsocket: SurroundUITestNoOpWebsocket(status: startsOffline ? .reconnecting : .connected),
+                ogsWebsocket: SurroundUITestNoOpWebsocket(
+                    status: startsOffline ? .reconnecting : .connected,
+                    scoringMarks: rehearsesScoring ? state.activeGames.compactMapValues {
+                        $0.gamePhase == .stoneRemoval ? $0.currentPosition.removedStones : nil
+                    } : [:]
+                ),
                 connectsAutomatically: false,
                 usesSurroundOverviewService: false,
                 enablesAppSideEffects: false,

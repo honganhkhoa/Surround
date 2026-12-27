@@ -1787,10 +1787,7 @@ class OGSService: ObservableObject {
             httpClient: OGSOfflineRejectingHTTPClient(),
             preferences: userDefaults,
             ogsWebsocket: OGSOfflineNoOpWebsocket(
-                status: previewState.socketStatus,
-                scoringMarks: previewState.activeGames.compactMapValues {
-                    $0.gamePhase == .stoneRemoval ? $0.currentPosition.removedStones : nil
-                }
+                status: previewState.socketStatus
             ),
             connectsAutomatically: false,
             usesSurroundOverviewService: false,
