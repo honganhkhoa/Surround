@@ -1159,6 +1159,64 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
     }
 
+    #if !targetEnvironment(macCatalyst)
+    func testCustomGameKeepsColorAndKomiWhenReturningFromAdvancedRules() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.compatibilityScreenshotLaunchArgument, Contract.compatibilitySceneLaunchArgument,
+            Contract.CompatibilityScene.customGame.rawValue,
+        ], orientation: .portrait, language: "en")
+        element(id.screenCustomGame, in: app)
+
+        func toggle(_ identifier: String, to value: String) {
+            let control = element(identifier, in: app, matching: .switch)
+            scrollIntoTappableArea(control, in: app)
+            setSwitch(control, to: value, description: identifier)
+            XCTAssertTrue(waitForValue(value, in: control, timeout: 5))
+        }
+        func openRules() {
+            let rules = app.buttons["Advanced rules settings"].firstMatch
+            XCTAssertTrue(rules.exists(within: 10))
+            scrollIntoTappableArea(rules, in: app)
+            tap(rules, description: "Open Advanced Rules", in: app)
+            XCTAssertTrue(app.navigationBars["Advanced rules settings"].exists(within: 10))
+        }
+        func back() {
+            let bar = app.navigationBars["Advanced rules settings"].firstMatch
+            let button = bar.buttons.matching(identifier: "BackButton").firstMatch
+            tap(button.exists ? button : bar.buttons.firstMatch, description: "Return to the form", in: app)
+            element(id.screenCustomGame, in: app)
+        }
+
+        toggle(id.customGameRanked, to: "0")
+        toggle(id.customGameAutoColor, to: "0")
+        let colors = element(id.customGameColor, in: app, matching: .segmentedControl)
+        scrollIntoTappableArea(colors, in: app)
+        tap(colors.buttons["Random"], description: "Choose a random color", in: app)
+        XCTAssertTrue(colors.buttons["Random"].isSelected)
+        tap(colors.buttons["White"], description: "Choose White", in: app)
+
+        openRules()
+        toggle(id.rulesStandardKomi, to: "0")
+        let komi = element(id.rulesKomi, in: app, matching: .stepper)
+        let before = komi.value as? String
+        tap(komi.buttons[id.rulesKomi + "-Increment"], description: "Add half a point", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { komi.value as? String != before })
+        let adjusted = komi.value as? String
+        XCTAssertNotNil(adjusted)
+        back()
+        XCTAssertTrue(colors.buttons["White"].isSelected)
+        openRules()
+        XCTAssertTrue(waitForValue("0", in: element(id.rulesStandardKomi, in: app, matching: .switch), timeout: 5))
+        XCTAssertEqual(element(id.rulesKomi, in: app, matching: .stepper).value as? String, adjusted)
+        keepScreenshot("Custom komi after reopening Advanced Rules", in: app)
+        toggle(id.rulesStandardKomi, to: "1")
+        XCTAssertFalse(komi.exists)
+        back()
+    }
+    #endif
+
     func testPreferredSettingEditorRetainsRulesAcrossNavigation() {
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,

@@ -1176,6 +1176,11 @@ enum SurroundUITestContract {
         /// `query="Bamboo" result=none request=no`.
         static let opponentSearchState = "opponent.search.state"
         static let customGameName = "customGame.name"
+        static let customGameRanked = "customGame.ranked"
+        static let customGameAutoColor = "customGame.autoColor"
+        static let customGameColor = "customGame.color"
+        static let rulesStandardKomi = "rules.standardKomi"
+        static let rulesKomi = "rules.komi"
         static let customGameSpeed = "customGame.speed"
         static let customGameOpponentMode = "customGame.opponent-mode"
         static let customGameOpponent = "customGame.opponent"

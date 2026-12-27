@@ -78,6 +78,13 @@ enum OGSRule: String, Codable, CaseIterable, Hashable {
         }
     }
     
+    /// The OGS challenge editor starts a fixed handicap at half a point
+    /// under most rules and at zero under New Zealand rules.
+    func standardKomi(handicap: Int) -> Double {
+        guard handicap > 0 else { return defaultKomi }
+        return self == .nz ? 0 : 0.5
+    }
+
     var defaultKomi: Double {
         switch self {
         case .chinese:

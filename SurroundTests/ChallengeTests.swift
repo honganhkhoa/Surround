@@ -324,6 +324,161 @@ final class ChallengeTests: XCTestCase {
         XCTAssertEqual(challenge.game.timeControl.system, .ByoYomi(mainTime: 604800, periods: 5, periodTime: 86400))
     }
     
+    private func reloaded(_ challenge: OGSChallengeTemplate) throws -> ChallengeDraft {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let data = try encoder.encode(challenge)
+        return ChallengeDraft(initialChallenge: try decoder.decode(OGSChallengeTemplate.self, from: data))
+    }
+
+    func testSavedAutomaticKomiAndRandomColorYieldToExplicitChoices() throws {
+        var saved = ChallengeDraft.defaultChallengeTemplate
+        saved.game.ranked = false
+        saved.game.komiAuto = "automatic"
+        saved.game.komi = 5.5
+        saved.randomColor = true
+        let editor = try reloaded(saved)
+        XCTAssertTrue(editor.standardKomi)
+        XCTAssertEqual(editor.komi, 6.5)
+        XCTAssertFalse(editor.automaticColor)
+        XCTAssertNil(editor.yourColor)
+        XCTAssertTrue(editor.challenge.randomColor)
+
+        editor.standardKomi = false
+        editor.komi = 7
+        editor.yourColor = .white
+        let preview = editor.challenge
+        XCTAssertTrue(preview.useCustomKomi)
+        XCTAssertEqual(preview.game.komiAuto, "custom")
+        XCTAssertEqual(preview.game.komi, 7)
+        XCTAssertEqual(preview.challengerColor, .white)
+        XCTAssertFalse(preview.randomColor)
+
+        let reopened = try reloaded(preview)
+        XCTAssertFalse(reopened.standardKomi)
+        XCTAssertEqual(reopened.komi, 7)
+        XCTAssertEqual(reopened.yourColor, .white)
+        reopened.automaticColor = true
+        reopened.standardKomi = true
+        let automatic = try reloaded(reopened.challenge)
+        XCTAssertTrue(automatic.automaticColor)
+        XCTAssertFalse(automatic.challenge.randomColor)
+        XCTAssertNil(automatic.challenge.challengerColor)
+        XCTAssertTrue(automatic.standardKomi)
+        XCTAssertNil(automatic.challenge.game.komi)
+    }
+
+    func testFixedKomiSurvivesReopeningAndChangingTheRulesEvenAtTheDefaultValue() throws {
+        for rule in OGSRule.allCases {
+            let draft = ChallengeDraft()
+            draft.rulesSet = rule
+            draft.isRanked = false
+            draft.standardKomi = false
+            XCTAssertEqual(draft.komi, rule.defaultKomi)
+            XCTAssertTrue(draft.challenge.useCustomKomi)
+            let saved = try reloaded(draft.challenge)
+            XCTAssertFalse(saved.standardKomi)
+            saved.rulesSet = rule == .nz ? .japanese : .nz
+            XCTAssertEqual(saved.komi, rule.defaultKomi)
+            saved.standardKomi = true
+            XCTAssertEqual(saved.komi, saved.rulesSet.defaultKomi)
+            XCTAssertFalse(saved.challenge.useCustomKomi)
+        }
+    }
+
+    func testHandicapAndRankedGamesKeepKomiConsistentAcrossTheFormAndPreview() throws {
+        for rules in OGSRule.allCases {
+            let draft = ChallengeDraft()
+            draft.rulesSet = rules
+            draft.isRanked = false
+            draft.handicap = 3
+            XCTAssertEqual(draft.komi, rules == .nz ? 0 : 0.5)
+            XCTAssertTrue(draft.standardKomi)
+            draft.komi = 3.5
+            XCTAssertTrue(draft.challenge.useCustomKomi)
+
+            draft.handicap = -1
+            draft.standardKomi = false
+            draft.komi = 4.5
+            XCTAssertTrue(draft.standardKomi)
+            XCTAssertFalse(draft.allowsCustomKomi)
+            XCTAssertNil(draft.challenge.game.komi)
+            draft.handicap = 0
+            XCTAssertEqual(draft.komi, rules.defaultKomi)
+            XCTAssertTrue(draft.allowsCustomKomi)
+
+            draft.handicap = 12
+            draft.isPrivate = true
+            draft.standardBoardSize = false
+            draft.boardHeight = 18
+            draft.komi = 3.5
+            draft.isRanked = true
+            XCTAssertEqual(draft.handicap, 9)
+            XCTAssertFalse(draft.isPrivate)
+            XCTAssertTrue(draft.standardBoardSize)
+            XCTAssertEqual(draft.boardHeight, 19)
+            XCTAssertFalse(draft.allowsCustomKomi)
+            XCTAssertTrue(draft.standardKomi)
+            XCTAssertEqual(draft.challenge.game.komiAuto, "automatic")
+            XCTAssertNil(try reloaded(draft.challenge).challenge.game.komi)
+        }
+    }
+
+    func testPreviewIncludesEditsWhileAnAdvancedPageCoversTheForm() throws {
+        let draft = ChallengeDraft()
+        draft.isRanked = false
+        draft.gameName = "Local settings"
+        draft.standardBoardSize = false
+        draft.boardWidth = 20
+        draft.boardHeight = 18
+        draft.rankRestricted = true
+        draft.minRank = 6
+        draft.maxRank = 17
+        draft.timeControlSpeed = .correspondence
+        draft.pauseOnWeekend = false
+        draft.analysisDisabled = true
+        draft.automaticColor = false
+        draft.yourColor = nil
+
+        let saved = try reloaded(draft.challenge)
+        XCTAssertEqual(saved.gameName, draft.gameName)
+        XCTAssertEqual(saved.boardWidth, 20)
+        XCTAssertEqual(saved.boardHeight, 18)
+        XCTAssertFalse(saved.standardBoardSize)
+        XCTAssertEqual(saved.timeControlSpeed, .correspondence)
+        XCTAssertFalse(saved.pauseOnWeekend)
+        XCTAssertTrue(saved.analysisDisabled)
+        XCTAssertTrue(saved.challenge.randomColor)
+        XCTAssertTrue(saved.rankRestricted)
+        XCTAssertEqual(saved.minRank, 6)
+        XCTAssertEqual(saved.maxRank, 17)
+
+        saved.opponent = OGSUser(username: "Opponent", id: 123)
+        saved.isOpen = false
+        XCTAssertEqual(saved.challenge.challenged?.id, 123)
+        XCTAssertEqual(saved.challenge.game.minRank, -1000)
+        XCTAssertEqual(saved.challenge.game.maxRank, 1000)
+        saved.isOpen = true
+        XCTAssertNil(saved.challenge.challenged)
+        XCTAssertEqual(saved.challenge.game.minRank, 6)
+        XCTAssertEqual(saved.challenge.game.maxRank, 17)
+    }
+
+    func testEditorDetectsUntaggedCorrespondenceClocksWithoutRewritingTheTag() throws {
+        var setting = ChallengeDraft.defaultChallengeTemplate
+        let clock = TimeControlSpeed.correspondence.defaultTimeOptions[0].timeControlObject
+        setting.game.timeControl = clock
+        setting.game.timeControl.codingData.speed = nil
+        let draft = try reloaded(setting)
+        XCTAssertEqual(draft.timeControlSpeed, .correspondence)
+        XCTAssertEqual(draft.finalTimeControl.system, clock.system)
+        XCTAssertNil(draft.challenge.game.timeControl.speed)
+        draft.pauseOnWeekend = false
+        XCTAssertEqual(draft.challenge.game.timeControl.pauseOnWeekends, false)
+    }
+
     func testParsingChallengeTemplate() {
         let challengeTemplate = #"""
             {

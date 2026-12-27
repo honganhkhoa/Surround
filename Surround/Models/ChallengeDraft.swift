@@ -10,13 +10,25 @@ import Combine
 final class ChallengeDraft: ObservableObject, Identifiable {
     let id = UUID()
 
-    @Published var challenge: OGSChallengeTemplate
+    private let original: OGSChallengeTemplate
+    @Published var challenger: OGSUser?
     @Published var gameName: String
     @Published var isPrivate: Bool
-    @Published var isRanked: Bool
+    @Published var isRanked: Bool {
+        didSet {
+            if isRanked { applyRankedSettings() }
+        }
+    }
     @Published var boardWidth: Int
     @Published var boardHeight: Int
-    @Published var standardBoardSize: Bool
+    @Published var standardBoardSize: Bool {
+        didSet {
+            if standardBoardSize && (boardWidth != boardHeight || !Self.standardSizes.contains(boardWidth)) {
+                boardWidth = 19
+                boardHeight = 19
+            }
+        }
+    }
     @Published var timeControlSpeed: TimeControlSpeed
     @Published var isBlitz: Bool
     @Published var blitzTimeControl: TimeControl
@@ -27,15 +39,71 @@ final class ChallengeDraft: ObservableObject, Identifiable {
     @Published var rankRestricted: Bool
     @Published var maxRank: Int
     @Published var minRank: Int
-    @Published var opponent: OGSUser? {
-        didSet { challenge.challenged = opponent }
+    @Published var opponent: OGSUser?
+    @Published var handicap: Int {
+        didSet {
+            if handicap < 0 { customKomi = nil }
+        }
     }
-    @Published var handicap: Int
     @Published var automaticColor: Bool
-    @Published var yourColor: StoneColor
+    /// With automatic assignment off, nil means the explicit Random option.
+    @Published var yourColor: StoneColor?
     @Published var rulesSet: OGSRule
-    @Published var komi: Double
+    @Published private var customKomi: Double?
     @Published var analysisDisabled: Bool
+
+    static let standardSizes = [9, 13, 19]
+
+    private func applyRankedSettings() {
+        isPrivate = false
+        standardBoardSize = true
+        handicap = min(handicap, 9)
+        customKomi = nil
+    }
+
+    var allowsCustomKomi: Bool { !isRanked && handicap >= 0 }
+
+    // An explicit value is still custom when it happens to match today's default.
+    var standardKomi: Bool {
+        get { customKomi == nil }
+        set { customKomi = newValue || !allowsCustomKomi ? nil : komi }
+    }
+
+    var komi: Double {
+        get { customKomi ?? rulesSet.standardKomi(handicap: handicap) }
+        set {
+            guard allowsCustomKomi else { return }
+            customKomi = newValue
+        }
+    }
+
+    /// Preview, Save and Send use the same values, even when an editor is
+    /// covering the form or its SwiftUI change handlers have not run yet.
+    var challenge: OGSChallengeTemplate {
+        var result = original
+        result.challenger = challenger
+        result.challenged = isOpen ? nil : opponent
+        result.challengerColor = automaticColor ? nil : yourColor
+        result.randomColor = !automaticColor && yourColor == nil
+
+        result.game.name = gameName.isEmpty ? defaultGameName : gameName
+        result.game.ranked = isRanked
+        result.game.isPrivate = isPrivate
+        result.game.width = boardWidth
+        result.game.height = boardHeight
+        result.game.minRank = isOpen && rankRestricted ? minRank : -1000
+        result.game.maxRank = isOpen && rankRestricted ? maxRank : 1000
+        result.game.handicap = handicap
+        result.game.rules = rulesSet
+        result.game.komi = customKomi
+        result.game.komiAuto = standardKomi ? "automatic" : "custom"
+        result.game.disableAnalysis = analysisDisabled
+        result.game.timeControl = finalTimeControl
+        if finalTimeControlSpeed == .correspondence {
+            result.game.timeControl.pauseOnWeekends = pauseOnWeekend
+        }
+        return result
+    }
 
     static var defaultChallengeTemplate: OGSChallengeTemplate {
         OGSChallengeTemplate(
@@ -83,10 +151,10 @@ final class ChallengeDraft: ObservableObject, Identifiable {
 
         let boardWidth = baseChallenge.game.width
         let boardHeight = baseChallenge.game.height
-        let standardBoardSize = boardWidth == boardHeight && [9, 13, 19].contains(boardWidth)
+        let standardBoardSize = boardWidth == boardHeight && Self.standardSizes.contains(boardWidth)
 
         let timeControl = baseChallenge.game.timeControl
-        let speed = timeControl.speed
+        let speed = timeControl.resolvedSpeed(boardWidth: boardWidth, boardHeight: boardHeight)
         let timeControlSpeed: TimeControlSpeed = speed == .correspondence ? .correspondence : .live
         let isBlitz = speed == .blitz
         var blitzTimeControl = TimeControlSpeed.blitz.defaultTimeOptions[0].timeControlObject
@@ -110,10 +178,8 @@ final class ChallengeDraft: ObservableObject, Identifiable {
         let minRank = rankRestricted ? min(max(restrictedMin, 5), 38) : 5
         let maxRank = rankRestricted ? min(max(restrictedMax, 5), 38) : 36
 
-        let automaticColor = baseChallenge.challengerColor == nil
-        let yourColor = baseChallenge.challengerColor ?? .black
-
-        self.challenge = baseChallenge
+        self.original = baseChallenge
+        self.challenger = baseChallenge.challenger
         self.gameName = gameName
         self.isPrivate = baseChallenge.game.isPrivate
         self.isRanked = baseChallenge.game.ranked
@@ -132,10 +198,11 @@ final class ChallengeDraft: ObservableObject, Identifiable {
         self.minRank = minRank
         self.opponent = baseChallenge.challenged
         self.handicap = baseChallenge.game.handicap
-        self.automaticColor = automaticColor
-        self.yourColor = yourColor
+        self.automaticColor = !baseChallenge.randomColor && baseChallenge.challengerColor == nil
+        self.yourColor = baseChallenge.randomColor ? nil : (baseChallenge.challengerColor ?? .black)
         self.rulesSet = ruleSet
-        self.komi = baseChallenge.game.komi ?? ruleSet.defaultKomi
+        self.customKomi = baseChallenge.useCustomKomi ? baseChallenge.game.komi : nil
         self.analysisDisabled = baseChallenge.game.disableAnalysis
+        if isRanked { applyRankedSettings() }
     }
 }

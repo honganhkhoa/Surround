@@ -101,9 +101,7 @@ extension OGSChallenge {
     var hasAutomaticHandicap: Bool { game.handicap < 0 }
     var useCustomKomi: Bool {
         if let game = game as? OGSChallengeTemplate.GameDetail {
-            if game.komiAuto == "automatic" {
-                return false
-            }
+            return game.usesCustomKomi
         }
         return (game.komi != nil && game.komi != game.rules.defaultKomi)
     }
@@ -582,6 +580,14 @@ struct OGSChallengeTemplate: OGSChallenge, Encodable {
         var isPrivate: Bool = false
         var komi: Double?
         var komiAuto: String?
+
+        /// Saved games can include a stale number alongside "automatic".
+        /// Older setups have no mode, so only those infer it from the number.
+        var usesCustomKomi: Bool {
+            guard let komi, !ranked, handicap >= 0, komiAuto != "automatic" else { return false }
+            return komiAuto == "custom" || komi != rules.defaultKomi
+        }
+
         var handicap: Int
         var disableAnalysis: Bool
         var name: String
@@ -649,19 +655,16 @@ struct OGSChallengeTemplate: OGSChallenge, Encodable {
             try container.encode(width, forKey: .width)
             try container.encode(height, forKey: .height)
             try container.encode(handicap, forKey: .handicap)
-            if komiAuto == "automatic" {
+            if usesCustomKomi {
                 try container.encode(komi, forKey: .komi)
-                try container.encode(komiAuto, forKey: .komiAuto)
+                try container.encode("custom", forKey: .komiAuto)
             } else {
-                if komi == rules.defaultKomi || komi == nil {
-                    try container.encodeNil(forKey: .komi)
-                    try container.encode("automatic", forKey: .komiAuto)
-                } else {
-                    try container.encode(komi, forKey: .komi)
-                    try container.encode("custom", forKey: .komiAuto)
-                }
+                // Preserve the original automatic value when round-tripping
+                // an untouched template. Edited drafts clear it explicitly.
+                try container.encode(komiAuto == "automatic" ? komi : nil, forKey: .komi)
+                try container.encode("automatic", forKey: .komiAuto)
             }
-            
+
             try container.encode(disableAnalysis, forKey: .disableAnalysis)
             try container.encode(initialState, forKey: .initialState)
             try container.encode(isPrivate, forKey: .isPrivate)
@@ -757,7 +760,7 @@ extension OGSChallengeTemplate {
                 ranked: gameData.ranked,
                 isPrivate: gameData.private ?? false,
                 komi: gameData.komi,
-                komiAuto: "custom",
+                komiAuto: gameData.komi == gameData.rules.standardKomi(handicap: gameData.handicap) ? "automatic" : "custom",
                 handicap: gameData.handicap,
                 disableAnalysis: gameData.disableAnalysis,
                 name: defaultGameName,

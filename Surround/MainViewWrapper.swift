@@ -470,8 +470,7 @@ private struct CompatibilityScreenshotRootView: View {
     @State private var timeControlSpeed = TimeControlSpeed.live
     @State private var isBlitz = false
     @State private var pauseOnWeekend = true
-    @State private var rulesSet = OGSRule.japanese
-    @State private var komi = OGSRule.japanese.defaultKomi
+    @StateObject private var rulesDraft = ChallengeDraft()
 
     private var primaryGame: Game {
         guard let game = ogs.activeGames[
@@ -645,10 +644,7 @@ private struct CompatibilityScreenshotRootView: View {
             }
         case .advancedRules:
             AppNavigationStack {
-                RulesPickerView(
-                    rulesSet: $rulesSet,
-                    komi: $komi
-                )
+                RulesPickerView(draft: rulesDraft)
             }
         case .waitingGames:
             AppNavigationStack {
