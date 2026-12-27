@@ -5282,6 +5282,30 @@ class OGSService: ObservableObject {
     }
     
     func assignRengoTeam(challenge: OGSSeekgraphChallenge, player: OGSUser, color: StoneColor?) -> AnyPublisher<Void, Error> {
+        #if DEBUG && (MAIN_APP || TESTING)
+        if let actions = activityActions {
+            let id = challenge.id
+            return answerForActivityFixture(challenge, actions: actions) { service -> Void? in
+                guard var current = service.hostingRengoChallengeById[id],
+                      current.game.rengoParticipants?.contains(player.id) == true else { return nil }
+                // Apply just this move to the latest roster, as a server
+                // update would. A lost reply leaves all teams untouched.
+                current.game.rengoBlackTeam?.removeAll { $0 == player.id }
+                current.game.rengoWhiteTeam?.removeAll { $0 == player.id }
+                current.game.rengoNominees?.removeAll { $0 == player.id }
+                switch color {
+                case .black: current.game.rengoBlackTeam?.append(player.id)
+                case .white: current.game.rengoWhiteTeam?.append(player.id)
+                case nil: current.game.rengoNominees?.append(player.id)
+                }
+                service.hostingRengoChallengeById[id] = current
+                if service.participatingRengoChallengeById[id] != nil {
+                    service.participatingRengoChallengeById[id] = current
+                }
+                return ()
+            }
+        }
+        #endif
         return Future<Void, Error> { promise in
             let url = "\(self.ogsRoot)/api/v1/challenges/\(challenge.id)/team"
             let assignParameter = color == .black ? "assign_black" : color == .white ? "assign_white" : "unassign"

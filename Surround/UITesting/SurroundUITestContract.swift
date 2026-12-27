@@ -378,6 +378,7 @@ enum SurroundUITestContract {
         case gameStarted = "game-started", gameStartedCorrespondence = "game-started-correspondence"
         case challengeReceived = "challenge-received"
         case unusualChallenge = "unusual-challenge", searching, waiting
+        case hostingRengo = "hosting-rengo"
         case correspondenceYourMove = "correspondence-your-move", nothingLeads = "nothing-leads"
         case several, superchat, rematchOffered = "rematch-offered", rematchBothAsked = "rematch-both-asked"
         case unusualRematch = "unusual-rematch"

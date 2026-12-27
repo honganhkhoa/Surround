@@ -198,6 +198,8 @@ final class ActivityFixturesTests: XCTestCase {
                                inGame: "dot")
         case .searching:
             return Expectation(lead: q1, list: [q1], baseIsLive: false, inGame: "base +0")
+        case .hostingRengo:
+            return Expectation(lead: "no bar", list: ["waiting-rengo-95301"], baseIsLive: false, inGame: "base +0")
         case .waiting:
             return Expectation(lead: "waiting-open-95101",
                                list: [q2, "waiting-rengo-95301", "waiting-open-95101", q1, "waiting-sent-95201"],
@@ -565,6 +567,35 @@ final class ActivityFixturesTests: XCTestCase {
                 XCTAssertEqual(applied.cachedUsersById[player.id], player, "\(selected)")
             }
         }
+    }
+
+    func testRengoOrganizerCanRecoverFromAnUnconfirmedAssignment() throws {
+        let actions = Fixtures.Actions(mode: .failOnce, clock: clock, delay: 0)
+        let (ogs, _) = try service(.hostingRengo, actions: actions)
+        let id = ID.rengoChallengeID
+        let nominee = Fixtures.Cast.amberKite
+        let original = try XCTUnwrap(ogs.hostingRengoChallengeById[id])
+        XCTAssertNil(ogs.participatingRengoChallengeById[id])
+        XCTAssertEqual(ogs.pendingRengoGames, 1)
+        XCTAssertFalse(original.game.rengoReadyToStart)
+        func assign(_ color: StoneColor?) throws {
+            try answer(ogs.assignRengoTeam(challenge: original, player: nominee, color: color))
+        }
+        XCTAssertThrowsError(try assign(.black))
+        XCTAssertEqual(ogs.hostingRengoChallengeById[id], original)
+
+        try assign(.black)
+        let assigned = try XCTUnwrap(ogs.hostingRengoChallengeById[id])
+        XCTAssertEqual(assigned.game.rengoBlackTeam, [Fixtures.Cast.cedarWave.id, nominee.id])
+        XCTAssertEqual(assigned.game.rengoNominees, [])
+        XCTAssertTrue(assigned.game.rengoReadyToStart)
+        try assign(.white)
+        let switched = try XCTUnwrap(ogs.hostingRengoChallengeById[id])
+        XCTAssertEqual(switched.game.rengoBlackTeam, original.game.rengoBlackTeam)
+        XCTAssertEqual(switched.game.rengoWhiteTeam, [Fixtures.Cast.quietPine.id, nominee.id])
+        try assign(nil)
+        XCTAssertEqual(ogs.hostingRengoChallengeById[id], original)
+        XCTAssertNil(ogs.participatingRengoChallengeById[id])
     }
 
     func testTheBootstrapCarriesSentChallengesAndRengo() {
