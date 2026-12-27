@@ -7,77 +7,28 @@
 
 import SwiftUI
 
-private let timeSteps = [
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12,
-    15, 20, 25, 30, 35, 40, 45, 50, 55, 60,
-    70, 80, 90,
-    105, 120,
-    150, 180, 210, 240, 270, 300,
-    360, 420, 480, 540, 600, 720,
-    900, 1200, 1500, 1800, 2100, 2400, 2700, 3000, 3300, 3600,
-    4200, 4800, 5400, 6000, 6600, 7200,
-    8100, 9000, 9900, 10800,
-    12600, 14400,
-    16200, 18000, 19800, 21600,
-    25200, 28800, 36000, 43200,
-    57600, 72000,
-    86400,
-    86400 + 43200,
-    86400 * 2,
-    86400 * 3,
-    86400 * 4,
-    86400 * 5,
-    86400 * 6,
-    86400 * 7,
-    86400 * 8,
-    86400 * 9,
-    86400 * 10,
-    86400 * 11,
-    86400 * 12,
-    86400 * 13,
-    86400 * 14,
-    86400 * 21,
-    86400 * 28
-]
-
-private let stepIndex: [Int: Int] = {
-    var result = [Int: Int]()
-    for index in timeSteps.indices {
-        result[timeSteps[index]] = index
-    }
-    return result
-}()
-
 struct TimeStepper<Label>: View where Label: View {
     var value: Binding<Int?>
     var range: ClosedRange<Int>
     var canBeZero = false
-    var label: () -> Label
+    var label: (Int) -> Label
     
     var body: some View {
         if let wrappedValue = value.wrappedValue {
+            let steps = GameDurationSteps(range: range, canBeZero: canBeZero)
             Stepper(
                 value: Binding(
-                    get: { wrappedValue },
-                    set: {
-                        if wrappedValue == 0 && $0 > wrappedValue {
-                            value.wrappedValue = range.lowerBound
-                        } else if let index = stepIndex[wrappedValue] {
-                            if $0 < wrappedValue {
-                                if wrappedValue == range.lowerBound && canBeZero {
-                                    value.wrappedValue = 0
-                                } else if index > 0 {
-                                    value.wrappedValue = timeSteps[index - 1]
-                                }
-                            } else if $0 > wrappedValue && index < timeSteps.count - 1 {
-                                value.wrappedValue = timeSteps[index + 1]
-                            }
-                        }
+                    get: { value.wrappedValue ?? wrappedValue },
+                    set: { requested in
+                        guard let current = value.wrappedValue else { return }
+                        let next = steps.adjust(current, toward: requested)
+                        if next != current { value.wrappedValue = next }
                     }
                 ),
-                in: canBeZero ? 0...range.upperBound : range,
-                label: label
-            )
+                in: steps.bounds
+            ) {
+                label(wrappedValue)
+            }
         } else {
             EmptyView()
         }
@@ -174,21 +125,23 @@ struct TimeControlAdjustmentSteppers: View {
         return label
     }
 
-    func timeStepper(keyPath: WritableKeyPath<TimeControl.TimeControlCodingData, Int?>, canBeZero: Bool = false, label: String) -> some View {
-        TimeStepper(
-            value: Binding(
-                get: { timeControl.codingData[keyPath: keyPath] },
-                set: { timeControl.codingData[keyPath: keyPath] = $0 }
-            ),
-            range: timeRanges[timeControlSpeed]![keyPath]!,
-            canBeZero: canBeZero
-        ) {
-            Text(
-                boldLabel(
-                    prefix: "\(label): ",
-                    value: durationString(seconds: timeControl.codingData[keyPath: keyPath]!, longFormat: true)
-                )
-            )
+    @ViewBuilder
+    private func timeStepper(
+        keyPath: WritableKeyPath<TimeControl.TimeControlCodingData, Int?>,
+        canBeZero: Bool = false, label: String
+    ) -> some View {
+        let speed = timeControlSpeed == .rapid ? .live : timeControlSpeed
+        if let range = timeRanges[speed]?[keyPath] {
+            TimeStepper(
+                value: Binding(
+                    get: { timeControl.codingData[keyPath: keyPath] },
+                    set: { timeControl.codingData[keyPath: keyPath] = $0 }
+                ),
+                range: range,
+                canBeZero: canBeZero
+            ) { seconds in
+                Text(boldLabel(prefix: "\(label): ", value: durationString(seconds: seconds, longFormat: true)))
+            }
         }
     }
     

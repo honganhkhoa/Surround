@@ -20,6 +20,38 @@ final class TimeControlTests: XCTestCase {
         return encoder
     }()
 
+    func testAdjustingAClockThatCameFromBetweenPresets() {
+        let live = GameDurationSteps(range: 10...3600, canBeZero: false)
+        XCTAssertEqual(live.adjust(37, toward: 37), 37)
+        XCTAssertEqual(live.adjust(37, toward: 36), 35)
+        XCTAssertEqual(live.adjust(37, toward: 38), 40)
+        XCTAssertEqual(live.adjust(10, toward: 9), 10)
+        XCTAssertEqual(live.adjust(3600, toward: 3601), 3600)
+        XCTAssertEqual(live.adjust(9, toward: 10), 10)
+        XCTAssertEqual(live.adjust(4000, toward: 3999), 3600)
+
+        let day = 86400
+        let slow = GameDurationSteps(range: day...28 * day, canBeZero: false)
+        XCTAssertEqual(slow.adjust(day, toward: day + 1), day + day / 2)
+        XCTAssertEqual(slow.adjust(15 * day, toward: 15 * day - 1), 14 * day)
+        XCTAssertEqual(slow.adjust(15 * day, toward: 15 * day + 1), 21 * day)
+    }
+
+    func testOnlyOvertimeMainTimeStepsDownToZero() {
+        for allowsZero in [false, true] {
+            let steps = GameDurationSteps(range: 30...300, canBeZero: allowsZero)
+            XCTAssertEqual(steps.bounds, (allowsZero ? 0 : 30)...300)
+            XCTAssertEqual(steps.adjust(30, toward: 29), allowsZero ? 0 : 30)
+            XCTAssertEqual(steps.adjust(30, toward: 31), 35)
+            XCTAssertEqual(steps.adjust(35, toward: 34), 30)
+            XCTAssertEqual(steps.adjust(29, toward: 28), allowsZero ? 0 : 29)
+            XCTAssertEqual(steps.adjust(10, toward: 11), 30)
+            XCTAssertEqual(steps.adjust(10, toward: 9), allowsZero ? 0 : 10)
+            XCTAssertEqual(steps.adjust(0, toward: 1), 30)
+            XCTAssertEqual(steps.adjust(0, toward: -1), 0)
+        }
+    }
+
     func testDecodesEveryOGSTimeControlSystem() throws {
         let fixtures: [(json: String, expected: TimeControlSystem, speed: TimeControlSpeed, pausesOnWeekends: Bool)] = [
             (

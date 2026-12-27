@@ -66,6 +66,61 @@ func durationString(seconds: Int, longFormat: Bool = false) -> String {
     return  String(localized: "\(weeksString) \(daysString) \(hoursString) \(minutesString) \(secondsString)", comment: "Duration string [weeks days hours minutes seconds]").trimmingCharacters(in: .whitespaces)
 }
 
+/// A saved challenge or rematch can use a duration between the local
+/// presets. Keep that value until the person steps in either direction.
+struct GameDurationSteps {
+    let range: ClosedRange<Int>
+    let canBeZero: Bool
+
+    var bounds: ClosedRange<Int> {
+        canBeZero ? 0...range.upperBound : range
+    }
+
+    func adjust(_ current: Int, toward requested: Int) -> Int {
+        if requested > current {
+            return Self.presets.first { $0 > current && range.contains($0) } ?? current
+        }
+        if requested < current {
+            return Self.presets.last { $0 < current && range.contains($0) }
+                ?? (canBeZero ? 0 : current)
+        }
+        return current
+    }
+
+    private static let presets = [
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12,
+        15, 20, 25, 30, 35, 40, 45, 50, 55, 60,
+        70, 80, 90,
+        105, 120,
+        150, 180, 210, 240, 270, 300,
+        360, 420, 480, 540, 600, 720,
+        900, 1200, 1500, 1800, 2100, 2400, 2700, 3000, 3300, 3600,
+        4200, 4800, 5400, 6000, 6600, 7200,
+        8100, 9000, 9900, 10800,
+        12600, 14400,
+        16200, 18000, 19800, 21600,
+        25200, 28800, 36000, 43200,
+        57600, 72000,
+        86400,
+        86400 + 43200,
+        86400 * 2,
+        86400 * 3,
+        86400 * 4,
+        86400 * 5,
+        86400 * 6,
+        86400 * 7,
+        86400 * 8,
+        86400 * 9,
+        86400 * 10,
+        86400 * 11,
+        86400 * 12,
+        86400 * 13,
+        86400 * 14,
+        86400 * 21,
+        86400 * 28
+    ]
+}
+
 enum TimeControlSystem: Hashable {
     case Fischer(initialTime: Int, timeIncrement: Int, maxTime: Int)
     case ByoYomi(mainTime: Int, periods: Int, periodTime: Int)
