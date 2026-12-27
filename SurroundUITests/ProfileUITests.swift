@@ -1511,18 +1511,18 @@ final class ProfileUITests: SurroundJourneyUITestCase {
                       "The profile must resolve the requested appearance, independent of the test host.")
         keepScreenshot("Own profile – \(appearance.rawValue) appearance", in: app)
         #if !targetEnvironment(macCatalyst)
-        let usesIPadAccountSheets = UIDevice.current.userInterfaceIdiom == .pad
-        #else
-        let usesIPadAccountSheets = false
-        #endif
-        if usesIPadAccountSheets {
+        if UIDevice.current.userInterfaceIdiom == .pad {
             let done = element("account.sheet.done", in: app, matching: .button)
             tap(done, description: "Dismiss the own Profile appearance sheet", in: app)
             let dismissed = XCTNSPredicateExpectation(
                 predicate: NSPredicate(format: "exists == false"), object: done
             )
             XCTAssertEqual(waitWithFinalCheck(for: [dismissed], timeout: stateSettleTimeout), .completed)
-        } else if usesAccountMenu {
+            element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
+            return
+        }
+        #endif
+        if usesAccountMenu {
             navigateBackFromPlayerProfile(in: app)
         } else {
             selectMainNavigation(SurroundUITestContract.AccessibilityID.navigationHome, in: app)

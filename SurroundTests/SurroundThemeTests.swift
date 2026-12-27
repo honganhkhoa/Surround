@@ -5201,12 +5201,13 @@ final class SurroundThemeTests: XCTestCase {
                 SakuraStreamCanopyBehind(size: size, scheme: .light).environment(\.colorScheme, .light), scale: 1
             )
             func backdrop(_ scheme: ColorScheme) throws -> [UInt8] {
-                try nativeMaterialPixelsUsingDirectContext(
+                let rendered = try nativeMaterialPixelsUsingDirectContext(
                     GameDetailBackdrop()
                         .environment(\.surroundTheme, .sakuraStream)
                         .environment(\.colorScheme, scheme)
                         .frame(width: size.width, height: size.height), scale: 1
-                ).pixels
+                )
+                return rendered.pixels
             }
             let day = try backdrop(.light), night = try backdrop(.dark)
             func luma(_ pixels: [UInt8], _ offset: Int) -> Double {
