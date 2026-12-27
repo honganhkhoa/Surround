@@ -171,6 +171,8 @@ struct GameLinkReceiver: ViewModifier {
               !presenter.showsField, !invalid, replacement == nil,
               window.window?.rootViewController?.presentedViewController == nil,
               let item = GameLinkDrop.Item(items) else { return false }
+        // Item has already started the provider reads. Only waiting for
+        // them and deciding where to navigate can outlive this callback.
         drop.begin(item, in: destination)
         return true
     }

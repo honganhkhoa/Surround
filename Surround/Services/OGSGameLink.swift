@@ -41,31 +41,36 @@ struct OGSGameLink: Equatable {
 /// selection a person made after dropping, or send a late answer to a
 /// different account. A new drop supersedes any still loading.
 struct GameLinkDrop {
-    /// Read one web address or plain string, never the contents of a file.
-    /// A browser's URL takes precedence over the displayed link text.
+    /// A drag grants access only inside the onDrop callback. Start both
+    /// requests here, including the text fallback for an NSString that
+    /// also advertises a synthesized URL. The view can await them later.
     @MainActor
     struct Item {
-        private let provider: NSItemProvider
-        private let hasURL: Bool
-        private let hasText: Bool
+        private let urls: AsyncStream<URL>?
+        private let strings: AsyncStream<String>?
 
         init?(_ items: [NSItemProvider]) {
             guard items.count == 1, let item = items.first,
                   !item.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) else { return nil }
-            hasURL = item.hasItemConformingToTypeIdentifier(UTType.url.identifier)
-            hasText = item.hasItemConformingToTypeIdentifier(UTType.plainText.identifier)
+            let hasURL = item.hasItemConformingToTypeIdentifier(UTType.url.identifier)
+            let hasText = item.hasItemConformingToTypeIdentifier(UTType.plainText.identifier)
                 && item.canLoadObject(ofClass: String.self)
             guard hasURL || hasText else { return nil }
-            provider = item
+            urls = hasURL ? Self.read { receive in
+                item.loadObject(ofClass: URL.self) { value, _ in receive(value) }
+            } : nil
+            strings = hasText ? Self.read { receive in
+                item.loadObject(ofClass: String.self) { value, _ in receive(value) }
+            } : nil
         }
 
-        /// A provider can outlive the destination window. Terminating
-        /// the consumer releases it even if the provider never calls back.
-        private func read<Value: Sendable>(
+        /// AsyncStream starts its producer synchronously and buffers an
+        /// early reply. Dropping the stream or cancelling the wait also
+        /// cancels an outstanding request, even for an unused label.
+        private static func read<Value: Sendable>(
             _ start: (@escaping @Sendable (Value?) -> Void) -> Progress
-        ) async -> Value? {
-            guard !Task.isCancelled else { return nil }
-            let values = AsyncStream<Value> { stream in
+        ) -> AsyncStream<Value> {
+            AsyncStream(bufferingPolicy: .bufferingOldest(1)) { stream in
                 let progress = start { value in
                     if let value { stream.yield(value) }
                     stream.finish()
@@ -74,26 +79,18 @@ struct GameLinkDrop {
                     if case .cancelled = reason { progress.cancel() }
                 }
             }
-            var iterator = values.makeAsyncIterator()
-            let result = await iterator.next()
-            return Task.isCancelled ? nil : result
         }
 
         func load() async -> OGSGameLink? {
+            guard !Task.isCancelled else { return nil }
             var address: String?
-            if hasURL {
-                let url: URL? = await read { receive in
-                    provider.loadObject(ofClass: URL.self) { value, _ in receive(value) }
-                }
-                guard let url, !url.isFileURL else { return nil }
+            if var urls = urls?.makeAsyncIterator() {
+                guard let url = await urls.next(), !Task.isCancelled, !url.isFileURL else { return nil }
                 if let link = OGSGameLink(url.absoluteString) { return link }
                 address = url.absoluteString
             }
-            guard hasText else { return nil }
-            let text: String? = await read { receive in
-                provider.loadObject(ofClass: String.self) { value, _ in receive(value) }
-            }
-            guard let text, let link = OGSGameLink(text) else { return nil }
+            guard var strings = strings?.makeAsyncIterator(),
+                  let text = await strings.next(), !Task.isCancelled, let link = OGSGameLink(text) else { return nil }
             // NSString can synthesize a URL with a selected trailing newline
             // encoded as %0A. Only trim text that produced that very URL.
             if let address, URL(string: text)?.absoluteString != address { return nil }

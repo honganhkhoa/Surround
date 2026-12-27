@@ -181,6 +181,42 @@ final class OGSGameLinkTests: XCTestCase {
     }
 
     @MainActor
+    func testDropStartsBothRepresentationsBeforeTheReceivingCallbackReturns() async throws {
+        final class DragProvider: NSItemProvider, @unchecked Sendable {
+            var acceptingReads = true
+
+            override func loadObject(
+                ofClass aClass: any NSItemProviderReading.Type,
+                completionHandler: @escaping @Sendable ((any NSItemProviderReading)?, Error?) -> Void
+            ) -> Progress {
+                guard acceptingReads else {
+                    XCTFail("Access to the drop has ended")
+                    completionHandler(nil, nil)
+                    return Progress(totalUnitCount: 0)
+                }
+                return super.loadObject(ofClass: aClass, completionHandler: completionHandler)
+            }
+        }
+
+        let url = try XCTUnwrap(NavigationProbe.game(51).ogsURL)
+        let browser = DragProvider()
+        browser.registerObject(url as NSURL, visibility: .all)
+        let plain = DragProvider()
+        plain.registerDataRepresentation(for: .utf8PlainText, visibility: .all) { finish in
+            finish(Data(url.absoluteString.utf8), nil)
+            return nil
+        }
+        let selected = DragProvider()
+        selected.registerObject((url.absoluteString + "\n") as NSString, visibility: .all)
+        for provider in [browser, plain, selected] {
+            let item = try XCTUnwrap(GameLinkDrop.Item([provider]))
+            provider.acceptingReads = false
+            let link = await item.load()
+            XCTAssertEqual(link?.gameID, 51)
+        }
+    }
+
+    @MainActor
     func testDropRespectsBrowserTargetEvenWhenItsLabelIsADifferentGameLink() async throws {
         let url = try XCTUnwrap(NavigationProbe.game(51).ogsURL)
         let label = try XCTUnwrap(NavigationProbe.game(52).ogsURL).absoluteString
