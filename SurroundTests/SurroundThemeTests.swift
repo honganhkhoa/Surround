@@ -2914,7 +2914,8 @@ final class SurroundThemeTests: XCTestCase {
                 for background: UIColor in [.systemBackground, .secondarySystemBackground,
                                             .secondarySystemGroupedBackground, .systemGray5] {
                     let surface = Color(uiColor: background.resolvedColor(with: traits))
-                    XCTAssertGreaterThanOrEqual(contrast(ink, surface, style: style), 4.5)
+                    XCTAssertGreaterThanOrEqual(contrast(ink, surface, style: style), 4.5,
+                                                "\(style) \(level) warning on \(background)")
                 }
             }
         }
