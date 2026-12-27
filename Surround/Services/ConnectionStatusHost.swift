@@ -35,6 +35,10 @@ extension EnvironmentValues {
         set { self[ConnectionStatusKey.self] = newValue }
     }
 
+    /// Challenge cards can also appear on Home and in New Game without
+    /// an Activity list. Publish the value so those buttons update in place.
+    @Entry var dimsChallengeActions: Bool = false
+
     /// This window's width class and shape, from the window's own size. Nil
     /// until the root has measured its window, and where no root measures
     /// one, so the control keeps its widest frames there.
@@ -85,6 +89,7 @@ struct ConnectionStatusHost: ViewModifier {
         content
             .modifier(GameControlWindowClassHost())
             .environment(\.connectionStatus, source)
+            .environment(\.dimsChallengeActions, source.dimsActivityActions)
             .onChange(of: scenePhase, initial: true) { _, phase in
                 source.setVisible(phase != .background)
             }

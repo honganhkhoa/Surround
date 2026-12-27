@@ -203,6 +203,29 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
 
     // MARK: Offline
 
+    func testHomeChallengeActionsFollowTheConnectionWhileTheProfileStaysAvailable() {
+        for offline in [true, false] {
+            let app = launch(.challengeReceived, offline: offline)
+            let profile = element(
+                ID.profileChallengeEntry(FixtureID.usualChallengeID, 851_001), in: app, matching: .button
+            )
+            for name in ["Accept", "Reject"] {
+                let button = cardButton(name, in: app)
+                if offline {
+                    XCTAssertTrue(waitUntilDisabled(button), "\(name) must wait for the window to reconnect")
+                    XCTAssertEqual(button.value as? String, reconnecting)
+                } else {
+                    XCTAssertTrue(button.isEnabled)
+                    XCTAssertNotEqual(button.value as? String, reconnecting)
+                }
+            }
+            XCTAssertTrue(profile.isEnabled)
+            XCTAssertTrue(profile.isHittable)
+            keepScreenshot(offline ? "Home challenge while reconnecting" : "Home challenge while connected", in: app)
+            app.terminate()
+        }
+    }
+
     func testOfflineDimsActionsButViewAndOpenWork() {
         let usualID = "challenge-\(FixtureID.usualChallengeID)"
         let openID = "waiting-open-\(FixtureID.openChallengeID)"

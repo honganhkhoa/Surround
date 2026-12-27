@@ -69,27 +69,25 @@ struct RengoPlayerCard: View {
                     }
                     if canManageTeams {
                         Divider()
-                        if color != .black {
-                            Button(action: { assignPlayer(to: .black) }) {
-                                Label("Move to Black team", systemImage: "arrow.up")
-                            }
-                        }
-                        if color != .white {
-                            if color == nil {
-                                Button(action: { assignPlayer(to: .white) }) {
-                                    Label("Move to White team", systemImage: "arrow.up")
-                                }
-                            } else {
-                                Button(action: { assignPlayer(to: .white) }) {
-                                    Label("Move to White team", systemImage: "arrow.down")
+                        Group {
+                            if color != .black {
+                                Button(action: { assignPlayer(to: .black) }) {
+                                    Label("Move to Black team", systemImage: "arrow.up")
                                 }
                             }
-                        }
-                        if color != nil {
-                            Button(action: { assignPlayer(to: nil) }) {
-                                Label("Unassign", systemImage: "arrow.down")
+                            if color != .white {
+                                Button(action: { assignPlayer(to: .white) }) {
+                                    Label("Move to White team", systemImage: color == nil ? "arrow.up" : "arrow.down")
+                                }
+                            }
+                            if color != nil {
+                                Button(action: { assignPlayer(to: nil) }) {
+                                    Label("Unassign", systemImage: "arrow.down")
+                                }
                             }
                         }
+                        .disabled(request.isPending)
+                        .requiresChallengeConnection()
                     }
                 } label: {
                     avatar
@@ -330,6 +328,7 @@ struct RengoActions: View {
                                         Text("Join", comment: "joinRengoChallenge").bold()
                                     }
                                     .openChallengeContext(challenge)
+                                    .requiresChallengeConnection()
                                 }
                             } else {
                                 Button(role: .destructive, action: { leave() }) {

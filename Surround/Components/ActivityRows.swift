@@ -56,13 +56,14 @@ extension EnvironmentValues {
     }
 }
 
-/// A card's action that needs OGS, while the list that pushed it is offline:
-/// off, and VoiceOver reads Reconnecting…, as on the list's rows.
+/// Only controls that send a request depend on the connection. The profile
+/// and the challenge details remain available during the outage.
 private struct ActivityCardActionAvailability: ViewModifier {
-    let isOffline: Bool
+    @Environment(\.dimsChallengeActions) private var windowIsOffline
+    @Environment(\.activityCellActions) private var actions
 
     func body(content: Content) -> some View {
-        if isOffline {
+        if windowIsOffline || actions?.isOffline == true {
             content
                 .disabled(true)
                 .accessibilityValue(Text("Reconnecting…"))
@@ -81,10 +82,14 @@ extension ActivityCellActions {
 }
 
 extension View {
+    func requiresChallengeConnection() -> some View {
+        modifier(ActivityCardActionAvailability())
+    }
+
     /// A card's control that sends `action` through Activity: off while the
     /// list is offline, and part of the card's VoiceOver focus.
     func activityCardAction(_ actions: ActivityCellActions?, _ action: ActivityAction) -> some View {
-        modifier(ActivityCardActionAvailability(isOffline: actions?.isOffline == true))
+        requiresChallengeConnection()
             .resultFocus(actions?.focus, actions?.focusTarget(for: action))
     }
 
