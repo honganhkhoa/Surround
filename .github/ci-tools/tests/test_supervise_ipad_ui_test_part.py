@@ -1822,6 +1822,17 @@ PID    COMMAND          %CPU      TIME     STATE    MEM
             ps.side_effect = OSError("ps unavailable")
             self.assertEqual(supervise.simulator_app_process(UDID)[:2], (None, "error"))
 
+    def test_springboard_identity_requires_the_selected_job_and_executable(self):
+        path = "/Library/Developer/iOS 26.5.simruntime/Contents/Resources/RuntimeRoot/System/Library/CoreServices/SpringBoard.app/SpringBoard"
+        row = f" {SPRINGBOARD_PID} Tue Dec 22 10:57:41 2026 {path}"
+        with mock.patch.object(supervise.subprocess, "run") as ps:
+            ps.return_value.stdout = row
+            self.assertEqual(supervise.springboard_process(SPRINGBOARD_PID)[0],
+                             (SPRINGBOARD_PID, "Tue Dec 22 10:57:41 2026", path))
+            for other in (row + "Services", row.replace(str(SPRINGBOARD_PID), "4567"), APP_PS):
+                ps.return_value.stdout = other
+                self.assertEqual(supervise.springboard_process(SPRINGBOARD_PID)[:2], (None, "missing"))
+
     def test_simulator_jobs_name_exact_jobs_and_one_app_only(self):
         self.assertEqual(supervise.simulator_jobs(LAUNCHCTL_LISTING),
                          {"app": APP_PID, "backboardd": BACKBOARDD_PID, "SpringBoard": SPRINGBOARD_PID,
@@ -2019,6 +2030,81 @@ PID    COMMAND          %CPU      TIME     STATE    MEM
         self.assertAlmostEqual(waits[0]["end"] - waits[0]["start"], 3, delta=0.05)
         # Only the app's idle waits are kept.
         self.assertEqual(len(watch.idle_waits), 1)
+
+    def test_springboard_focus_keeps_one_timer_through_rotation_notifications(self):
+        # In run 514 the query had been pending for 13 s when the interface turned.
+        asked = []
+        watch = supervise.StallWatch(lambda *args: asked.append(args), watch_springboard_focus=True)
+        watch.feed("Test Case '-[SurroundUITests.GameContinuityUITests "
+                   "testALongChatKeepsItsPlaceAcrossNativeRotation]' started.", 0)
+        watch.feed("    t =    73.57s Setting device orientation to Portrait", 1)
+        watch.feed("    t =    73.58s     Device orientation changed to Portrait", 1.01)
+        watch.feed("    t =    86.50s     Interface orientation changed to Portrait", 14)
+        watch.check(30.99)
+        self.assertEqual(asked, [])
+        watch.check(31)
+        watch.check(60)
+        request, = asked
+        self.assertEqual(request[:4], ("springBoardFocus", "SurroundUITests/GameContinuityUITests/"
+                                       "testALongChatKeepsItsPlaceAcrossNativeRotation",
+                                       "Setting device orientation to Portrait", 30))
+        self.assertTrue(request[4]())
+        watch.feed(APP_IDLE_WAIT, 61)
+        self.assertFalse(request[4]())
+        watch.check(81)
+        self.assertEqual(asked[-1][0], "appIdleWait")
+
+    def test_springboard_focus_expires_on_error_and_does_not_carry_over_between_tests(self):
+        asked = []
+        watch = supervise.StallWatch(lambda *args: asked.append(args), watch_springboard_focus=True)
+        started = ("Test Case '-[SurroundUITests.ProfileUITests "
+                   "testCompactAccountMenuPushesOwnProfileAndOpensSettings]' started.")
+        check = '    t =   165.22s     Check for interrupting elements affecting "Done" Button'
+        watch.feed(started, 0)
+        watch.feed(check, 1)
+        watch.check(31)
+        request, = asked
+        self.assertEqual(request[:4], ("springBoardFocus", "SurroundUITests/ProfileUITests/"
+                                       "testCompactAccountMenuPushesOwnProfileAndOpensSettings",
+                                       'Check for interrupting elements affecting "Done" Button', 30))
+        self.assertTrue(request[4]())
+        watch.feed("SurroundJourneyUITestCase.swift:366: error: -[SurroundUITests.ProfileUITests "
+                   "testCompactAccountMenuPushesOwnProfileAndOpensSettings] : Failed to get list of active "
+                   "applications: Timed out while fetching attributes 'XC_kAXXCAttributeFocusedApplications'", 66)
+        self.assertFalse(request[4]())
+        # Run 523 stalled while setting portrait, before any orientation change or launch.
+        link = "Test Case '-[SurroundUITests.SurroundUITests testAGameThatComesAsHomeIsLeftShowsThereLater]' started."
+        watch.feed(link, 70)
+        watch.feed("    t =     0.08s Setting device orientation to Portrait", 71)
+        watch.check(101)
+        self.assertEqual(asked[-1][:2], ("springBoardFocus", "SurroundUITests/SurroundUITests/"
+                                         "testAGameThatComesAsHomeIsLeftShowsThereLater"))
+        self.assertTrue(asked[-1][4]())
+        watch.feed(link, 102)
+        self.assertFalse(asked[-1][4]())
+        watch.check(140)
+        self.assertEqual(len(asked), 2)
+
+    def test_springboard_focus_requires_opt_in_and_a_current_orientation_or_interruption_check(self):
+        orient = "    t =   1.00s Setting device orientation to Landscape Left"
+        check = '    t =   1.00s Check for interrupting elements affecting "Done" Button'
+        changed = "    t =   2.00s Interface orientation changed to Landscape Right"
+        for enabled, lines in [
+                (False, [OWN_GAME_STARTED, orient]),
+                (False, [OWN_GAME_STARTED, check]),
+                (True, [orient]),
+                (True, [OWN_GAME_STARTED, changed]),
+                (True, [OWN_GAME_STARTED, check, changed]),
+                (True, [OWN_GAME_STARTED, orient, HOME_FIND]),
+                (True, [CANCELLED_TOUCH_STARTED, check, CANCELLED_TOUCH_FAILED])]:
+            with self.subTest(enabled=enabled, lines=lines):
+                request = mock.Mock()
+                watch = (supervise.StallWatch(request, watch_springboard_focus=True) if enabled
+                         else supervise.StallWatch(request))
+                for now, line in enumerate(lines):
+                    watch.feed(line, now)
+                watch.check(60)
+                request.assert_not_called()
 
     def test_keyboard_watch_reserves_its_capture_for_the_search_and_traces_every_long_wait(self):
         for selector in (KEYBOARD_SELECTOR, None):
@@ -2381,8 +2467,9 @@ class SupervisorProcessTests(unittest.TestCase):
         return [(line.split()[0], int(line.split()[1])) for line in path.read_text().splitlines()] if path.exists() else []
 
     def command(self, deadline=600, min_rerun=0, interrupt_grace=5, touch_log_limit=20, stall_scale=1,
-                watch_drops=False, watch_queries=False, watch_keyboard=False, rerun_release=False):
+                watch_drops=False, watch_queries=False, watch_keyboard=False, rerun_release=False, watch_focus=False):
         return [sys.executable, str(SCRIPT), "--simulator", UDID, "--deadline-seconds", str(deadline)] + (
+                ["--watch-springboard-focus"] if watch_focus else []) + (
                 ["--rerun-late-popover-release"] if rerun_release else []) + (
                 ["--watch-dropped-events"] if watch_drops else []) + (
                 ["--watch-keyboard-idle", KEYBOARD_SELECTOR] if watch_keyboard else []) + (
@@ -3509,6 +3596,26 @@ class SupervisorProcessTests(unittest.TestCase):
         self.assertEqual(self.samples(), [[str(APP_PID), "2", "10", "-file",
                                            str(self.diagnostics / capture["directory"] / "app-1.txt")]])
 
+    def test_focus_capture_rechecks_only_the_simulators_springboard_and_falls_back_on_pid_reuse(self):
+        captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event(), watch_springboard_focus=True)
+        self.addCleanup(captures.finish, 0)
+        candidate = (SPRINGBOARD_PID, "Tue Dec 22 10:57:41 2026", "/runtime/SpringBoard")
+        replacement = (SPRINGBOARD_PID, "Tue Dec 22 11:03:40 2026", candidate[2])
+        with mock.patch.object(supervise, "springboard_process") as check, mock.patch.object(
+                captures, "jobs", side_effect=[{"SpringBoard": SPRINGBOARD_PID}, {"SpringBoard": 5667}]) as jobs:
+            check.side_effect = [(p, "found", 0.1) for p in (candidate, candidate, replacement)]
+            captures.run_probe(self.root / "marker", {})
+            self.assertEqual(captures.springboard, candidate)
+            record = {}
+            self.assertEqual(captures.focus_jobs(self.root, record, lambda: True), {"SpringBoard": SPRINGBOARD_PID})
+            self.assertEqual(record["verification"], "matched")
+            self.assertEqual(jobs.call_count, 1)
+            self.assertEqual(captures.focus_jobs(self.root, record, lambda: True), {"SpringBoard": 5667})
+            self.assertEqual(record["verification"], "mismatch")
+            self.assertEqual(check.call_args_list, [mock.call(SPRINGBOARD_PID)] * 3)
+            self.assertEqual(captures.focus_jobs(self.root, {}, lambda: False), {})
+            self.assertEqual(jobs.call_count, 2)
+
     def test_own_game_process_rechecks_the_pid_start_and_path_or_uses_the_simulator(self):
         captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
         self.addCleanup(captures.finish, 0)
@@ -3749,6 +3856,45 @@ class SupervisorProcessTests(unittest.TestCase):
                 captures.future.result(timeout=5)
         self.assertEqual([r["activity"] for r in captures.records], [ENTRY_QUERY, HOME_FIND, HOME_FIND])
         self.assertEqual(captures.skipped, {"ownGameQuery": 1})
+
+    def test_springboard_focus_keeps_the_sample_when_the_slow_check_passes(self):
+        orientation = "    t =     0.08s Setting device orientation to Portrait"
+        result = self.run_supervisor({"first": self.quiet_activity(orientation, 2)}, stall_scale=0.02,
+                                     watch_focus=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        capture, = self.status()["stacks"]["captures"]
+        self.assertEqual(capture["kind"], "springBoardFocus")
+        self.assertTrue(capture["rounds"][0]["samples"]["SpringBoard"]["callGraph"])
+        self.assertTrue((self.diagnostics / capture["directory"] / "SpringBoard-1.txt").exists())
+        self.assertEqual([call[:3] for call in self.samples()], [[str(SPRINGBOARD_PID), "1", "10"]])
+
+    def test_springboard_focus_spends_its_two_slots_only_when_sampling_springboard(self):
+        captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
+        self.addCleanup(captures.finish, 0)
+        sampled = []
+
+        def sample(pid, path, seconds=supervise.SAMPLE_SECONDS, limit=supervise.SAMPLE_LIMIT_SECONDS, background=True):
+            sampled.append((pid, seconds, background))
+            return {"callGraph": False}  # A failed symbol read still counts.
+
+        def jobs(directory, record):
+            if len(captures.records) == 1:
+                return {"testmanagerd": TESTMANAGERD_PID}
+            if len(captures.records) == 2:
+                active.clear()  # XCTest moved on during discovery.
+            return {"app": APP_PID, "SpringBoard": SPRINGBOARD_PID, "testmanagerd": TESTMANAGERD_PID}
+
+        active = threading.Event()
+        with mock.patch.object(captures, "jobs", jobs), mock.patch.object(captures, "sample", sample):
+            for test, expected in ((OWN_GAME, 0), (OWN_GAME, 0), (OWN_GAME, 1),
+                                   (QUERY_SELECTOR, 2), (QUERY_SELECTOR, 2)):
+                active.set()
+                captures.request("springBoardFocus", test, "Setting device orientation to Portrait", 30, active.is_set)
+                captures.future.result(timeout=5)
+                self.assertEqual(len(sampled), expected)
+        self.assertEqual(captures.records[1]["activityEndedBeforeRound"], 1)
+        self.assertEqual(sampled, [(SPRINGBOARD_PID, 1, False)] * 2)
+        self.assertEqual(captures.skipped, {"springBoardFocus": 1})
 
     def test_keyboard_sample_does_not_wait_for_a_notice_probe_or_ordinary_worker(self):
         captures = supervise.StackCaptures(UDID, self.diagnostics, threading.Event())
