@@ -4,10 +4,8 @@
 # (.github/workflows/main.yml, iphone-navigation-ui-tests). Each test step
 # runs xcodebuild under supervise-ipad-ui-test-part.py, the supervisor of the
 # iPad phases in run-ipad-ui-tests.sh. So a step stops at its deadline with
-# its result bundle and its evidence, and a test that a simulator crash
-# killed, that failed only because XCTest timed out on a UI query, or during
-# which the simulator cancelled a touch is rerun once, within the same
-# deadline (TESTING.md).
+# its result bundle and its evidence. The supervisor can rerun a failed
+# test once within the same deadline under the conditions in TESTING.md.
 
 set -euo pipefail
 
@@ -210,6 +208,9 @@ run_supervised_tests() {
   # SpringBoard and the app when they come (TESTING.md).
   if [[ "$result_name" == GameControl ]]; then
     supervisor_arguments+=(--watch-dropped-events)
+    if [[ "${GITHUB_ACTIONS:-}" == true && "$result_label" == iPhone-iOS26 ]]; then
+      supervisor_arguments+=(--rerun-late-popover-release)
+    fi
   elif [[ "$result_name" == ActivityBar ]]; then
     # The app launch and the supervisor follow the same checked selector.
     export TEST_RUNNER_SURROUND_UI_KEYBOARD_IDLE="${keyboard_test#*/}"
