@@ -286,6 +286,18 @@ When the first attempt fails, the folder also keeps:
 - the lines of the simulator's own log that name a touch it cancelled, a touchscreen that attached or disappeared, a contact going down or lifting, or a touch event that `backboardd` dropped, in `simulator-touch-log.ndjson`, read only when a failure's text names no other cause for a rerun (`status.json` lists the cancelled touches and the dropped events by test and says how far back the log went, or says why it was not read);
 - a screenshot taken at the deadline.
 
+**Launch assertion timeouts on iPadOS 18**
+
+On the first few launches of a step, XCTest can time out waiting for a background assertion even after Surround reaches the foreground. In three hosted jobs, `testmanagerd` received the requests but only reported the targets missing after XCTest had terminated them. The next launch acquired its assertion and passed.
+
+The supervisor can rerun up to eight affected tests once in `<bundle>-Rerun.xcresult`. Every failure must be the exact background assertion timeout with a distinct positive PID. The result bundle and console must agree on the tests and PIDs. They must be the first consecutive launches in a complete run, before automation setup. Tests that skip without launching do not break the sequence. An app or runner crash, interrupted run, or mixed failure rules out this recovery.
+
+Only for a qualifying failure on a booted iPadOS 18 simulator with time to retry, the supervisor reads `testmanagerd` messages into `simulator-launch-log.ndjson`. For every PID, the daemon must see the request, observe termination at least 10 seconds later, then report the missing target. A successful reply for the next passing Surround launch must follow the delayed errors. The console supplies its PID at teardown. An incomplete read or missing evidence leaves the step red. The first attempt's `launchAssertions` in `status.json` records the decision.
+
+Launch failures cut tests short. The supervisor reserves 100 seconds per test plus 100 seconds for `xcodebuild`, with the usual five-minute minimum. The log read can use up to 60 seconds of spare time. The original deadline still applies. Only the failed selectors run again, and the rerun bundle must show a pass for each test with each selector named as passing in the console. The job summary labels the incident “launch assertion timeout” even after recovery.
+
+**Other UI test reruns**
+
 A rerun that leaves the step red adds its own console, crash reports and `CoreSimulator.log` lines under a `rerun-` prefix. A step that fails also keeps the simulator's log as the step's end read it, in `simulator-step-log.ndjson`, SpringBoard's lines beside a long silence, in `springboard-log-<n>.ndjson`, each failed test's touches when the read of the step's log was cut short, in `touch-log-<n>.ndjson`, and XCTest's idle requests over its longest idle waits, in `xctest-idle-log-<n>.ndjson` (see below).
 
 The supervisor can rerun failed tests once into `<bundle>-Rerun.xcresult`. All of the following conditions must hold.
