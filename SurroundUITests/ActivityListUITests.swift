@@ -129,6 +129,48 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(popover.exists, "Back keeps the popover")
     }
 
+    func testRengoOrganizerAssignsAndUnassignsWithoutStartingAGame() {
+        let id = FixtureID.rengoChallengeID
+        let app = launch(.hostingRengo, open: .sheet, actions: .succeed)
+        tap(ID.activityRow("waiting-rengo-\(id)"), in: app, matching: .button)
+        let nominee = ID.profileRengoMenu(id, 851_009)
+        let start = app.buttons["Start"].firstMatch
+        func openMenu(team: String) {
+            let menu = element(nominee, in: app)
+            XCTAssertTrue(menu.label.hasPrefix("AmberKite"), menu.label)
+            #if targetEnvironment(macCatalyst)
+            XCTAssertTrue(waitForValue(team, in: menu, timeout: stateSettleTimeout))
+            #endif
+            tap(menu, description: "Open AmberKite’s team menu", in: app)
+        }
+        func command(_ title: String) -> XCUIElement {
+            #if targetEnvironment(macCatalyst)
+            return app.menuItems[title].firstMatch
+            #else
+            return menuButton(title, title: title, in: app)
+            #endif
+        }
+
+        XCTAssertTrue(waitUntilDisabled(start), "Two assigned players are not enough to start.")
+        openMenu(team: "Unassigned")
+        let black = command("Move to Black team")
+        XCTAssertTrue(black.exists(within: 10))
+        XCTAssertTrue(command("Move to White team").exists)
+        XCTAssertFalse(command("Unassign").exists)
+        tap(black, description: "Assign the third player", in: app)
+        XCTAssertTrue(pollUntil(timeout: stateSettleTimeout) { start.exists && start.isEnabled })
+        keepScreenshot("Rengo – organizer can start with three assigned players", in: app)
+        openMenu(team: "Black")
+        let unassign = command("Unassign")
+        XCTAssertTrue(unassign.exists(within: 10))
+        XCTAssertFalse(command("Move to Black team").exists)
+        XCTAssertTrue(command("Move to White team").exists)
+        tap(unassign, description: "Return AmberKite to the waiting players", in: app)
+        XCTAssertTrue(waitUntilDisabled(start))
+        XCTAssertTrue(query(nominee, in: app).exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
     /// The first answer is lost. The offline service must not get another
     /// request until the user explicitly chooses Accept a second time.
     func testHomeAcceptExplainsAnUnconfirmedReplyAndWaitsForAnExplicitRetry() {
