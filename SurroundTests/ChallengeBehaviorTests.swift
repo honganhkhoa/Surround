@@ -128,7 +128,7 @@ final class ChallengeBehaviorTests: XCTestCase {
         challenge.game.timeControl.pauseOnWeekends = true
         let host = ratedUser(id: 42, rank: 25)
         challenge.challenger = host
-        let summary = challenge.openChallengeSummary
+        let summary = challenge.actionSummary()
         XCTAssertTrue(summary.hasPrefix(host.usernameAndRank))
         for term in [
             "Saturday group", "19×13", String(localized: "Unranked"), challenge.game.rules.fullName,
@@ -140,8 +140,8 @@ final class ChallengeBehaviorTests: XCTestCase {
         }
 
         challenge.game.handicap = -1
-        XCTAssertTrue(challenge.openChallengeSummary.contains(String(localized: "Handicap: ") + String(localized: "Auto")))
-        XCTAssertFalse(challenge.openChallengeSummary.contains(String(localized: "Komi: ")))
+        XCTAssertTrue(challenge.actionSummary().contains(String(localized: "Handicap: ") + String(localized: "Auto")))
+        XCTAssertFalse(challenge.actionSummary().contains(String(localized: "Komi: ")))
 
         challenge.challenger = ratedUser(id: 43, rank: 25)
         challenge.game.rengo = false
@@ -150,7 +150,7 @@ final class ChallengeBehaviorTests: XCTestCase {
         challenge.game.komi = nil
         challenge.game.disableAnalysis = false
         challenge.game.timeControl = TimeControlSystem.Absolute(totalTime: 300).timeControlObject
-        let updated = challenge.openChallengeSummary
+        let updated = challenge.actionSummary()
         XCTAssertTrue(updated.contains("player-43"))
         XCTAssertTrue(updated.contains(String(localized: "Ranked")))
         for term in [
@@ -158,6 +158,35 @@ final class ChallengeBehaviorTests: XCTestCase {
             String(localized: "Handicap: "), String(localized: "Komi: "),
         ] {
             XCTAssertFalse(updated.contains(term), "\(term) in \(updated)")
+        }
+    }
+
+    func testInvitationActionsIdentifyTheOtherPlayerAndTheLocalColor() {
+        let host = ratedUser(id: 42, rank: 23)
+        let guest = ratedUser(id: 43, rank: 27)
+        var invitation = OGSChallengeTemplate(game: .init(
+            width: 13, height: 13, ranked: false, isPrivate: true, handicap: 0,
+            disableAnalysis: false, name: "Practice", rules: .japanese,
+            timeControl: TimeControlSystem.Simple(perMove: 60).timeControlObject
+        ))
+        invitation.challenger = host
+        invitation.challenged = guest
+        let black = String(localized: "You play as Black")
+        let white = String(localized: "You play as White")
+        for color: StoneColor? in [.black, .white, nil] {
+            invitation.challengerColor = color
+            for viewer in [host, guest] {
+                let label = invitation.actionSummary(for: viewer.id)
+                let sent = viewer.id == host.id
+                XCTAssertTrue(label.hasPrefix((sent ? guest : host).usernameAndRank))
+                XCTAssertFalse(label.contains(viewer.username))
+                XCTAssertTrue(label.contains("Practice"))
+                XCTAssertTrue(label.contains(String(localized: "Private")))
+                XCTAssertTrue(label.contains("13×13"))
+                let mine = sent ? color : color?.opponentColor()
+                XCTAssertEqual(label.contains(black), mine == .black)
+                XCTAssertEqual(label.contains(white), mine == .white)
+            }
         }
     }
 

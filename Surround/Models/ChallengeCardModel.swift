@@ -23,10 +23,19 @@ extension OGSChallenge {
 
     /// Several identical actions can be visible at once. Keep the opponent,
     /// terms and any restrictions with the button when navigating by control.
-    var openChallengeSummary: String {
+    func actionSummary(for viewerID: Int? = nil) -> String {
         let clock = game.timeControl
-        var parts = [challenger?.usernameAndRank ?? ""]
-        if rengo { parts.append(game.name.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let sent = viewerID != nil && challenger?.id == viewerID
+        let opponent = sent ? challenged : challenger
+        var parts = [opponent?.usernameAndRank ?? ""]
+        if rengo || challenged != nil || sent {
+            parts.append(game.name.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        if game.isPrivate { parts.append(String(localized: "Private")) }
+        if let viewerID, let color = challengerColor, sent || challenged?.id == viewerID {
+            let mine = sent ? color : color.opponentColor()
+            parts.append(mine == .black ? String(localized: "You play as Black") : String(localized: "You play as White"))
+        }
         parts.append(boardAndRankStatus)
         parts.append([clock.systemName, clock.shortDescription].filter { !$0.isEmpty }.joined(separator: ": "))
         if game.pausesOnWeekends { parts.append(String(localized: "Pause on weekend")) }

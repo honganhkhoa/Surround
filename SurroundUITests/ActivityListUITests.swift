@@ -251,6 +251,11 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
                 } else {
                     XCTAssertTrue(button.isEnabled)
                     XCTAssertNotEqual(button.value as? String, reconnecting)
+                    #if targetEnvironment(macCatalyst)
+                    let summary = button.value as? String ?? ""
+                    XCTAssertTrue(summary.contains("CedarWave") && summary.contains("19×19"), summary)
+                    XCTAssertTrue(button.isHittable)
+                    #endif
                 }
             }
             XCTAssertTrue(profile.isEnabled)

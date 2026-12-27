@@ -8,8 +8,8 @@
 import SwiftUI
 
 private extension View {
-    func openChallengeContext(_ challenge: any OGSChallenge) -> some View {
-        let summary = Text(verbatim: challenge.openChallengeSummary)
+    func challengeContext(_ challenge: any OGSChallenge, viewerID: Int? = nil) -> some View {
+        let summary = Text(verbatim: challenge.actionSummary(for: viewerID))
         return accessibilityValue(summary).help(summary)
     }
 }
@@ -327,7 +327,7 @@ struct RengoActions: View {
                                     Button(action: { joinRengoChallenge() }) {
                                         Text("Join", comment: "joinRengoChallenge").bold()
                                     }
-                                    .openChallengeContext(challenge)
+                                    .challengeContext(challenge)
                                     .requiresChallengeConnection()
                                 }
                             } else {
@@ -481,6 +481,116 @@ struct ChallengeCell<SettingActions: View>: View {
         }
     }
 
+    @ViewBuilder
+    private func avatar(_ player: OGSUser, size: CGFloat) -> some View {
+        #if DEBUG && MAIN_APP
+        if SurroundUITestContract.isCapturingAppStoreScreenshots {
+            AppStoreScreenshotAvatar(player: player, size: size)
+        } else {
+            remoteAvatar(player, size: size)
+        }
+        #else
+        remoteAvatar(player, size: size)
+        #endif
+    }
+
+    @ViewBuilder
+    private func remoteAvatar(_ player: OGSUser, size: CGFloat) -> some View {
+        if let url = player.iconURL(ofSize: max(40, Int(size))) {
+            AsyncImage(url: url) { $0.resizable() } placeholder: { Color.gray }
+                .frame(width: size, height: size)
+                .background(Color.gray)
+        }
+    }
+
+    #if targetEnvironment(macCatalyst)
+    private func playerLine(_ player: OGSUser, color: StoneColor?) -> some View {
+        HStack(spacing: 6) {
+            Stone(color: color, shadowRadius: 1)
+                .frame(width: 16, height: 16)
+            if SurroundUITestContract.isCapturingAppStoreScreenshots || player.iconURL(ofSize: 40) != nil {
+                avatar(player, size: 20)
+                    .clipShape(Circle())
+                    .accessibilityHidden(true)
+            }
+            Text(verbatim: player.usernameAndRank)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private func invitationActions(_ invitation: any OGSSubmittedChallenge, viewerID: Int) -> some View {
+        if isRequesting {
+            ProgressView()
+                .activityCardPending(activityCellActions)
+        } else if invitation.challenger?.id == viewerID {
+            Button("Withdraw") { withdraw(invitation) }
+                .buttonStyle(.bordered)
+                .challengeContext(invitation, viewerID: viewerID)
+                .activityCardAction(activityCellActions, .withdraw)
+        } else if invitation.challenged == nil {
+            Button("Accept") { accept(invitation) }
+                .buttonStyle(.bordered)
+                .challengeContext(invitation)
+                .activityCardAction(activityCellActions, .accept)
+        } else if invitation.challenged?.id == viewerID {
+            HStack(spacing: 10) {
+                Button("Reject") { reject(invitation) }
+                    .buttonStyle(.bordered)
+                    .challengeContext(invitation, viewerID: viewerID)
+                    .activityCardAction(activityCellActions, .reject)
+                Button("Accept") { accept(invitation) }
+                    .buttonStyle(.borderedProminent)
+                    .challengeContext(invitation, viewerID: viewerID)
+                    .activityCardAction(activityCellActions, .accept)
+            }
+        }
+    }
+
+    /// Keep both names and colors together. When the names or translated
+    /// actions need more room, move the whole action pair below the players.
+    private func invitationHeader(_ invitation: any OGSSubmittedChallenge, from host: OGSUser, viewerID: Int) -> some View {
+        let players = VStack(alignment: .leading, spacing: 3) {
+            profileEntry(
+                for: host,
+                accessibilityIdentifier: SurroundUITestContract.AccessibilityID.profileChallengeEntry(invitation.id, host.id),
+                accessibilityValue: [
+                    invitation.game.name, host.usernameAndRank,
+                    invitation.game.isPrivate ? String(localized: "Private") : nil,
+                ].compactMap { $0 }.joined(separator: ", ")
+            ) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 4) {
+                        if invitation.game.isPrivate {
+                            Image(systemName: "lock.fill")
+                                .accessibilityLabel(Text("Private"))
+                        }
+                        Text(verbatim: invitation.game.name)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(.headline)
+                    playerLine(host, color: invitation.challengerColor)
+                }
+            }
+            if let guest = invitation.challenged {
+                playerLine(guest, color: invitation.challengerColor?.opponentColor())
+            }
+        }
+        let actions = invitationActions(invitation, viewerID: viewerID).fixedSize()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                players
+                Spacer(minLength: 12)
+                actions
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                players
+                actions.frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+    }
+    #endif
+
     var playerInfos: some View {
         let challengerStoneColor = challenge.challengerColor
         
@@ -521,21 +631,7 @@ struct ChallengeCell<SettingActions: View>: View {
                                 accessibilityIdentifier: SurroundUITestContract.AccessibilityID.profileChallengeAvatarEntry(challengeAccessibilityID, challenger.id)
                             ) {
                                 ZStack(alignment: .bottomTrailing) {
-                                    Group {
-                                        #if DEBUG && MAIN_APP
-                                        if SurroundUITestContract.isCapturingAppStoreScreenshots {
-                                            AppStoreScreenshotAvatar(player: challenger, size: 64)
-                                        } else if let iconURL = challenger.iconURL(ofSize: 64) {
-                                            AsyncImage(url: iconURL) { $0.resizable() } placeholder: { Color.gray }
-                                        }
-                                        #else
-                                        if let iconURL = challenger.iconURL(ofSize: 64) {
-                                            AsyncImage(url: iconURL) { $0.resizable() } placeholder: { Color.gray }
-                                        }
-                                        #endif
-                                    }
-                                        .frame(width: 64, height: 64)
-                                        .background(Color.gray)
+                                    avatar(challenger, size: 64)
                                     Stone(color: challengerStoneColor, shadowRadius: 1)
                                         .frame(width: 20, height: 20)
                                         .offset(x: 10, y: 10)
@@ -595,7 +691,7 @@ struct ChallengeCell<SettingActions: View>: View {
                                         Text("Accept")
                                             .bold()
                                     }
-                                    .openChallengeContext(challenge)
+                                    .challengeContext(challenge)
                                     .activityCardAction(activityCellActions, .accept)
                                 }
                             }
@@ -642,21 +738,7 @@ struct ChallengeCell<SettingActions: View>: View {
                             || challenged.iconURL(ofSize: 64) != nil
                         {
                             ZStack(alignment: .bottomLeading) {
-                                Group {
-                                    #if DEBUG && MAIN_APP
-                                    if SurroundUITestContract.isCapturingAppStoreScreenshots {
-                                        AppStoreScreenshotAvatar(player: challenged, size: 64)
-                                    } else if let iconURL = challenged.iconURL(ofSize: 64) {
-                                        AsyncImage(url: iconURL) { $0.resizable() } placeholder: { Color.gray }
-                                    }
-                                    #else
-                                    if let iconURL = challenged.iconURL(ofSize: 64) {
-                                        AsyncImage(url: iconURL) { $0.resizable() } placeholder: { Color.gray }
-                                    }
-                                    #endif
-                                }
-                                    .frame(width: 64, height: 64)
-                                    .background(Color.gray)
+                                avatar(challenged, size: 64)
                                 Stone(color: challengerStoneColor?.opponentColor(), shadowRadius: 1)
                                     .frame(width: 20, height: 20)
                                     .offset(x: -10, y: 10)
@@ -736,7 +818,16 @@ struct ChallengeCell<SettingActions: View>: View {
                 RengoPlayersDetail(challenge: challenge)
                 RengoActions(challenge: challenge)
             } else {
+                #if targetEnvironment(macCatalyst)
+                if !hidePlayerDetails, let invitation = challenge as? any OGSSubmittedChallenge,
+                   let host = invitation.challenger, let viewerID = ogs.user?.id {
+                    invitationHeader(invitation, from: host, viewerID: viewerID)
+                } else {
+                    playerInfos
+                }
+                #else
                 playerInfos
+                #endif
             }
             Divider()
             if challenge.isUnusual {
