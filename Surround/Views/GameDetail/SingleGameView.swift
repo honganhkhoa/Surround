@@ -11,6 +11,7 @@ import Combine
 #if targetEnvironment(macCatalyst)
 private struct MacGamePanelHeading: ViewModifier {
     let title: LocalizedStringKey
+    let panel: MacGamePanelMove.Panel
     var side = true
 
     @ViewBuilder
@@ -30,6 +31,7 @@ private struct MacGamePanelHeading: ViewModifier {
                 .padding(.horizontal, GameChatMetrics.horizontalInset)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: 36)
+                .modifier(MacGamePanelHandle(panel: panel))
             Divider()
             content
         }
@@ -1116,7 +1118,7 @@ struct SingleGameView: View {
             #if targetEnvironment(macCatalyst)
             .id(plan.verticalAnalysisTree)
             .modifier(MacGamePanelHeading(title: game.analysisAvailable ? "Analysis" : "Playback",
-                                          side: plan.verticalAnalysisTree))
+                                          panel: .analysis, side: plan.verticalAnalysisTree))
             #else
             .background(GameDetailAppearance.panel, in: RoundedRectangle(cornerRadius: 12))
             .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -1139,6 +1141,7 @@ struct SingleGameView: View {
                 }
                 .padding(.horizontal, GameChatMetrics.horizontalInset)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .modifier(MacGamePanelHandle(panel: .analysis))
                 analyzeControlBar(verticalTree: false)
             }
             .background(GameDetailAppearance.panel)
@@ -1339,7 +1342,7 @@ struct SingleGameView: View {
                                     transition: chatTransition, leavesAtOnce: zenMode) {
                     conversationPanel
                         #if targetEnvironment(macCatalyst)
-                        .modifier(MacGamePanelHeading(title: "Chat"))
+                        .modifier(MacGamePanelHeading(title: "Chat", panel: .chat))
                         #else
                         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
                         #endif
@@ -1364,6 +1367,7 @@ struct SingleGameView: View {
             .preference(key: GameDetailOpponentHeaderPreferenceKey.self,
                         value: plan.hidesOpponentIdentity)
             #if targetEnvironment(macCatalyst)
+            .modifier(MacGamePanelArea(game: ObjectIdentifier(game), size: geometry.size))
             .preference(key: MacStagedStoneKey.self, value: pendingMove != nil)
             #endif
             #if DEBUG && MAIN_APP

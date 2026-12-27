@@ -53,8 +53,158 @@ struct MacGameLayoutFocus: ViewModifier {
         }
         return content
             .focusedSceneValue(\.macGameLayout, published)
+            .environment(\.panelLayoutTarget, published)
             .onChange(of: selection, initial: true) { _, _ in published = target }
             .onDisappear { published = nil }
+    }
+}
+
+// MARK: - Moving a panel by its heading
+
+private extension EnvironmentValues {
+    @Entry var panelLayoutTarget: MacGameLayoutTarget?
+    @Entry var panelArea: MacGamePanelArea?
+}
+
+private extension MacGamePanels.Place {
+    var moveTitle: LocalizedStringKey {
+        switch self {
+        case .left: "Move to the left"
+        case .right: "Move to the right"
+        case .bottom: "Move to the bottom"
+        case .hidden: "Hidden"
+        }
+    }
+}
+
+/// Keep the gesture local to this game. A panel is neither a URL nor a
+/// transferable object, and a drag across windows must not open a game.
+private struct PanelPreview: Equatable {
+    let game: ObjectIdentifier
+    let move: MacGamePanelMove
+    var destination: MacGamePanels.Place?
+}
+
+private struct PanelPreviewKey: PreferenceKey {
+    static var defaultValue: PanelPreview? { nil }
+
+    static func reduce(value: inout PanelPreview?, nextValue: () -> PanelPreview?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
+private enum PanelCoordinates { case game }
+
+struct MacGamePanelArea: ViewModifier {
+    let game: ObjectIdentifier
+    let size: CGSize
+
+    func body(content: Content) -> some View {
+        content
+            .coordinateSpace(name: PanelCoordinates.game)
+            .environment(\.panelArea, self)
+            .overlayPreferenceValue(PanelPreviewKey.self) { preview in
+                if let preview, preview.game == game, preview.move.size == size {
+                    ZStack {
+                        ForEach(preview.move.destinations, id: \.self) { place in
+                            target(place, in: preview.move.region(for: place), selected: preview.destination == place)
+                        }
+                    }
+                    .frame(width: size.width, height: size.height)
+                    .environment(\.layoutDirection, .leftToRight)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+    }
+
+    private func target(_ place: MacGamePanels.Place, in rect: CGRect, selected: Bool) -> some View {
+        let tint = SurroundTheme.standard.prominentActionFill
+        let shape = RoundedRectangle(cornerRadius: 12)
+        return shape
+            .fill(tint.opacity(selected ? 0.23 : 0.05))
+            .overlay {
+                shape.strokeBorder(.white.opacity(0.85), lineWidth: 4)
+                shape.strokeBorder(tint, style: StrokeStyle(lineWidth: 2, dash: selected ? [] : [6, 4]))
+                Text(place.moveTitle)
+                    .font(.system(size: 13, weight: .semibold))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(selected ? Color.white : Color.primary)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(selected ? tint : Color(uiColor: .systemBackground), in: Capsule())
+                    .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
+                    .padding(8)
+            }
+            .padding(8)
+            .frame(width: rect.width, height: rect.height)
+            .position(x: rect.midX, y: rect.midY)
+    }
+}
+
+struct MacGamePanelHandle: ViewModifier {
+    let panel: MacGamePanelMove.Panel
+    @Environment(\.panelArea) private var area
+    @Environment(\.panelLayoutTarget) private var target
+    @Environment(\.scenePhase) private var phase
+    @GestureState private var dragging = false
+    @State private var preview: PanelPreview?
+    @State private var hovered = false
+
+    private var move: MacGamePanelMove? {
+        guard let area, let target else { return nil }
+        return MacGamePanelMove(panel: panel, source: target.panels.wrappedValue, size: area.size)
+    }
+
+    private func apply(_ move: MacGamePanelMove, to place: MacGamePanels.Place) {
+        guard let target, phase == .active,
+              let panels = move.moving(to: place, in: target.panels.wrappedValue) else { return }
+        target.panels.wrappedValue = panels
+    }
+
+    private var positions: some View {
+        ForEach(move?.destinations ?? [], id: \.self) { place in
+            Button(place.moveTitle) {
+                if let move { apply(move, to: place) }
+            }
+        }
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named(PanelCoordinates.game))
+            .updating($dragging) { _, active, _ in active = true }
+            .onChanged { value in
+                guard let area, let move, phase == .active else { return }
+                var next = preview ?? PanelPreview(game: area.game, move: move)
+                next.destination = next.move.destination(at: value.location)
+                if next != preview { preview = next }
+            }
+            .onEnded { value in
+                defer { preview = nil }
+                guard let preview, area?.game == preview.game, move == preview.move,
+                      let destination = preview.move.destination(at: value.location) else { return }
+                apply(preview.move, to: destination)
+            }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.trailing, 24)
+            .overlay(alignment: .trailing) {
+                Image(systemName: "circle.grid.2x3.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(hovered || dragging ? Color.primary : Color.secondary)
+                    .padding(.trailing, 12)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+            .help("Drag to move this panel.")
+            .onHover { hovered = $0 }
+            .gesture(drag)
+            .onChange(of: dragging) { _, active in if !active { preview = nil } }
+            .preference(key: PanelPreviewKey.self, value: dragging && phase == .active ? preview : nil)
+            .contextMenu { positions }
+            .accessibilityActions { positions }
+            .accessibilityIdentifier(panel == .chat ? "game.panel.chat" : "game.panel.analysis")
     }
 }
 
