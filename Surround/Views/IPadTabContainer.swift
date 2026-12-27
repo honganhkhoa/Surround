@@ -122,6 +122,7 @@ extension EnvironmentValues {
 @available(iOS 18.0, *)
 struct IPadTabContainer: UIViewControllerRepresentable {
     @Environment(\.hostedGameCommands) private var gameCommands
+    @Environment(\.tabCommandTarget) private var commandTarget
     @Binding var selection: RootView
     let isLoggedIn: Bool
     var messagesBadgeCount = 0
@@ -151,6 +152,7 @@ struct IPadTabContainer: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: UITabBarController, context: Context) {
+        (controller as? IPadTabBarController)?.updateEscape(gameCommands?.wrappedValue, in: commandTarget)
         context.coordinator.persistsSidebarChoice = context.environment.surroundAllowsLocalPersistence
         context.coordinator.update(
             self, regularWidth: context.environment.horizontalSizeClass == .regular,
@@ -164,6 +166,7 @@ struct IPadTabContainer: UIViewControllerRepresentable {
     /// that has closed would so go on drawing that tab's stack, beside the
     /// views of the window as it comes back.
     static func dismantleUIViewController(_ controller: UITabBarController, coordinator: Coordinator) {
+        (controller as? IPadTabBarController)?.updateEscape(nil, in: nil)
         coordinator.releaseTabContent()
     }
 
@@ -1144,6 +1147,40 @@ private extension UIViewController {
 
 @available(iOS 18.0, *)
 private final class IPadTabBarController: UITabBarController {
+    /// iPadOS handles an unmodified Escape before the scene's SwiftUI
+    /// menu shortcut. Give it priority only for a cancellable board.
+    private var boardEscape: UIKeyCommand?
+    private var board: PublishedGameCommands?
+    private var commandTarget: WindowCommandTarget?
+
+    func updateEscape(_ game: PublishedGameCommands?, in scene: WindowCommandTarget?) {
+        board = game
+        commandTarget = scene
+        let needed = game.map { !$0.selection.editing &&
+            ($0.selection.zen || $0.selection.actions.contains(.clear)) } == true && scene != nil
+        if needed, boardEscape == nil {
+            let key = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [],
+                                   action: #selector(escapeBoard))
+            key.wantsPriorityOverSystemBehavior = true
+            boardEscape = key
+            addKeyCommand(key)
+        } else if !needed, let boardEscape {
+            removeKeyCommand(boardEscape)
+            self.boardEscape = nil
+        }
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(escapeBoard) {
+            return board?.escapeAction(in: commandTarget) != nil
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    @objc private func escapeBoard() {
+        board?.escapeAction(in: commandTarget)?()
+    }
+
     var onHorizontalSizeClassChange: ((Bool) -> Void)?
     var onLayout: (() -> Void)?
     /// The view is in a window, with its traits, before its first layout.

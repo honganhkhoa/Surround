@@ -223,6 +223,12 @@ extension FocusedValues {
     @Entry var windowDismiss: DismissAction?
 }
 
+#if !targetEnvironment(macCatalyst)
+extension EnvironmentValues {
+    @Entry var tabCommandTarget: WindowCommandTarget?
+}
+#endif
+
 extension FocusedValues {
     @Entry var homeLayout: Binding<GameCell.CellDisplayMode>?
 }
@@ -280,6 +286,9 @@ struct WindowCommandHost: ViewModifier {
                 .environment(\.attachedGameWindows, coordinator.attachedGames)
                 .background { CommandWindowReader(target: window).frame(width: 0, height: 0) }
                 .focusedSceneValue(\.windowNavigation, published)
+                #if !targetEnvironment(macCatalyst)
+                .environment(\.tabCommandTarget, published)
+                #endif
                 .onChange(of: state, initial: true) { _, new in
                     published = new.map {
                         WindowCommandTarget(window: window, nav: nav, stack: stack, ogs: ogs, state: $0)

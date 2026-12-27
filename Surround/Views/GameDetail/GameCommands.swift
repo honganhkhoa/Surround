@@ -149,6 +149,20 @@ struct PublishedGameCommands {
     let owner: UUID
     let target: GameCommandTarget
     let selection: GameCommandTarget.Selection
+
+    #if !targetEnvironment(macCatalyst)
+    /// Resolve again on key down. A sheet, a different tab or a text
+    /// insertion point can take focus while a key command is installed.
+    func escapeAction(in scene: WindowCommandTarget?) -> (() -> Void)? {
+        guard let scene, !selection.editing, scene.state.accountID == selection.account,
+              selection.zen || selection.actions.contains(.clear),
+              target.accepts(selection, in: scene, needsBoardFocus: true) else { return nil }
+        if selection.actions.contains(.clear) {
+            return { target.controls.perform(.clear) }
+        }
+        return { target.toolbar.setZen(false) }
+    }
+    #endif
 }
 
 /// The iPad's tabs each have their own UIHostingController. Their focused
