@@ -1211,6 +1211,41 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.screenshotPrimaryGameID), in: app)
     }
 
+    #if targetEnvironment(macCatalyst)
+    func testMacBackAndProfileGamePicksStayWithTheirGameWindow() throws {
+        typealias Contract = SurroundUITestContract
+        let ids = Contract.AccessibilityID.self
+        let app = launchProfileContent()
+        let game = Contract.screenshotPrimaryGameID
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let home = scenes.containing(.any, identifier: ids.screenHome)
+        let board = scenes.containing(.any, identifier: ids.gameDetail(game))
+        let profile = scenes.containing(.any, identifier: ids.profileLoaded)
+        let row = elementAfterScrolling(ids.homeGame(game), in: app)
+        let open = openProfileContextMenu(for: row, expecting: ids.gameMenuWindow(game),
+                                          title: "Open in New Window", in: app)
+        open.click()
+        XCTAssertTrue(pollUntil(timeout: 12) { scenes.count == 2 && home.count == 1 && board.count == 1 })
+        let avatar = ids.profileBannerAvatarEntry(Contract.profileFixtureOpponentID)
+        tap(avatar, in: app, matching: .button)
+        assertLoadedProfile(named: "CopperKoi", in: app)
+        app.typeKey("[", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            scenes.count == 2 && home.count == 1 && profile.count == 0 && board.count == 1
+        })
+        tap(avatar, in: app, matching: .button)
+        assertLoadedProfile(named: "CopperKoi", in: app)
+        let related = try XCTUnwrap(Contract.profileFixtureActiveGameIDs.first)
+        let other = scenes.containing(.any, identifier: ids.gameDetail(related))
+        let active = revealProfileControl(ids.profileActiveGame(related), in: app)
+        tap(active, description: "Open another game from a dedicated window", in: app)
+        XCTAssertTrue(pollUntil(timeout: 12) {
+            scenes.count == 3 && home.count == 1 && profile.count == 1 && other.count == 1
+        })
+        keepWindowScreenshots("A related game leaves Home and the player profile in place", in: app)
+    }
+    #endif
+
     func testGameRowOpenActionsKeepHomeAsTheOrigin() throws {
         #if !targetEnvironment(macCatalyst)
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Mac and iPad row actions")
