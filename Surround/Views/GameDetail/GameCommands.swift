@@ -174,6 +174,160 @@ struct PublishedGameCommands {
     #endif
 }
 
+#if !targetEnvironment(macCatalyst)
+@MainActor
+final class IPadBoardKeys {
+    // Unmodified arrows and Escape normally reach the iPad focus system
+    // before the Game menu. Give only the visible board's available keys
+    // priority. A text editor or a sheet can take focus after registration.
+    private weak var controller: UIViewController?
+    private var boardKeys = [BoardKey: UIKeyCommand]()
+    private var board: PublishedGameCommands?
+    private var commandTarget: WindowCommandTarget?
+
+    private enum BoardKey: Hashable {
+        case escape
+        case step(AnalysisNavigation.Step)
+
+        @MainActor
+        var input: String? {
+            switch self {
+            case .escape: UIKeyCommand.inputEscape
+            case .step(.previous), .step(.first): UIKeyCommand.inputLeftArrow
+            case .step(.next), .step(.live): UIKeyCommand.inputRightArrow
+            case .step(.previousBranch): UIKeyCommand.inputUpArrow
+            case .step(.nextBranch): UIKeyCommand.inputDownArrow
+            case .step(.fork): nil
+            }
+        }
+
+        var modifiers: UIKeyModifierFlags {
+            switch self {
+            case .step(.first), .step(.live): .command
+            default: []
+            }
+        }
+    }
+
+    func remove() {
+        for command in boardKeys.values { controller?.removeKeyCommand(command) }
+        boardKeys.removeAll()
+        controller = nil
+        board = nil
+        commandTarget = nil
+    }
+
+    func update(_ game: PublishedGameCommands?, in scene: WindowCommandTarget?,
+                on controller: UIViewController, action: Selector) {
+        if controller !== self.controller { remove() }
+        self.controller = controller
+        board = game
+        commandTarget = scene
+        var needed = Set<BoardKey>()
+        if let state = game?.selection, !state.editing, scene != nil {
+            if state.zen || state.actions.contains(.clear) { needed.insert(.escape) }
+            for step in AnalysisNavigation.Step.menuOrder where state.steps.contains(step) {
+                needed.insert(.step(step))
+            }
+        }
+        for (key, command) in boardKeys where !needed.contains(key) {
+            controller.removeKeyCommand(command)
+            boardKeys.removeValue(forKey: key)
+        }
+        for key in needed where boardKeys[key] == nil {
+            guard let input = key.input else { continue }
+            let command = UIKeyCommand(input: input, modifierFlags: key.modifiers, action: action)
+            command.wantsPriorityOverSystemBehavior = true
+            command.allowsAutomaticMirroring = false
+            boardKeys[key] = command
+            controller.addKeyCommand(command)
+        }
+    }
+
+    func resolve(_ sender: Any?) -> (() -> Void)? {
+        guard let command = sender as? UIKeyCommand, let board, let controller,
+              controller.viewIfLoaded?.window === commandTarget?.window.window,
+              let key = boardKeys.first(where: {
+                  $0.value.input == command.input && $0.value.modifierFlags == command.modifierFlags
+              })?.key else { return nil }
+        switch key {
+        case .escape: return board.escapeAction(in: commandTarget)
+        case .step(let step): return board.analysisAction(step, in: commandTarget)
+        }
+    }
+}
+
+/// A separate game scene has no tab controller. Its SwiftUI root owns the
+/// same priority commands, leaving keyboard focus on the board or its editor.
+private struct GameWindowKeys: UIViewRepresentable {
+    let game: PublishedGameCommands?
+    let scene: WindowCommandTarget
+
+    final class Anchor: UIView {
+        // UIKit sends the action up the responder chain to that window.
+        // Neither a command nor a closed scene should keep an anchor alive.
+        static let owners = NSMapTable<UIWindow, Anchor>.weakToWeakObjects()
+        let keys = IPadBoardKeys()
+        var game: PublishedGameCommands?
+        var scene: WindowCommandTarget?
+
+        override func willMove(toWindow next: UIWindow?) {
+            if let window, window !== next { detach() }
+            super.willMove(toWindow: next)
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            update()
+        }
+
+        func detach() {
+            keys.remove()
+            if let window, Self.owners.object(forKey: window) === self {
+                Self.owners.removeObject(forKey: window)
+            }
+        }
+
+        func update() {
+            guard let window, let controller = window.rootViewController, let scene,
+                  scene.nav.gameWindow != nil, let game, game.target.nav === scene.nav else {
+                detach()
+                return
+            }
+            if let previous = Self.owners.object(forKey: window), previous !== self {
+                previous.detach()
+            }
+            Self.owners.setObject(self, forKey: window)
+            keys.update(game, in: scene, on: controller, action: #selector(UIWindow.surroundGameKey(_:)))
+        }
+    }
+
+    func makeUIView(context: Context) -> Anchor {
+        let view = Anchor()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: Anchor, context: Context) {
+        view.game = game
+        view.scene = scene
+        view.update()
+    }
+
+    static func dismantleUIView(_ view: Anchor, coordinator: Void) {
+        view.detach()
+        view.game = nil
+        view.scene = nil
+    }
+}
+
+private extension UIWindow {
+    @objc func surroundGameKey(_ sender: UIKeyCommand) {
+        GameWindowKeys.Anchor.owners.object(forKey: self)?.keys.resolve(sender)?()
+    }
+}
+#endif
+
 /// The iPad's tabs each have their own UIHostingController. Their focused
 /// values don't reach the scene that installed the Game menu. Publish only
 /// the selected tab's visible game on the SwiftUI side of that boundary.
@@ -190,6 +344,9 @@ struct IPadGameCommandHost: ViewModifier {
 struct GameCommandFocus: ViewModifier {
     let target: GameCommandTarget?
     @Environment(\.hostedGameCommands) private var hosted
+    #if !targetEnvironment(macCatalyst)
+    @Environment(\.tabCommandTarget) private var scene
+    #endif
     @State private var owner = UUID()
     @State private var published: PublishedGameCommands?
     @State private var appeared = false
@@ -210,6 +367,14 @@ struct GameCommandFocus: ViewModifier {
             let selection = appeared ? target?.selection : nil
             content
                 .focusedSceneValue(\.gameCommands, published)
+                #if !targetEnvironment(macCatalyst)
+                .background {
+                    if let scene, scene.nav.gameWindow != nil {
+                        GameWindowKeys(game: published, scene: scene)
+                            .frame(width: 0, height: 0)
+                    }
+                }
+                #endif
                 .onAppear { appeared = true }
                 .onChange(of: selection, initial: true) { _, value in
                     if let value, let target {

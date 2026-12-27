@@ -1897,7 +1897,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad window actions")
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
-        let app = launchApp(additionalLaunchArguments: [Contract.homeStatesLaunchArgument])
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument,
+        ], language: "en")
         let game = Contract.fixtureGameID
         let row = element(id.homeGame(game), in: app)
         let open = openProfileContextMenu(for: row, expecting: id.gameMenuWindow(game),
@@ -1910,6 +1912,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let board = element(id.gameBoard, in: app)
         let original = try XCTUnwrap(board.value as? String)
         keepScreenshot("iPad dedicated game window", in: app)
+        try checkAnalysisArrows(in: app)
         app.typeKey(.tab, modifierFlags: [.control])
         XCTAssertEqual(board.value as? String, original)
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: id.gameDetail(game)).firstMatch.exists)
