@@ -69,6 +69,11 @@ extension AppWindowCoordinator {
         guard Self.supportsGameWindows else { return }
         request(opening) { openWindow(id: GameWindowID.groupID, value: $0) }
     }
+
+    func show(_ id: GameWindowID, using openWindow: OpenWindowAction) {
+        guard Self.supportsGameWindows else { return }
+        requestGameWindow(id) { openWindow(id: GameWindowID.groupID, value: $0) }
+    }
 }
 
 struct OpenGameWindowButton: View {
@@ -190,8 +195,8 @@ private struct DetachedBoardStack: View {
                 let hub = AppWindowCoordinator.shared
                 if let game, let request = GameWindowRequest(game: game, accountID: account) {
                     hub.show(request, using: openWindow)
-                } else if !hub.focusGame(.game(id)) {
-                    openWindow(id: GameWindowID.groupID, value: GameWindowID.game(id))
+                } else {
+                    hub.show(.game(id), using: openWindow)
                 }
             }
         }

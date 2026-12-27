@@ -45,7 +45,13 @@ final class AppWindowCoordinator: ObservableObject {
     private var attachmentCount = 0
     private var mainRequest: UUID?
     private var entries: [UUID: Entry] = [:]
-    private var openings: [GameWindowID: GameWindowRequest] = [:]
+    /// A link may have only an ID. It still needs to reserve its scene
+    /// until UIKit attaches the window, just like a board handed over in memory.
+    private struct Launch {
+        let ticket: UUID
+        let handoff: GameWindowRequest?
+    }
+    private var openings: [GameWindowID: Launch] = [:]
     private(set) var waiting: AppRoute?
     @Published private(set) var attachedGames: [UUID: GameWindowID] = [:]
 
@@ -79,7 +85,12 @@ final class AppWindowCoordinator: ObservableObject {
     }
 
     func connect(_ navigation: NavigationService, owner: UUID, activate: @escaping () -> Void) {
-        if navigation.gameWindow == nil { mainRequest = nil }
+        if let game = navigation.gameWindow {
+            // A move still needs a receipt from the board itself.
+            if openings[game]?.handoff == nil { openings[game] = nil }
+        } else {
+            mainRequest = nil
+        }
         entries = entries.filter { $0.value.navigation != nil }
         let id = navigation.announcerWindow
         let order: Int
@@ -101,6 +112,12 @@ final class AppWindowCoordinator: ObservableObject {
     func disconnect(_ window: UUID, owner: UUID) {
         guard let entry = entries[window], entry.owner == owner else { return }
         entries[window] = nil
+        if let game = entry.navigation?.gameWindow,
+           !entries.values.contains(where: { $0.navigation?.gameWindow == game }) {
+            // The recipient closed before acknowledging a handoff. A
+            // later window for the same game must never pop that source.
+            openings[game] = nil
+        }
         updateGameWindows()
         entry.navigation?.windowClosed()
     }
@@ -127,7 +144,7 @@ final class AppWindowCoordinator: ObservableObject {
     /// it will display the game. Settings can be a different window.
     func openLocalGame(_ route: AppRoute, in source: NavigationService, loaded: Game? = nil,
                        activate: () -> Void = {}, separately: (GameWindowID) -> Void) {
-        guard let id = route.ogsGameID, !focusGame(.game(id)) else { return }
+        guard let id = route.ogsGameID, !focusGame(.game(id)), openings[.game(id)] == nil else { return }
         switch source.placement(forGameLink: route) {
         case .current:
             break
@@ -152,12 +169,21 @@ final class AppWindowCoordinator: ObservableObject {
     /// and UIKit actually attaching its window. The timeout only releases
     /// the handoff. It can never carry out a delayed Back.
     func request(_ opening: GameWindowRequest, launch: (GameWindowID) -> Void) {
-        let id = opening.id, ticket = opening.ticket
+        requestWindow(opening.id, handoff: opening, launch: launch)
+    }
+
+    func requestGameWindow(_ id: GameWindowID, launch: (GameWindowID) -> Void) {
+        guard case .game(let number) = id, number > 0 else { return }
+        requestWindow(id, handoff: nil, launch: launch)
+    }
+
+    private func requestWindow(_ id: GameWindowID, handoff: GameWindowRequest?, launch: (GameWindowID) -> Void) {
         guard openings[id] == nil else { return }
         // An existing board may have its own study. Focus it, but never
         // close the source without a recipient for this particular request.
         if focusGame(id) { return }
-        openings[id] = opening
+        let ticket = handoff?.ticket ?? UUID()
+        openings[id] = Launch(ticket: ticket, handoff: handoff)
         launch(id)
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
             self?.cancel(id, ticket: ticket)
@@ -165,7 +191,7 @@ final class AppWindowCoordinator: ObservableObject {
     }
 
     func opening(_ id: GameWindowID, for account: Int?) -> GameWindowRequest? {
-        guard let opening = openings[id], opening.belongs(to: account) else { return nil }
+        guard let opening = openings[id]?.handoff, opening.belongs(to: account) else { return nil }
         return opening
     }
 

@@ -524,6 +524,65 @@ final class AppWindowCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testRepeatedGameLinksAndAMoveRequestLaunchOnlyOneWindow() throws {
+        let windows = AppWindowCoordinator(focus: .init())
+        let key = GameWindowID.game(58)
+        let linked = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 58))
+        let source = NavigationService()
+        var launches: [GameWindowID] = [], raised = 0, moves = 0
+        let move = try XCTUnwrap(GameWindowRequest(game: NavigationProbe.game(58), accountID: 7) { moves += 1 })
+        windows.requestGameWindow(.game(0)) { launches.append($0) }
+        windows.requestGameWindow(.demo(UUID())) { launches.append($0) }
+        windows.requestGameWindow(key) { launches.append($0) }
+        windows.requestGameWindow(key) { launches.append($0) }
+        windows.request(move) { launches.append($0) }
+        windows.openLocalGame(linked, in: source) { launches.append($0) }
+        XCTAssertNil(source.pendingGameOpen)
+        XCTAssertNil(windows.opening(key, for: 7), "A link never acquires a later move's handoff.")
+        XCTAssertEqual(launches, [key])
+
+        let scene = NavigationService(gameWindow: key), owner = UUID()
+        windows.connect(scene, owner: owner) { raised += 1 }
+        windows.requestGameWindow(key) { launches.append($0) }
+        XCTAssertEqual(raised, 1)
+        windows.disconnect(scene.announcerWindow, owner: owner)
+        windows.request(move) { launches.append($0) }
+        windows.requestGameWindow(key) { launches.append($0) }
+        XCTAssertEqual(launches, [key, key])
+        XCTAssertEqual(windows.opening(key, for: 7)?.ticket, move.ticket)
+        XCTAssertEqual(moves, 0)
+    }
+
+    @MainActor
+    func testRecipientClosingBeforeConfirmationReleasesTheRequestAndProtectsTheSource() throws {
+        let windows = AppWindowCoordinator(focus: .init())
+        let key = GameWindowID.game(59)
+        let board = NavigationProbe.game(59)
+        var finishes = 0, launches = 0
+        let first = try XCTUnwrap(GameWindowRequest(game: board, accountID: 7) { finishes += 1 })
+        windows.request(first) { _ in launches += 1 }
+        let recipient = NavigationService(gameWindow: key)
+        let oldOwner = UUID(), owner = UUID()
+        windows.connect(recipient, owner: oldOwner) {}
+        windows.connect(recipient, owner: owner) {}
+        windows.disconnect(recipient.announcerWindow, owner: oldOwner)
+        XCTAssertEqual(windows.opening(key, for: 7)?.ticket, first.ticket)
+        windows.disconnect(recipient.announcerWindow, owner: owner)
+        XCTAssertNil(windows.opening(key, for: 7))
+
+        let retry = try XCTUnwrap(GameWindowRequest(game: board, accountID: 7) { finishes += 10 })
+        windows.request(retry) { _ in launches += 1 }
+        let next = NavigationService(gameWindow: key)
+        windows.connect(next, owner: UUID()) {}
+        windows.confirm(key, ticket: first.ticket, in: next, account: 7)
+        windows.cancel(key, ticket: first.ticket)
+        XCTAssertEqual(finishes, 0)
+        windows.confirm(key, ticket: retry.ticket, in: next, account: 7)
+        XCTAssertEqual(launches, 2)
+        XCTAssertEqual(finishes, 10)
+    }
+
+    @MainActor
     func testOnlyTheAttachedWindowCanCompleteAMoveOnceForTheOpeningAccount() throws {
         let windows = AppWindowCoordinator(focus: .init())
         let game = NavigationProbe.game(23)

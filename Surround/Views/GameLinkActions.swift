@@ -149,7 +149,7 @@ struct GameLinkReceiver: ViewModifier {
         guard accepts, let route = link.route(ownGame: ogs.activeGames[link.gameID] != nil) else { return }
         AppWindowCoordinator.shared.openLocalGame(route, in: nav) { key in
             if AppWindowCoordinator.supportsGameWindows {
-                openWindow(id: GameWindowID.groupID, value: key)
+                AppWindowCoordinator.shared.show(key, using: openWindow)
             } else {
                 replacement = (route, destination)
             }

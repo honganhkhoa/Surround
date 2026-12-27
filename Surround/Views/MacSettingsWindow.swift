@@ -189,7 +189,7 @@ final class MacSettingsWindow {
                        let request = GameWindowRequest(game: board, accountID: account) {
                         AppWindowCoordinator.shared.show(request, using: openWindow)
                     } else {
-                        openWindow(id: GameWindowID.groupID, value: key)
+                        AppWindowCoordinator.shared.show(key, using: openWindow)
                     }
                 }
             }
