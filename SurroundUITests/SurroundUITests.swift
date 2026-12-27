@@ -1271,6 +1271,20 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         tap(edit, description: "Edit the first preferred setting", in: app)
         XCTAssertTrue(app.navigationBars["Edit preferred setting"].exists(within: 10))
         let editor = element(SurroundUITestContract.AccessibilityID.screenCustomGame, in: app, matching: .scrollView)
+        #if !targetEnvironment(macCatalyst)
+        if editor.frame.width >= 720 {
+            let id = SurroundUITestContract.AccessibilityID.self
+            let board = element(id.customGameBoardSize, in: app, matching: .segmentedControl)
+            let speed = element(id.customGameSpeed, in: app, matching: .segmentedControl)
+            let first = board.frame
+            let second = speed.frame
+            XCTAssertFalse(first.isEmpty || second.isEmpty)
+            XCTAssertLessThan(first.maxX, second.minX)
+            XCTAssertTrue(first.minY < second.maxY && second.minY < first.maxY,
+                          "The board and time controls should share a row in a wide editor.")
+            keepScreenshot("Preferred setting – board and clock together", in: app)
+        }
+        #endif
 
         let advancedRules = app.buttons["Advanced rules settings"].firstMatch
         XCTAssertTrue(advancedRules.exists(within: 10))

@@ -29,6 +29,8 @@ struct CustomGameForm: View {
     let mode: Mode
     private let onChallengeCreated: (() -> Void)?
     private let onChooseOpponent: (() -> Void)?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var previewHeight: CGFloat = 0
     @StateObject private var draft: ChallengeDraft
     #if targetEnvironment(macCatalyst)
     @FocusState private var editingName: Bool
@@ -256,18 +258,24 @@ struct CustomGameForm: View {
                 Text("Custom size", comment: "refers to custom board sizes").tag(false)
             }
             .pickerStyle(SegmentedPickerStyle())
+            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.customGameBoardSize)
             .disabled(draft.isRanked)
-            HStack(alignment: .top) {
+            let fields = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: 10))
+                : AnyLayout(HStackLayout(spacing: 14))
+            fields {
                 BoardView(boardPosition: BoardPosition(width: draft.boardWidth, height: draft.boardHeight))
-                    .aspectRatio(1, contentMode: .fill)
-                VStack(alignment: .leading, spacing: 0) {
+                    .aspectRatio(1, contentMode: .fit)
+                    .frame(maxWidth: 144)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 10) {
                     boardSizeControl(Text("Width"), .width)
-                    Spacer().frame(height: 10)
                     Divider()
-                    Spacer().frame(height: 10)
                     boardSizeControl(Text("Height"), .height)
                 }
+                .frame(maxWidth: 260)
             }
+            .frame(maxWidth: .infinity)
             if draft.isRanked {
                 (Text("**Custom** board sizes are not available in **ranked** games."))
                     .font(.caption)
@@ -528,13 +536,18 @@ struct CustomGameForm: View {
             )
     }
 
-    @ViewBuilder
-    var scrollContent: some View {
-        VStack(alignment: .leading) {
+    private func scrollContent(width: CGFloat) -> some View {
+        // Keep both groups mounted when a window crosses the two-column width.
+        let boardAndClock = width >= 680 && dynamicTypeSize <= .xLarge
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+        return VStack(alignment: .leading, spacing: 12) {
             gameTypeOptions
             opponentOptions
-            boardSizeOptions
-            gameSpeedOptions
+            boardAndClock {
+                boardSizeOptions.frame(maxWidth: .infinity)
+                gameSpeedOptions.frame(maxWidth: .infinity)
+            }
             rulesOptions
             otherOptions
             #if !targetEnvironment(macCatalyst)
@@ -549,6 +562,10 @@ struct CustomGameForm: View {
                 EmptyView()
             }
         }
+        #if targetEnvironment(macCatalyst)
+        .groupBoxStyle(MacGameSetupGroupStyle())
+        #endif
+        .frame(maxWidth: 720)
         .padding()
     }
 
@@ -595,18 +612,34 @@ struct CustomGameForm: View {
     }
     #endif
 
+    private var preferredPreview: some View {
+        previewSection
+            .frame(maxWidth: 720)
+            .padding()
+            .frame(maxWidth: .infinity)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(Color(.systemGray6).shadow(radius: 2))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                previewHeight = $0
+            }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            if isPreferredSettingMode {
-                previewSection
-                    .padding()
-                    .background(Color(.systemGray6).shadow(radius: 2))
+            GeometryReader { viewport in
+                // Long names, warning lists and large text can fill a short
+                // window. Let the summary scroll before it crowds out the form.
+                let pinned = isPreferredSettingMode && previewHeight <= viewport.size.height * 0.4
+                VStack(spacing: 0) {
+                    if pinned { preferredPreview }
+                    ScrollView {
+                        if isPreferredSettingMode && !pinned { preferredPreview }
+                        scrollContent(width: viewport.size.width)
+                    }
+                    .disabled(saveSettingCancellable != nil || challengeCreatingCancellable != nil)
+                    .scrollDismissesKeyboard(.interactively)
+                }
             }
-            ScrollView {
-                scrollContent
-            }
-            .disabled(saveSettingCancellable != nil || challengeCreatingCancellable != nil)
-            .scrollDismissesKeyboard(.interactively)
             #if targetEnvironment(macCatalyst)
             macActions
             #endif
@@ -640,6 +673,26 @@ struct CustomGameForm: View {
         )
     }
 }
+
+#if targetEnvironment(macCatalyst)
+private struct MacGameSetupGroupStyle: GroupBoxStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            configuration.label
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            MacFormGroup {
+                VStack(alignment: .leading, spacing: 8) {
+                    configuration.content
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            }
+        }
+    }
+}
+#endif
 
 #if DEBUG
 private func customGameFormPreview(
