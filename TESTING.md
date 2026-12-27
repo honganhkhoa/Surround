@@ -1139,11 +1139,13 @@ The Mac game and form checks also run offline.
 -only-testing:SurroundUITests/SurroundUITests/testMacPublicGamesLaunchesWithIncreasedContrast \
 -only-testing:SurroundUITests/SurroundUITests/testMacPanelDirectionsAndChatUseFrenchLabels \
 -only-testing:SurroundUITests/SurroundUITests/testMacStoreMenuKeepsOneFooterAcrossPages \
+-only-testing:SurroundUITests/SurroundUITests/testMacLiveClockPrecedesTheLapsedThemeAndItsPurchaseOptions \
+-only-testing:SurroundUITests/SurroundUITests/testMacOwnedThemeShowsTheActualSavedChoice \
 -only-testing:SurroundUITests/SurroundUITests/testMacDemoTravelsWithItsBoardAndReturnsToHome \
 -only-testing:SurroundUITests/ActivityConversationUITests/testMacMessageToolsStayInTheToolbarAndSearchKeepsTheDraft
 ```
 
-The store journey visits Themes and Support in both directions and checks the controls in the footer. It never starts a purchase or restore. The demo journey resizes a window with a stone waiting for Submit, then plays, undoes and clears the local board. In the game layout journey, opening Analysis along the bottom and swapping the panels must survive a resize. Reopening a game should remember the chosen panel positions.
+The store journeys visit Themes and Support in both directions and check the controls in the footer. After a tier ends, Home keeps the live clock above the notice and opens the individual theme from it. An owned theme’s page shows the saved game theme even if a different one is selected. These offline checks never start a purchase or restore. The demo journey resizes a window with a stone waiting for Submit, then plays, undoes and clears the local board. In the game layout journey, opening Analysis along the bottom and swapping the panels must survive a resize. Reopening a game should remember the chosen panel positions.
 
 The drag check starts from the panel heading. Releasing Chat over the center leaves the board alone. Dragging it to the left preserves an unsubmitted stone. Moving Analysis to the bottom and then to the occupied left side brings Chat to the right. Right-click a heading to choose a position without dragging. The Game Layout popover and View menu use the same positions.
 

@@ -3221,6 +3221,43 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         element(id.screenHome, in: app)
     }
 
+    func testMacLiveClockPrecedesTheLapsedThemeAndItsPurchaseOptions() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.homeStatesLaunchArgument,
+            Contract.themeAccessLaunchArgument, "lapsed:frostPine",
+        ], size: CGSize(width: 1040, height: 700))
+        let live = element(id.homeGame(Contract.fixtureGameID), in: app, matching: .button)
+        let notice = element(id.themeLapseCard, in: app)
+        XCTAssertLessThanOrEqual(live.frame.maxY, notice.frame.minY)
+        keepWindowScreenshots("Home – the live clock above the expired tier", in: app)
+        click(element(id.themeLapseDetails, in: app), name: "View Frost & Pine")
+        element(id.screenThemePage, in: app)
+        element(id.themeBuy, in: app)
+        element(id.themeTryDemo, in: app)
+        click(element(id.themeSheetDone, in: app), name: "Done")
+        XCTAssertTrue(pollUntil(timeout: 5) { !notice.exists && live.exists })
+    }
+
+    func testMacOwnedThemeShowsTheActualSavedChoice() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.themeAccessLaunchArgument, "owns:frostPine",
+            Contract.themeLaunchArgument, "rakedGarden",
+            Contract.themePageLaunchArgument, "frostPine",
+            Contract.catalystWindowSizeLaunchArgument, "1180x760",
+        ])
+        element(id.screenThemePage, in: app)
+        let holding = element(id.themeHolding, in: app)
+        let saved = element(id.themeSavedSelection, in: app)
+        XCTAssertTrue(holding.label.contains("Frost & Pine"))
+        XCTAssertTrue(saved.label.contains("Raked Garden") || (saved.value as? String) == "Raked Garden")
+        XCTAssertFalse(app.buttons[id.themeBuy].exists)
+        keepWindowScreenshots("Owned theme – the saved game theme can differ", in: app)
+    }
+
     func testMacStoreMenuKeepsOneFooterAcrossPages() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

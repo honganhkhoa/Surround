@@ -627,23 +627,27 @@ struct HomeView: View {
     private var liveTitle: String { String(localized: "Live games", comment: "Homeview") }
     #endif
 
+    private var themeLapseNotice: some View {
+        ThemeLapseCard {
+            #if targetEnvironment(macCatalyst)
+            nav.showMacStore(.support)
+            #else
+            showingSupporterTiers = true
+            #endif
+        }
+        .frame(maxWidth: usesBands ? HomeLayout.newGameMaximumWidth : .infinity, alignment: .leading)
+    }
+
     var activeGamesView: some View {
         let isFirstLoad = !hasActiveItems && ogs.isLoadingOverview
         let isFirstRun = !hasActiveItems && !ogs.isLoadingOverview
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                // After a theme in use locked again: why Home is back on Classic.
-                // The card brings its own space above, so none is left when
-                // there is no card.
-                ThemeLapseCard {
-                    #if targetEnvironment(macCatalyst)
-                    nav.showMacStore(.support)
-                    #else
-                    showingSupporterTiers = true
-                    #endif
-                }
-                .frame(maxWidth: usesBands ? HomeLayout.newGameMaximumWidth : .infinity, alignment: .leading)
-                #if !targetEnvironment(macCatalyst)
+                #if targetEnvironment(macCatalyst)
+                // Keep the live clocks above the notice when time matters.
+                if ogs.liveGames.isEmpty { themeLapseNotice }
+                #else
+                themeLapseNotice
                 newGameCapsule
                     .frame(maxWidth: usesBands ? HomeLayout.newGameMaximumWidth : .infinity, alignment: .leading)
                     .padding(.top, 8)
@@ -665,6 +669,9 @@ struct HomeView: View {
                     }
                     gameSection(liveTitle,
                                 games: ogs.liveGames, context: .live)
+                    #if targetEnvironment(macCatalyst)
+                    if !ogs.liveGames.isEmpty { themeLapseNotice }
+                    #endif
                     gameSection(String(localized: "Your move", comment: "Status indicating that it is the player's turn to move."),
                                 games: userTurnGames, context: .userTurn,
                                 emptyText: String(localized: "No correspondence games on your turn"))

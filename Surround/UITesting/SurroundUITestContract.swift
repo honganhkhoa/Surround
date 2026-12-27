@@ -1266,6 +1266,8 @@ enum SurroundUITestContract {
         static let themeLapseLine = "theme.lapseLine"
         /// Home's card after a theme in use locked again.
         static let themeLapseCard = "home.themeLapse"
+        static let themeLapseDetails = "home.themeLapse.details"
+        static let themeSavedSelection = "theme.savedSelection"
 
         static func homeGame(_ id: Int) -> String {
             "home.game.\(id)"

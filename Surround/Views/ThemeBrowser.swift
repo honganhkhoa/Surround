@@ -703,6 +703,8 @@ struct ThemePageView: View {
     @Environment(\.demoGames) private var demoGames
     #if targetEnvironment(macCatalyst)
     @Environment(\.openMacDemo) private var openMacDemo
+    @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
+    private var savedThemeID = SurroundTheme.standard.rawValue
     #endif
 
     private var state: ThemePurchaseState { store.purchaseState(for: theme) }
@@ -893,6 +895,19 @@ struct ThemePageView: View {
                     }
                     .font(.headline)
                     .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.themeHolding)
+                    #if targetEnvironment(macCatalyst)
+                    // A purchase, a restore and a tier can leave different
+                    // selections. Read the game's saved choice in every case.
+                    LabeledContent {
+                        Text(verbatim: SurroundTheme.current(storedID: savedThemeID).pickerTheme.title)
+                            .fontWeight(.semibold)
+                    } label: {
+                        Text("Your theme")
+                    }
+                    .font(.subheadline)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.themeSavedSelection)
+                    #endif
                     Text("Change your theme any time in Appearance.", comment: "Under the heading that a theme is the person's")
                         .font(.subheadline)
                 }
@@ -1031,6 +1046,9 @@ struct ThemePageDebugOpener: ViewModifier {
 /// for as long as the theme stays locked.
 struct ThemeLapseCard: View {
     @ObservedObject var store: SurroundService
+    #if targetEnvironment(macCatalyst)
+    @EnvironmentObject private var nav: NavigationService
+    #endif
     @AppStorage(SettingKey<LostTheme>.lostTheme.name, store: userDefaults)
     private var lostThemeData: Data?
     /// The card is gone once it has been answered, so its host shows the tiers.
@@ -1064,6 +1082,23 @@ struct ThemeLapseCard: View {
                     .frame(minHeight: 30)
             }
             .buttonStyle(.borderedProminent)
+            #if targetEnvironment(macCatalyst)
+            if let theme = lost.theme {
+                Button {
+                    guard nav.canPresentMacSheet else { return }
+                    nav.showMacStore(.theme(theme.pickerTheme))
+                    markAnnounced()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(verbatim: theme.title)
+                        Image(systemName: "chevron.forward").accessibilityHidden(true)
+                    }
+                    .frame(minHeight: 30)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.themeLapseDetails)
+            }
+            #endif
         }
         Button {
             withAnimation { markAnnounced() }
