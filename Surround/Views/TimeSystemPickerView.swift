@@ -233,6 +233,7 @@ struct TimeControlAdjustmentSteppers: View {
 }
 
 struct TimeSystemPickerView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var blitzTimeControl: Binding<TimeControl>
     var liveTimeControl: Binding<TimeControl>
     var correspondenceTimeControl: Binding<TimeControl>
@@ -267,7 +268,7 @@ struct TimeSystemPickerView: View {
         let defaultOptions = finalTimeControlSpeed.defaultTimeOptions
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Picker(selection: $timeControlSpeed.animation(), label: Text("Game speed")) {
+                Picker(selection: $timeControlSpeed.animation(reduceMotion ? nil : .default), label: Text("Game speed")) {
                     Text("Live").tag(TimeControlSpeed.live)
                     Text("Correspondence").tag(TimeControlSpeed.correspondence)
                 }
@@ -289,7 +290,7 @@ struct TimeSystemPickerView: View {
                 ForEach(defaultOptions.indices, id: \.self) { index in
                     VStack(alignment: .leading, spacing: 0) {
                         Button(action: {
-                            withAnimation {
+                            withAnimation(reduceMotion ? nil : .default) {
                                 finalTimeControl.wrappedValue = defaultOptions[index].timeControlObject
                             }
                         }) {

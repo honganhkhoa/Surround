@@ -306,6 +306,7 @@ struct GameThemeSettings: View {
 /// else the theme applies stays a Settings choice; with Games only, Home keeps
 /// Classic, so the popover says why it does not change.
 struct HomeAppearanceOptions: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var displayMode: GameCell.CellDisplayMode
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
     private var themeID = SurroundTheme.standard.rawValue
@@ -330,7 +331,7 @@ struct HomeAppearanceOptions: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Display mode")
                     .font(.subheadline.weight(.semibold))
-                Picker(selection: $displayMode.animation()) {
+                Picker(selection: $displayMode.animation(reduceMotion ? nil : .default)) {
                     Text("Compact").tag(GameCell.CellDisplayMode.compact)
                     Text("Large").tag(GameCell.CellDisplayMode.full)
                 } label: {

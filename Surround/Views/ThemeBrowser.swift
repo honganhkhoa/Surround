@@ -1045,6 +1045,7 @@ struct ThemePageDebugOpener: ViewModifier {
 /// Says once why Surround is back on Classic. The pickers keep their own line
 /// for as long as the theme stays locked.
 struct ThemeLapseCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var store: SurroundService
     #if targetEnvironment(macCatalyst)
     @EnvironmentObject private var nav: NavigationService
@@ -1101,7 +1102,7 @@ struct ThemeLapseCard: View {
             #endif
         }
         Button {
-            withAnimation { markAnnounced() }
+            withAnimation(reduceMotion ? nil : .default) { markAnnounced() }
         } label: {
             // A key of its own: "Dismiss" also answers an alert, where some
             // languages say "No" or "Cancel".

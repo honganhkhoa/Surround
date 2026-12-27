@@ -114,6 +114,7 @@ struct RengoPlayerCard: View {
 }
 
 struct RengoPlayersDetail: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var ogs: OGSService
     var challenge: any OGSChallenge
     
@@ -220,15 +221,16 @@ struct RengoPlayersDetail: View {
                         }.padding(.trailing, -16)
                     }
                 }
-                .animation(.easeInOut, value: challenge.game.rengoWhiteTeam)
-                .animation(.easeInOut, value: challenge.game.rengoBlackTeam)
-                .animation(.easeInOut, value: challenge.game.rengoNominees)
+                .animation(reduceMotion ? nil : .easeInOut, value: challenge.game.rengoWhiteTeam)
+                .animation(reduceMotion ? nil : .easeInOut, value: challenge.game.rengoBlackTeam)
+                .animation(reduceMotion ? nil : .easeInOut, value: challenge.game.rengoNominees)
             }
         }
     }
 }
 
 struct RengoActions: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var challenge: OGSSeekgraphChallenge
     @EnvironmentObject var ogs: OGSService
     @State var ogsRequestCancellable: AnyCancellable?
@@ -304,7 +306,7 @@ struct RengoActions: View {
                 guard ActivityModel.isRealtime(
                     challenge.game.timeControl, width: challenge.game.width, height: challenge.game.height
                 ) else { return }
-                withAnimation {
+                withAnimation(reduceMotion ? nil : .default) {
                     if let route = AppRoute(
                         rootView: .home,
                         ogsGameID: newGameId
@@ -386,6 +388,7 @@ struct RengoActions: View {
 }
 
 struct ChallengeCell: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject var nav: NavigationService
     @Environment(\.openPlayerProfile) private var openPlayerProfile
@@ -490,7 +493,7 @@ struct ChallengeCell: View {
                 guard challenge.challenged == nil || ActivityModel.isRealtime(
                     challenge.game.timeControl, width: challenge.game.width, height: challenge.game.height
                 ) else { return }
-                withAnimation {
+                withAnimation(reduceMotion ? nil : .default) {
                     if let route = AppRoute(
                         rootView: .home,
                         ogsGameID: newGameId

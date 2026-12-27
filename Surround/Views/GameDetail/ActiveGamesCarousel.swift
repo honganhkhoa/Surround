@@ -12,6 +12,7 @@ import Combine
 /// ringed. It has no heading of its own: in the in-game control's popover it
 /// sits above Activity's sections, whose Live games already says what it is.
 struct ActiveGamesCarousel: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var currentGame: Binding<Game?>
     @Namespace var selectingGame
     var activeGames: [Game]
@@ -35,7 +36,7 @@ struct ActiveGamesCarousel: View {
             selectionRingPadding: selectionRingPadding,
             selectionNamespace: selectingGame
         ) {
-            withAnimation {
+            withAnimation(reduceMotion ? nil : .default) {
                 discardNextScrollTarget = true
                 if let switchGame {
                     switchGame(game)
@@ -67,7 +68,7 @@ struct ActiveGamesCarousel: View {
                             discardNextScrollTarget = false
                         } else {
                             DispatchQueue.main.async {
-                                withAnimation {
+                                withAnimation(reduceMotion ? nil : .default) {
                                     scrollView.scrollTo(target)
                                 }
                             }

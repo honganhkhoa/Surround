@@ -8,6 +8,7 @@ import URLImage
 import Combine
 
 struct CustomGameForm: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject var nav: NavigationService
     @EnvironmentObject private var stackRouter: StackRouter
@@ -131,7 +132,7 @@ struct CustomGameForm: View {
     }
     
     func revertToStandardTimeSetting() {
-        withAnimation {
+        withAnimation(reduceMotion ? nil : .default) {
             draft.blitzTimeControl = TimeControlSpeed.blitz.defaultTimeOptions[0].timeControlObject
             draft.liveTimeControl = TimeControlSpeed.live.defaultTimeOptions[0].timeControlObject
             draft.correspondenceTimeControl = TimeControlSpeed.correspondence.defaultTimeOptions[0].timeControlObject
@@ -165,7 +166,7 @@ struct CustomGameForm: View {
     
     var opponentRankOptions: some View {
         Group {
-            Toggle(isOn: $draft.rankRestricted.animation()) {
+            Toggle(isOn: $draft.rankRestricted.animation(reduceMotion ? nil : .default)) {
                 Text("Restrict opponent rank")
                     .font(.subheadline)
             }
@@ -186,7 +187,7 @@ struct CustomGameForm: View {
         GroupBox(label: Text("Opponent")) {
             if !isPreferredSettingMode {
                 if !isRematchMode {
-                    Picker(selection: $draft.isOpen.animation(), label: Text("Is open")) {
+                    Picker(selection: $draft.isOpen.animation(reduceMotion ? nil : .default), label: Text("Is open")) {
                         Text("Open", comment: "Opponent section of NewGameView, 'Open' here means anyone").tag(true)
                         Text("vs. Friend", comment: "Opponent section of NewGameView").tag(false)
                     }.pickerStyle(SegmentedPickerStyle())
@@ -302,7 +303,7 @@ struct CustomGameForm: View {
     
     var boardSizeOptions: some View {
         GroupBox(label: Text("Board size")) {
-            Picker(selection: $draft.standardBoardSize.animation(), label: Text("Standard board size")) {
+            Picker(selection: $draft.standardBoardSize.animation(reduceMotion ? nil : .default), label: Text("Standard board size")) {
                 Text("Standard size", comment: "refers to standard board sizes").tag(true)
                 Text("Custom size", comment: "refers to custom board sizes").tag(false)
             }
@@ -358,7 +359,7 @@ struct CustomGameForm: View {
     
     var gameSpeedOptions: some View {
         GroupBox(label: Text("Game speed")) {
-            Picker(selection: $draft.timeControlSpeed.animation(), label: Text("Game speed")) {
+            Picker(selection: $draft.timeControlSpeed.animation(reduceMotion ? nil : .default), label: Text("Game speed")) {
                 Text("Live").tag(TimeControlSpeed.live)
                 Text("Correspondence").tag(TimeControlSpeed.correspondence)
             }
@@ -478,7 +479,7 @@ struct CustomGameForm: View {
         }
         .onChange(of: draft.isRanked) { _, newValue in
             if newValue {
-                withAnimation {
+                withAnimation(reduceMotion ? nil : .default) {
                     updateForRankedGames()
                 }
             }

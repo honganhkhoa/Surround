@@ -8,6 +8,7 @@
 import SwiftUI
 
 struct RulesPickerView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var rulesSet: OGSRule
     @Binding var komi: Double
     @State var standardKomi = true
@@ -17,7 +18,7 @@ struct RulesPickerView: View {
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(OGSRule.allCases, id: \.self) { rule in
-                    Button(action: { withAnimation { rulesSet = rule }}) {
+                    Button(action: { withAnimation(reduceMotion ? nil : .default) { rulesSet = rule }}) {
                         HStack {
                             Text(rule.fullName).bold()
                             Spacer()
@@ -30,7 +31,7 @@ struct RulesPickerView: View {
                     }
                     if rulesSet == rule {
                         VStack(spacing: 0) {
-                            Toggle(isOn: $standardKomi.animation()) {
+                            Toggle(isOn: $standardKomi.animation(reduceMotion ? nil : .default)) {
                                 if standardKomi {
                                     Text("Standard komi: **\(komi, specifier: "%.1f")**")
                                         .font(.subheadline)
@@ -66,7 +67,7 @@ struct RulesPickerView: View {
         .navigationBarTitle("Advanced rules settings")
         .onChange(of: standardKomi) { _, value in
             if value {
-                withAnimation {
+                withAnimation(reduceMotion ? nil : .default) {
                     komi = rulesSet.defaultKomi
                 }
             }

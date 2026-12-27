@@ -30,6 +30,7 @@ struct MainActionButton: View {
 }
 
 struct OpenChallengesForm: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var ogs: OGSService
     @Environment(\.colorScheme) private var colorScheme
     var eligibleOpenChallenges: [OGSSeekgraphChallenge] {
@@ -99,7 +100,7 @@ struct OpenChallengesForm: View {
         return ScrollView {
             VStack(spacing: 0) {
                 Spacer().frame(height: 10)
-                Picker("Challenge type", selection: $challengeType.animation()) {
+                Picker("Challenge type", selection: $challengeType.animation(reduceMotion ? nil : .default)) {
                     Text("Standard 1v1 (\(standardCount))").tag(ChallengeType.standard)
                     Text("Rengo (\(rengoCount))", comment: "NewGameView  (rengoCount)").tag(ChallengeType.rengo)
                 }
@@ -143,7 +144,7 @@ struct OpenChallengesForm: View {
                     }
                 }
                 .padding(.horizontal)
-                .animation(.linear, value: self.challengeIds)
+                .animation(reduceMotion ? nil : .linear, value: self.challengeIds)
             } else if challengeType == .rengo {
                 VStack(spacing: 0) {
                     Text("A **rengo** game is played between two teams, one taking the Black stones and the other taking the White stones. Each player in a team must play in turn.")
@@ -186,7 +187,7 @@ struct OpenChallengesForm: View {
                     }
                 }
                 .padding(.horizontal)
-                .animation(.linear, value: self.rengoIds)
+                .animation(reduceMotion ? nil : .linear, value: self.rengoIds)
             }
         }
         .accessibilityIdentifier(
@@ -382,7 +383,7 @@ struct NewGameView: View {
                 .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.newGameRengoWaiting)
             }
             Spacer().frame(height: 10)
-            Picker(selection: $newGameOption.animation(), label: Text("New game option")) {
+            Picker(selection: $newGameOption.animation(reduceMotion ? nil : .default), label: Text("New game option")) {
                 Text("Quick match", comment: "NewGameView top Picker").tag(NewGameOption.quickMatch)
                 Text("Open (\(eligibleOpenChallengesCount))", comment: "NewGameView top Picker: open games offered by other players").tag(NewGameOption.openChallenges)
                 Text("Custom", comment: "NewGameView top Picker").tag(NewGameOption.custom)
