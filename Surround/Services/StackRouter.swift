@@ -518,6 +518,9 @@ final class StackRouter: ObservableObject {
     /// does: a game opened from a profile there closes the list and opens
     /// in the window instead of being pushed.
     var gameOpenOverride: ((Int) -> Void)?
+    /// A dedicated board is the root of its stack, without a game route.
+    /// Profiles can open another game without changing this window's identity.
+    var openRelatedGame: ((Int, Game?) -> Void)?
     /// The tab whose own stack this is; nil in a sheet, a cover or a
     /// popover. A game picked on a tab's stack takes the place of the opens
     /// that would replace it (`NavigationService.gameIsPicked(on:)`).
@@ -561,6 +564,12 @@ final class StackRouter: ObservableObject {
     /// `atHand` finds one. On a tab's own stack either is a pick on that tab.
     private func openGame(_ gameID: Int, using navigation: NavigationService, atHand: () -> Game?) {
         if let gameOpenOverride { return gameOpenOverride(gameID) }
+        if case .game(let current) = navigation.gameWindow, let openRelatedGame {
+            guard isActive else { return }
+            if gameID == current { reset(preserving: nil) }
+            else { openRelatedGame(gameID, atHand()) }
+            return
+        }
         if let route = routeShowing(gameID: gameID) {
             if let tabRoot { navigation.gameIsPicked(on: tabRoot) }
             returnTo(route)
@@ -1574,7 +1583,7 @@ struct AppNavigationStack<Content: View>: View {
 /// Boolean pushes use AppNavigationLink/appNavigationDestination for the
 /// same policy, but don't get a presented stack's size class: none of them
 /// changes its bar by it.
-private struct StackHost<Content: View>: View {
+struct StackHost<Content: View>: View {
     @EnvironmentObject private var nav: NavigationService
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
     private var gameThemeID = SurroundTheme.standard.rawValue

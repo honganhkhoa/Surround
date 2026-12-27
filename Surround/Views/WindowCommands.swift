@@ -187,6 +187,7 @@ struct WindowCommandState: Equatable {
 struct WindowCommandTarget {
     let window: CommandWindow
     let nav: NavigationService
+    let stack: StackRouter
     let ogs: OGSService
     let state: WindowCommandState
 
@@ -213,7 +214,7 @@ struct WindowCommandTarget {
 
     func pop() {
         guard isCurrent, let top = state.top else { return }
-        nav.goBack(from: top, in: state.root)
+        nav.goBack(from: top, in: state.root, gameStack: stack)
     }
 }
 
@@ -279,7 +280,9 @@ struct WindowCommandHost: ViewModifier {
                 .background { CommandWindowReader(target: window).frame(width: 0, height: 0) }
                 .focusedSceneValue(\.windowNavigation, published)
                 .onChange(of: state, initial: true) { _, new in
-                    published = new.map { WindowCommandTarget(window: window, nav: nav, ogs: ogs, state: $0) }
+                    published = new.map {
+                        WindowCommandTarget(window: window, nav: nav, stack: stack, ogs: ogs, state: $0)
+                    }
                 }
         } else {
             content

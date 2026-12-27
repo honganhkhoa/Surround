@@ -35,12 +35,11 @@ struct DetachedGameWindow: View {
     @ViewBuilder private var root: some View {
         switch id {
         case .game(let number):
-            AppNavigationStack {
-                DetachedBoard(number: number, account: ogs.user?.id)
-            }
-            .id(ogs.user?.id)
+            DetachedBoardStack(number: number, account: ogs.user?.id)
+                .id(ogs.user?.id)
         case .demo(let key):
             DetachedDemo(key: key)
+                .modifier(nav.windowCommandHost)
         }
     }
 
@@ -48,7 +47,6 @@ struct DetachedGameWindow: View {
         root
             .environmentObject(chat)
             .onReceive(ogs.$user.map { $0?.id }.removeDuplicates()) { chat.discardOtherAccounts(keeping: $0) }
-            .modifier(nav.windowCommandHost)
             .modifier(AppAnnouncerWindowRegistration(window: nav.announcerWindow))
             .letsOpensClearItsWindow(of: nav)
             #if targetEnvironment(macCatalyst)
@@ -169,6 +167,35 @@ extension EnvironmentValues {
     @Entry var initialWindowStudy: Binding<GameWindowStudy?> = .constant(nil)
     @Entry var saveGameWindowMode: GameModeRecorder?
     @Entry var restoredMainWindow: MainWindowBookmark?
+}
+
+/// Profiles and their histories live above the game. Back and delayed link
+/// drops must observe this stack, not the unused Home tab of a game scene.
+private struct DetachedBoardStack: View {
+    let number: Int
+    let account: Int?
+    @StateObject private var stack = StackRouter()
+    @EnvironmentObject private var ogs: OGSService
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        StackHost(navigation: stack) {
+            DetachedBoard(number: number, account: account)
+        }
+        .modifier(WindowCommandHost(stack: stack))
+        .onAppear {
+            stack.openRelatedGame = { [weak ogs, account, openWindow] id, game in
+                guard let ogs, ogs.user?.id == account, ogs.superchatCover == nil else { return }
+                let hub = AppWindowCoordinator.shared
+                if let game, let request = GameWindowRequest(game: game, accountID: account) {
+                    hub.show(request, using: openWindow)
+                } else if !hub.focusGame(.game(id)) {
+                    openWindow(id: GameWindowID.groupID, value: GameWindowID.game(id))
+                }
+            }
+        }
+        .onDisappear { stack.openRelatedGame = nil }
+    }
 }
 
 /// Content is looked up once per account. A delayed REST response never

@@ -649,6 +649,42 @@ final class StackRouterTests: XCTestCase {
         XCTAssertTrue(router.pages.isEmpty)
     }
 
+    @MainActor
+    func testGameWindowProfileKeepsTheOriginalBoardAndBackTargetsItsOwnStack() throws {
+        let nav = NavigationService(gameWindow: .game(123))
+        let router = Router()
+        let host = UUID()
+        nav.hostAppeared(host, of: router, inSelectedTab: true)
+        let service = OGSService.previewInstance(user: firstPlayer)
+        let other = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(124))
+        var opened: [(Int, Game?)] = []
+        router.openRelatedGame = { opened.append(($0, $1)) }
+        router.openProfile(firstPlayer)
+        let profile = try XCTUnwrap(router.path.last)
+        router.openHistory(for: firstPlayer)
+        let history = try XCTUnwrap(router.path.last)
+        router.openGame(other, using: nav)
+        router.openGame(gameID: 125, using: nav, service: service)
+        XCTAssertEqual(opened.map(\.0), [124, 125])
+        XCTAssertIdentical(opened.first?.1, other)
+        XCTAssertNil(opened.last?.1)
+        XCTAssertEqual(router.path, [profile, history])
+        XCTAssertTrue(router.pages.isEmpty)
+
+        let anotherWindow = NavigationService(gameWindow: .game(126))
+        anotherWindow.goBack(from: history, in: .home, gameStack: router)
+        nav.goBack(from: profile, in: .home, gameStack: router)
+        XCTAssertEqual(router.path, [profile, history])
+        nav.goBack(from: history, in: .home, gameStack: router)
+        XCTAssertEqual(router.path, [profile])
+        router.openGame(gameID: 123, using: nav, service: service)
+        XCTAssertTrue(router.path.isEmpty)
+        XCTAssertEqual(opened.count, 2)
+        router.hostDisappeared(host)
+        router.openGame(other, using: nav)
+        XCTAssertEqual(opened.count, 2)
+    }
+
     func testAStackWhoseGamesOpenElsewherePushesNoGame() {
         let router = Router()
         let nav = NavigationService()

@@ -67,7 +67,9 @@ as ⌃Tab. A wider window shows the time and opponent's name. Open Activity
 for the full list. With a stone on the board awaiting submission, clear
 it with Escape or submit it before cycling through games. Chat keeps a
 draft for each game in that window. Dedicated game windows stay on their
-own board.
+own board. From a player's profile in a game window, choosing another
+game opens its own window. Choosing the original game returns to the
+board you left. Use ⌘[ to go back one screen at a time.
 
 Right-click a board, a history entry, or a live game in Now or Activity
 and choose **Open in New Window**. If that game already has a window,

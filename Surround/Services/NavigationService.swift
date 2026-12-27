@@ -1089,9 +1089,15 @@ class NavigationService: ObservableObject {
 
     /// A menu can remain open while a link selects another tab or pushes a
     /// new screen. Back belongs only to the destination that offered it.
-    func goBack(from route: StackRoute, in tab: RootView) {
+    func goBack(from route: StackRoute, in tab: RootView, gameStack: StackRouter? = nil) {
         guard rootView == tab else { return }
-        let stack = stack(for: tab)
+        let stack: StackRouter
+        if gameWindow != nil {
+            guard let gameStack, gameStack.isActive, presentedStacks.contains(gameStack) else { return }
+            stack = gameStack
+        } else {
+            stack = self.stack(for: tab)
+        }
         guard stack.isOnTop(route) else { return }
         stack.remove(route)
     }
