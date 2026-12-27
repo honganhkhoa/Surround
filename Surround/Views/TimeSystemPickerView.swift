@@ -265,10 +265,7 @@ struct TimeSystemPickerView: View {
     var body: some View {
         let speed = draft.finalTimeControlSpeed
         let defaultOptions = speed.defaultTimeOptions
-        let clock = Binding(
-            get: { draft.clock(for: speed) },
-            set: { draft.updateClock($0, for: speed) }
-        )
+        let clock = draft.editableClock
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 speedControls

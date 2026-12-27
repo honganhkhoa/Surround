@@ -5,6 +5,7 @@
 
 import Foundation
 import Combine
+import SwiftUI
 
 /// Editable challenge values retained while navigating through player profiles.
 final class ChallengeDraft: ObservableObject, Identifiable {
@@ -172,6 +173,21 @@ final class ChallengeDraft: ObservableObject, Identifiable {
 
     func clock(for speed: TimeControlSpeed) -> TimeControl {
         clocks[speed] ?? speed.defaultTimeOptions[0].timeControlObject
+    }
+
+    /// A stepper reads the whole clock before writing one field. Keep
+    /// outgoing controls bound to their system, even if the next system
+    /// has a field with the same name.
+    var editableClock: Binding<TimeControl> {
+        let speed = finalTimeControlSpeed
+        let original = clock(for: speed)
+        return Binding(
+            get: {
+                let current = self.clock(for: speed)
+                return current.timeControl == original.timeControl ? current : original
+            },
+            set: { self.updateClock($0, for: speed) }
+        )
     }
 
     func selectClock(_ option: TimeControlSystem) {

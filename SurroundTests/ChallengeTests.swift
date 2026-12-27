@@ -535,6 +535,32 @@ final class ChallengeTests: XCTestCase {
         XCTAssertEqual(ChallengeDraft().clock(for: .correspondence).maxTime, 7 * 86400)
     }
 
+    func testOutgoingClockSteppersCannotEditTheNewSystem() {
+        let draft = ChallengeDraft()
+        let japanese = draft.editableClock
+        japanese.wrappedValue.periods = 6
+        japanese.wrappedValue.periodTime = 25
+        let edited = draft.finalTimeControl
+        XCTAssertEqual(edited.periods, 6)
+        XCTAssertEqual(edited.periodTime, 25)
+
+        let options = TimeControlSpeed.live.defaultTimeOptions
+        draft.selectClock(options[2])
+        let canadian = draft.editableClock
+        let before = draft.finalTimeControl
+        XCTAssertEqual(before.stonesPerPeriod, 10)
+        japanese.wrappedValue.periodTime = 20
+        japanese.wrappedValue.periods = 7
+        XCTAssertEqual(draft.finalTimeControl, before)
+
+        canadian.wrappedValue.periodTime = 150
+        draft.selectClock(options[0])
+        canadian.wrappedValue.periodTime = 120
+        XCTAssertEqual(draft.finalTimeControl, edited)
+        draft.selectClock(options[2])
+        XCTAssertEqual(draft.finalTimeControl.periodTime, 150)
+    }
+
     func testFischerMaximumCoversInitialTimeAndIncrementWhenEditing() throws {
         let draft = ChallengeDraft()
         draft.selectClock(TimeControlSpeed.live.defaultTimeOptions[1])
