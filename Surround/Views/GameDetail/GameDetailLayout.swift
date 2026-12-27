@@ -156,11 +156,67 @@ struct MacGamePanels: Equatable {
     static let inset: CGFloat = 16
     static let treeWidth: CGFloat = 250
     static let chatWidth: CGFloat = 280
+    // Fit two complete branch rows even at the minimum window height.
+    static func treeHeight(belowBoardIn height: CGFloat) -> CGFloat {
+        min(140, max(96, height - boardMinimum - 132))
+    }
     private var treeWidth: CGFloat { analysis && !arrangement.treeBelow ? Self.treeWidth : 0 }
     private var chatWidth: CGFloat { chat ? Self.chatWidth : 0 }
     var leading: CGFloat { arrangement.chatOnLeft ? chatWidth : treeWidth }
     var trailing: CGFloat { arrangement.chatOnLeft ? treeWidth : chatWidth }
     var minimumWidth: CGFloat { leading + trailing + Self.boardMinimum + 2 * Self.inset }
+}
+
+/// A panel title can move a visible panel, never open or close one. Both
+/// the preview and the final hit test use these physical window edges.
+struct MacGamePanelMove: Equatable {
+    enum Panel { case chat, analysis }
+    typealias Place = MacGamePanels.Place
+
+    let panel: Panel
+    let source: MacGamePanels
+    let size: CGSize
+
+    var destinations: [Place] {
+        let current = panel == .chat ? source.chatPlace : source.analysisPlace
+        guard current != .hidden else { return [] }
+        let available: [Place] = panel == .chat ? [.left, .right] : [.left, .right, .bottom]
+        return available.filter { $0 != current }
+    }
+
+    func region(for destination: Place) -> CGRect {
+        guard destinations.contains(destination), size.width > 0, size.height > 0 else { return .zero }
+        let side = min(size.width / 3, panel == .chat ? MacGamePanels.chatWidth : MacGamePanels.treeWidth)
+        // Reserve the bottom even when starting there. A small drag within
+        // the bottom heading shouldn't accidentally dock the tree on a side.
+        let strip = panel == .analysis ? min(size.height, MacGamePanels.treeHeight(belowBoardIn: size.height)) : 0
+        switch destination {
+        case .left, .right:
+            return CGRect(x: destination == .left ? 0 : size.width - side, y: 0,
+                          width: side, height: size.height - strip)
+        case .bottom:
+            let chat = source.chat ? min(MacGamePanels.chatWidth, size.width) : 0
+            return CGRect(x: source.chatPlace == .left ? chat : 0, y: size.height - strip,
+                          width: size.width - chat, height: strip)
+        case .hidden:
+            return .zero
+        }
+    }
+
+    func destination(at point: CGPoint) -> Place? {
+        destinations.first { region(for: $0).contains(point) }
+    }
+
+    func moving(to destination: Place, in current: MacGamePanels) -> MacGamePanels? {
+        // A different game window could have changed the shared layout.
+        guard source == current, destinations.contains(destination) else { return nil }
+        var result = source
+        switch panel {
+        case .chat: result.chatPlace = destination
+        case .analysis: result.analysisPlace = destination
+        }
+        return result
+    }
 }
 
 /// The same step separates moves down the tree and variations across it.
@@ -1178,7 +1234,7 @@ struct GameDetailLayoutPlan {
         let below = panels.analysisPlace == .bottom
         // Fit two complete branch rows at 600 pt. Compress the gaps around
         // the 44 pt player and 52 pt action before shrinking the board.
-        let strip = below ? min(140, max(96, size.height - MacGamePanels.boardMinimum - 132)) : 0
+        let strip = below ? MacGamePanels.treeHeight(belowBoardIn: size.height) : 0
         let height = max(0, size.height - strip)
         let band = min(66, max(52, (height - MacGamePanels.boardMinimum) / 2))
         let top: CGFloat = zen ? 16 : band

@@ -162,6 +162,59 @@ final class GameDetailLayoutTests: XCTestCase {
         }
     }
 
+    func testMacPanelDropsUseTheSameDestinationsAsTheLayoutPopover() throws {
+        for arrangement in MacGameArrangement.allCases {
+            for chat in [false, true] {
+                for analysis in [false, true] {
+                    let source = MacGamePanels(chat: chat, analysis: analysis, arrangement: arrangement)
+                    for panel: MacGamePanelMove.Panel in [.chat, .analysis] {
+                        for size in [CGSize(width: max(760, source.minimumWidth), height: 600),
+                                     CGSize(width: 1440, height: 900)] {
+                            let move = MacGamePanelMove(panel: panel, source: source, size: size)
+                            let current = panel == .chat ? source.chatPlace : source.analysisPlace
+                            XCTAssertEqual(move.destinations.count, current == .hidden ? 0 : (panel == .chat ? 1 : 2))
+                            XCTAssertNil(move.moving(to: current, in: source))
+                            XCTAssertNil(move.moving(to: .hidden, in: source))
+                            if panel == .chat { XCTAssertNil(move.moving(to: .bottom, in: source)) }
+                            for place in move.destinations {
+                                let rect = move.region(for: place)
+                                XCTAssertTrue(CGRect(origin: .zero, size: size).contains(rect))
+                                XCTAssertEqual(move.destination(at: CGPoint(x: rect.midX, y: rect.midY)), place)
+                                let result = try XCTUnwrap(move.moving(to: place, in: source))
+                                XCTAssertEqual(result.chat, chat)
+                                XCTAssertEqual(result.analysis, analysis)
+                                XCTAssertEqual(panel == .chat ? result.chatPlace : result.analysisPlace, place)
+                                XCTAssertNil(move.moving(to: place, in: result), "Ignore a stale drag")
+                                if chat && analysis { XCTAssertNotEqual(result.chatPlace, result.analysisPlace) }
+                            }
+                            for point in [CGPoint(x: -1, y: 20), CGPoint(x: size.width + 1, y: 20),
+                                          CGPoint(x: 20, y: -1), CGPoint(x: 20, y: size.height + 1),
+                                          CGPoint(x: size.width / 2, y: size.height / 2)] {
+                                XCTAssertNil(move.destination(at: point))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func testMacDraggingTheTreeRespectsTheChatColumnAndBottomHeading() throws {
+        let both = MacGamePanels(chat: true, analysis: true)
+        let size = CGSize(width: 962, height: 600)
+        let drag = MacGamePanelMove(panel: .analysis, source: both, size: size)
+        XCTAssertEqual(drag.region(for: .bottom), CGRect(x: 0, y: 504, width: 682, height: 96))
+        XCTAssertNil(drag.destination(at: CGPoint(x: 950, y: 580)), "Leave the composer alone")
+        XCTAssertEqual(drag.destination(at: CGPoint(x: 950, y: 60)), .right)
+        let swapped = try XCTUnwrap(drag.moving(to: .right, in: both))
+        XCTAssertEqual(swapped.chatPlace, .left)
+        let horizontal = try XCTUnwrap(drag.moving(to: .bottom, in: both))
+        let back = MacGamePanelMove(panel: .analysis, source: horizontal, size: size)
+        XCTAssertNil(back.destination(at: CGPoint(x: 70, y: 540)))
+        XCTAssertEqual(back.moving(to: .left, in: horizontal), both)
+        XCTAssertEqual(back.moving(to: .right, in: horizontal), swapped)
+    }
+
     func testMacBottomTreeHasFourRowsAndRevealsDeepBranchesBelowPinnedNumbers() {
         let metrics = AnalyzeTreeMetrics(mac: true, horizontal: true)
         XCTAssertEqual(metrics.contentBreadth(viewport: 140, lastLevel: 3), 140)
