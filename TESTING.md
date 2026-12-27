@@ -1225,6 +1225,7 @@ Check the following behaviors when reviewing a change to game windows.
 | Hover a point, then a chat variation and leave each | A preview never submits a play or pins a variation. Any pinned preview returns after hover ends. |
 | Type in Chat, then use the arrow keys | The insertion point moves and the board stays put. Pass, resignation, cancellation and score acceptance require confirmation. |
 | Drag or paste a second game while one is open | The new game opens separately when supported. Otherwise ask before replacing the board. Ignore late drops after a change of selection or account. |
+| Stage a stone on Home, then follow a widget link | With multiple windows enabled, a link to that board reveals it. A link to Home or to another game uses a different window. The stone stays pending. |
 | Reopen the app with window restoration enabled | Restore the main destination for the matching account and each game’s panel mode. A pending notification takes priority. No online move is submitted or replayed. |
 
 ### Mac accessibility reports

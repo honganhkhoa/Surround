@@ -226,6 +226,63 @@ final class AppWindowCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testWidgetLinksKeepTheReceivingWindowsPendingStone() throws {
+        let windows = AppWindowCoordinator(focus: .init())
+        let receiver = NavigationService(), other = NavigationService()
+        var raised = 0
+        windows.connect(receiver, owner: UUID()) { XCTFail("The system delivered the URL here") }
+        windows.connect(other, owner: UUID()) { raised += 1 }
+        receiver.showHomeGame(NavigationProbe.game(85))
+        let home = receiver.stack(for: .home)
+        let ticket = try XCTUnwrap(home.pages[.homeGame]?.ticket)
+        home.reportStagedStone(on: ticket, owner: UUID())
+        receiver.select(.publicGames)
+
+        let same = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 85)?.url())
+        XCTAssertTrue(windows.handle(url: same, from: receiver))
+        XCTAssertEqual(receiver.rootView, .home)
+        XCTAssertNil(receiver.pendingGameOpen)
+        XCTAssertEqual(raised, 0)
+
+        let another = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 86)?.url())
+        XCTAssertTrue(windows.handle(url: another, from: receiver))
+        XCTAssertEqual(other.pendingGameOpen?.ogsGameID, 86)
+        XCTAssertNil(receiver.pendingGameOpen)
+        XCTAssertEqual(raised, 1)
+
+        let list = try XCTUnwrap(AppRoute(rootView: .home)?.url())
+        XCTAssertTrue(windows.handle(url: list, from: receiver))
+        XCTAssertEqual(raised, 2)
+        XCTAssertNil(other.pendingGameOpen)
+        XCTAssertEqual(other.rootView, .home)
+        XCTAssertEqual(home.pages[.homeGame]?.ticket, ticket)
+        XCTAssertTrue(home.hasStagedStone)
+    }
+
+    @MainActor
+    func testLinkFromADedicatedWindowWaitsForASafeMainWindow() throws {
+        var requests = 0
+        let windows = AppWindowCoordinator(focus: .init()) { _ in requests += 1 }
+        let main = NavigationService(), game = NavigationService(gameWindow: .game(87))
+        windows.connect(main, owner: UUID()) { XCTFail("Home has a pending move") }
+        windows.connect(game, owner: UUID()) { XCTFail("This is a different game") }
+        main.showHomeGame(NavigationProbe.game(88))
+        let home = main.stack(for: .home)
+        home.reportStagedStone(on: try XCTUnwrap(home.pages[.homeGame]?.ticket), owner: UUID())
+        let route = try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 89))
+        XCTAssertTrue(windows.handle(url: try XCTUnwrap(route.url()), from: game))
+        XCTAssertEqual(requests, 1)
+        XCTAssertEqual(windows.waiting, route)
+        let replacement = NavigationService()
+        windows.connect(replacement, owner: UUID()) {}
+        windows.deliverWaitingRoute()
+        XCTAssertEqual(replacement.pendingGameOpen?.ogsGameID, 89)
+        XCTAssertNil(windows.waiting)
+        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertTrue(home.hasStagedStone)
+    }
+
+    @MainActor
     func testExplicitLinkAndSingleWindowRoutingKeepTheirOriginalSemantics() throws {
         let shown = NavigationService(), receiver = NavigationService()
         shown.showHomeGame(NavigationProbe.game(73))

@@ -160,10 +160,29 @@ final class AppWindowCoordinator: ObservableObject {
     func open(_ route: AppRoute, from source: NavigationService? = nil) {
         waiting = nil
         if let id = route.ogsGameID, focusGame(.game(id)) { return }
-        // A notification has no receiving scene. Prefer a visible copy,
-        // then a board on Home we can uncover without losing a move.
-        let notificationGame = supportsMultipleScenes && source == nil ? route.ogsGameID : nil
-        if let id = notificationGame {
+
+        // An external route resets the other tabs, even for the widget's
+        // link to Home without a game. Keep a pending stone in its window.
+        func canReceive(_ navigation: NavigationService) -> Bool {
+            guard navigation.gameWindow == nil else { return false }
+            #if targetEnvironment(macCatalyst)
+            // These use their own windows and leave the tab stacks intact.
+            if route.rootView == .settings || route.rootView == .about { return true }
+            #endif
+            return !supportsMultipleScenes || !navigation.hasStagedHomeStone
+        }
+        if let source, canReceive(source) {
+            // UIKit can deliver a URL before the window reader registers.
+            source.handleExternal(route)
+            return
+        }
+        if supportsMultipleScenes, let id = route.ogsGameID {
+            if let source, source.hasStagedHomeStone, source.displaysGame(id, in: .home) {
+                source.select(.home)
+                return
+            }
+            // A notification or a link that needs another window can use
+            // a visible copy or uncover the board with the pending stone.
             if let visible = preferred({ $0.displaysGame(id) }) {
                 visible.activate()
                 return
@@ -174,13 +193,7 @@ final class AppWindowCoordinator: ObservableObject {
                 return
             }
         }
-        if let source, source.gameWindow == nil {
-            // The system can deliver a URL before the first window reader
-            // registers. Its actual receiving scene is already known.
-            source.handleExternal(route)
-        } else if let main = preferred({
-            $0.gameWindow == nil && (notificationGame == nil || !$0.hasStagedHomeStone)
-        }), let navigation = main.navigation {
+        if let main = preferred(canReceive), let navigation = main.navigation {
             main.activate()
             navigation.handleExternal(route)
         } else {
