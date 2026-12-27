@@ -5520,58 +5520,46 @@ class OGSService: ObservableObject {
         if let challenges = data as? [[String: Any]] {
             let decoder = DictionaryDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
-            for challengeData in challenges {
-                if let challengeId = challengeData["challenge_id"] as? Int {
-                    if challengeData["delete"] as? Int == 1 {
-                        if let challenge = self.openChallengeById[challengeId] {
-                            if challenge.challenger?.id == self.user?.id {
-                                self.openChallengeSentById.removeValue(forKey: challengeId)
-                            }
-                        }
-                        self.openChallengeById.removeValue(forKey: challengeId)
-                        self.eligibleOpenChallengeById.removeValue(forKey: challengeId)
-                        self.hostingRengoChallengeById.removeValue(forKey: challengeId)
-                        self.participatingRengoChallengeById.removeValue(forKey: challengeId)
-                    } else {
-                        if var challenge = try? decoder.decode(OGSSeekgraphChallenge.self, from: challengeData) {
-                            if challenge.rengo {
-                                if let userId = self.user?.id {
-                                    if let challengerId = challenge.challenger?.id, challengerId == userId {
-                                        self.hostingRengoChallengeById[challenge.id] = challenge
-                                    }
-                                    if let participants = challenge.game.rengoParticipants {
-                                        if participants.firstIndex(of: userId) != nil {
-                                            self.participatingRengoChallengeById[challenge.id] = challenge
-                                        } else {
-                                            self.participatingRengoChallengeById.removeValue(forKey: challenge.id)
-                                        }
-                                        self.cachedUserIds.formUnion(Set(participants))
-                                    }
-                                }
-                            } else {
-                                if let challengerId = challenge.challenger?.id {
-                                    if self.cachedUsersById[challengerId] != nil {
-                                        challenge.challenger = OGSUser.mergeUserInfoFromCache(user: challenge.challenger, cachedUser: self.cachedUsersById[challengerId]!)
-                                    }
-                                    if challengerId == self.user?.id {
-                                        self.openChallengeSentById[challenge.id] = challenge
-                                    }
-                                }
-                            }
-                            self.openChallengeById[challengeId] = challenge
-                            if challenge.isUserEligible(user: user), !hidesOpenChallenge(challenge) {
-                                self.eligibleOpenChallengeById[challengeId] = challenge
-                                if let challengerId = challenge.challenger?.id {
-                                    self.cachedUserIds.insert(challengerId)
-                                }
-                                if challenge.rengo, let participants = challenge.game.rengoParticipants {
-                                    self.cachedUserIds.formUnion(Set(participants))
-                                }
-                            } else {
-                                self.eligibleOpenChallengeById.removeValue(forKey: challengeId)
-                            }
-                        }
+            for row in challenges {
+                guard let id = row["challenge_id"] as? Int else { continue }
+                let ended = (row["delete"] as? NSNumber)?.boolValue == true
+                    || (row["game_started"] as? NSNumber)?.boolValue == true
+                // A replacement carries all the terms. Never leave the old
+                // offer available for acceptance if its new terms are unreadable.
+                guard !ended, var challenge = try? decoder.decode(OGSSeekgraphChallenge.self, from: row) else {
+                    if openChallengeById.removeValue(forKey: id) != nil {
+                        eligibleOpenChallengeById.removeValue(forKey: id)
+                        openChallengeSentById.removeValue(forKey: id)
+                        hostingRengoChallengeById.removeValue(forKey: id)
+                        participatingRengoChallengeById.removeValue(forKey: id)
                     }
+                    continue
+                }
+
+                let mine = challenge.challenger?.id == user.id
+                if challenge.rengo {
+                    if mine { hostingRengoChallengeById[id] = challenge }
+                    let participants = challenge.game.rengoParticipants ?? []
+                    if participants.contains(user.id) {
+                        participatingRengoChallengeById[id] = challenge
+                    } else {
+                        participatingRengoChallengeById.removeValue(forKey: id)
+                    }
+                    cachedUserIds.formUnion(participants)
+                } else {
+                    if let player = challenge.challenger, let cached = cachedUsersById[player.id] {
+                        challenge.challenger = OGSUser.mergeUserInfoFromCache(user: player, cachedUser: cached)
+                    }
+                    if mine { openChallengeSentById[id] = challenge }
+                }
+                openChallengeById[id] = challenge
+                if challenge.isUserEligible(user: user), !hidesOpenChallenge(challenge) {
+                    eligibleOpenChallengeById[id] = challenge
+                    if let challengerID = challenge.challenger?.id {
+                        cachedUserIds.insert(challengerID)
+                    }
+                } else {
+                    eligibleOpenChallengeById.removeValue(forKey: id)
                 }
             }
 

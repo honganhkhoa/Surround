@@ -116,7 +116,7 @@ struct RengoPlayerCard: View {
 struct RengoPlayersDetail: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var ogs: OGSService
-    var challenge: any OGSChallenge
+    var challenge: OGSSeekgraphChallenge
     
     @Namespace var playerCards
 
@@ -140,13 +140,19 @@ struct RengoPlayersDetail: View {
                     let casualText = casualAttributedNotice()
                     Text(casualText)
                         .leadingAlignedInScrollView()
-                    if let autoStart = challenge.game.rengoAutoStart, autoStart > 0 {
-                        Spacer().frame(height: 5)
-                        Text("Game starts automatically when there are **\(autoStart)** players.")
-                            .font(.subheadline)
-                            .leadingAlignedInScrollView()
-                    }
-                    Spacer().frame(height: 10)
+                    Spacer().frame(height: 5)
+                }
+                if let autoStart = challenge.game.rengoAutoStart, autoStart > 0 {
+                    Text("Game starts automatically when there are **\(autoStart)** players.")
+                        .font(.subheadline)
+                        .leadingAlignedInScrollView()
+                        .padding(.bottom, 10)
+                } else if challenge.rengoAutoStartWithoutCount {
+                    Text("Game starts automatically.",
+                         comment: "Rengo challenge where OGS reports automatic start without a player count.")
+                        .font(.subheadline)
+                        .leadingAlignedInScrollView()
+                        .padding(.bottom, 10)
                 }
                 VStack(alignment: .leading, spacing: 5) {
                     HStack {

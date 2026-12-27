@@ -460,6 +460,8 @@ struct OGSSeekgraphChallenge: OGSSubmittedChallenge, Identifiable {
     /// When OGS created the challenge, from the seek graph's `created`;
     /// nil when it sends none.
     var createdAt: Date?
+    /// A Boolean flag carries no player count, unlike the numeric form.
+    var rengoAutoStartWithoutCount = false
 
     enum CodingKeys: String, CodingKey {
         case challengeId
@@ -467,6 +469,9 @@ struct OGSSeekgraphChallenge: OGSSubmittedChallenge, Identifiable {
         case userId
         case username
         case rank
+        case ranking
+        case pro
+        case professional
         case minRank
         case maxRank
         case gameId
@@ -496,11 +501,24 @@ struct OGSSeekgraphChallenge: OGSSubmittedChallenge, Identifiable {
         id = try container.decode(Int.self, forKey: .challengeId)
         let userid = try container.decode(Int.self, forKey: .userId)
         let username = try container.decode(String.self, forKey: .username)
-        let userrank = try container.decode(Double.self, forKey: .rank)
-        challenger = OGSUser(username: username, id: userid, rank: userrank)
+        // Seek graph entries use both spellings. Follow the web client
+        // when both are present and keep the rank used for eligibility.
+        let rank = try container.decodeIfPresent(Double.self, forKey: .rank)
+            ?? container.decode(Double.self, forKey: .ranking)
+        guard rank.isFinite, abs(rank) < Double(Int.max) else {
+            throw DecodingError.dataCorruptedError(forKey: .rank, in: container, debugDescription: "Invalid rank")
+        }
+        let professional = (try? container.decode(Bool.self, forKey: .pro))
+            ?? (try? container.decode(Int.self, forKey: .pro)).map { $0 != 0 }
+            ?? (try? container.decode(Bool.self, forKey: .professional))
+        challenger = OGSUser(username: username, id: userid, rank: rank, professional: professional)
         challengerColor = StoneColor(rawValue: try container.decode(String.self, forKey: .challengerColor))
 
         let komi = try container.challengeKomi(forKey: .komi)
+        let autoStart = try? container.decode(Int.self, forKey: .rengoAutoStart)
+        if autoStart == nil {
+            rengoAutoStartWithoutCount = try container.decodeIfPresent(Bool.self, forKey: .rengoAutoStart) == true
+        }
 
         game = OGSSeekgraphChallenge.GameDetail(
             id: try container.decode(Int.self, forKey: .gameId),
@@ -517,7 +535,7 @@ struct OGSSeekgraphChallenge: OGSSubmittedChallenge, Identifiable {
             maxRank: try container.decodeIfPresent(Int.self, forKey: .maxRank),
             rengo: try container.decodeIfPresent(Bool.self, forKey: .rengo),
             rengoCasualMode: try container.decodeIfPresent(Bool.self, forKey: .rengoCasualMode),
-            rengoAutoStart: try container.decodeIfPresent(Int.self, forKey: .rengoAutoStart),
+            rengoAutoStart: autoStart,
             rengoBlackTeam: try container.decodeIfPresent([Int].self, forKey: .rengoBlackTeam),
             rengoWhiteTeam: try container.decodeIfPresent([Int].self, forKey: .rengoWhiteTeam),
             rengoNominees: try container.decodeIfPresent([Int].self, forKey: .rengoNominees),

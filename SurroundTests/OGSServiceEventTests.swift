@@ -6315,6 +6315,75 @@ final class OGSServiceEventTests: XCTestCase {
         }
     }
 
+    func testSeekGraphReadsBothRankAndRengoStartFormats() throws {
+        let decoder = DictionaryDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let json = JSONDecoder()
+        json.keyDecodingStrategy = .convertFromSnakeCase
+        var row = seekGraphChallengePayload(id: 1)
+        row["rank"] = nil
+        row["ranking"] = 38.25
+        row["professional"] = true
+        row["rengo"] = true
+        func read() throws -> OGSSeekgraphChallenge {
+            let value = try decoder.decode(OGSSeekgraphChallenge.self, from: row)
+            let data = try JSONSerialization.data(withJSONObject: row)
+            XCTAssertEqual(try json.decode(OGSSeekgraphChallenge.self, from: data), value)
+            return value
+        }
+        row["rengo_auto_start"] = true
+        let automatic = try read()
+        XCTAssertEqual(automatic.challenger?.rank, 38.25)
+        XCTAssertEqual(automatic.challenger?.professional, true)
+        XCTAssertTrue(automatic.rengoAutoStartWithoutCount)
+        XCTAssertNil(automatic.game.rengoAutoStart)
+
+        row["rank"] = 21
+        row["pro"] = 0
+        row["rengo_auto_start"] = false
+        let manual = try read()
+        XCTAssertEqual(manual.challenger?.rank, 21)
+        XCTAssertEqual(manual.challenger?.professional, false)
+        XCTAssertFalse(manual.rengoAutoStartWithoutCount)
+        row["rengo_auto_start"] = 6
+        let six = try read()
+        XCTAssertEqual(six.game.rengoAutoStart, 6)
+        XCTAssertFalse(six.rengoAutoStartWithoutCount)
+    }
+
+    func testSeekGraphRetiresStartedOrUnreadableOffersWithoutDroppingOtherGames() {
+        let service = makeService(socket: FakeWebsocket())
+        service.user = OGSUser(username: "current", id: 1, rank: 25)
+        service.subscribeToSeekGraph()
+        var first = seekGraphChallengePayload(id: 10)
+        var second = seekGraphChallengePayload(id: 11)
+        second["rank"] = nil
+        second["ranking"] = 26.75
+        var team = seekGraphChallengePayload(id: 12, challengerID: 1)
+        team["rengo"] = true
+        team["rengo_participants"] = [1, 2]
+        service.onSeekGraphEvent(data: [first, second, team, seekGraphChallengePayload(id: 13, challengerID: 1)])
+        XCTAssertEqual(Set(service.eligibleOpenChallengeById.keys), [10, 11])
+        XCTAssertNotNil(service.hostingRengoChallengeById[12])
+        XCTAssertNotNil(service.participatingRengoChallengeById[12])
+        XCTAssertNotNil(service.openChallengeSentById[13])
+
+        first["rules"] = "unrecognized"
+        let updates: [[String: Any]] = [
+            first, ["challenge_id": 12, "game_started": true, "game_id": 1012],
+            ["challenge_id": 13, "delete": true], seekGraphChallengePayload(id: 14),
+        ]
+        service.onSeekGraphEvent(data: updates)
+        XCTAssertEqual(Set(service.eligibleOpenChallengeById.keys), [11, 14])
+        XCTAssertTrue(service.hostingRengoChallengeById.isEmpty)
+        XCTAssertTrue(service.participatingRengoChallengeById.isEmpty)
+        XCTAssertTrue(service.openChallengeSentById.isEmpty)
+
+        second["komi"] = "not a number"
+        service.onSeekGraphEvent(data: [second, seekGraphChallengePayload(id: 10)])
+        XCTAssertEqual(Set(service.eligibleOpenChallengeById.keys), [10, 14])
+    }
+
     func testSeekGraphReconnectReplacesThePreviousSnapshot() {
         let socket = FakeWebsocket()
         let service = makeService(socket: socket)
