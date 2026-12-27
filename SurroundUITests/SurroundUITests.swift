@@ -1736,7 +1736,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         func shows(_ fragment: String) {
             XCTAssertTrue(pollUntil(timeout: 5) {
                 (board.value as? String)?.contains(fragment) == true
-            }, "Expected \(fragment), saw \(String(describing: board.value))", file: file, line: line)
+            }, "Expected “\(fragment)” in \(String(describing: board.value))", file: file, line: line)
         }
 
         app.typeKey(.leftArrow, modifierFlags: [])
@@ -1751,6 +1751,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         app.typeKey("l", modifierFlags: [.command, .option])
         let input = app.textFields[id.gameChatInput].firstMatch
         XCTAssertTrue(input.exists(within: 5), file: file, line: line)
+        // Chat replaces Analysis on iPad. The two can stay open together on Mac.
+        let bar = app.descendants(matching: .any).matching(identifier: id.gameAnalyzeControlBar).firstMatch
+        XCTAssertFalse(bar.exists, file: file, line: line)
         app.typeText("ab")
         app.typeKey(.leftArrow, modifierFlags: [])
         app.typeText("c")
@@ -1758,6 +1761,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertEqual(board.value as? String, live, file: file, line: line)
         app.typeKey("c", modifierFlags: [.command, .option])
         XCTAssertTrue(pollUntil(timeout: 5) { !input.exists }, file: file, line: line)
+        XCTAssertFalse(bar.exists, file: file, line: line)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertEqual(board.value as? String, live, file: file, line: line)
+
+        app.typeKey("a", modifierFlags: [.command, .option])
+        XCTAssertTrue(bar.exists(within: 5), file: file, line: line)
         app.typeKey(.leftArrow, modifierFlags: [])
         shows("move 184,")
         app.typeKey("a", modifierFlags: [.command, .option])

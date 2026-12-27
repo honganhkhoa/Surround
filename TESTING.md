@@ -1278,6 +1278,12 @@ The coordinate sheet should say Add to Analysis. The next sheet must
 report A19 as occupied. Escape cancels the second entry. Check that the
 arrow keys follow the new branch and that closing Analysis restores the
 original board with no pending move. Playback must keep entry disabled.
+
+On iPad, Chat replaces Analysis. In the chat field, type `ab`, press Left
+Arrow and type `c`. The draft should read `acb`. Close Chat and confirm the
+board stays live until you reopen Analysis. On Mac both panels can stay
+open. While editing, the arrow keys belong to the field in either layout.
+
 Choose Letters and enter J13, the last stone in the fixture. This places
 label A. Adjust the board to row 13 to hear its label. Enter the same
 point again to remove the label. No stone should move.
