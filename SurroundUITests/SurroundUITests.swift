@@ -2269,6 +2269,25 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         keepWindowScreenshots("Playback below a game with Analysis disabled", in: app)
     }
 
+    func testMacPublicGamesLaunchesWithIncreasedContrast() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.publicGames.rawValue,
+            Contract.catalystAccessibilityLaunchArgument,
+            Contract.appearanceLaunchArgument, "dark",
+        ], size: CGSize(width: 900, height: 600), screen: id.screenPublicGames)
+        let geometry = element(id.catalystWindowGeometry, in: app)
+        let refresh = macToolbarItem("Refresh public games", identifier: "publicGames.refresh", in: mainWindow(app))
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            (geometry.value as? String)?.hasSuffix("|high-contrast-ax3") == true &&
+                refresh.exists && refresh.frame.width >= 32
+        })
+        XCTAssertFalse(refresh.isEnabled, "The offline feed cannot refresh over the network.")
+        keepWindowScreenshots("Public Games at increased contrast", in: app)
+    }
+
     func testMacDirectGameLaunchKeepsEachToolbarButton() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

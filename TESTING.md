@@ -1128,6 +1128,7 @@ The Mac game and form checks also run offline.
 -only-testing:SurroundUITests/SurroundUITests/testMacChatVariationOpensInAnalysisOnlyOnRequest \
 -only-testing:SurroundUITests/SurroundUITests/testMacNewGameUsesNativeSelectionsAndKeepsSearchActionsSeparate \
 -only-testing:SurroundUITests/SurroundUITests/testMacNewGameFitsTranslatedGameAndSpeedChoices \
+-only-testing:SurroundUITests/SurroundUITests/testMacPublicGamesLaunchesWithIncreasedContrast \
 -only-testing:SurroundUITests/SurroundUITests/testMacPanelDirectionsAndChatUseFrenchLabels \
 -only-testing:SurroundUITests/SurroundUITests/testMacStoreMenuKeepsOneFooterAcrossPages \
 -only-testing:SurroundUITests/SurroundUITests/testMacDemoTravelsWithItsBoardAndReturnsToHome \
@@ -1136,7 +1137,9 @@ The Mac game and form checks also run offline.
 
 The store journey visits Themes and Support in both directions and checks the controls in the footer. It never starts a purchase or restore. The demo journey resizes a window with a stone waiting for Submit, then plays, undoes and clears the local board. In the game layout journey, opening Analysis along the bottom and swapping the panels must survive a resize. Reopening a game should remember the chosen panel positions.
 
-The two translation checks choose their own app language for each launch. At the minimum window size, New Game should show the complete German challenge label and the Brazilian Portuguese correspondence option. In French, the Chat button must accommodate “Discussion” and choosing “Gauche” must move Chat to the left of the board.
+The two translation checks choose their own app language for each launch. At the minimum window size, New Game should show the complete German challenge label and the Brazilian Portuguese correspondence option. Selecting all three board sizes must keep the clock names readable and all speeds above the footer. In French, the Chat button must accommodate “Discussion” and choosing “Gauche” must move Chat to the left of the board.
+
+The Public Games check opens that tab directly with increased contrast and larger text in the test window. Refresh must stay visible and disabled while offline. This also exercises toolbar installation before any resize.
 
 ## Mac and iPad window checks
 

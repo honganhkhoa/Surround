@@ -130,13 +130,26 @@ struct PublicGamesList: View {
             .overlay { if ogs.sortedPublicGames.isEmpty { macPlaceholder } }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: ogs.refreshPublicGameList) {
-                        Label("Refresh public games", systemImage: "arrow.clockwise")
+                    // When display traits change at launch, Catalyst can
+                    // replace the native button while its toolbar group is
+                    // installing constraints. Keep the item mounted.
+                    MacToolbarControls {
+                        Button(action: ogs.refreshPublicGameList) {
+                            Label("Refresh public games", systemImage: "arrow.clockwise")
+                                .labelStyle(.iconOnly)
+                                .font(.system(size: 15, weight: .medium))
+                                .frame(width: 36, height: 36)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: Circle())
+                        .help("Refresh public games")
+                        .disabled(!canRefresh)
+                        .accessibilityIdentifier("publicGames.refresh")
                     }
-                    .help("Refresh public games")
-                    .disabled(!canRefresh)
-                    .accessibilityIdentifier("publicGames.refresh")
+                    .frame(width: 36, height: 36)
                 }
+                .sharedBackgroundVisibility(.hidden)
             }
             #endif
             // The scene stays put behind the scrolling games.
