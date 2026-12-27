@@ -169,6 +169,63 @@ final class AppWindowCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testNotificationRevealsAStagedMoveOrChoosesAnotherMainWindow() throws {
+        let focus = AppAnnouncerWindowRegistry()
+        let windows = AppWindowCoordinator(focus: focus) { _ in XCTFail("Both games have room") }
+        let front = NavigationService(), other = NavigationService()
+        let a = UUID(), b = UUID()
+        var raised: [String] = []
+        windows.connect(other, owner: a) { raised.append("other") }
+        windows.connect(front, owner: b) { raised.append("front") }
+        focus.update(other.announcerWindow, owner: a, activation: .active, focused: true)
+        focus.update(front.announcerWindow, owner: b, activation: .active, focused: true)
+        front.showHomeGame(NavigationProbe.game(81))
+        let home = front.stack(for: .home)
+        let ticket = try XCTUnwrap(home.pages[.homeGame]?.ticket)
+        home.reportStagedStone(on: ticket, owner: UUID())
+        front.select(.publicGames)
+
+        windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 82)))
+        XCTAssertEqual(raised, ["other"])
+        XCTAssertEqual(other.pendingGameOpen?.ogsGameID, 82)
+        XCTAssertEqual(front.rootView, .publicGames)
+        XCTAssertNil(front.pendingGameOpen)
+        windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 81)))
+        XCTAssertEqual(raised, ["other", "front"])
+        XCTAssertEqual(front.rootView, .home)
+        XCTAssertNil(front.pendingGameOpen)
+        XCTAssertEqual(home.pages[.homeGame]?.ticket, ticket)
+        XCTAssertTrue(home.hasStagedStone)
+    }
+
+    @MainActor
+    func testNotificationWaitsForANewMainInsteadOfClearingAStagedMove() throws {
+        var requests = 0
+        let windows = AppWindowCoordinator(focus: .init()) { _ in requests += 1 }
+        let front = NavigationService()
+        windows.connect(front, owner: UUID()) { XCTFail("This window has an unfinished move") }
+        front.showHomeGame(NavigationProbe.game(83))
+        let home = front.stack(for: .home)
+        home.reportStagedStone(on: try XCTUnwrap(home.pages[.homeGame]?.ticket), owner: UUID())
+        front.home.showingNewGameView = true
+        windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 83)))
+        XCTAssertEqual(windows.waiting?.ogsGameID, 83, "Do not dismiss the form over the same game")
+        let latest = try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 84))
+        windows.open(latest)
+        XCTAssertEqual(windows.waiting, latest)
+        XCTAssertEqual(requests, 1)
+
+        let other = NavigationService()
+        windows.connect(other, owner: UUID()) {}
+        windows.deliverWaitingRoute()
+        XCTAssertEqual(other.pendingGameOpen?.ogsGameID, 84)
+        XCTAssertNil(windows.waiting)
+        XCTAssertNil(front.pendingGameOpen)
+        XCTAssertTrue(front.home.showingNewGameView)
+        XCTAssertTrue(home.hasStagedStone)
+    }
+
+    @MainActor
     func testExplicitLinkAndSingleWindowRoutingKeepTheirOriginalSemantics() throws {
         let shown = NavigationService(), receiver = NavigationService()
         shown.showHomeGame(NavigationProbe.game(73))
@@ -184,7 +241,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         shown.home.showingNewGameView = true
         XCTAssertFalse(shown.displaysGame(73))
         shown.home.showingNewGameView = false
-        let phone = AppWindowCoordinator(focus: .init(), prefersVisibleBoard: false)
+        let phone = AppWindowCoordinator(focus: .init(), supportsMultipleScenes: false)
         phone.connect(shown, owner: UUID()) {}
         phone.open(route)
         XCTAssertEqual(shown.pendingGameOpen?.ogsGameID, 73)

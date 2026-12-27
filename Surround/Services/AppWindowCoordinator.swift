@@ -39,7 +39,7 @@ final class AppWindowCoordinator: ObservableObject {
     }
 
     private let focus: AppAnnouncerWindowRegistry
-    private let prefersVisibleBoard: Bool
+    private let supportsMultipleScenes: Bool
     private let requestMain: (@escaping () -> Void) -> Void
     private var hasAttachedWindow = false
     private var mainRequest: UUID?
@@ -70,10 +70,10 @@ final class AppWindowCoordinator: ObservableObject {
         preferred { $0.gameWindow == nil }?.navigation
     }
 
-    init(focus: AppAnnouncerWindowRegistry, prefersVisibleBoard: Bool = true,
+    init(focus: AppAnnouncerWindowRegistry, supportsMultipleScenes: Bool = true,
          requestMain: @escaping (@escaping () -> Void) -> Void = { _ in }) {
         self.focus = focus
-        self.prefersVisibleBoard = prefersVisibleBoard
+        self.supportsMultipleScenes = supportsMultipleScenes
         self.requestMain = requestMain
     }
 
@@ -160,19 +160,27 @@ final class AppWindowCoordinator: ObservableObject {
     func open(_ route: AppRoute, from source: NavigationService? = nil) {
         waiting = nil
         if let id = route.ogsGameID, focusGame(.game(id)) { return }
-        // A notification has no receiving scene. A board that is already
-        // showing wins over replacing the front window's game or draft.
-        // An explicit URL keeps its receiving main window.
-        if prefersVisibleBoard, source == nil, let id = route.ogsGameID,
-           let visible = preferred({ $0.displaysGame(id) }) {
-            visible.activate()
-            return
+        // A notification has no receiving scene. Prefer a visible copy,
+        // then a board on Home we can uncover without losing a move.
+        let notificationGame = supportsMultipleScenes && source == nil ? route.ogsGameID : nil
+        if let id = notificationGame {
+            if let visible = preferred({ $0.displaysGame(id) }) {
+                visible.activate()
+                return
+            }
+            if let staged = preferred({ $0.hasStagedHomeStone && $0.displaysGame(id, in: .home) }) {
+                staged.navigation?.select(.home)
+                staged.activate()
+                return
+            }
         }
         if let source, source.gameWindow == nil {
             // The system can deliver a URL before the first window reader
             // registers. Its actual receiving scene is already known.
             source.handleExternal(route)
-        } else if let main = preferred({ $0.gameWindow == nil }), let navigation = main.navigation {
+        } else if let main = preferred({
+            $0.gameWindow == nil && (notificationGame == nil || !$0.hasStagedHomeStone)
+        }), let navigation = main.navigation {
             main.activate()
             navigation.handleExternal(route)
         } else {
@@ -206,7 +214,7 @@ final class AppWindowCoordinator: ObservableObject {
 #if MAIN_APP
 extension AppWindowCoordinator {
     static let shared = AppWindowCoordinator(
-        focus: AppAnnouncer.windows, prefersVisibleBoard: UIApplication.shared.supportsMultipleScenes
+        focus: AppAnnouncer.windows, supportsMultipleScenes: UIApplication.shared.supportsMultipleScenes
     ) { failed in
         let application = UIApplication.shared
         guard application.supportsMultipleScenes else { failed(); return }

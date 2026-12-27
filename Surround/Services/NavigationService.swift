@@ -345,12 +345,12 @@ class NavigationService: ObservableObject {
     }
 
     /// A notification can bring this board forward without reloading it.
-    /// Only a loaded page at the top of the selected tab qualifies. A
-    /// hidden board, failed load or obstructing sheet still needs routing.
+    /// Only a loaded page at the top of the requested tab qualifies.
+    /// A failed load or obstructing sheet still needs routing.
     @MainActor
-    func displaysGame(_ id: Int) -> Bool {
+    func displaysGame(_ id: Int, in tab: RootView? = nil) -> Bool {
         guard gameWindow == nil, canRevealGame else { return false }
-        let selected = stack(for: rootView)
+        let selected = stack(for: tab ?? rootView)
         guard let top = selected.path.last else { return false }
         return selected.pages[top]?.game?.ogsID == id
     }
