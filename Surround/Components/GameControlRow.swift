@@ -88,7 +88,10 @@ private struct GameControlGlass<Surface: Shape>: ViewModifier {
 
     private var needsSolidSurface: Bool {
         #if targetEnvironment(macCatalyst)
-        reduceTransparency || contrast == .increased
+        // In a background window, Catalyst removes the glass tint but
+        // leaves the white action title. Keep the theme's opaque fill
+        // for the primary button and spinner across focus changes.
+        prominent || reduceTransparency || contrast == .increased
         #else
         reduceTransparency || (theme.usesLightSceneSurfaces && contrast == .increased)
         #endif
