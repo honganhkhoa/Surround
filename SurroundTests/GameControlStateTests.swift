@@ -992,9 +992,9 @@ final class GameControlStateTests: XCTestCase {
         let other = GameControlState(), reopened = GameControlState()
         other.observeScoring(for: game, using: service)
         sender?.toggleRemovedStones([[1, 2]], game: game, using: service) { XCTFail("No echo") }
-        weak var closed = sender
+        let hasClosed = { [weak sender] in sender == nil }
         sender = nil
-        XCTAssertNil(closed)
+        XCTAssertTrue(hasClosed())
         XCTAssertTrue(other.isBusy)
         timeout.send(())
         drainMainQueue()
