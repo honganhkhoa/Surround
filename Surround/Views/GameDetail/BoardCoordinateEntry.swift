@@ -255,13 +255,22 @@ struct ScoringCoordinateEntry: View {
                 .accessibilityIdentifier("game.scoring.points")
         }
         .scrollBounceBehavior(.basedOnSize)
-        #if targetEnvironment(macCatalyst)
-        // Fit the summary and three rows of coordinates in the space
-        // vacated by the picker and field. Keep the diagram in place.
-        .frame(height: 48)
-        #else
         .frame(height: 64)
-        #endif
+    }
+
+    @ViewBuilder
+    private func details(_ proposal: ScoringSelection?) -> some View {
+        if let review {
+            reviewDetails(review)
+        } else {
+            Picker("Stone removal option", selection: $option) {
+                Text("Toggle group").tag(StoneRemovalOption.toggleGroup)
+                Text("Toggle single point").tag(StoneRemovalOption.toggleSinglePoint)
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("game.scoring.scope")
+            CoordinateField(input: $input, message: status(for: proposal), submit: showReview)
+        }
     }
 
     var body: some View {
@@ -279,17 +288,18 @@ struct ScoringCoordinateEntry: View {
                 diagram(proposal).frame(height: 184)
                 EmptyView()
             }
-            if let review {
-                reviewDetails(review)
-            } else {
-                Picker("Stone removal option", selection: $option) {
-                    Text("Toggle group").tag(StoneRemovalOption.toggleGroup)
-                    Text("Toggle single point").tag(StoneRemovalOption.toggleSinglePoint)
-                }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("game.scoring.scope")
-                CoordinateField(input: $input, message: status(for: proposal), submit: showReview)
+            #if targetEnvironment(macCatalyst)
+            // Keep the same space for a two-line picker or a summary
+            // and three lines of coordinates, including taller scripts.
+            // A change of even a few points can otherwise make ViewThatFits
+            // switch to the smaller diagram when opening the review.
+            VStack(alignment: .leading, spacing: 14) {
+                details(proposal)
             }
+            .frame(minHeight: 124, alignment: .topLeading)
+            #else
+            details(proposal)
+            #endif
             HStack {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
