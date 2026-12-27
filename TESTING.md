@@ -1156,6 +1156,15 @@ For challenge cards on Home and in New Game, run these offline journeys on iPad 
 of stale offers and the order of live and correspondence games within
 each category. `OGSServiceIsolationTests` checks that a failed request
 releases its control and a reply from an earlier sign-in cannot open a game.
+`StackRouterTests` checks that a confirmation can dismiss only the form
+that sent the request.
+
+A Rengo organizer can manage a game without a place on either team.
+`testSeekGraphKeepsAHostedGameWithoutTeamMembershipUntilItEnds` covers
+the send, loss of the connection, a fresh listing and the start of the
+game. `testSeekGraphReplacementsKeepOnlyCurrentChallengeRoles` also
+checks that a host on a team counts once and that changing roles removes
+the old actions.
 
 For the shared form, run these selectors on iPad and iPhone.
 
@@ -1167,6 +1176,10 @@ For the shared form, run these selectors on iPad and iPhone.
 -only-testing:SurroundUITests/SurroundUITests/testQuickMatchCorrespondenceAllowsAnotherSearch
 ```
 
+- Add a Japanese Byo-Yomi period, choose Fischer and switch back.
+  The new count should survive. Switch to Blitz and choose Fischer on
+  the 19×19 board. The estimate should say live. On returning to
+  Byo-Yomi the estimate should disappear.
 - Choose Random and then White in an unranked game. Change komi by half a
   point in Advanced Rules. Go back and reopen the page. White and the new
   komi should persist. Restoring standard komi hides the stepper.
@@ -1177,6 +1190,11 @@ For the shared form, run these selectors on iPad and iPhone.
   the offline error. Both setups must remain available.
 - In landscape on a short phone, tap a second board size once. The size
   and speed choices should be side by side, below the search summary.
+
+`ChallengeTests/testOutgoingClockSteppersCannotEditTheNewSystem`
+holds on to an old stepper binding while switching from Japanese to
+Canadian Byo-Yomi. A late change to the shared period length must
+leave both saved values intact.
 
 `SurroundTests/OGSServiceIsolationTests` uses an injected socket to
 exercise concurrent edits, reconnects, stale responses, account changes

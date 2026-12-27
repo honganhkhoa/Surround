@@ -112,9 +112,14 @@ Open **New Game ▸ Open Challenges**. When only team games are available,
 the list opens on Rengo. After you choose a category, it stays selected
 as games come and go. On Mac, the switch stays above the scrolling list.
 
+On Mac, click a player’s name to view their profile. Back returns to the
+same list. If you’re organizing a Rengo game, the player menu also lets
+you assign teams. A game you host stays on Home even if you aren’t on a
+team yourself.
+
 Hover over Accept or Join, or focus it with VoiceOver, to check the
 player, board, rules and clock. While reconnecting, you can still open
-a player's profile. Wait for the connection to return before responding.
+a player’s profile. Wait for the connection to return before responding.
 
 If a reply is lost, check your games and challenges before trying again.
 Surround doesn't repeat the request. Accepting a live invitation opens
