@@ -359,6 +359,90 @@ final class AppWindowCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testWidgetSkipsAChallengeOnAnUnselectedTabUntilTheDraftIsClosed() throws {
+        let windows = AppWindowCoordinator(focus: .init()) { _ in XCTFail("A spare main window is open") }
+        let main = NavigationService(), spare = NavigationService()
+        var activations: [String] = []
+        windows.connect(spare, owner: UUID()) { activations.append("spare") }
+        windows.connect(main, owner: UUID()) { activations.append("main") }
+        let tab = main.stack(for: .privateMessages)
+        tab.openChallenge(for: OGSUser(username: "White", id: 19))
+        let draft = try XCTUnwrap(tab.drafts.values.first)
+        draft.gameName = "Saturday"
+        tab.openOpponentPicker(for: draft)
+        let path = tab.path
+        main.select(.publicGames)
+        let url = try XCTUnwrap(AppRoute(rootView: .home)?.url())
+        XCTAssertTrue(windows.handle(url: url, from: main))
+        XCTAssertEqual(activations, ["spare"])
+        XCTAssertTrue(spare.hasReceivedExternalRoute)
+        XCTAssertFalse(main.hasReceivedExternalRoute)
+        XCTAssertEqual(main.rootView, .publicGames)
+        XCTAssertEqual(tab.path, path)
+        XCTAssertTrue(tab.drafts[draft.id] === draft)
+        XCTAssertEqual(draft.gameName, "Saturday")
+
+        tab.reset(preserving: nil)
+        XCTAssertTrue(windows.handle(url: url, from: main))
+        XCTAssertTrue(main.hasReceivedExternalRoute)
+        XCTAssertEqual(main.rootView, .home)
+        XCTAssertEqual(activations, ["spare"])
+    }
+
+    @MainActor
+    func testNotificationLeavesASheetOwnedFormAndDoesNotRetainItsDraft() throws {
+        var requests = 0
+        let windows = AppWindowCoordinator(focus: .init()) { _ in requests += 1 }
+        let main = NavigationService(), sheet = StackRouter(), host = UUID()
+        windows.connect(main, owner: UUID()) { XCTFail("Leave the custom form open") }
+        main.home.showingNewGameView = true
+        main.hostAppeared(host, of: sheet, inSelectedTab: true)
+        var draft: ChallengeDraft? = ChallengeDraft()
+        sheet.formDraft = draft
+        let route = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 82))
+        windows.open(route)
+        XCTAssertEqual(requests, 1)
+        XCTAssertEqual(windows.waiting, route)
+        XCTAssertTrue(main.home.showingNewGameView)
+        XCTAssertNil(main.pendingGameOpen)
+        let other = NavigationService()
+        windows.connect(other, owner: UUID()) {}
+        windows.deliverWaitingRoute()
+        XCTAssertNil(windows.waiting)
+        XCTAssertEqual(other.pendingGameOpen?.ogsGameID, 82)
+        XCTAssertTrue(sheet.formDraft === draft)
+        sheet.hostDisappeared(host)
+        XCTAssertFalse(main.hasWorkToPreserve)
+        main.hostAppeared(host, of: sheet, inSelectedTab: true)
+        XCTAssertTrue(main.hasWorkToPreserve)
+        draft = nil
+        XCTAssertNil(sheet.formDraft)
+        XCTAssertFalse(main.hasWorkToPreserve)
+    }
+
+    @MainActor
+    func testAHomeLinkLeavesTheDemoIntactOnlyWhenAnotherWindowCanTakeIt() throws {
+        let home = try XCTUnwrap(AppRoute(rootView: .home))
+        let main = NavigationService(), board = NSObject()
+        main.demoGames.open(board)
+        let windows = AppWindowCoordinator(focus: .init())
+        windows.connect(main, owner: UUID()) { XCTFail("Keep the demo open") }
+        windows.open(home, from: main)
+        XCTAssertEqual(windows.waiting, home)
+        XCTAssertTrue(main.demoGames.presentation === board)
+        XCTAssertFalse(main.hasReceivedExternalRoute)
+
+        let phone = AppWindowCoordinator(focus: .init(), supportsMultipleScenes: false) { _ in
+            XCTFail("The only window has to handle the link")
+        }
+        phone.connect(main, owner: UUID()) {}
+        phone.open(home, from: main)
+        XCTAssertTrue(main.hasReceivedExternalRoute)
+        XCTAssertNil(main.demoGames.presentation)
+        XCTAssertNil(phone.waiting)
+    }
+
+    @MainActor
     func testLinkFromADedicatedWindowWaitsForASafeMainWindow() throws {
         var requests = 0
         let windows = AppWindowCoordinator(focus: .init()) { _ in requests += 1 }

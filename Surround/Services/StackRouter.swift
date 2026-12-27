@@ -209,6 +209,13 @@ final class StackRouter: ObservableObject {
     private(set) var activeGamesByPlayer: [Int: ProfileActiveGames] = [:]
     private(set) var aboutProfilesByPlayer: [Int: OGSPlayerProfile] = [:]
     private(set) var drafts: [UUID: ChallengeDraft] = [:]
+    // A form at the root of New Game or Rematch, or a preferred setting
+    // pushed as a view, has no .challenge route. Its view owns the draft,
+    // including while the user switches panes in New Game.
+    weak var formDraft: ChallengeDraft?
+    var hasChallengeDraft: Bool {
+        (tabRoot != nil || isActive) && (!drafts.isEmpty || formDraft != nil)
+    }
     private(set) var selections: [UUID: OpponentSelection] = [:]
     @Published private(set) var isActive = false
 
@@ -261,6 +268,7 @@ final class StackRouter: ObservableObject {
     func windowClosed() {
         windowCloses.send()
         forgetStagedStones()
+        formDraft = nil
         hosts = [:]
         startOver()
     }

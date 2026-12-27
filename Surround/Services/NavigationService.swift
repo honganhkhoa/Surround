@@ -355,10 +355,16 @@ class NavigationService: ObservableObject {
         return selected.pages[top]?.game?.ogsID == id
     }
 
-    /// An external route can reset every tab and dismiss presentations.
-    /// Only switch tabs to reveal a staged board if it is still on top.
     var hasStagedStone: Bool { stacks.contains { $0.hasStagedStone } }
 
+    /// A notification or widget link can reset every tab and dismiss
+    /// sheets. Keep a local game and unsubmitted forms in their window.
+    @MainActor
+    var hasWorkToPreserve: Bool {
+        demoGames.presentation != nil || hasStagedStone || stacks.contains(where: \.hasChallengeDraft)
+    }
+
+    /// Only switch tabs to reveal a staged board if it is still on top.
     @MainActor
     func stagedGameTab(_ id: Int) -> RootView? {
         guard gameWindow == nil, canRevealGame else { return nil }

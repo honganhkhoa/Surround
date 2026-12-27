@@ -234,15 +234,15 @@ final class AppWindowCoordinator: ObservableObject {
             }
         }
 
-        // An external route resets the other tabs, even for the widget's
-        // link to Home without a game. Keep a pending stone in its window.
+        // Even the widget's Home link resets stacks. On a multi-window
+        // device, choose another window before discarding local work.
         func canReceive(_ navigation: NavigationService) -> Bool {
             guard navigation.gameWindow == nil else { return false }
             #if targetEnvironment(macCatalyst)
             // These use their own windows and leave the tab stacks intact.
             if route.rootView == .settings || route.rootView == .about { return true }
             #endif
-            return !supportsMultipleScenes || !navigation.hasStagedStone
+            return !supportsMultipleScenes || !navigation.hasWorkToPreserve
         }
         if let source, canReceive(source) {
             // UIKit can deliver a URL before the window reader registers.

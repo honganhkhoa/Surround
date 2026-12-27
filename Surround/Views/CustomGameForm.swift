@@ -779,6 +779,7 @@ struct CustomGameForm: View {
             analysisDisabled: $draft.analysisDisabled
         ))
         .onAppear {
+            if stackRouter.tabRoot == nil { stackRouter.formDraft = draft }
             if !isPreferredSettingMode {
                 draft.challenge.challenger = ogs.user
                 if draft.isRanked {
