@@ -561,6 +561,9 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
                         SurroundUITestContract.screenshotPublicGameID)
                     let card = element(id, in: app)
                     XCTAssertTrue(card.isHittable)
+                    for player in ["MapleLeaf", "SilverPine"] {
+                        XCTAssertTrue(card.label.contains(player), "The game button names both players")
+                    }
                     XCTAssertGreaterThanOrEqual(card.frame.width, 282, "A 266 pt board and two 8 pt insets")
                     XCTAssertTrue(appWindow.frame.contains(card.frame))
                     XCTAssertFalse(app.descendants(matching: .any)["publicGames.placeholder"].exists)

@@ -53,7 +53,11 @@ struct PlayerInfoLine: View {
                         .font(.subheadline)
                     }
                     Spacer()
+                    #if targetEnvironment(macCatalyst)
+                    publicClock
+                    #else
                     InlineTimerView(timeControl: game.gameData?.timeControl, clock: game.clock, player: color, pauseControl: game.pauseControl)
+                    #endif
                 }
             }
             .frame(
@@ -91,6 +95,42 @@ struct PlayerInfoLine: View {
         }
     }
 
+    #if targetEnvironment(macCatalyst)
+    /// Public Games uses Home's clock state, including its last connected
+    /// position. Give the digits room before truncating a long player name.
+    private var publicClock: some View {
+        let facts = HomeGameFacts(game: game, user: ogs.user, isConnected: ogs.socketStatus == .connected)
+        let state = facts.clock(color)
+        let detail = state.canShowTimer && !state.firstMoveDeadline && !state.isScoring && !state.isFinished
+            ? state.inlineTimeDetail : ""
+        let surface: StoneColor = colorScheme == .dark ? .black : .white
+        let ink = state.suddenDeath ? theme.clockSuddenDeathAccent(surface, scheme: colorScheme)
+            : state.running ? theme.homeChipAccent(surface) : theme.foreground
+        return HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if state.reconnecting {
+                Image(systemName: "wifi.slash")
+            } else if state.paused && !state.isScoring && !state.isFinished {
+                Image(systemName: "pause.fill")
+            } else if state.running {
+                Image(systemName: "hourglass")
+            }
+            Text(verbatim: facts.macClockText(color, live: true))
+                .font(.system(size: 14, weight: .semibold))
+            if !detail.isEmpty {
+                Text(verbatim: detail)
+            }
+        }
+        .font(.system(size: 12, weight: .medium))
+        .monospacedDigit()
+        .foregroundStyle(ink)
+        .lineLimit(1)
+        .minimumScaleFactor(0.85)
+        .layoutPriority(1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: "\(state.accessibilityLabel), \(state.accessibilityValue)"))
+    }
+    #endif
+
     @ViewBuilder
     private var userLabel: some View {
         Text("You")
@@ -109,6 +149,21 @@ struct PlayerInfoLine: View {
 
     @ViewBuilder
     private func opponentLabel(_ player: OGSUser) -> some View {
+        #if targetEnvironment(macCatalyst)
+        if displayMode == .full {
+            HomePlayerName(player: player, surface: nil,
+                           nameFont: .system(size: 14, weight: .semibold), rankFont: .system(size: 12),
+                           accessibilityIdentifier: navigationAccessibilityIdentifier)
+        } else {
+            standardLabel(player)
+        }
+        #else
+        standardLabel(player)
+        #endif
+    }
+
+    @ViewBuilder
+    private func standardLabel(_ player: OGSUser) -> some View {
         let label = Text(verbatim: player.usernameAndRank)
             .font(.subheadline)
             .bold()
