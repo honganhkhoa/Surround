@@ -8,6 +8,26 @@ import XCTest
 
 final class AppWindowCoordinatorTests: XCTestCase {
     @MainActor
+    func testColdTapBeforeFocusAnchorsFollowsTheLastNewMainAttachment() throws {
+        let a = NavigationService(), b = NavigationService()
+        for (first, second) in [(a, b), (b, a)] {
+            let windows = AppWindowCoordinator(focus: .init())
+            let owner = UUID()
+            var raised: [UUID] = []
+            windows.connect(first, owner: owner) { XCTFail("An older main window was raised") }
+            windows.connect(second, owner: UUID()) { raised.append(second.announcerWindow) }
+            let game = NavigationService(gameWindow: .game(72))
+            windows.connect(game, owner: UUID()) { XCTFail("A different game was raised") }
+            windows.connect(first, owner: owner) { XCTFail("A repeated attachment stole the tap") }
+            windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 73)))
+            XCTAssertEqual(raised, [second.announcerWindow])
+            XCTAssertEqual(second.pendingGameOpen?.ogsGameID, 73)
+            XCTAssertNil(first.pendingGameOpen)
+            second.clearPendingGameOpen()
+        }
+    }
+
+    @MainActor
     func testSettingsCanFindTheLastMainWindowAfterItsOwnerCloses() {
         let focus = AppAnnouncerWindowRegistry()
         let windows = AppWindowCoordinator(focus: focus)

@@ -34,6 +34,7 @@ extension AppRoute {
 final class AppWindowCoordinator: ObservableObject {
     private struct Entry {
         let owner: UUID
+        let attached: Int
         weak var navigation: NavigationService?
         let activate: () -> Void
     }
@@ -41,7 +42,7 @@ final class AppWindowCoordinator: ObservableObject {
     private let focus: AppAnnouncerWindowRegistry
     private let supportsMultipleScenes: Bool
     private let requestMain: (@escaping () -> Void) -> Void
-    private var hasAttachedWindow = false
+    private var attachmentCount = 0
     private var mainRequest: UUID?
     private var entries: [UUID: Entry] = [:]
     private var openings: [GameWindowID: GameWindowRequest] = [:]
@@ -78,10 +79,17 @@ final class AppWindowCoordinator: ObservableObject {
     }
 
     func connect(_ navigation: NavigationService, owner: UUID, activate: @escaping () -> Void) {
-        hasAttachedWindow = true
         if navigation.gameWindow == nil { mainRequest = nil }
         entries = entries.filter { $0.value.navigation != nil }
-        entries[navigation.announcerWindow] = Entry(owner: owner, navigation: navigation, activate: activate)
+        let id = navigation.announcerWindow
+        let order: Int
+        if let previous = entries[id], previous.owner == owner {
+            order = previous.attached
+        } else {
+            attachmentCount += 1
+            order = attachmentCount
+        }
+        entries[id] = Entry(owner: owner, attached: order, navigation: navigation, activate: activate)
         updateGameWindows()
         // Attachment runs in a UIKit layout pass. Defer the cold launch
         // until SwiftUI can publish navigation. A newer tap can replace it.
@@ -102,8 +110,9 @@ final class AppWindowCoordinator: ObservableObject {
         if let id = focus.windows.preferredWindow(among: Set(candidates.keys)) {
             return candidates[id]
         }
-        // On first attachment the focus anchor can come a pass later.
-        return candidates.min { $0.key.uuidString < $1.key.uuidString }?.value
+        // Before the focus anchors arrive, use the most recently attached
+        // matching scene. A random window ID says nothing about its order.
+        return candidates.values.max { $0.attached < $1.attached }
     }
 
     @discardableResult
@@ -232,7 +241,7 @@ final class AppWindowCoordinator: ObservableObject {
     /// restore a different game, in which case a main window is still
     /// needed. Later on the Mac every scene may have been closed.
     private func requestMainIfNeeded() {
-        guard hasAttachedWindow, mainRequest == nil else { return }
+        guard attachmentCount > 0, mainRequest == nil else { return }
         let ticket = UUID()
         mainRequest = ticket
         let release = { [weak self] in

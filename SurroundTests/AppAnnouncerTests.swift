@@ -75,6 +75,25 @@ final class AppAnnouncerTests: XCTestCase {
 
     // MARK: Which window the user is in
 
+    func testColdWindowsUseArrivalOrderUntilOneHasFocus() {
+        for (first, second) in [(windowA, windowB), (windowB, windowA)] {
+            var windows = AppAnnouncerWindows()
+            let both: Set = [first, second]
+            windows.update(first, owner: ownerA, activation: .background)
+            windows.update(second, owner: ownerB, activation: .background)
+            XCTAssertNil(windows.frontmost)
+            XCTAssertEqual(windows.preferredWindow(among: both), second)
+            windows.update(second, owner: ownerB, activation: .inactive)
+            windows.update(first, owner: ownerA, activation: .inactive)
+            XCTAssertEqual(windows.frontmost, second)
+            XCTAssertEqual(windows.preferredWindow(among: [first]), first)
+            windows.update(first, owner: ownerA, activation: .active, focused: true)
+            windows.update(first, owner: ownerA, activation: .inactive)
+            XCTAssertEqual(windows.frontmost, first)
+            XCTAssertEqual(windows.preferredWindow(among: both), first)
+        }
+    }
+
     func testOneWindowIsFrontmostWhileItIsOnScreen() {
         var windows = AppAnnouncerWindows()
         windows.update(windowA, owner: ownerA, activation: .inactive)

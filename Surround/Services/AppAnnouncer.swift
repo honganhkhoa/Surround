@@ -158,6 +158,8 @@ struct AppAnnouncerWindows {
     private struct Entry {
         var owner: UUID
         var activation: Activation
+        /// Several scenes can be restored before any of them takes focus.
+        let attached: Int
         /// When the user last came to this window, as a sequence number;
         /// 0 means never.
         var focus = 0
@@ -169,7 +171,7 @@ struct AppAnnouncerWindows {
     }
 
     private var entries = [UUID: Entry]()
-    private var focusCount = 0
+    private var sequence = 0
 
     /// Records what a window's anchor, `owner`, sees. The window counts as
     /// the one the user came to when it first becomes active, when it is
@@ -186,7 +188,8 @@ struct AppAnnouncerWindows {
         activation: Activation,
         focused: Bool = false
     ) {
-        var entry = entries[window] ?? Entry(owner: owner, activation: activation)
+        if entries[window] == nil { sequence += 1 }
+        var entry = entries[window] ?? Entry(owner: owner, activation: activation, attached: sequence)
         entry.owner = owner
         entry.activation = activation
         if activation == .background {
@@ -208,8 +211,8 @@ struct AppAnnouncerWindows {
                     entries[other]?.wasInBackground = false
                 }
             }
-            focusCount += 1
-            entry.focus = focusCount
+            sequence += 1
+            entry.focus = sequence
             entry.wasInBackground = false
             entry.focusedWhileInactive = false
         }
@@ -238,18 +241,15 @@ struct AppAnnouncerWindows {
     /// the most recently focused one, even during a cold return.
     func preferredWindow(among candidates: Set<UUID>) -> UUID? {
         for activation in [Activation.active, .inactive, .background] {
-            if let id = entries.filter({ candidates.contains($0.key) && $0.value.activation == activation })
-                .max(by: { ($0.value.focus, $0.key.uuidString) < ($1.value.focus, $1.key.uuidString) })?.key {
-                return id
-            }
+            if let id = latestFocused(activation, among: candidates) { return id }
         }
         return nil
     }
 
-    private func latestFocused(_ activation: Activation) -> UUID? {
+    private func latestFocused(_ activation: Activation, among candidates: Set<UUID>? = nil) -> UUID? {
         entries
-            .filter { $0.value.activation == activation }
-            .max { ($0.value.focus, $0.key.uuidString) < ($1.value.focus, $1.key.uuidString) }?
+            .filter { $0.value.activation == activation && candidates?.contains($0.key) != false }
+            .max { ($0.value.focus, $0.value.attached) < ($1.value.focus, $1.value.attached) }?
             .key
     }
 }
