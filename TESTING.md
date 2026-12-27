@@ -1185,12 +1185,17 @@ device and multitasking mode that can create a second scene.
 
 ```sh
 -only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardOpensAGameLinkAndReturnsToTheSameBoard \
+-only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardStagesAndClearsACoordinate \
 -only-testing:SurroundUITests/SurroundUITests/testIPadGameShortcutsEnterAndLeaveZenInTheSelectedTab \
 -only-testing:SurroundUITests/SurroundUITests/testIPadTurnShortcutsProtectAPendingStoneAcrossTabs \
 -only-testing:SurroundUITests/SurroundUITests/testIPadGameRowOffersShareAndOpensADedicatedGame
 ```
 
-The keyboard checks enter Zen with Control-Command-Z, leave it with
+On both Mac and iPad, Command-L opens Enter Coordinate when it is the
+player's turn. Type A19 and press Return to stage the stone. Command-L
+must then be unavailable, and Escape must restore the live board.
+
+The iPad keyboard checks enter Zen with Control-Command-Z, leave it with
 Escape and return to the same game after changing tabs. A stone
 placed on Home must stay at A19 even if the player tries the previous
 game shortcut in Public Games. Escape clears the stone and allows the

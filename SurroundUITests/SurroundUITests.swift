@@ -1348,7 +1348,37 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    private func stageAndClearCoordinate(in app: XCUIApplication, on board: XCUIElement) throws {
+        let original = try XCTUnwrap(board.value as? String)
+        let field = app.textFields["game.coordinate.field"].firstMatch
+        let submit = app.buttons["Submit move"].firstMatch
+        app.typeKey("l", modifierFlags: [.command])
+        XCTAssertTrue(field.exists(within: 5))
+        field.typeText("a19")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            !field.exists && submit.exists && (board.value as? String)?.contains("pending stone at A19") == true
+        })
+        // Opening the dialog again must not replace the pending stone.
+        app.typeKey("l", modifierFlags: [.command])
+        XCTAssertFalse(field.exists)
+        XCTAssertTrue(submit.isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 8) { !submit.exists && board.value as? String == original })
+    }
+
     #if !targetEnvironment(macCatalyst)
+    func testIPadKeyboardStagesAndClearsACoordinate() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument,
+        ], language: "en")
+        tap(id.homeGame(Contract.fixtureGameID), in: app)
+        try stageAndClearCoordinate(in: app, on: element(id.gameBoard, in: app))
+    }
+
     func testIPadKeyboardOpensAGameLinkAndReturnsToTheSameBoard() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")
         typealias Contract = SurroundUITestContract
@@ -1723,18 +1753,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertEqual(board.label, "Go board")
         XCTAssertTrue(original.contains("19 by 19"))
         XCTAssertTrue(original.contains("last move at"))
-        let enter = macCommand("Game", "Enter Coordinate…", in: app)
-        enter.click()
-        let field = app.textFields["game.coordinate.field"].firstMatch
-        XCTAssertTrue(field.exists(within: 5))
-        field.typeText("a19")
-        app.typeKey(.return, modifierFlags: [])
-        XCTAssertTrue(pollUntil(timeout: 5) {
-            (board.value as? String)?.contains("pending stone at A19") == true
-        })
-        XCTAssertTrue(app.buttons["Submit move"].firstMatch.exists)
-        app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == original })
+        try stageAndClearCoordinate(in: app, on: board)
         app.typeKey("a", modifierFlags: [.command, .option])
         element(id.gameAnalyzeControlBar, in: app)
         app.typeKey(.leftArrow, modifierFlags: [])
@@ -2035,6 +2054,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let input = app.textFields[id.gameChatInput].firstMatch
         XCTAssertTrue(input.exists(within: 5))
         app.typeText("ab")
+        app.typeKey("l", modifierFlags: [.command])
+        XCTAssertFalse(app.textFields["game.coordinate.field"].firstMatch.exists)
         app.typeKey(.leftArrow, modifierFlags: [])
         app.typeText("c")
         XCTAssertTrue(pollUntil(timeout: 5) { input.value as? String == "acb" })
@@ -3107,6 +3128,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 10) { !thanks.exists })
         macCommand("Help", "Keyboard Shortcuts", in: app).click()
         let guide = element("help.shortcuts", in: app)
+        element("help.shortcuts.coordinate", in: app)
         element("help.shortcuts.submit", in: app)
         keepWindowScreenshots("Keyboard Shortcuts", in: app)
         app.typeKey(.return, modifierFlags: [])

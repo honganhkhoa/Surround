@@ -254,6 +254,7 @@ struct GameCommands: Commands {
         }
         CommandMenu("Game") {
             Button("Enter Coordinate…") { play(.enterCoordinate) }
+                .keyboardShortcut(allows(.enterCoordinate) ? KeyboardShortcut("l") : nil)
                 .disabled(!allows(.enterCoordinate))
             Button("Submit Move") { play(.submit) }
                 .keyboardShortcut(allows(.submit) ? KeyboardShortcut(.return, modifiers: .command) : nil)

@@ -178,6 +178,8 @@ private struct MacKeyboardHelp: View {
 
     @ViewBuilder private var game: some View {
         MacFormGroup {
+            row("Enter Coordinate…", "⌘L")
+                .accessibilityIdentifier("help.shortcuts.coordinate")
             row("Submit Move", "⌘↩")
                 .accessibilityIdentifier("help.shortcuts.submit")
             row("Clear pending stone or exit Zen mode", "Esc")
