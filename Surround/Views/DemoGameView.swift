@@ -1145,18 +1145,53 @@ private struct DemoGameContent: View {
     @EnvironmentObject private var ogs: OGSService
     @EnvironmentObject private var nav: NavigationService
 
+    private var pendingCoordinate: String? {
+        guard case let .placeStone(row, column) = session.pendingMove, !session.isSubmitting else { return nil }
+        return BoardPoint(row: row, column: column).coordinate(width: game.width, height: game.height)
+    }
+
+    @ViewBuilder private var macDemoHint: some View {
+        if let point = pendingCoordinate {
+            Text("Pending stone at \(point)")
+                .fontWeight(.medium)
+                .accessibilityIdentifier("demo.pending")
+        } else {
+            // Let the translated words decide. Measuring with a two-line
+            // limit would make the full hint fit even after truncation.
+            ViewThatFits(in: .vertical) {
+                Text("Click and drag to place a stone. Drag off the board to cancel.")
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Drag to place. Drag off to cancel.")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .help("Click and drag to place a stone. Drag off the board to cancel.")
+            .accessibilityIdentifier("demo.instructions")
+        }
+    }
+
     private var macActions: some View {
         HStack(spacing: 10) {
-            Text("Click and drag to place a stone. Drag off the board to cancel.")
+            macDemoHint
                 .font(.system(size: 12))
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Enter Coordinate…", systemImage: "keyboard", action: session.enterCoordinate)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.bordered)
-                .disabled(!session.canEnterCoordinate)
-                .help(Text("\(Text("Enter Coordinate…")) (\("⌘L"))"))
-                .accessibilityIdentifier("demo.coordinate")
+                .foregroundStyle(worn.foreground)
+                .frame(maxWidth: .infinity, maxHeight: 32, alignment: .leading)
+            Group {
+                if pendingCoordinate != nil {
+                    Button("Clear pending stone", systemImage: "xmark.circle") {
+                        if pendingCoordinate != nil { session.undo() }
+                    }
+                    .help(Text("\(Text("Clear pending stone")) (\("Esc"))"))
+                    .accessibilityIdentifier("demo.clearPending")
+                } else {
+                    Button("Enter Coordinate…", systemImage: "keyboard", action: session.enterCoordinate)
+                        .disabled(!session.canEnterCoordinate)
+                        .help(Text("\(Text("Enter Coordinate…")) (\("⌘L"))"))
+                        .accessibilityIdentifier("demo.coordinate")
+                }
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.bordered)
+            .fixedSize()
             if !autoSubmits {
                 Button {
                     session.submit()
@@ -1167,6 +1202,7 @@ private struct DemoGameContent: View {
                 .disabled(session.pendingMove == nil || session.isSubmitting)
                 .help("Submit move (⌘↩)")
                 .accessibilityIdentifier(ID.demoSubmit)
+                .fixedSize()
             }
         }
         .padding(.horizontal, 10)

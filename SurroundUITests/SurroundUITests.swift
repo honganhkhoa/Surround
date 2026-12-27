@@ -1411,8 +1411,11 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         stageA19()
         keepScreenshot("The demo awaits Submit for a typed coordinate", in: app)
         #if targetEnvironment(macCatalyst)
+        XCTAssertTrue(element("demo.pending", in: app).label.contains("A19"))
+        XCTAssertTrue(element("demo.clearPending", in: app).isHittable)
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(pollUntil(timeout: 5) { !submit.exists && board.value as? String == opening })
+        XCTAssertTrue(element("demo.coordinate", in: app).isHittable)
         stageA19()
         #endif
         app.typeKey(.return, modifierFlags: [.command])
