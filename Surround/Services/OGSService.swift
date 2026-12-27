@@ -4192,31 +4192,19 @@ class OGSService: ObservableObject {
         positiveInteger(notification["game_id"])
     }
 
-    /// Strictly parses a positive JSON integer without accepting bridged
-    /// booleans, fractions, or values that overflow the platform `Int`.
-    /// Internal visibility keeps boundary behavior directly testable.
+    /// Notification IDs may also arrive as decimal strings.
     func positiveInteger(_ rawValue: Any?) -> Int? {
-        if let gameID = rawValue as? NSNumber {
-            guard CFGetTypeID(gameID) != CFBooleanGetTypeID() else {
-                return nil
-            }
-            let double = gameID.doubleValue
-            let integer = gameID.int64Value
-            guard double.isFinite,
-                  double.rounded(.towardZero) == double,
-                  Double(integer) == double,
-                  integer > 0,
-                  integer <= Int64(Int.max) else {
-                return nil
-            }
-            return Int(integer)
-        }
-        if let value = rawValue as? String,
-           let gameID = Int(value),
-           gameID > 0 {
-            return gameID
-        }
-        return nil
+        if let value = rawValue as? String, let id = Int(value), id > 0 { return id }
+        return Self.positiveJSONID(rawValue)
+    }
+
+    /// Foundation bridges true to 1. Only a positive, exactly representable
+    /// JSON number can identify a challenge or game in these replies.
+    private static func positiveJSONID(_ rawValue: Any?) -> Int? {
+        guard let number = rawValue as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID(),
+              let id = Int(exactly: number), id > 0 else { return nil }
+        return id
     }
 
     private func realtimeGameNotificationTimestamp(
@@ -5248,7 +5236,8 @@ class OGSService: ObservableObject {
     /// sends the game as an id or as an object with one; the web client
     /// reads both.
     static func gameID(inChallengeResponse response: [String: Any]) -> Int? {
-        (response["game"] as? Int) ?? ((response["game"] as? [String: Any])?["id"] as? Int)
+        let game = response["game"]
+        return positiveJSONID((game as? [String: Any])?["id"] ?? game)
     }
 
     func joinRengoChallenge(challenge: OGSSeekgraphChallenge) -> AnyPublisher<Void, Error> {
@@ -5332,7 +5321,9 @@ class OGSService: ObservableObject {
                         // The seek graph's challenge already names the game
                         // it starts, which is what the web client opens.
                         let reply = response.value as? [String: Any]
-                        promise(.success(reply.flatMap(Self.gameID(inChallengeResponse:)) ?? challenge.game.id))
+                        let gameID = reply.flatMap(Self.gameID(inChallengeResponse:)) ?? challenge.game.id
+                        guard gameID > 0 else { return promise(.failure(OGSServiceError.invalidJSON)) }
+                        promise(.success(gameID))
                     case .failure(let error):
                         promise(.failure(error))
                     }
@@ -5521,7 +5512,7 @@ class OGSService: ObservableObject {
             let decoder = DictionaryDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
             for row in challenges {
-                guard let id = row["challenge_id"] as? Int else { continue }
+                guard let id = Self.positiveJSONID(row["challenge_id"]) else { continue }
                 let ended = (row["delete"] as? NSNumber)?.boolValue == true
                     || (row["game_started"] as? NSNumber)?.boolValue == true
                 // A replacement carries all the terms. Never leave the old
@@ -6558,19 +6549,14 @@ class OGSService: ObservableObject {
                 ).validate().responseJSON { response in
                     switch response.result {
                     case .success(let data):
-                        if let result = data as? [String: Any] {
-                            if result["status"] as? String == "ok" {
-                                let gameID = Self.gameID(inChallengeResponse: result)
-                                if let challengeID = result["challenge"] as? Int, gameID != nil {
-                                    // An open challenge's keepalive starts once
-                                    // the seek graph lists it; the hold keeps
-                                    // the seek graph until then.
-                                    finish(.success(challengeID))
-                                    return
-                                }
-                            }
+                        guard let result = data as? [String: Any],
+                              result["status"] as? String == "ok",
+                              let challengeID = Self.positiveJSONID(result["challenge"]),
+                              Self.gameID(inChallengeResponse: result) != nil else {
+                            finish(.failure(OGSServiceError.invalidJSON))
+                            return
                         }
-                        finish(.failure(OGSServiceError.invalidJSON))
+                        finish(.success(challengeID))
                     case .failure(let error):
                         finish(.failure(error))
                     }

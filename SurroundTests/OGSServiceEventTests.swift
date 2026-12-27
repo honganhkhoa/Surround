@@ -6653,6 +6653,26 @@ final class OGSServiceEventTests: XCTestCase {
         XCTAssertEqual(scheduler.pendingDelays, [1])
     }
 
+    func testUnconfirmedChallengeIDsCannotStartAKeepaliveOrDismissAForm() throws {
+        for body in [
+            #"{"status":"ok","challenge":true,"game":12}"#,
+            #"{"status":"ok","challenge":54,"game":{"id":false}}"#,
+            #"{"status":"ok","challenge":54,"game":0}"#,
+            #"{"status":"ok","challenge":-54,"game":12}"#,
+        ] {
+            let (service, socket, scheduler) = try challengePostService(challengeID: 54)
+            service.subscribeToSeekGraph()
+            service.onSeekGraphEvent(data: [])
+            let initial = seekGraphDisconnects(socket)
+            ChallengePostURLProtocol.body = body
+            XCTAssertNil(sendOpenChallenge(using: service))
+            service.unsubscribeFromSeekGraphWhenDone()
+            XCTAssertEqual(seekGraphDisconnects(socket), initial + 1)
+            XCTAssertTrue(keptAliveChallengeIDs(socket).isEmpty)
+            XCTAssertTrue(scheduler.pendingDelays.isEmpty)
+        }
+    }
+
     func testSendChallengeAcceptsTheGameAsAnObject() throws {
         ChallengePostURLProtocol.body = #"{"status":"ok","challenge":54,"game":{"id":1054}}"#
         let service = makeService(socket: FakeWebsocket(), urlProtocolClass: ChallengePostURLProtocol.self)
@@ -6902,7 +6922,12 @@ final class OGSServiceEventTests: XCTestCase {
             XCTAssertEqual(try outcome?.get(), expected, body)
             request.cancel()
         }
-        XCTAssertNil(OGSService.gameID(inChallengeResponse: ["game": "1079"]))
+        XCTAssertEqual(OGSService.gameID(inChallengeResponse: ["game": 1]), 1)
+        XCTAssertEqual(OGSService.gameID(inChallengeResponse: ["game": ["id": Int.max]]), Int.max)
+        for raw: Any in [NSNumber(value: true), false, 0, -1, 1.5, UInt64.max, "1079", NSNull()] {
+            XCTAssertNil(OGSService.gameID(inChallengeResponse: ["game": raw]))
+            XCTAssertNil(OGSService.gameID(inChallengeResponse: ["game": ["id": raw]]))
+        }
         XCTAssertNil(OGSService.gameID(inChallengeResponse: [:]))
     }
 
