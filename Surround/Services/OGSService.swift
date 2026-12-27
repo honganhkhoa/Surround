@@ -246,9 +246,23 @@ struct OGSEnvironment: Equatable {
     /// The environment selected by the active app build configuration.
     #if OGS_BETA
     static let current = beta
+    #elseif DEBUG && targetEnvironment(simulator)
+    static let current = LocalPushTestServers.saved.environment
     #else
     static let current = production
     #endif
+
+    /// Whether the Surround companion service (device registration, cached
+    /// overviews, pushes) serves this environment's accounts: OGS itself, and
+    /// the stand-in that the push notification test runs beside its own
+    /// companion server.
+    var hasCompanionService: Bool {
+        #if DEBUG && targetEnvironment(simulator) && !OGS_BETA
+        return LocalPushTestServers.saved.hasCompanionService(for: self)
+        #else
+        return self == .production
+        #endif
+    }
 
     /// Creates an endpoint pair without validating that either URL is trusted.
     /// Callers are responsible for supplying credential-free, expected origins.
@@ -263,6 +277,68 @@ struct OGSEnvironment: Equatable {
         }
     }
 }
+
+#if DEBUG && targetEnvironment(simulator) && !OGS_BETA
+/// The servers on this Mac that stand in for OGS and the companion service
+/// while `PushNotificationUITests` runs. The test's runner saves their
+/// addresses in the app group, so that the notification service extension and
+/// a launch from a tapped notification use them too. Debug simulator builds
+/// only, and only addresses on this Mac.
+enum LocalPushTestServers: Equatable {
+    /// No address is saved: the real services, as in every other build.
+    case unused
+    /// One address is missing or not on this Mac. The app then uses the real
+    /// OGS without any companion service, so that no account is registered
+    /// with a server that belongs to the other OGS.
+    case incomplete
+    case running(ogs: URL, companion: URL)
+
+    static let ogsKey = "com.honganhkhoa.Surround.pushTest.ogs"
+    static let companionKey = "com.honganhkhoa.Surround.pushTest.companion"
+
+    static let saved = LocalPushTestServers(
+        ogs: userDefaults.string(forKey: ogsKey),
+        companion: userDefaults.string(forKey: companionKey)
+    )
+
+    init(ogs: String?, companion: String?) {
+        if ogs == nil, companion == nil {
+            self = .unused
+        } else if let ogs = Self.address(ogs), let companion = Self.address(companion) {
+            self = .running(ogs: ogs, companion: companion)
+        } else {
+            self = .incomplete
+        }
+    }
+
+    var environment: OGSEnvironment {
+        if case .running(let ogs, _) = self { return OGSEnvironment(rootURL: ogs) }
+        return .production
+    }
+
+    var companion: URL? {
+        if case .running(_, let companion) = self { return companion }
+        return nil
+    }
+
+    func hasCompanionService(for environment: OGSEnvironment) -> Bool {
+        switch self {
+        case .unused: return environment == .production
+        case .incomplete: return false
+        case .running: return environment == self.environment
+        }
+    }
+
+    /// `http://127.0.0.1:<port>` and nothing else: a saved session must not
+    /// be sent anywhere but this Mac.
+    static func address(_ string: String?) -> URL? {
+        guard let string, let components = URLComponents(string: string),
+              components.scheme == "http", components.host == "127.0.0.1",
+              let port = components.port, components.string == "http://127.0.0.1:\(port)" else { return nil }
+        return components.url
+    }
+}
+#endif
 
 /// Supplies the Alamofire session and cookie jar used by an `OGSService`.
 ///
@@ -1655,7 +1731,7 @@ class OGSService: ObservableObject {
                 websocketURL: OGSEnvironment.current.websocketURL
             ),
             connectsAutomatically: true,
-            usesSurroundOverviewService: OGSEnvironment.current == .production,
+            usesSurroundOverviewService: OGSEnvironment.current.hasCompanionService,
             enablesAppSideEffects: true,
             startsTimers: true,
             installsObservers: true,

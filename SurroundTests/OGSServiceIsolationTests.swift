@@ -278,6 +278,52 @@ final class OGSServiceIsolationTests: XCTestCase {
     func testASimulatorRegistersForTheSandboxPushService() {
         XCTAssertFalse(SurroundService.isProductionEnvironment())
     }
+
+    #if DEBUG && !OGS_BETA
+    /// The push notification test's servers are on this Mac or not used.
+    func testThePushTestServersAreOnThisMacOnly() {
+        XCTAssertEqual(LocalPushTestServers.address("http://127.0.0.1:8123")?.port, 8123)
+        for other in [nil, "", "http://127.0.0.1", "https://127.0.0.1:8123", "http://127.0.0.1:8123/", "http://127.0.0.1:8123/path",
+                      "http://name@127.0.0.1:8123", "http://127.0.0.1.example.com:8123", "http://example.com:8123", "https://online-go.com"] {
+            XCTAssertNil(LocalPushTestServers.address(other), other ?? "nil")
+        }
+        // Without saved addresses every build talks to the real services.
+        XCTAssertEqual(LocalPushTestServers.saved, .unused)
+        XCTAssertEqual(OGSEnvironment.current, .production)
+        XCTAssertTrue(OGSEnvironment.production.hasCompanionService)
+        XCTAssertFalse(OGSEnvironment.beta.hasCompanionService)
+        XCTAssertEqual(SurroundService.sgsRoot, "https://surround.honganhkhoa.com")
+    }
+
+    /// One of them alone would register an account of the real OGS with the
+    /// test's companion server, or the other way round.
+    func testThePushTestServersAreUsedTogetherOrNotAtAll() {
+        let ogs = "http://127.0.0.1:8123", companion = "http://127.0.0.1:8124"
+        let localOGS = OGSEnvironment(rootURL: URL(string: ogs)!)
+
+        let both = LocalPushTestServers(ogs: ogs, companion: companion)
+        XCTAssertEqual(both.environment, localOGS)
+        XCTAssertEqual(both.companion?.absoluteString, companion)
+        XCTAssertTrue(both.hasCompanionService(for: localOGS))
+        XCTAssertFalse(both.hasCompanionService(for: .production))
+
+        for (ogs, companion) in [(nil, companion), ("", companion), ("https://online-go.com", companion),
+                                 (ogs, nil), (ogs, ""), (ogs, "https://surround.honganhkhoa.com"), ("", "")] as [(String?, String?)] {
+            let servers = LocalPushTestServers(ogs: ogs, companion: companion)
+            let name = "\(ogs ?? "nil") and \(companion ?? "nil")"
+            XCTAssertEqual(servers.environment, .production, name)
+            XCTAssertNil(servers.companion, name)
+            for environment in [.production, .beta, localOGS] as [OGSEnvironment] {
+                XCTAssertFalse(servers.hasCompanionService(for: environment), "\(name): \(environment.rootURL)")
+            }
+        }
+
+        let neither = LocalPushTestServers(ogs: nil, companion: nil)
+        XCTAssertEqual(neither.environment, .production)
+        XCTAssertTrue(neither.hasCompanionService(for: .production))
+        XCTAssertFalse(neither.hasCompanionService(for: localOGS))
+    }
+    #endif
     #endif
 
     func testEnvironmentDerivesMatchingWebSocketOrigins() {

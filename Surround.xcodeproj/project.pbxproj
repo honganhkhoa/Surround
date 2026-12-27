@@ -565,6 +565,7 @@
 		D10100032026100100000003 /* SidebarKeyboardUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10100042026100100000004 /* SidebarKeyboardUITests.swift */; };
 		D10100112026100100000011 /* DuoProfileSidebarUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10100122026100100000012 /* DuoProfileSidebarUITests.swift */; };
 		D10400012026100400000001 /* SceneActivationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10400022026100400000002 /* SceneActivationUITests.swift */; };
+		D12250012026122500000001 /* PushNotificationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D12250022026122500000002 /* PushNotificationUITests.swift */; };
 		D4DC30082E14495596DF728D /* GameDetailInteractionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E271DDB41A1044F0BB9E1A1A /* GameDetailInteractionTests.swift */; };
 		D90700012026090700000001 /* AppReviewPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = D90700022026090700000002 /* AppReviewPolicy.swift */; };
 		D90700032026090700000003 /* AppReviewPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = D90700022026090700000002 /* AppReviewPolicy.swift */; };
@@ -1002,6 +1003,7 @@
 		D10100042026100100000004 /* SidebarKeyboardUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarKeyboardUITests.swift; sourceTree = "<group>"; };
 		D10100122026100100000012 /* DuoProfileSidebarUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuoProfileSidebarUITests.swift; sourceTree = "<group>"; };
 		D10400022026100400000002 /* SceneActivationUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneActivationUITests.swift; sourceTree = "<group>"; };
+		D12250022026122500000002 /* PushNotificationUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushNotificationUITests.swift; sourceTree = "<group>"; };
 		D1B13220873628D04C075C7D /* TerritoryScorerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerritoryScorerTests.swift; sourceTree = "<group>"; };
 		D55D3CC0016A4475B4C3881B /* OGSFriendship.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OGSFriendship.swift; sourceTree = "<group>"; };
 		D657E871C72D78334A69C14B /* OGSBlockedPlayersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OGSBlockedPlayersTests.swift; sourceTree = "<group>"; };
@@ -1317,6 +1319,7 @@
 				A7E5E1000000000000000006 /* ThemedScreensUITests.swift */,
 				D03000042026093000000004 /* DuoSidebarUITests.swift */,
 				D10400022026100400000002 /* SceneActivationUITests.swift */,
+				D12250022026122500000002 /* PushNotificationUITests.swift */,
 				655B546EB86C4BD48EE74240 /* MessagesNavigationUITests.swift */,
 				AFA610022026100400000002 /* ProfileBiographyBrowserServer.swift */,
 				D10100122026100100000012 /* DuoProfileSidebarUITests.swift */,
@@ -2364,6 +2367,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				D10400012026100400000001 /* SceneActivationUITests.swift in Sources */,
+				D12250012026122500000001 /* PushNotificationUITests.swift in Sources */,
 				0BBE9E97B9304CA190073BCA /* MessagesNavigationUITests.swift in Sources */,
 				AFA610012026100400000001 /* ProfileBiographyBrowserServer.swift in Sources */,
 				A3C9D7A53A92404EAEB44721 /* GameContinuityUITests.swift in Sources */,
