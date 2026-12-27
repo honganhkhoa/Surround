@@ -1209,6 +1209,23 @@ in memory for the second to read through the normal restoration code.
 It tests the destination and panels without writing to the user's saved
 window. The regular New Window journey starts the second window at Home.
 
+For a separate **Mac quit and relaunch** check, use a Debug fixture build
+with a separate bundle identifier and window restoration enabled. Launch
+the same build twice with these arguments and a normal Quit in between.
+
+```text
+--surround-ui-testing --surround-home-states --surround-ui-restore-windows
+```
+
+Open a game on Home, show Analysis and Chat, and type an unsent draft.
+Open another game in its own window. Leave both windows open at Quit.
+On relaunch, compare each window's game, panels and frame. The chat field
+should be empty and no pending move should return. If the system starts
+a fresh session, record that outcome separately from an incorrect route
+in a reopened session. The fixture uses a separate bookmark key and lets
+the system manage the windows. Omit the restore flag to return to the
+usual single-window setup. Screenshot and replay runs ignore the flag.
+
 On a multiwindow iPad simulator, use the normal iPad destination and these
 selectors. Repeat in a resizable window. The multiwindow journey needs a
 device and multitasking mode that can create a second scene.

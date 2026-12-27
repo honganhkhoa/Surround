@@ -1672,6 +1672,30 @@ extension SurroundUITestContract {
         return actions
     }
 
+    static let restoreWindowsLaunchArgument =
+        "--surround-ui-restore-windows"
+
+    /// Only the plain Home fixture can opt into a system quit and relaunch.
+    /// Captures and the single-process replay must start from known windows.
+    static func restoresWindows(in arguments: [String]) -> Bool {
+        guard arguments.contains(launchArgument),
+              arguments.contains(homeStatesLaunchArgument),
+              arguments.contains(restoreWindowsLaunchArgument) else { return false }
+        let incompatible = [
+            replayMainWindowLaunchArgument, catalystDefaultWindowSizeLaunchArgument,
+            screenshotLaunchArgument, compatibilityScreenshotLaunchArgument,
+            screenshotWidgetFixtureCleanupLaunchArgument, appReviewPresentationLaunchArgument,
+            signedOutOfflineLaunchArgument, activityStateLaunchArgument, demoGameLaunchArgument,
+        ]
+        return !incompatible.contains(where: arguments.contains)
+    }
+
+    #if targetEnvironment(macCatalyst)
+    static let restoresOfflineWindows = restoresWindows(in: ProcessInfo.processInfo.arguments)
+    #else
+    static let restoresOfflineWindows = false
+    #endif
+
     /// Starts a plain offline launch signed out, with every window's socket
     /// down (`.reconnecting`), as after the connection is lost: root screens
     /// with no account and no connection. Public games stay, as OGS shows

@@ -301,7 +301,11 @@ private struct OfflineUITestRootView: View {
             }
             #if targetEnvironment(macCatalyst)
             .background {
-                if nav.gameWindow == nil { CatalystUITestWindowPositioner() }
+                // The relaunch check needs the system's own frames and
+                // sessions. The positioner normally retires older windows.
+                if nav.gameWindow == nil, !SurroundUITestContract.restoresOfflineWindows {
+                    CatalystUITestWindowPositioner()
+                }
             }
             #endif
     }

@@ -942,6 +942,25 @@ final class AppWindowCoordinatorTests: XCTestCase {
         XCTAssertTrue(destination.demoGames.presentation === board)
     }
 
+    #if DEBUG
+    func testOfflineWindowRestorationRequiresAnExplicitHomeLaunchWithoutCaptureOrReplay() {
+        typealias Test = SurroundUITestContract
+        let required = [Test.launchArgument, Test.homeStatesLaunchArgument, Test.restoreWindowsLaunchArgument]
+        XCTAssertTrue(Test.restoresWindows(in: required))
+        for flag in required {
+            XCTAssertFalse(Test.restoresWindows(in: required.filter { $0 != flag }), flag)
+        }
+        for flag in [
+            Test.replayMainWindowLaunchArgument, Test.catalystDefaultWindowSizeLaunchArgument,
+            Test.screenshotLaunchArgument, Test.compatibilityScreenshotLaunchArgument,
+            Test.screenshotWidgetFixtureCleanupLaunchArgument, Test.appReviewPresentationLaunchArgument,
+            Test.signedOutOfflineLaunchArgument, Test.activityStateLaunchArgument, Test.demoGameLaunchArgument,
+        ] {
+            XCTAssertFalse(Test.restoresWindows(in: required + [flag]), flag)
+        }
+    }
+    #endif
+
     func testWindowModeRestoresOnlySupportedPanelsAndWindowKeysNeverOverlap() throws {
         let id = UUID()
         for key in [GameWindowID.game(11), .demo(id)] {

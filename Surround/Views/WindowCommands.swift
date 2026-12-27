@@ -37,7 +37,14 @@ private struct MainWindowRestoration: ViewModifier {
     @EnvironmentObject private var nav: NavigationService
     @EnvironmentObject private var ogs: OGSService
     @Environment(\.surroundAllowsRemoteActivity) private var live
-    @SceneStorage("mainWindow.bookmark") private var sceneBookmark: Data?
+    // A fixture must never consume or replace a live window's bookmark.
+    private static var bookmarkKey: String {
+        #if DEBUG && MAIN_APP
+        if SurroundUITestContract.restoresOfflineWindows { return "offline.mainWindow.bookmark" }
+        #endif
+        return "mainWindow.bookmark"
+    }
+    @SceneStorage(MainWindowRestoration.bookmarkKey) private var sceneBookmark: Data?
     #if DEBUG && MAIN_APP
     // In the opt-in offline journey, New Window reads a copy of the
     // previous window's encoded state. Nothing survives the test process.
@@ -47,9 +54,15 @@ private struct MainWindowRestoration: ViewModifier {
             SurroundUITestContract.replayMainWindowLaunchArgument
         )
     }
-    #else
-    private var replaying: Bool { false }
     #endif
+
+    private var savesLocation: Bool {
+        #if DEBUG && MAIN_APP
+        live || replaying || SurroundUITestContract.restoresOfflineWindows
+        #else
+        live
+        #endif
+    }
 
     private var saved: Data? {
         get {
@@ -107,7 +120,7 @@ private struct MainWindowRestoration: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        if nav.gameWindow == nil && (live || replaying) {
+        if nav.gameWindow == nil && savesLocation {
             content
                 .environment(\.restoredMainWindow, restoring)
                 .environment(\.saveGameWindowMode, GameModeRecorder(owner: stack) { id, mode in
