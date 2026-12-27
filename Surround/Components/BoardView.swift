@@ -1958,7 +1958,7 @@ private struct BoardMarkupEditingOverlay: View {
             return
         }
         if gestureMode == nil {
-            gestureMode = tool == .eraser || tool.matches(markups[point])
+            gestureMode = tool.clears(markups[point])
                 ? .clear
                 : .paint
         }

@@ -135,14 +135,23 @@ struct BoardRowReading: Equatable {
     let white: String
     let dead: String
     let neutral: String
+    struct Mark: Equatable {
+        let coordinate: String
+        let markup: BoardMarkup
+    }
+    let marks: [Mark]
 
-    init?(rowNumber: Int, on board: BoardPosition) {
+    init?(rowNumber: Int, on board: BoardPosition, markups: BoardMarkups = [:]) {
         guard rowNumber > 0, rowNumber <= board.height else { return nil }
         let row = board.height - rowNumber
         var black = [String](), white = [String](), dead = [String](), neutral = [String]()
+        var marks = [Mark]()
         for column in 0..<board.width {
             guard let name = BoardPoint(row: row, column: column)
                 .coordinate(width: board.width, height: board.height) else { continue }
+            if let markup = markups[BoardPoint(row: row, column: column)], markup.isVisible {
+                marks.append(Mark(coordinate: name, markup: markup))
+            }
             let marked = board.removedStones?.contains([row, column]) == true
             switch board[row, column] {
             case .hasStone(let color):
@@ -156,6 +165,7 @@ struct BoardRowReading: Equatable {
         self.white = white.joined(separator: ", ")
         self.dead = dead.joined(separator: ", ")
         self.neutral = neutral.joined(separator: ", ")
+        self.marks = marks
     }
 }
 
@@ -200,6 +210,12 @@ enum AnalyzeBoardTool: String, CaseIterable, Hashable {
 
     var shape: BoardMarkShape? {
         BoardMarkShape(rawValue: rawValue)
+    }
+
+    /// The first point decides whether a stroke adds marks or erases them.
+    /// A coordinate applies the same rule to a single intersection.
+    func clears(_ markup: BoardMarkup?) -> Bool {
+        self == .eraser || matches(markup)
     }
 
     func matches(_ markup: BoardMarkup?) -> Bool {

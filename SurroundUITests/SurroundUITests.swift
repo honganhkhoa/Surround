@@ -1399,6 +1399,52 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 8) { !submit.exists && board.value as? String == original })
     }
 
+    func testKeyboardMarksAndClearsTheLastStoneInAnalysis() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let arguments = [Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument]
+        let game = id.homeGame(Contract.fixtureGameID)
+        #if targetEnvironment(macCatalyst)
+        let app = launchMac(arguments, size: CGSize(width: 1080, height: 700), language: "en")
+        click(element(game, in: app), name: "Live board")
+        #else
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Hardware keyboard on iPad or Mac")
+        let app = launchApp(additionalLaunchArguments: arguments, language: "en")
+        tap(game, in: app)
+        #endif
+        let board = element(id.gameBoard, in: app)
+        let live = try XCTUnwrap(board.value as? String)
+        XCTAssertTrue(live.contains("last move at J13"))
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        tap(id.gameAnalyzeMarkerMenu, in: app)
+        activate(analyzeMenuItem(id.gameAnalyzeMarkerTool("letters"), catalystTitle: "Letters", in: app))
+        tap(id.gameAnalyzeActionsMenu, in: app)
+        tapAnalyzeMenuItem("game.analyze.coordinate", catalystTitle: "Enter Coordinate…", in: app)
+
+        let field = app.textFields["game.coordinate.field"].firstMatch
+        let apply = app.buttons["game.coordinate.select"].firstMatch
+        func edit(_ expected: String) {
+            XCTAssertTrue(field.exists(within: 5))
+            field.typeText("j13")
+            XCTAssertTrue(pollUntil(timeout: 5) { apply.isEnabled })
+            let status = element("game.coordinate.status", in: app)
+            XCTAssertTrue(pollUntil(timeout: 5) {
+                [status.label, status.title, status.value as? String ?? ""].contains { $0.contains(expected) }
+            })
+            pressReturn(in: field, app: app)
+            XCTAssertTrue(pollUntil(timeout: 5) { !field.exists })
+        }
+        edit("Label A at J13")
+        XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String)?.contains("Marked points (1)") == true })
+        app.typeKey("l", modifierFlags: [.command])
+        edit("Remove Label A at J13")
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live })
+        app.typeKey("a", modifierFlags: [.command, .option])
+        XCTAssertFalse(app.buttons["Submit move"].firstMatch.exists)
+        XCTAssertEqual(board.value as? String, live)
+    }
+
     func testKeyboardExtendsAnAnalysisBranchWithoutStagingALiveStone() throws {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

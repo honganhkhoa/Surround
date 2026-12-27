@@ -454,7 +454,7 @@ struct SingleGameView: View {
     // coordinate request, pending stone or submission state.
     private var editableAnalysisPosition: BoardPosition? {
         guard WindowCommandHost.isSupported, showsAnalysisPanel, isChatRouteActive,
-              !showsChatPreview, !analysisEstimate.isActive, analyzeBoardTool == .moves,
+              !showsChatPreview, !analysisEstimate.isActive,
               game.analysisAvailable, game.gameData != nil, ogs.superchatCover == nil,
               !hasBoardEdits, !blocksLiveGameActions, !conditionalMoveRequest.isBusy,
               gameControlState.confirmation == nil, gameControlState.rematchPresentation == nil,
@@ -463,17 +463,23 @@ struct SingleGameView: View {
         return analyticsPosition
     }
 
+    private var analysisTools: AnalysisBoardTools {
+        AnalysisBoardTools(tool: analyzeBoardTool, markups: analyticsPosition.map { analyzeMarkups(for: $0) } ?? [:])
+    }
+
     private var enterAnalysisCoordinate: (() -> Void)? {
         guard analysisEntry == nil, let selected = editableAnalysisPosition else { return nil }
         let account = ogs.user?.id
         return {
             guard analysisEntry == nil, selected === editableAnalysisPosition, account == ogs.user?.id else { return }
-            analysisEntry = AnalysisCoordinateRequest(game: game, account: account, selected: selected)
+            analysisEntry = AnalysisCoordinateRequest(game: game, account: account, selected: selected,
+                                                      tools: analysisTools)
         }
     }
 
     private var analysisEntryApplies: Bool {
-        analysisEntry?.matches(game, account: ogs.user?.id, selected: editableAnalysisPosition) ?? true
+        analysisEntry?.matches(game, account: ogs.user?.id, selected: editableAnalysisPosition,
+                               tools: analysisTools) ?? true
     }
 
     private func selectAnalysisMove(_ position: BoardPosition) {
@@ -486,7 +492,9 @@ struct SingleGameView: View {
     }
 
     private var boardReading: BoardReading {
-        let preview = displayedChatItem?.preview.position ?? (showsAnalysisPanel ? analyticsPosition : nil)
+        let chat = displayedChatItem?.preview
+        let preview = chat?.position ?? (showsAnalysisPanel ? analyticsPosition : nil)
+        let marks = chat?.position != nil ? chat?.variation?.markups : (showsAnalysisPanel ? analysisTools.markups : nil)
         let controls = gameActions.playControls(using: ogs, review: appReviewCoordinator)
         var enter = enterAnalysisCoordinate
         if WindowCommandHost.isSupported, preview == nil, controls.availability.actions.contains(.enterCoordinate) {
@@ -496,7 +504,7 @@ struct SingleGameView: View {
                             pending: preview == nil ? pendingMove : nil, showsPreview: preview != nil,
                             testValue: testBoardValue,
                             enterCoordinate: enter,
-                            scoring: preview == nil && game.gamePhase == .stoneRemoval)
+                            scoring: preview == nil && game.gamePhase == .stoneRemoval, markups: marks ?? [:])
     }
 
     private var testBoardValue: String? {
@@ -1483,11 +1491,16 @@ struct SingleGameView: View {
         .modifier(GameCommandFocus(target: commandTarget))
         .sheet(item: $analysisEntry) { request in
             BoardCoordinateEntry(request: request.board) { coordinate in
-                guard analysisEntry?.id == request.id,
-                      let next = request.add(coordinate, in: game, account: ogs.user?.id,
-                                             selected: editableAnalysisPosition) else { return }
-                analysisEntry = nil
-                selectAnalysisMove(next)
+                guard analysisEntry?.id == request.id, analysisEntryApplies else { return }
+                if request.board.editsMarks {
+                    guard let marks = request.board.updatedMarks(coordinate) else { return }
+                    analysisEntry = nil
+                    analyzeMarkupsBinding(for: request.board.position).wrappedValue = marks
+                } else if let next = request.add(coordinate, in: game, account: ogs.user?.id,
+                                                  selected: editableAnalysisPosition, tools: analysisTools) {
+                    analysisEntry = nil
+                    selectAnalysisMove(next)
+                }
             }
         }
         .onChange(of: analysisEntryApplies) { _, applies in

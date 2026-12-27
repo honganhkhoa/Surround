@@ -1201,6 +1201,7 @@ selectors with the signed Mac command above.
 -only-testing:SurroundUITests/SurroundUITests/testMacNarrowGameWindowPreservesTheBoardAndLeavesHomeAlone \
 -only-testing:SurroundUITests/SurroundUITests/testMacMovesTheLiveDemoWithItsTrialAndUnsubmittedStone \
 -only-testing:SurroundUITests/SurroundUITests/testKeyboardExtendsAnAnalysisBranchWithoutStagingALiveStone \
+-only-testing:SurroundUITests/SurroundUITests/testKeyboardMarksAndClearsTheLastStoneInAnalysis \
 -only-testing:SurroundUITests/SurroundUITests/testScoringCoordinatesReviewEveryPointAndOnlySendAnExplicitEdit \
 -only-testing:SurroundUITests/SurroundUITests/testDemoKeyboardPreviewsOnlyLegalStonesAndAwaitsSubmit \
 -only-testing:SurroundUITests/SurroundUITests/testMacDeniedNotificationPermissionLeavesTheSwitchOff \
@@ -1259,6 +1260,7 @@ device and multitasking mode that can create a second scene.
 -only-testing:SurroundUITests/SurroundUITests/testOpeningALinkRevealsThePendingStoneOnAnotherTab \
 -only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardStagesAndClearsACoordinate \
 -only-testing:SurroundUITests/SurroundUITests/testKeyboardExtendsAnAnalysisBranchWithoutStagingALiveStone \
+-only-testing:SurroundUITests/SurroundUITests/testKeyboardMarksAndClearsTheLastStoneInAnalysis \
 -only-testing:SurroundUITests/SurroundUITests/testScoringCoordinatesReviewEveryPointAndOnlySendAnExplicitEdit \
 -only-testing:SurroundUITests/SurroundUITests/testDemoKeyboardPreviewsOnlyLegalStonesAndAwaitsSubmit \
 -only-testing:SurroundUITests/SurroundUITests/testIPadGameShortcutsEnterAndLeaveZenInTheSelectedTab \
@@ -1275,6 +1277,9 @@ The coordinate sheet should say Add to Analysis. The next sheet must
 report A19 as occupied. Escape cancels the second entry. Check that the
 arrow keys follow the new branch and that closing Analysis restores the
 original board with no pending move. Playback must keep entry disabled.
+Choose Letters and enter J13, the last stone in the fixture. This places
+label A. Adjust the board to row 13 to hear its label. Enter the same
+point again to remove the label. No stone should move.
 
 Mac journey tests read the board’s text through an extra accessibility
 element in the offline fixture. Catalyst gives XCTest a numeric slider

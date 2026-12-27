@@ -5,6 +5,38 @@
 
 import SwiftUI
 
+extension AnalyzeBoardTool {
+    var localizedTitle: LocalizedStringResource {
+        switch self {
+        case .moves: LocalizedStringResource("Add moves")
+        case .letters: LocalizedStringResource("Letters")
+        case .numbers: LocalizedStringResource("Numbers")
+        case .triangle: LocalizedStringResource("Triangle")
+        case .square: LocalizedStringResource("Square")
+        case .circle: LocalizedStringResource("Circle")
+        case .cross: LocalizedStringResource("X")
+        case .eraser: LocalizedStringResource("Eraser")
+        }
+    }
+}
+
+private extension BoardMarkup {
+    /// A shared variation can have both a label and several shapes on
+    /// one intersection. Use a stable reading order for those shapes.
+    var spokenName: String {
+        var names = [String]()
+        if let label, !label.isEmpty {
+            names.append(String(localized: "Label \(label)"))
+        }
+        for shape in BoardMarkShape.allCases where shapes.contains(shape) {
+            if let tool = AnalyzeBoardTool(rawValue: shape.rawValue) {
+                names.append(String(localized: tool.localizedTitle))
+            }
+        }
+        return names.formatted(.list(type: .and))
+    }
+}
+
 private func coordinateInstruction(on board: BoardPosition) -> Text {
     let upperRight = BoardPoint(row: 0, column: board.width - 1)
         .coordinate(width: board.width, height: board.height) ?? ""
@@ -38,6 +70,7 @@ private struct CoordinateField: View {
                 .systemSecondaryText()
                 .frame(minHeight: 38, alignment: .topLeading)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("game.coordinate.status")
         }
         .onAppear { focused = true }
     }
@@ -62,10 +95,40 @@ struct BoardCoordinateEntry: View {
         return [[board.height - point.row - 1, point.column]]
     }
 
-    private func status(legal: Bool) -> Text {
+    private var instruction: Text {
+        if let analysis = request.analysis {
+            if request.editsMarks {
+                return Text("\(Text("Board editing tool")) · \(Text(analysis.tool.localizedTitle))")
+            }
+            return Text("Explore a move in this variation. The game stays unchanged.")
+        }
+        return Text("Review the stone on the board before submitting your move.")
+    }
+
+    private var legal: Bool {
+        request.editsMarks ? request.updatedMarks(input) != nil : request.candidate(input) != nil
+    }
+
+    private var diagramMarks: BoardMarkups {
+        request.updatedMarks(input) ?? request.analysis?.markups ?? [:]
+    }
+
+    private var status: Text {
         guard !input.isEmpty else { return coordinateInstruction(on: board) }
         guard let point, let name = point.coordinate(width: board.width, height: board.height) else {
             return Text("Enter a coordinate on this board.")
+        }
+        if request.editsMarks {
+            guard let updated = request.updatedMarks(input) else { return Text("No mark at \(name).") }
+            let previous = request.analysis?.markups[point]
+            if let next = updated[point] {
+                if let previous, previous.isVisible {
+                    return Text("Replace \(previous.spokenName) at \(name) with \(next.spokenName).")
+                }
+                return Text("\(next.spokenName) at \(name)")
+            }
+            if let previous { return Text("Remove \(previous.spokenName) at \(name).") }
+            return Text("No mark at \(name).")
         }
         if case let .hasStone(color) = board[point.row, point.column] {
             return color == .black ? Text("Black already occupies \(name).") : Text("White already occupies \(name).")
@@ -75,24 +138,22 @@ struct BoardCoordinateEntry: View {
     }
 
     var body: some View {
-        let legal = request.candidate(input) != nil
         VStack(alignment: .leading, spacing: 16) {
             Text("Enter Coordinate").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            (request.isAnalysis
-                ? Text("Explore a move in this variation. The game stays unchanged.")
-                : Text("Review the stone on the board before submitting your move."))
+            instruction
                 .systemSecondaryText()
                 .fixedSize(horizontal: false, vertical: true)
             ViewThatFits(in: .vertical) {
-                BoardView(boardPosition: board, showsCoordinate: true, highlightCoordinates: marker)
+                BoardView(boardPosition: board, showsCoordinate: true, highlightCoordinates: marker,
+                          markups: .constant(diagramMarks), showsEstimate: !request.isAnalysis)
                     .frame(width: 300, height: 300)
                     .frame(maxWidth: .infinity)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 EmptyView()
             }
-            CoordinateField(input: $input, message: status(legal: legal)) {
-                guard request.candidate(input) != nil else { return false }
+            CoordinateField(input: $input, message: status) {
+                guard legal else { return false }
                 choose(input)
                 return true
             }
@@ -102,7 +163,8 @@ struct BoardCoordinateEntry: View {
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("game.coordinate.cancel")
                 Button { choose(input) } label: {
-                    if request.isAnalysis { Text("Add to Analysis") }
+                    if request.editsMarks { Text("Apply Change") }
+                    else if request.isAnalysis { Text("Add to Analysis") }
                     else { Text("Select Stone") }
                 }
                 .buttonStyle(.borderedProminent)
@@ -263,6 +325,7 @@ struct BoardReading: View {
     let enterCoordinate: (() -> Void)?
     var identifier = SurroundUITestContract.AccessibilityID.gameBoard
     var scoring = false
+    var markups = BoardMarkups()
     @State private var rowNumber = 0
 
     private func coordinate(for move: Move?) -> String? {
@@ -287,15 +350,31 @@ struct BoardReading: View {
 
     private var value: Text {
         if let testValue { return Text(verbatim: testValue) }
-        guard let row = BoardRowReading(rowNumber: rowNumber, on: position) else { return overview }
+        guard let row = BoardRowReading(rowNumber: rowNumber, on: position, markups: markups) else {
+            let count = markups.values.lazy.filter(\.isVisible).count
+            if count > 0 { return Text("\(overview), \(Text("Marked points (\(count))"))") }
+            return overview
+        }
         var description: Text
-        if row.black.isEmpty && row.white.isEmpty { description = Text("Row \(rowNumber), empty") }
-        else if row.black.isEmpty { description = Text("Row \(rowNumber), White at \(row.white)") }
+        if row.black.isEmpty && row.white.isEmpty {
+            description = row.neutral.isEmpty && row.marks.isEmpty
+                ? Text("Row \(rowNumber), empty") : Text("Row \(rowNumber), no stones")
+        } else if row.black.isEmpty { description = Text("Row \(rowNumber), White at \(row.white)") }
         else if row.white.isEmpty { description = Text("Row \(rowNumber), Black at \(row.black)") }
         else { description = Text("Row \(rowNumber), Black at \(row.black), White at \(row.white)") }
         if !row.dead.isEmpty { description = Text("\(description), marked dead at \(row.dead)") }
         if !row.neutral.isEmpty { description = Text("\(description), neutral points at \(row.neutral)") }
+        if !row.marks.isEmpty {
+            let names = row.marks.map { String(localized: "\($0.markup.spokenName) at \($0.coordinate)") }
+            description = Text("\(description), \(names.formatted(.list(type: .and)))")
+        }
         return description
+    }
+
+    private var hint: Text {
+        if scoring { return Text("Adjust to hear stones and scoring marks by row.") }
+        if markups.values.contains(where: \.isVisible) { return Text("Adjust to hear stones and marks by row.") }
+        return Text("Adjust to read the stones on each row.")
     }
 
     private var board: some View {
@@ -328,8 +407,7 @@ struct BoardReading: View {
 
     private var adjustable: some View {
         board
-            .accessibilityHint(scoring ? Text("Adjust to hear stones and scoring marks by row.")
-                                       : Text("Adjust to read the stones on each row."))
+            .accessibilityHint(hint)
             .accessibilityAdjustableAction { direction in
                 switch direction {
                 case .increment: rowNumber = rowNumber < position.height ? rowNumber + 1 : 0

@@ -213,6 +213,45 @@ final class GameControlStateTests: XCTestCase {
     }
 
     @MainActor
+    func testAnalysisCoordinatesMarkOccupiedPointsAndEraseWithoutAddingMoves() throws {
+        let (game, service, socket) = try liveMoveFixture()
+        let user = try XCTUnwrap(service.user?.id)
+        let board = try game.makeMove(move: .placeStone(5, 3))
+        let d4 = BoardPoint(row: 5, column: 3)
+        let c4 = BoardPoint(row: 5, column: 2)
+        var tools = AnalysisBoardTools(tool: .letters)
+        let request = try XCTUnwrap(AnalysisCoordinateRequest(game: game, account: user,
+                                                             selected: board, tools: tools))
+        XCTAssertNil(request.board.candidate("C4"))
+        XCTAssertNil(request.add("C4", in: game, account: user, selected: board, tools: tools))
+        XCTAssertNil(request.board.updatedMarks("I1"))
+        XCTAssertTrue(request.matches(game, account: user, selected: board, tools: tools))
+        tools.tool = .square
+        XCTAssertFalse(request.matches(game, account: user, selected: board, tools: tools))
+        tools.tool = .letters
+        tools.markups = try XCTUnwrap(request.board.updatedMarks("D4"))
+        XCTAssertEqual(tools.markups[d4]?.label, "A")
+        XCTAssertFalse(request.matches(game, account: user, selected: board, tools: tools))
+        XCTAssertEqual(tools.editing(d4), [:], "Selecting the same tool clears its mark.")
+        tools.markups = try XCTUnwrap(tools.editing(c4))
+        XCTAssertEqual(tools.markups[c4]?.label, "B")
+        tools.tool = .triangle
+        tools.markups = try XCTUnwrap(tools.editing(d4))
+        XCTAssertEqual(tools.markups[d4], BoardMarkup(shapes: [.triangle]))
+        let row = try XCTUnwrap(BoardRowReading(rowNumber: 4, on: board, markups: tools.markups))
+        XCTAssertEqual(row.black, "D4")
+        XCTAssertEqual(row.marks.map(\.coordinate), ["C4", "D4"])
+        XCTAssertEqual(row.marks.map(\.markup), [BoardMarkup(label: "B"), BoardMarkup(shapes: [.triangle])])
+        XCTAssertTrue(BoardRowReading(rowNumber: 3, on: board, markups: tools.markups)?.marks.isEmpty == true)
+        tools.tool = .eraser
+        XCTAssertNil(tools.editing(BoardPoint(row: 0, column: 0)))
+        XCTAssertEqual(tools.editing(d4), [c4: BoardMarkup(label: "B")])
+        XCTAssertTrue(game.currentPosition === board)
+        XCTAssertTrue(game.moveTree.nextPositionsByPosition[ObjectIdentifier(board), default: []].isEmpty)
+        XCTAssertTrue(socket.moves.isEmpty)
+    }
+
+    @MainActor
     func testAnalysisCoordinatesRejectPlaybackAndAnotherWindowsCopyOfTheGame() throws {
         var payload = try liveGamePayload()
         payload["disable_analysis"] = true

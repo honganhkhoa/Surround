@@ -653,7 +653,7 @@ private struct MarkerToolMenu: View {
         Menu {
             Picker("Board editing tool", selection: $tool) {
                 ForEach(AnalyzeBoardTool.allCases, id: \.self) { option in
-                    Label(toolTitle(option), systemImage: toolSystemImage(option))
+                    Label(option.localizedTitle, systemImage: toolSystemImage(option))
                         .tag(option)
                         .accessibilityIdentifier(
                             SurroundUITestContract.AccessibilityID
@@ -700,27 +700,14 @@ private struct MarkerToolMenu: View {
     private var accessibilityValue: String {
         switch tool {
         case .letters, .numbers:
-            return String(localized: toolTitle(tool))
+            return String(localized: tool.localizedTitle)
                 + ", "
                 + String(
                     localized: "Next label: \(currentLiteral)",
                     comment: "Accessibility value announcing the next automatic letter or number that the Analyze board marker tool will place."
                 )
         default:
-            return String(localized: toolTitle(tool))
-        }
-    }
-
-    private func toolTitle(_ tool: AnalyzeBoardTool) -> LocalizedStringResource {
-        switch tool {
-        case .moves: LocalizedStringResource("Add moves")
-        case .letters: LocalizedStringResource("Letters")
-        case .numbers: LocalizedStringResource("Numbers")
-        case .triangle: LocalizedStringResource("Triangle")
-        case .square: LocalizedStringResource("Square")
-        case .circle: LocalizedStringResource("Circle")
-        case .cross: LocalizedStringResource("X")
-        case .eraser: LocalizedStringResource("Eraser")
+            return String(localized: tool.localizedTitle)
         }
     }
 
