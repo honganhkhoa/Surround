@@ -1156,6 +1156,7 @@ selectors with the signed Mac command above.
 -only-testing:SurroundUITests/SurroundUITests/testMacDroppingAGameOpensTheSourceAndFileCanKeepACopy \
 -only-testing:SurroundUITests/SurroundUITests/testMacGameLinksFocusAnExistingStudyAndReleaseClosedWindows \
 -only-testing:SurroundUITests/ActivityBarUITests/testTheMacsGameActivityPopoverTracksItsToolbarItem \
+-only-testing:SurroundUITests/ActivityBarUITests/testMacLiveGameMenusKeepNowAndActivityInTheirWindow \
 -only-testing:SurroundUITests/ActivityConversationUITests/testMacMessageToolsStayInTheToolbarAndSearchKeepsTheDraft \
 -only-testing:SurroundUITests/SurroundUITests/testMacOpenGameLinkValidatesTheHostBeforeNavigating
 ```

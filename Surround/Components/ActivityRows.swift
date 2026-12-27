@@ -583,6 +583,23 @@ private extension ActivityResults.Entry {
 
 // MARK: - Live game
 
+/// Only a row for one game can share its URL. Keep Activity's own Open
+/// action so a click in a game's popover still switches on that page.
+struct ActivityGameMenu: ViewModifier {
+    let game: Game
+    let open: () -> Void
+
+    func body(content: Content) -> some View {
+        if WindowCommandHost.isSupported, let id = game.ogsID, id > 0 {
+            content
+                .contextMenu { GameRowOpenActions(game: game, open: open) }
+                .modifier(GameLinkDrag(url: game.ogsURL))
+        } else {
+            content
+        }
+    }
+}
+
 /// One of the user's live games: the opponent, their move or the user's,
 /// and the user's clock as Home draws it. The row opens the game.
 struct ActivityLiveGameRow: View {
@@ -620,6 +637,7 @@ struct ActivityLiveGameRow: View {
             facts.userColor.map { facts.clock($0).chipTimeTicks } == true ? .updatesFrequently : []
         )
         .accessibilityIdentifier(ID.activityRow(itemID))
+        .modifier(ActivityGameMenu(game: game, open: open))
     }
 
     /// The user's clock as a spoken duration, such as "42 seconds", as the

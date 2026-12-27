@@ -69,9 +69,9 @@ it with Escape or submit it before cycling through games. Chat keeps a
 draft for each game in that window. Dedicated game windows stay on their
 own board.
 
-Right-click a board or a game in the history table and choose **Open in
-New Window**. If that game already has a window, Surround brings it
-forward. To take your current analysis with you and return the main
+Right-click a board, a history entry, or a live game in Now or Activity
+and choose **Open in New Window**. If that game already has a window,
+Surround brings it forward. To take your analysis with you and return the main
 window to its previous screen, choose **Window ▸ Move Game to New Window**.
 Finish any chat draft and submit or clear a pending stone first. A local
 demo can move with its trial theme and its unsubmitted stone.

@@ -188,7 +188,9 @@ struct MainView: View {
     /// sidebar's bottom bar on iPad and the Mac, with the window's
     /// environment.
     private func hostedAccessoryContent(_ bar: AnyView) -> AnyView {
-        AnyView(windowEnvironment(bar))
+        // The sidebar's hosting controller sits outside SwiftUI's scene.
+        // Forward this window's action along with the other dependencies.
+        AnyView(windowEnvironment(bar).environment(\.sidebarOpenWindow, environment.openWindow))
     }
 
     @ViewBuilder

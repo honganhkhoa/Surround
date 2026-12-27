@@ -912,6 +912,35 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
     #if targetEnvironment(macCatalyst)
     // MARK: The Mac's Now section and its Activity command
 
+    func testMacLiveGameMenusKeepNowAndActivityInTheirWindow() {
+        let app = launchMac([SurroundUITestContract.activityStateLaunchArgument, State.several.rawValue],
+                            size: CGSize(width: 1040, height: 680))
+        let game = FixtureID.harborMistGameID
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let showingGame = scenes.containing(.any, identifier: ID.gameDetail(game))
+        let home = scenes.containing(.any, identifier: ID.screenHome)
+        let now = element(ID.activityNowRow(harborMist), in: app)
+        now.rightClick()
+        requiredMenuButton(ID.gameMenuBrowser(game), title: "Open in browser", in: app)
+        requiredMenuButton("game.menu.copyLink", title: "Copy Game Link", in: app)
+        requiredMenuButton(ID.gameMenuWindow(game), title: "Open in New Window", in: app).click()
+        XCTAssertTrue(pollUntil(timeout: 12) { scenes.count == 2 && showingGame.count == 1 && home.count == 1 })
+        keepWindowScreenshots("Live game opened from Now", in: app)
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && home.count == 1 && now.exists })
+
+        click(element(ID.activityNowAll, in: app), name: "All activity")
+        assertPopover("All activity", in: app)
+        element(ID.activityRow(harborMist), in: app).rightClick()
+        requiredMenuButton(ID.gameMenuWindow(game), title: "Open in New Window", in: app)
+        requiredMenuButton(ID.gameMenuOpen(game), title: "Open game", in: app).click()
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            scenes.count == 1 && showingGame.count == 1 && !self.query(ID.activityList, in: app).exists
+        })
+        goBack(in: app)
+        XCTAssertTrue(now.exists(within: 8))
+    }
+
     /// Keep the native control and the geometry used by its popover in
     /// sync when the clocks enter the toolbar and the mode labels shrink.
     func testTheMacsGameActivityPopoverTracksItsToolbarItem() {

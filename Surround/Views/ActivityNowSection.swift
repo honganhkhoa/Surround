@@ -283,14 +283,16 @@ private struct ActivityNowGameRow: View {
         ActivityNowRowFace(model: model, isLead: isLead, context: context)
             .environment(\.surroundTheme, SurroundTheme.current(storedID: gameThemeID,
                                                                 appliesToWholeApp: themeAppliesToWholeApp))
+            .modifier(ActivityGameMenu(game: game, open: open))
+    }
+
+    private var open: () -> Void {
+        { [nav, game] in nav.goToActiveGame(game: game) }
     }
 
     private var model: ActivityNowRowModel {
         let facts = HomeGameFacts(game: game, user: ogs.user)
         let name = facts.opponent?.username ?? ""
-        let nav = nav
-        let game = game
-        let open = { nav.goToActiveGame(game: game) }
         if isStarted {
             let details = [name, ActivityRowContents.board(width: game.width, height: game.height),
                            game.gameData?.timeControl.system.shortDescription ?? ""].filter { !$0.isEmpty }

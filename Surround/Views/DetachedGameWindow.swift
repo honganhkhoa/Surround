@@ -77,13 +77,14 @@ struct OpenGameWindowButton: View {
     let game: Game
     @EnvironmentObject private var ogs: OGSService
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.sidebarOpenWindow) private var sidebarOpenWindow
 
     var body: some View {
         if AppWindowCoordinator.supportsGameWindows, let id = game.ogsID, id > 0 {
             Button {
                 guard ogs.superchatCover == nil,
                       let request = GameWindowRequest(game: game, accountID: ogs.user?.id) else { return }
-                AppWindowCoordinator.shared.show(request, using: openWindow)
+                AppWindowCoordinator.shared.show(request, using: sidebarOpenWindow ?? openWindow)
             } label: {
                 Label("Open in New Window", systemImage: "macwindow.badge.plus")
             }
@@ -163,6 +164,7 @@ struct GameModeRecorder: Equatable {
 }
 
 extension EnvironmentValues {
+    @Entry var sidebarOpenWindow: OpenWindowAction?
     @Entry var attachedGameWindows: [UUID: GameWindowID] = [:]
     @Entry var initialWindowStudy: Binding<GameWindowStudy?> = .constant(nil)
     @Entry var saveGameWindowMode: GameModeRecorder?
