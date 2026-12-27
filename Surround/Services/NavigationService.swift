@@ -564,8 +564,11 @@ class NavigationService: ObservableObject {
             .map { $0?.id }
             .removeDuplicates()
             .dropFirst()
-            .sink { [weak self] _ in
+            .sink { [weak self] accountID in
                 guard let self else { return }
+                // A profile can open a conversation in Settings or a
+                // dedicated game window, with no MainView in that scene.
+                self.conversationDrafts.discardDrafts(exceptAccount: accountID)
                 for stack in self.stacks { stack.forgetGameEdits() }
                 self.stack(for: .privateMessages).reset(preserving: nil)
                 self.stack(for: .profile).reset(preserving: nil)

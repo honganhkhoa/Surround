@@ -137,12 +137,10 @@ struct MainView: View {
         }
     }
 
-    /// Another account's list, results, drafts and last-known rows don't
-    /// carry over.
-    private func resetActivity(keepingAccount accountID: Int?) {
+    /// Another account's list, results and last-known rows don't carry over.
+    private func resetActivity() {
         nav.main.activity = nil
         nav.activityResults.reset()
-        nav.conversationDrafts.discardDrafts(exceptAccount: accountID)
         nav.activityLastKnown.reset()
     }
 
@@ -354,9 +352,7 @@ struct MainView: View {
         .modifier(ThemePageDebugOpener())
         #endif
         .onAppear(perform: attachActivity)
-        .onChange(of: ogs.user?.id) { _, accountID in
-            resetActivity(keepingAccount: accountID)
-        }
+        .onChange(of: ogs.user?.id) { _, _ in resetActivity() }
         .onChange(of: ogs.isLoggedIn, initial: true) { _, _ in
             redirectSignedOutAccountDestination()
         }

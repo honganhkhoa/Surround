@@ -126,6 +126,36 @@ final class AccountSessionTests: XCTestCase {
         XCTAssertTrue(messages.path.isEmpty)
     }
 
+    @MainActor
+    func testAccountChangeClearsPrivateDraftsAndReadingPositionsWithoutAMainView() {
+        let session = makeSession()
+        let user = OGSUser(username: "first", id: 101)
+        session.ogs.user = user
+        let game = session.makeNavigation(gameWindow: .game(17))
+        let settings = NavigationService(windowRole: .settings)
+        settings.attach(session.ogs)
+        let windows = [session.makeNavigation(), game, settings]
+        let drafts = windows.map { $0.conversationDrafts.draft(for: 15, accountID: user.id) }
+        let bookmarks = windows.map { $0.conversationDrafts.scrollBookmark(for: 15, accountID: user.id) }
+        for (index, draft) in drafts.enumerated() { draft.wrappedValue = "Window \(index)" }
+        session.ogs.user = OGSUser(username: "renamed", id: user.id)
+        XCTAssertEqual(drafts.map(\.wrappedValue), ["Window 0", "Window 1", "Window 2"])
+
+        session.ogs.user = OGSUser(username: "other", id: 102)
+        XCTAssertTrue(drafts.allSatisfy { $0.wrappedValue.isEmpty })
+        session.ogs.user = user
+        for (index, window) in windows.enumerated() {
+            let store = window.conversationDrafts
+            XCTAssertTrue(store.draft(for: 15, accountID: user.id).wrappedValue.isEmpty)
+            XCTAssertFalse(store.scrollBookmark(for: 15, accountID: user.id) === bookmarks[index])
+            store.draft(for: 15, accountID: user.id).wrappedValue = "New draft"
+        }
+        session.ogs.user = nil
+        for window in windows {
+            XCTAssertTrue(window.conversationDrafts.draft(for: 15, accountID: user.id).wrappedValue.isEmpty)
+        }
+    }
+
     func testForegroundNoticesNeverCompeteWithActivityOrTheGameBeingPlayed() throws {
         let turn = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 123))
         func notice(_ focused: GameWindowID?, enabled: Bool = true) -> MacGameNotice {

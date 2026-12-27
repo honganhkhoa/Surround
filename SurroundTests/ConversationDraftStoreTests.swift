@@ -137,6 +137,25 @@ final class ConversationDraftStoreTests: XCTestCase {
         XCTAssertEqual(store.draft(for: secondPlayer.id, accountID: viewerID).wrappedValue, "")
     }
 
+    func testAnOldComposerCannotReadOrChangeANewDraftAfterSigningInAgain() {
+        let store = ConversationDraftStore()
+        let field = store.draft(for: firstPlayer.id, accountID: viewerID)
+        field.wrappedValue = "Original"
+        store.discardDrafts(exceptAccount: viewerID)
+        field.wrappedValue = "Still typing"
+        XCTAssertEqual(field.wrappedValue, "Still typing")
+
+        store.discardDrafts(exceptAccount: nil)
+        field.wrappedValue = "Late input"
+        let fresh = store.draft(for: firstPlayer.id, accountID: viewerID)
+        XCTAssertEqual(fresh.wrappedValue, "")
+        fresh.wrappedValue = "New draft"
+        XCTAssertEqual(field.wrappedValue, "")
+        field.wrappedValue = ""
+        field.wrappedValue = "Late replacement"
+        XCTAssertEqual(fresh.wrappedValue, "New draft")
+    }
+
     func testBookmarksAreMadeOncePerKeyAndDraftsNeverTouchThem() {
         let store = ConversationDraftStore()
         let bookmark = store.scrollBookmark(for: firstPlayer.id, accountID: viewerID)
