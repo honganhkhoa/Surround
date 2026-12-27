@@ -64,6 +64,12 @@ struct MacMainWindowAnchor: UIViewRepresentable {
     final class Anchor: UIView {
         var source: MacMainWindowAnchor?
 
+        // UIKit can retain a closing scene after the user's window is gone.
+        var connectedScene: UIWindowScene? {
+            guard let scene = window?.windowScene, scene.activationState != .unattached else { return nil }
+            return scene
+        }
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
             if window != nil { MacSettingsWindow.shared.register(self) }
@@ -89,10 +95,7 @@ final class MacSettingsWindow {
     private var openedAt = Date.distantPast
 
     private var main: Main? {
-        let connected = windows.allObjects.filter {
-            guard let scene = $0.window?.windowScene else { return false }
-            return scene.activationState != .unattached
-        }
+        let connected = windows.allObjects.filter { $0.connectedScene != nil }
         if let preferred = AppWindowCoordinator.shared.preferredMainNavigation,
            let match = connected.first(where: { $0.source?.nav === preferred }) {
             return match
@@ -105,7 +108,7 @@ final class MacSettingsWindow {
         windows.add(window)
         guard let action = awaitingMain.attached() else { return }
         DispatchQueue.main.async { [weak window] in
-            guard let window, let scene = window.window?.windowScene, scene.activationState != .unattached else { return }
+            guard let window, window.connectedScene != nil else { return }
             action(window)
         }
     }
@@ -117,7 +120,7 @@ final class MacSettingsWindow {
     }
 
     func show(using openWindow: OpenWindowAction, from navigation: NavigationService? = nil) {
-        let sender = navigation.flatMap { nav in windows.allObjects.first { $0.source?.nav === nav && $0.window != nil } }
+        let sender = navigation.flatMap { nav in windows.allObjects.first { $0.source?.nav === nav && $0.connectedScene != nil } }
         if let scene, scene.activationState != .unattached {
             // ⌘, brings the singleton forward. A later Try in Demo
             // should return to this sender, even if another opened it.
@@ -170,7 +173,7 @@ final class MacSettingsWindow {
 
     fileprivate func present(_ destination: MacSettingsDestination, using openWindow: OpenWindowAction) {
         let present: (Main) -> Void = { window in
-            guard let source = window.source, let scene = window.window?.windowScene,
+            guard let source = window.source, let scene = window.connectedScene,
                   source.ogs.superchatCover == nil else { return }
             @MainActor func activate() {
                 UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(session: scene.session))
@@ -196,7 +199,7 @@ final class MacSettingsWindow {
                 }
             }
         }
-        if let owner, owner.window?.windowScene != nil {
+        if let owner, owner.connectedScene != nil {
             present(owner)
         } else if let main {
             present(main)

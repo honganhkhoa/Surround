@@ -3083,6 +3083,26 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 5) { !settings.exists })
     }
 
+    func testMacSettingsCanOpenADemoAfterTheLastMainWindowCloses() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        let home = app.windows.containing(.any, identifier: id.screenHome)
+        XCTAssertTrue(pollUntil(timeout: 10) { home.count == 1 && home.firstMatch.title == "Home" })
+        let settings = openMacSettings(in: app)
+        selectMacSettingsTab("Gameplay", in: app)
+        macCommand("Window", "Home", in: app).click()
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { home.count == 0 && settings.exists })
+
+        click(element(id.settingsTryDemo, in: app), name: "Try It in a Demo Game")
+        let demo = app.windows.containing(.any, identifier: id.demoBoard)
+        XCTAssertTrue(pollUntil(timeout: 12) { demo.count == 1 && settings.exists })
+        XCTAssertFalse(settings.descendants(matching: .any).matching(identifier: id.demoBoard).firstMatch.exists)
+        closeMacDemo(in: app)
+        XCTAssertTrue(pollUntil(timeout: 8) { home.count == 1 && demo.count == 0 && settings.exists })
+    }
+
     func testMacReopeningSettingsReturnsTheDemoToTheRequestingWindow() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

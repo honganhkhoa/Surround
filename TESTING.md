@@ -1120,6 +1120,7 @@ For a focused check of Mac menus and Settings, use these selectors.
 ```sh
 -only-testing:SurroundUITests/SurroundUITests/testMacSettingsWindow \
 -only-testing:SurroundUITests/SurroundUITests/testMacSettingsThemeTrialAndReopen \
+-only-testing:SurroundUITests/SurroundUITests/testMacSettingsCanOpenADemoAfterTheLastMainWindowCloses \
 -only-testing:SurroundUITests/SurroundUITests/testMacReopeningSettingsReturnsTheDemoToTheRequestingWindow \
 -only-testing:SurroundUITests/SurroundUITests/testTopLevelNavigation
 ```
