@@ -58,7 +58,7 @@ enum StoneRemovalOption: Int {
 /// may continue sending drag updates after the window or game changes.
 enum BoardPress: Equatable {
     enum Action: Equatable {
-        case play(allowsSelfCapture: Bool)
+        case play(BoardPosition.PlacementRule)
         case score(StoneRemovalOption, removed: Set<[Int]>)
     }
 
@@ -122,9 +122,9 @@ extension BoardPoint {
 
     /// Make a temporary position to check captures, suicide and ko. An
     /// illegal intersection is never redirected to a different legal one.
-    func placement(on board: BoardPosition, allowsSelfCapture: Bool) -> BoardPosition? {
+    func placement(on board: BoardPosition, rule: BoardPosition.PlacementRule) -> BoardPosition? {
         guard (0..<board.height).contains(row), (0..<board.width).contains(column) else { return nil }
-        return try? board.makeMove(move: move, allowsSelfCapture: allowsSelfCapture)
+        return try? rule.position(after: move, from: board)
     }
 }
 

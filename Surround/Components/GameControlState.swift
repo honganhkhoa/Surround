@@ -45,24 +45,24 @@ struct GamePlayAvailability: Equatable {
 struct BoardCoordinateRequest: Identifiable {
     let id = UUID()
     let position: BoardPosition
-    let allowsSelfCapture: Bool
+    let placementRule: BoardPosition.PlacementRule
     private let allowsPlacement: Bool
 
     init(game: Game) {
         position = game.currentPosition
         allowsPlacement = game.gamePhase != .stoneRemoval
-        allowsSelfCapture = game.gameData?.allowSelfCapture ?? false
+        placementRule = game.placementRule(from: position)
     }
 
     func matches(_ game: Game) -> Bool {
         position === game.currentPosition
-            && allowsSelfCapture == (game.gameData?.allowSelfCapture ?? false)
+            && placementRule == game.placementRule(from: position)
     }
 
     func candidate(_ coordinate: String) -> (move: Move, position: BoardPosition)? {
         guard allowsPlacement,
               let point = BoardPoint(coordinate: coordinate, width: position.width, height: position.height),
-              let next = point.placement(on: position, allowsSelfCapture: allowsSelfCapture) else { return nil }
+              let next = point.placement(on: position, rule: placementRule) else { return nil }
         return (point.move, next)
     }
 }

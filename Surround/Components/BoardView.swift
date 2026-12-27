@@ -167,7 +167,7 @@ private struct BoardPointerPreview: ViewModifier {
                     }
                 }
                 .onContinuousHover { phase in
-                    guard let target, case .play(let allowsSelfCapture) = target.action,
+                    guard let target, case .play(let placementRule) = target.action,
                           case .active(let location) = phase,
                           let point = target.grid.point(at: location) else {
                         clear()
@@ -175,7 +175,7 @@ private struct BoardPointerPreview: ViewModifier {
                     }
                     guard point != candidate else { return }
                     candidate = point
-                    legal = point.placement(on: board, allowsSelfCapture: allowsSelfCapture) != nil
+                    legal = point.placement(on: board, rule: placementRule) != nil
                 }
                 .onChange(of: target) { _, _ in clear() }
                 .onDisappear(perform: clear)
@@ -251,7 +251,7 @@ struct Goban: View {
     var isHoveredPointValid: Bool? = nil
     var selectPoint: (BoardPoint?) -> Bool = { _ in false }
     var pointerBoard: BoardPosition?
-    var allowsSelfCapture = false
+    var placementRule: BoardPosition.PlacementRule = .standard
     var hasPendingStone = false
     #if MAIN_APP
     @State var selectionFeedbackGenerator: UISelectionFeedbackGenerator? = nil
@@ -275,7 +275,7 @@ struct Goban: View {
         let target = pointerBoard.flatMap { board -> BoardPress.Target? in
             guard scenePhase == .active else { return nil }
             return BoardPress.Target(position: ObjectIdentifier(board), frame: geometry.frame(in: .global),
-                                     grid: hitGrid, action: .play(allowsSelfCapture: allowsSelfCapture))
+                                     grid: hitGrid, action: .play(placementRule))
         }
         let padded = appearance.gridStyle.usesPaddedCells(at: size)
         let engraved = appearance.gridStyle.usesEngraving(at: size)
@@ -2017,7 +2017,7 @@ struct BoardView: View {
     var stoneRemovalOption = StoneRemovalOption.toggleGroup
     var newMove: Binding<Move?> = .constant(nil)
     var newPosition: Binding<BoardPosition?> = .constant(nil)
-    var allowsSelfCapture: Bool = false
+    var placementRule: BoardPosition.PlacementRule = .standard
     @State var hoveredPoint: BoardPoint? = nil
     @State var isHoveredPointValid: Bool? = nil
     @State var highlightedRow = -1
@@ -2050,7 +2050,7 @@ struct BoardView: View {
     
     private func selectPoint(_ point: BoardPoint?) -> Bool {
         guard let point,
-              let position = point.placement(on: boardPosition, allowsSelfCapture: allowsSelfCapture) else {
+              let position = point.placement(on: boardPosition, rule: placementRule) else {
             newMove.wrappedValue = nil
             newPosition.wrappedValue = nil
             return false
@@ -2088,13 +2088,13 @@ struct BoardView: View {
                     isHoveredPointValid: isHoveredPointValid,
                     selectPoint: selectPoint,
                     pointerBoard: acceptsMoves ? boardPosition : nil,
-                    allowsSelfCapture: allowsSelfCapture,
+                    placementRule: placementRule,
                     hasPendingStone: newMove.wrappedValue != nil
                 )
                 .allowsHitTesting(acceptsMoves)
                 .onChange(of: hoveredPoint) { _, value in
                     isHoveredPointValid = value.map {
-                        $0.placement(on: boardPosition, allowsSelfCapture: allowsSelfCapture) != nil
+                        $0.placement(on: boardPosition, rule: placementRule) != nil
                     }
                 }
                 Stones(

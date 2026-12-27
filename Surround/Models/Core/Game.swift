@@ -182,19 +182,9 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
                     }
                     self.positionByLastMoveNumber[position.lastMoveNumber] = position
                     for move in data.moves {
-                        var newPosition: BoardPosition? = nil
-                        if let handicap = gameData?.handicap, gameData?.freeHandicapPlacement ?? false {
-                            if position.lastMoveNumber < handicap - 1 {
-                                newPosition = try position.makeHandicapPlacement(move: move.move)
-                            }
-                        }
-                        if newPosition == nil {
-                            newPosition = try position.makeMove(move: move.move)
-                        }
-                        newPosition = moveTree.register(newPosition: newPosition!, fromPosition: position, mainBranch: true)
-                        self.positionByLastMoveNumber[newPosition!.lastMoveNumber] = newPosition
-                        
-                        position = newPosition!
+                        let next = try self.position(after: move.move, from: position)
+                        position = moveTree.register(newPosition: next, fromPosition: position, mainBranch: true)
+                        self.positionByLastMoveNumber[position.lastMoveNumber] = position
                         latestPlayerUpdate = move.extra?.playerUpdate
                     }
                     reconcileAuthoritativeMainBranch(endingAt: position)
@@ -650,17 +640,19 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
             .switchToLatest()
             .sink { [weak self] in self?.objectWillChange.send() }
     }
-    
-    /// The position `move` leads to from `fromPosition` under this game's
-    /// rules, free handicap placement and self-capture included, without
-    /// registering it or announcing it.
-    func position(after move: Move, from fromPosition: BoardPosition) throws -> BoardPosition {
-        if let handicap = gameData?.handicap,
-           gameData?.freeHandicapPlacement ?? false,
-           fromPosition.lastMoveNumber < handicap - 1 {
-            return try fromPosition.makeHandicapPlacement(move: move)
+
+    /// Free placement keeps Black on move until the last handicap stone.
+    func placementRule(from position: BoardPosition) -> BoardPosition.PlacementRule {
+        if let data = gameData, data.freeHandicapPlacement, data.handicap > 1,
+           position.lastMoveNumber < data.handicap - 1 {
+            return .freeHandicap
         }
-        return try fromPosition.makeMove(move: move, allowsSelfCapture: gameData?.allowSelfCapture ?? false)
+        return gameData?.allowSelfCapture == true ? .selfCaptureAllowed : .standard
+    }
+
+    /// Apply the rules without registering a move or announcing it.
+    func position(after move: Move, from fromPosition: BoardPosition) throws -> BoardPosition {
+        try placementRule(from: fromPosition).position(after: move, from: fromPosition)
     }
 
     @discardableResult

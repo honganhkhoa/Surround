@@ -103,6 +103,19 @@ final class GameReplayTests: XCTestCase {
                            .black, testCase.name)
             XCTAssertEqual(committed.after.nextToMove, echo.after.nextToMove, testCase.name)
             XCTAssertTrue(committed.after.hasTheSamePosition(with: echo.after), testCase.name)
+
+            // Reopening this game in another window may start from a
+            // full snapshot rather than receive the live move event.
+            let replay = (testCase.setup + [testCase.move]).map { move in
+                if case let .placeStone(row, column) = move { return [column, row] }
+                return [-1, -1]
+            }
+            data.moves = try JSONDecoder().decode([OGSMove].self, from: JSONEncoder().encode(replay))
+            let reopened = Game(ogsGame: data).currentPosition
+            XCTAssertEqual(reopened.lastMoveNumber, echo.after.lastMoveNumber, testCase.name)
+            XCTAssertEqual(reopened.nextToMove, echo.after.nextToMove, testCase.name)
+            XCTAssertTrue(reopened.hasTheSamePosition(with: echo.after), testCase.name)
+            XCTAssertEqual(reopened.captures, echo.after.captures, testCase.name)
         }
     }
 

@@ -177,6 +177,34 @@ final class GameControlStateTests: XCTestCase {
         XCTAssertTrue(socket.moves.isEmpty)
     }
 
+    @MainActor
+    func testTypedAndPointerHandicapPlacementsKeepBlackOnMoveUntilTheLastStone() throws {
+        var payload = try liveGamePayload()
+        payload["handicap"] = 3
+        payload["free_handicap_placement"] = true
+        let (game, _, socket) = try openWindow(on: payload)
+        for (i, name) in ["D4", "D6", "F4"].enumerated() {
+            let original = game.currentPosition
+            let request = BoardCoordinateRequest(game: game)
+            XCTAssertEqual(request.placementRule == .freeHandicap, i < 2)
+            let typed = try XCTUnwrap(request.candidate(name))
+            let point = try XCTUnwrap(BoardPoint(coordinate: name, width: original.width, height: original.height))
+            let clicked = try XCTUnwrap(point.placement(on: original, rule: game.placementRule(from: original)))
+            let next: StoneColor = i < 2 ? .black : .white
+            for preview in [typed.position, clicked] {
+                XCTAssertEqual(preview.nextToMove, next)
+                XCTAssertEqual(preview[point.row, point.column], .hasStone(.black))
+                XCTAssertTrue(preview.previousPosition === original)
+            }
+            XCTAssertTrue(game.currentPosition === original)
+            let applied = try game.makeMove(move: typed.move)
+            XCTAssertEqual(applied.nextToMove, next)
+            XCTAssertNil(BoardCoordinateRequest(game: game).candidate(name))
+            XCTAssertFalse(request.matches(game))
+        }
+        XCTAssertTrue(socket.moves.isEmpty)
+    }
+
     func testScoringCoordinatesAndBoardReadingAgreeOnDeadStonesAndNeutralPoints() throws {
         let board = BoardPosition(width: 10, height: 2)
         board[1, 0] = .hasStone(.black)

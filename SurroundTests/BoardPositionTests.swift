@@ -62,9 +62,9 @@ class BoardPositionTests: XCTestCase {
         let board = BoardPosition(width: 19, height: 19)
         let other = BoardPosition(width: 19, height: 19)
         func target(_ position: BoardPosition, cell: CGFloat = 28, x: CGFloat = 0,
-                    selfCapture: Bool = false) -> BoardPress.Target {
+                    rule: BoardPosition.PlacementRule = .standard) -> BoardPress.Target {
             BoardPress.Target(position: ObjectIdentifier(position), frame: CGRect(x: x, y: 0, width: 532, height: 532),
-                              grid: BoardHitGrid(width: 19, height: 19, cell: cell), action: .play(allowsSelfCapture: selfCapture))
+                              grid: BoardHitGrid(width: 19, height: 19, cell: cell), action: .play(rule))
         }
 
         let start = target(board)
@@ -73,7 +73,8 @@ class BoardPositionTests: XCTestCase {
         XCTAssertTrue(press.update(on: start))
         XCTAssertTrue(press.end(on: start), "A quick click only needs one drag update.")
         let changes: [BoardPress.Target?] = [
-            target(other), target(board, cell: 28.5), target(board, x: 280), target(board, selfCapture: true), nil
+            target(other), target(board, cell: 28.5), target(board, x: 280),
+            target(board, rule: .selfCaptureAllowed), target(board, rule: .freeHandicap), nil
         ]
         for replacement in changes {
             XCTAssertTrue(press.update(on: start))
@@ -124,21 +125,21 @@ class BoardPositionTests: XCTestCase {
         let original = ["--wb-", "-w-wb", "--wb-"]
         let board = Self.position(fromVisualStrings: original)
         let point = BoardPoint(row: 1, column: 2)
-        let preview = try XCTUnwrap(point.placement(on: board, allowsSelfCapture: false))
+        let preview = try XCTUnwrap(point.placement(on: board, rule: .standard))
         XCTAssertTrue(preview.previousPosition === board)
         XCTAssertEqual(preview.lastMove, point.move)
         Self.assertPositionEqual(position: board, visualStrings: original)
         XCTAssertEqual(board.nextToMove, .black)
         XCTAssertEqual(board.lastMoveNumber, 0)
-        XCTAssertNil(BoardPoint(row: -1, column: 1).placement(on: board, allowsSelfCapture: true))
-        XCTAssertNil(BoardPoint(row: 0, column: 5).placement(on: board, allowsSelfCapture: true))
-        XCTAssertNil(BoardPoint(row: 1, column: 1).placement(on: board, allowsSelfCapture: false))
-        XCTAssertNil(BoardPoint(row: 1, column: 3).placement(on: preview, allowsSelfCapture: false),
+        XCTAssertNil(BoardPoint(row: -1, column: 1).placement(on: board, rule: .selfCaptureAllowed))
+        XCTAssertNil(BoardPoint(row: 0, column: 5).placement(on: board, rule: .selfCaptureAllowed))
+        XCTAssertNil(BoardPoint(row: 1, column: 1).placement(on: board, rule: .standard))
+        XCTAssertNil(BoardPoint(row: 1, column: 3).placement(on: preview, rule: .standard),
                      "The ko recapture is illegal even though that intersection is empty")
         let selfCapture = Self.position(fromVisualStrings: ["----w", "---wb", "--wb-"])
         let corner = BoardPoint(row: 2, column: 4)
-        XCTAssertNil(corner.placement(on: selfCapture, allowsSelfCapture: false))
-        XCTAssertNotNil(corner.placement(on: selfCapture, allowsSelfCapture: true))
+        XCTAssertNil(corner.placement(on: selfCapture, rule: .standard))
+        XCTAssertNotNil(corner.placement(on: selfCapture, rule: .selfCaptureAllowed))
         Self.assertPositionEqual(position: selfCapture, visualStrings: ["----w", "---wb", "--wb-"])
     }
 

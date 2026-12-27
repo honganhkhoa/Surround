@@ -799,7 +799,7 @@ private struct DemoGameContent: View {
             playable: !session.isSubmitting && session.coordinateRequest == nil,
             newMove: $session.pendingMove,
             newPosition: $session.pendingPosition,
-            allowsSelfCapture: game.gameData?.allowSelfCapture ?? false,
+            placementRule: game.placementRule(from: game.currentPosition),
             surfaceIsInScene: worn.usesSceneBoardSurface
         )
         .aspectRatio(1, contentMode: .fit)

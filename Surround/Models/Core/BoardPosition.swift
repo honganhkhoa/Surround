@@ -379,6 +379,17 @@ class BoardPosition: ObservableObject {
         }
     }
     
+    /// Preview, pointer selection and commitment all need the same next
+    /// player. During free handicap placement Black can move again.
+    enum PlacementRule: Equatable {
+        case standard, selfCaptureAllowed, freeHandicap
+
+        func position(after move: Move, from board: BoardPosition) throws -> BoardPosition {
+            if self == .freeHandicap { return try board.makeHandicapPlacement(move: move) }
+            return try board.makeMove(move: move, allowsSelfCapture: self == .selfCaptureAllowed)
+        }
+    }
+
     func makeHandicapPlacement(move: Move) throws -> BoardPosition {
         switch move {
         case .pass:
