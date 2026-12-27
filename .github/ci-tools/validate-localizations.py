@@ -42,9 +42,10 @@ EXCLUDED_COMPILER_KEYS = {
     "compact": ("UITesting/GameLayoutUITestHarness.swift", 47, "DEBUG opt-in layout harness value"),
     "regular": ("UITesting/GameLayoutUITestHarness.swift", 47, "DEBUG opt-in layout harness value"),
     "Regular layout": ("UITesting/GameLayoutUITestHarness.swift", 51, "DEBUG opt-in layout harness"),
-    "Custom game": ("Views/CustomGameForm.swift", 842, "DEBUG custom-game preview"),
+    # The compiler attributes this title to the enclosing #Preview macro.
+    "Custom game": ("Views/CustomGameForm.swift", 841, "DEBUG custom-game preview"),
     "Preferred settings": ("Views/PreferredSettingsView.swift", 303, "DEBUG preferred-settings preview"),
-    "The web view is unavailable in offline UI tests.": ("Services/NavigationService.swift", 1390, "DEBUG offline browser placeholder"),
+    "The web view is unavailable in offline UI tests.": ("Services/NavigationService.swift", 1393, "DEBUG offline browser placeholder"),
     "Game layout geometry": ("Views/GameDetail/SingleGameView.swift", 1376, "DEBUG offline layout probe"),
     "Chat panel layout sizes": ("Views/GameDetail/SingleGameView.swift", 1382, "DEBUG offline chat layout probe"),
     "Clock model": ("Views/GameDetail/SingleGameView.swift", 1390, "DEBUG offline clock probe"),

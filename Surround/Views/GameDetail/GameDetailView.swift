@@ -2326,7 +2326,7 @@ private struct GameToolbarLayout: ViewModifier {
             // the system tint. Keep the three buttons in one hosted item.
             MacToolbarControls {
                 MacGameModeButtons(game: game, layout: layout, nextTurn: turn,
-                                   protectsStone: protectsStone || nav.stack(for: .home).hasStagedStone,
+                                   protectsStone: protectsStone || nav.hasStagedHomeStone,
                                    isAnalyzing: analyzingIsPresented,
                                    showsChat: chatIsPresented, setAnalyzing: setAnalyzing,
                                    setChatVisible: setChatVisible) { selectedConditionalVariation = $0 }

@@ -1088,11 +1088,14 @@ class NavigationService: ObservableObject {
         if rootView != tab { rootView = tab }
     }
 
+    /// A turn shortcut can replace Home's game even from another tab.
+    var hasStagedHomeStone: Bool { stack(for: .home).hasStagedStone }
+
     /// Like a click on Home or a switch from the game picker. Leave
     /// unrelated tabs alone, including the conversation under a profile.
     func visitTurn(_ game: Game) {
+        guard !hasStagedHomeStone else { return }
         let home = stack(for: .home)
-        guard !home.hasStagedStone else { return }
         select(.home)
         if home.isOnTop(.homeGame) {
             switchHomesGame(to: game, in: home)
