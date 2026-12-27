@@ -1159,6 +1159,7 @@ selectors with the signed Mac command above.
 -only-testing:SurroundUITests/SurroundUITests/testMacBoardReadingDescribesThePendingStoneAndReturnsToTheLivePoint \
 -only-testing:SurroundUITests/SurroundUITests/testMacHoverShowsAndClearsTheGhostAtTheSamePointAfterResize \
 -only-testing:SurroundUITests/SurroundUITests/testMacChatPointerReturnsToThePinnedPreview \
+-only-testing:SurroundUITests/SurroundUITests/testMacChatUpdatesKeepAStagedStoneAndAPinnedVariation \
 -only-testing:SurroundUITests/SurroundUITests/testMacMovesAnalysisOnlyWhenNoPendingStoneOrDraftWouldBeLost \
 -only-testing:SurroundUITests/SurroundUITests/testMacNarrowGameWindowPreservesTheBoardAndLeavesHomeAlone \
 -only-testing:SurroundUITests/SurroundUITests/testMacMovesTheLiveDemoWithItsTrialAndUnsubmittedStone \
@@ -1173,6 +1174,12 @@ selectors with the signed Mac command above.
 -only-testing:SurroundUITests/ActivityConversationUITests/testMacMessageToolsStayInTheToolbarAndSearchKeepsTheDraft \
 -only-testing:SurroundUITests/SurroundUITests/testMacOpenGameLinkValidatesTheHostBeforeNavigating
 ```
+
+On the plain offline fixture, add `--surround-ui-incoming-game-chat` to
+enable Receive Game Chat in the Superchat (Debug) menu. Control-Option-
+Command-G delivers a variation, then a reply. The pointer test checks
+that hovering leaves a staged stone and its Escape key available, and
+that the reply leaves a pinned variation on the board.
 
 The replay journey keeps a copy of the first window's encoded bookmark
 in memory for the second to read through the normal restoration code.

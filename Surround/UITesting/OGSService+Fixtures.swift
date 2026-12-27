@@ -1730,6 +1730,57 @@ extension OGSService {
         return synchronized
     }
 
+    private static func makeChatLine(
+        id: String,
+        moveNumber: Int?,
+        channel: OGSChatChannel = .main,
+        body: Any,
+        user: OGSUser
+    ) -> OGSChatLine {
+        let encodedMoveNumber: Any
+        if let moveNumber {
+            encodedMoveNumber = moveNumber
+        } else {
+            encodedMoveNumber = NSNull()
+        }
+        let payload: [String: Any] = [
+            "channel": channel.rawValue,
+            "line": [
+                "body": body,
+                "chat_id": id,
+                "date": 1_720_000_000,
+                "move_number": encodedMoveNumber,
+                "player_id": user.id,
+                "professional": false,
+                "ranking": user.ranking ?? 30,
+                "ui_class": "",
+                "username": user.username,
+            ],
+        ]
+        let data = try! JSONSerialization.data(withJSONObject: payload)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try! decoder.decode(OGSChatLine.self, from: data)
+    }
+
+    /// Only the plain offline game, on demand. The first message has a
+    /// variation the player can pin. Later messages arrive without taking
+    /// the pointer off the board or starting a real connection.
+    func receiveGameChatForUITests() {
+        guard let game = activeGames[SurroundUITestContract.fixtureGameID],
+              let opponent = game.blackPlayer else { return }
+        let number = game.chatLog.count
+        let body: Any
+        if number == 0 {
+            body = ["type": "analysis", "from": 0, "moves": "dd", "name": "How about D16?"] as [String: Any]
+        } else {
+            body = "Thanks for the game!"
+        }
+        game.addChatLine(Self.makeChatLine(
+            id: "incoming-\(number)", moveNumber: number, body: body, user: opponent
+        ))
+    }
+
     static func offlineUITestInstance() -> OGSService {
         if previewOpeningEnabled {
             userDefaults[.iPadSidebarHidden] = true
@@ -2715,39 +2766,6 @@ extension OGSService {
                 }
             }
             return position
-        }
-
-        func makeChatLine(
-            id: String,
-            moveNumber: Int?,
-            channel: OGSChatChannel = .main,
-            body: Any,
-            user: OGSUser
-        ) -> OGSChatLine {
-            let encodedMoveNumber: Any
-            if let moveNumber {
-                encodedMoveNumber = moveNumber
-            } else {
-                encodedMoveNumber = NSNull()
-            }
-            let payload: [String: Any] = [
-                "channel": channel.rawValue,
-                "line": [
-                    "body": body,
-                    "chat_id": id,
-                    "date": 1_720_000_000,
-                    "move_number": encodedMoveNumber,
-                    "player_id": user.id,
-                    "professional": false,
-                    "ranking": user.ranking ?? 30,
-                    "ui_class": "",
-                    "username": user.username,
-                ],
-            ]
-            let data = try! JSONSerialization.data(withJSONObject: payload)
-            let decoder = JSONDecoder()
-            decoder.keyDecodingStrategy = .convertFromSnakeCase
-            return try! decoder.decode(OGSChatLine.self, from: data)
         }
 
         guard let correspondenceClock = OGSQuickMatchClockPreset.preset(

@@ -61,6 +61,8 @@ enum SurroundUITestContract {
         "--surround-ui-replay-main-window"
     static let boardReadingLaunchArgument =
         "--surround-ui-read-board"
+    static let incomingGameChatLaunchArgument =
+        "--surround-ui-incoming-game-chat"
     static let appStoreScreenshotWidgetProofTokenLaunchArgument =
         "--surround-app-store-screenshot-widget-proof-token"
     static let screenshotWidgetFixtureCleanupLaunchArgument =

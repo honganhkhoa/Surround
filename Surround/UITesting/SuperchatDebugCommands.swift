@@ -230,6 +230,15 @@ private struct SuperchatDebugCommandMenu: Commands {
             Divider()
             Button {} label: { Text(verbatim: store.covers.isEmpty ? "Not covered" : "Covered") }
                 .disabled(true)
+            if ProcessInfo.processInfo.arguments.contains(SurroundUITestContract.incomingGameChatLaunchArgument) {
+                Divider()
+                Button {
+                    SuperchatDebugCommands.registeredServices.forEach { $0.receiveGameChatForUITests() }
+                } label: {
+                    Text(verbatim: "Receive Game Chat")
+                }
+                .keyboardShortcut("g", modifiers: [.control, .option, .command])
+            }
         }
     }
 }

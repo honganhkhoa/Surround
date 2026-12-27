@@ -1746,7 +1746,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
         let app = launchMac([Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument],
-                            size: CGSize(width: 980, height: 660))
+                            size: CGSize(width: 980, height: 660), language: "en")
         click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Live board")
         let board = element(id.gameBoard, in: app)
         let original = try XCTUnwrap(board.value as? String)
@@ -2296,6 +2296,50 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         })
         XCTAssertEqual(board.value as? String, position)
         keepWindowScreenshots("Analysis moved from the bottom to the left", in: app)
+    }
+
+    func testMacChatUpdatesKeepAStagedStoneAndAPinnedVariation() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument,
+            Contract.incomingGameChatLaunchArgument,
+        ], size: CGSize(width: 1180, height: 760), language: "en")
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Play")
+        let board = element(id.gameBoard, in: app)
+        openGameChat(in: app)
+        app.typeKey("g", modifierFlags: [.control, .option, .command])
+        let variationID = id.gameChatLine("incoming-0")
+        let message = revealChatItem(variationID, in: app, matching: .button)
+        board.hover()
+        let live = try XCTUnwrap(board.value as? String)
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025)).click()
+        let submit = app.buttons["Submit move"].firstMatch
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            submit.exists && (board.value as? String)?.contains("pending stone at A19") == true
+        })
+        let pending = try XCTUnwrap(board.value as? String)
+        message.hover()
+        // Wait past the pointer dwell. Escape must still belong to the stone.
+        XCTAssertFalse(pollUntil(timeout: 1) { board.value as? String != pending || !submit.exists })
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live && !submit.exists })
+
+        board.hover()
+        message.hover()
+        XCTAssertTrue(pollUntil(timeout: 5) { board.label == "Board preview" })
+        click(message, name: "Pin the incoming variation")
+        assertSelected(variationID, in: app)
+        board.hover()
+        let pinned = try XCTUnwrap(board.value as? String)
+        XCTAssertNotEqual(pinned, live)
+        app.typeKey("g", modifierFlags: [.control, .option, .command])
+        element(id.gameChatLine("incoming-1"), in: app)
+        assertSelected(variationID, in: app)
+        XCTAssertEqual(board.value as? String, pinned)
+        keepWindowScreenshots("Game chat received another line while pinned", in: app)
+        click(message, name: "Return to the live game")
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live })
     }
 
     func testMacChatPointerReturnsToThePinnedPreview() throws {
