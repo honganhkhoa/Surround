@@ -64,8 +64,12 @@ struct BoardCoordinateEntry: View {
                     .font(.body.monospaced())
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.characters)
+                    .submitLabel(.done)
                     .focused($focused)
-                    .onSubmit { if legal { choose(input) } }
+                    // UIKit can keep the handler installed when editing
+                    // began. Both receivers validate the current input and
+                    // position again, including after an invalid coordinate.
+                    .onSubmit { choose(input) }
                     .accessibilityHint(status(legal: legal))
                     .accessibilityIdentifier("game.coordinate.field")
                 status(legal: legal)
