@@ -1226,6 +1226,18 @@ struct QuickMatchForm<Header: View>: View {
 }
 
 #if targetEnvironment(macCatalyst)
+// Every speed and header shares a column for each board. Measure once
+// across the presets so switching speeds cannot move the columns.
+@MainActor private let macClockWidth: CGFloat = {
+    let font = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    let widest = OGSQuickMatchClockPreset.supportedBoardSizes
+        .flatMap { OGSQuickMatchClockPreset.presets(for: $0) }
+        .filter { $0.speed.isRealtime }
+        .map { ($0.quickMatchShortDescription as NSString).size(withAttributes: [.font: font]).width }
+        .max() ?? 0
+    return max(104, ceil(widest) + 2)
+}()
+
 private extension QuickMatchForm {
     typealias ID = SurroundUITestContract.AccessibilityID
 
@@ -1367,10 +1379,8 @@ private extension QuickMatchForm {
         }
     }
 
-    // Keep the columns aligned across speeds. Identical times (Blitz)
-    // deliberately repeat under each board heading in this table.
-    var macClockWidth: CGFloat { 104 }
-
+    // Repeat equal times under each heading. Let the speed estimate
+    // wrap before the clock name, which needs to stay with its times.
     func macRealtimeClocks(_ speed: TimeControlSpeed) -> some View {
         let rows = displayedDraft.quickMatchClockRows(for: speed, fallbackPreference: displayedClockPreference)
         let spoken = displayedDraft.quickMatchClockDetailLines(for: speed, fallbackPreference: displayedClockPreference)
@@ -1379,7 +1389,7 @@ private extension QuickMatchForm {
                 HStack(spacing: 10) {
                     Text(row.system.quickMatchTitle)
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .fixedSize()
                     ForEach(row.presets, id: \.boardSize) { preset in
                         Text(preset.quickMatchShortDescription)
                             .monospacedDigit()

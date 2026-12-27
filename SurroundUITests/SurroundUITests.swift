@@ -2562,6 +2562,17 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             XCTAssertTrue(pollUntil(timeout: 5) {
                 choice.exists && choice.frame.width >= textWidth
             }, "The \(language) translation should fit without truncating \(title).")
+            let rapid = element(id.quickMatchClockValues("rapid"), in: app)
+            let oneBoardHeight = rapid.frame.height
+            let find = element(id.quickMatchFind, in: app)
+            click(element(id.quickMatchBoardSize(13), in: app), name: "Include 13 by 13")
+            click(element(id.quickMatchBoardSize(19), in: app), name: "Include 19 by 19")
+            let live = element(id.quickMatchClockValues("live"), in: app)
+            XCTAssertTrue(pollUntil(timeout: 5) {
+                rapid.label.contains("19×19") && rapid.label.contains("13×13") &&
+                    rapid.frame.height <= oneBoardHeight + 1 && live.frame.maxY < find.frame.minY
+            }, "All three \(language) clock columns must fit without breaking system names across lines.")
+            keepWindowScreenshots("Three clock columns – \(language)", in: app)
             app.terminate()
         }
     }
