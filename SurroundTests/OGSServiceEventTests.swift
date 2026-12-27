@@ -6674,6 +6674,29 @@ final class OGSServiceEventTests: XCTestCase {
         request.cancel()
     }
 
+    @MainActor
+    func testChallengeCreationAnswersOnlyTheSendingSession() async throws {
+        for direct in [false, true] {
+            let (service, _, _) = try challengePostService(challengeID: 54)
+            let reply = expectation(description: "Challenge reply")
+            let recipient = direct ? OGSUser(username: "other", id: 3, rank: 25) : nil
+            let request = service.sendChallenge(opponent: recipient, challenge: liveChallengeTemplate()).sink(
+                receiveCompletion: { result in
+                    defer { reply.fulfill() }
+                    guard case .failure(let error) = result, case .staleAuthenticationContext? = error as? OGSServiceError else {
+                        return XCTFail("Discard a challenge reply from the old sign-in")
+                    }
+                },
+                receiveValue: { _ in XCTFail("The previous sign-in cannot close the current challenge editor") }
+            )
+            // Alamofire delivers on main, after both local sign-in changes.
+            service.ogsUIConfig = try makeUIConfig(jwt: "other", userID: 2)
+            service.ogsUIConfig = try makeUIConfig(jwt: "again", userID: 1)
+            await fulfillment(of: [reply], timeout: 2)
+            request.cancel()
+        }
+    }
+
     /// A signed-in service whose challenge POST answers with `challengeID`.
     private func challengePostService(
         challengeID: Int

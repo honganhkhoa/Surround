@@ -81,7 +81,7 @@ final class OGSServiceIsolationTests: XCTestCase {
     // MARK: Challenge cards outside Activity
 
     @MainActor
-    private func waitForChallengeReply(_ request: ChallengeCardRequest) async {
+    private func waitForChallengeReply(_ request: ChallengeRequest) async {
         let finished = expectation(description: "Challenge action finished")
         let observer = request.$isPending.first(where: { !$0 })
             .sink { _ in finished.fulfill() }
@@ -93,7 +93,7 @@ final class OGSServiceIsolationTests: XCTestCase {
     @MainActor
     func testChallengeCardRecoversFromImmediateRefusalOrEmptyReplyWithoutResending() async throws {
         let (service, _) = try signedInForSettings()
-        let request = ChallengeCardRequest()
+        let request = ChallengeRequest()
         var sends = 0
         func refused() -> AnyPublisher<Int, Error> {
             sends += 1
@@ -125,7 +125,7 @@ final class OGSServiceIsolationTests: XCTestCase {
     @MainActor
     func testChallengeCardDeliversOneGameOnlyWithinTheOriginalSignIn() async throws {
         let (service, _) = try signedInForSettings()
-        let request = ChallengeCardRequest()
+        let request = ChallengeRequest()
         var opened: [Int] = []
         for change in ["refresh", "switch", "return", "failure"] {
             let reply = PassthroughSubject<Int, Error>()
@@ -148,6 +148,64 @@ final class OGSServiceIsolationTests: XCTestCase {
             XCTAssertEqual(opened, [82], change)
             XCTAssertNil(request.problem, "Do not report a failure from a previous session.")
         }
+    }
+
+    @MainActor
+    func testChallengeSendDoesNotRetargetAnOpponentPickerAfterSignIn() async throws {
+        let (service, _) = try signedInForSettings()
+        let original = try XCTUnwrap(service.user?.id)
+        let picker = ChallengeSession(service)
+        var sends = 0
+        func post() -> AnyPublisher<Int, Error> {
+            sends += 1
+            return Just(37).setFailureType(to: Error.self).eraseToAnyPublisher()
+        }
+        try signInForPrivateMessageTest(service, userID: original + 1)
+        XCTAssertNil(picker.send(post()) { _ in XCTFail("An old picker must not send") })
+        try signInForPrivateMessageTest(service, userID: original)
+        XCTAssertNil(picker.send(post()) { _ in XCTFail("Returning to the same player is a new session") })
+        XCTAssertEqual(sends, 0)
+
+        let reply = expectation(description: "Old reply discarded")
+        let pending = ChallengeSession(service).send(post()) { result in
+            guard case .previousSignIn = result else { return XCTFail("A queued success cannot dismiss a form") }
+            reply.fulfill()
+        }
+        try signInForPrivateMessageTest(service, userID: original + 2)
+        await fulfillment(of: [reply], timeout: 2)
+        XCTAssertEqual(sends, 1)
+        pending?.cancel()
+    }
+
+    @MainActor
+    func testUnconfirmedChallengeCreationReleasesTheFormAndNeverReplays() async throws {
+        let (service, _) = try signedInForSettings()
+        let silence = PassthroughSubject<Int, Error>()
+        var sends = 0
+        func send() -> AnyPublisher<Int, Error> {
+            sends += 1
+            return silence.eraseToAnyPublisher()
+        }
+        var replies = 0
+        let finished = expectation(description: "Bounded wait")
+        let pending = ChallengeSession(service).send(send(), timeout: .milliseconds(10)) { result in
+            replies += 1
+            guard case .unconfirmed = result else { return XCTFail("An uncertain send needs review") }
+            finished.fulfill()
+        }
+        await fulfillment(of: [finished], timeout: 2)
+        silence.send(220)
+        silence.send(completion: .finished)
+        XCTAssertEqual(replies, 1)
+        XCTAssertEqual(sends, 1)
+        pending?.cancel()
+
+        let request = ChallengeRequest()
+        request.perform(using: service, failure: .challenge, Empty<Int, Error>().eraseToAnyPublisher())
+        request.perform(using: service, failure: .challenge, send())
+        await waitForChallengeReply(request)
+        XCTAssertEqual(sends, 1)
+        guard case .challenge? = request.problem else { return XCTFail("Use the creation warning") }
     }
 
     // MARK: Preferred game settings

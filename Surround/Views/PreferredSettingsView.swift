@@ -251,10 +251,11 @@ struct PreferredSettingsView: View {
 
     private func challengeSubmission(for setting: OGSChallengeTemplate) -> (OGSUser?) -> Void {
         let appNavigation = nav
+        let presentation = nav.home.preferredSettingsPresentation
         return preferredSettingChallengeSubmission(
             for: setting, using: ogs, requests: $openChallengeCancellableBySetting, problem: $problem
         ) {
-            appNavigation.home.showingPreferredSettings = false
+            appNavigation.home.dismissGameSetup(presentation)
         }
     }
 
@@ -342,19 +343,19 @@ func preferredSettingChallengeSubmission(
     problem: Binding<GameSetupProblem?>,
     onSent: @escaping () -> Void
 ) -> (OGSUser?) -> Void {
+    let session = ChallengeSession(service)
     return { opponent in
         guard requests.wrappedValue[setting] == nil else { return }
-        requests.wrappedValue[setting] = service.sendChallenge(opponent: opponent, challenge: setting)
-            .receive(on: DispatchQueue.main)
-            .sink(
-                receiveCompletion: { completion in
-                    requests.wrappedValue.removeValue(forKey: setting)
-                    if case .failure = completion { problem.wrappedValue = .challenge }
-                },
-                receiveValue: { _ in
-                    onSent()
-                }
-            )
+        requests.wrappedValue[setting] = session.send(
+            service.sendChallenge(opponent: opponent, challenge: setting)
+        ) { reply in
+            requests.wrappedValue.removeValue(forKey: setting)
+            switch reply {
+            case .confirmed: onSent()
+            case .unconfirmed: problem.wrappedValue = .challenge
+            case .previousSignIn: break
+            }
+        }
     }
 }
 

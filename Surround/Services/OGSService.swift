@@ -6541,10 +6541,13 @@ class OGSService: ObservableObject {
             if let csrfToken = self.ogsUIConfig?.csrfToken {
                 // Taken before the request, so the hold sees the challenge even
                 // if the seek graph lists it before the response arrives.
+                let account = self.authenticationGeneration
                 let settleHold = self.holdSeekGraph(forChallengeTo: opponent)
-                let finish: (Result<Int, Error>) -> Void = { result in
-                    settleHold?(result)
-                    promise(result)
+                let finish: (Result<Int, Error>) -> Void = { [weak self] result in
+                    let answer: Result<Int, Error> = self?.authenticationGeneration == account
+                        ? result : .failure(OGSServiceError.staleAuthenticationContext)
+                    settleHold?(answer)
+                    promise(answer)
                 }
                 self.httpClient.session.request(
                     url,
@@ -6571,7 +6574,6 @@ class OGSService: ObservableObject {
                     case .failure(let error):
                         finish(.failure(error))
                     }
-                    print(response.result)
                 }
             } else {
                 promise(.failure(OGSServiceError.notLoggedIn))

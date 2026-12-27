@@ -296,8 +296,33 @@ enum AccountSheet: String, Identifiable {
 /// Home's sheets. Home's game and Game history are routes on Home's stack,
 /// with the pages they show (`NavigationService.stack(for:)`).
 struct HomeViewParameters {
-    var showingNewGameView = false
-    var showingPreferredSettings = false
+    /// A delayed challenge reply belongs to the presentation that sent
+    /// it. A later sheet, even of the same kind, may hold a new draft.
+    private(set) var newGamePresentation: UUID?
+    private(set) var preferredSettingsPresentation: UUID?
+
+    var showingNewGameView: Bool {
+        get { newGamePresentation != nil }
+        set {
+            guard newValue != showingNewGameView else { return }
+            newGamePresentation = newValue ? UUID() : nil
+        }
+    }
+
+    var showingPreferredSettings: Bool {
+        get { preferredSettingsPresentation != nil }
+        set {
+            guard newValue != showingPreferredSettings else { return }
+            preferredSettingsPresentation = newValue ? UUID() : nil
+        }
+    }
+
+    mutating func dismissGameSetup(_ presentation: UUID?) {
+        guard let presentation else { return }
+        if presentation == newGamePresentation { newGamePresentation = nil }
+        if presentation == preferredSettingsPresentation { preferredSettingsPresentation = nil }
+    }
+
     var showingSettings = false
 }
 

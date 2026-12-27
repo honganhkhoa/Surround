@@ -30,7 +30,7 @@ struct RengoPlayerCard: View {
     var challenge: any OGSChallenge
     var player: OGSUser
     var color: StoneColor?
-    @StateObject private var request = ChallengeCardRequest()
+    @StateObject private var request = ChallengeRequest()
     @State private var draftAccessibilityID = UUID()
 
     private var canManageTeams: Bool {
@@ -309,7 +309,7 @@ struct RengoActions: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var challenge: OGSSeekgraphChallenge
     @EnvironmentObject var ogs: OGSService
-    @StateObject private var request = ChallengeCardRequest()
+    @StateObject private var request = ChallengeRequest()
     @EnvironmentObject var nav: NavigationService
     @Environment(\.openPlayerConversation) private var openPlayerConversation
     @Environment(\.activityCellActions) private var activityCellActions
@@ -465,7 +465,7 @@ struct ChallengeCell<SettingActions: View>: View {
         self.settingActions = settingActions()
     }
 
-    @StateObject private var request = ChallengeCardRequest()
+    @StateObject private var request = ChallengeRequest()
     @State private var draftAccessibilityID = UUID()
 
     /// A request is in flight: the cell's own, or Activity's.

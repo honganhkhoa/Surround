@@ -186,6 +186,9 @@ struct OpenChallengesForm<Header: View>: View {
 struct NewGameView: View {
     @EnvironmentObject private var stackRouter: StackRouter
     @StateObject private var customGameDraft = ChallengeDraft()
+    // A mode change can recreate CustomGameForm. Keep the send with
+    // the draft for the entire presentation, including a pending reply.
+    @StateObject private var customGameRequest = ChallengeRequest()
     @State private var seekGraph = SeekGraphScreen()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
@@ -436,7 +439,8 @@ struct NewGameView: View {
                 )
             } else if newGameOption == .custom {
                 optionsHeader
-                CustomGameForm(draft: customGameDraft, onChooseOpponent: {
+                    .disabled(customGameRequest.isPending)
+                CustomGameForm(draft: customGameDraft, creationRequest: customGameRequest, onChooseOpponent: {
                     stackRouter.openOpponentPicker(for: customGameDraft)
                 })
             } else {

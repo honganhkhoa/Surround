@@ -143,45 +143,73 @@ enum GameSetupProblem {
     }
 }
 
-/// The non-Activity challenge buttons share one request at a time per
-/// control. An unconfirmed answer may have reached OGS, so never replay it.
+/// Observe a single write. An opponent picker may retain this context
+/// while the user changes accounts in another window. Check the sign-in
+/// before constructing the eager Future and again before acting on a reply.
+struct ChallengeSession {
+    enum Reply<Value> {
+        case confirmed(Value)
+        case unconfirmed
+        case previousSignIn
+    }
+
+    private let service: OGSService
+    private let account: UInt
+
+    init(_ service: OGSService) {
+        self.service = service
+        account = service.authenticationGeneration
+    }
+
+    func send<Value>(
+        _ operation: @autoclosure () -> AnyPublisher<Value, Error>,
+        timeout: DispatchQueue.SchedulerTimeType.Stride = .seconds(60),
+        completion: @escaping (Reply<Value>) -> Void
+    ) -> AnyCancellable? {
+        guard service.authenticationGeneration == account else { return nil }
+        return operation()
+            // The service owns an open challenge's seek graph hold. A UI
+            // timeout ends only this wait, and never resends the challenge.
+            .timeout(timeout, scheduler: DispatchQueue.main)
+            .first()
+            .map(Reply.confirmed)
+            .replaceEmpty(with: .unconfirmed)
+            .replaceError(with: .unconfirmed)
+            // Store the subscription even for an immediate refusal.
+            .receive(on: DispatchQueue.main)
+            .sink { reply in
+                completion(service.authenticationGeneration == account ? reply : .previousSignIn)
+            }
+    }
+}
+
+/// Each card or form has at most one request in flight. A challenge
+/// may already have reached OGS, so never retry automatically.
 @MainActor
-final class ChallengeCardRequest: ObservableObject {
+final class ChallengeRequest: ObservableObject {
     @Published private(set) var isPending = false
     @Published var problem: GameSetupProblem?
     private var subscription: AnyCancellable?
 
     func perform<Reply>(
         using service: OGSService,
+        failure: GameSetupProblem = .challengeResponse,
         _ send: @autoclosure () -> AnyPublisher<Reply, Error>,
         onSuccess: @escaping (Reply) -> Void = { _ in }
     ) {
         // Future starts work at construction. Check before calling send().
         guard !isPending else { return }
-        let account = service.authenticationGeneration
         isPending = true
         problem = nil
-        subscription = send()
-            // Bound the lifetime of the reply even if the row disappears.
-            .timeout(.seconds(60), scheduler: DispatchQueue.main)
-            .first()
-            .map(Optional.some)
-            .replaceEmpty(with: nil)
-            .replaceError(with: nil)
-            // Even an immediate refusal must arrive after the subscription
-            // has been stored. Otherwise the card spins indefinitely.
-            .receive(on: DispatchQueue.main)
-            .sink { [self] answer in
-                subscription = nil
-                defer { isPending = false }
-                // Ignore a late reply even if the player has since logged
-                // out and back into the same account.
-                guard service.authenticationGeneration == account else { return }
-                if let answer {
-                    onSuccess(answer)
-                } else {
-                    problem = .challengeResponse
-                }
+        subscription = ChallengeSession(service).send(send()) { [self] reply in
+            subscription = nil
+            defer { isPending = false }
+            switch reply {
+            case .confirmed(let value): onSuccess(value)
+            case .unconfirmed: problem = failure
+            case .previousSignIn: break
             }
+        }
+        if subscription == nil { isPending = false }
     }
 }

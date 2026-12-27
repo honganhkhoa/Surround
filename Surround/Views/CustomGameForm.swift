@@ -32,6 +32,7 @@ struct CustomGameForm: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var previewHeight: CGFloat = 0
     @StateObject private var draft: ChallengeDraft
+    @StateObject private var creationRequest: ChallengeRequest
     #if targetEnvironment(macCatalyst)
     @FocusState private var editingName: Bool
     #endif
@@ -41,12 +42,14 @@ struct CustomGameForm: View {
         mode: Mode = .createChallenge,
         onChallengeCreated: (() -> Void)? = nil,
         draft: ChallengeDraft? = nil,
+        creationRequest: ChallengeRequest? = nil,
         onChooseOpponent: (() -> Void)? = nil
     ) {
         self.mode = mode
         self.onChallengeCreated = onChallengeCreated
         self.onChooseOpponent = onChooseOpponent
         _draft = StateObject(wrappedValue: draft ?? ChallengeDraft(initialChallenge: initialChallenge))
+        _creationRequest = StateObject(wrappedValue: creationRequest ?? ChallengeRequest())
     }
 
     func revertToStandardTimeSetting() {
@@ -476,13 +479,11 @@ struct CustomGameForm: View {
         return false
     }
     
-    @State private var challengeCreatingCancellable: AnyCancellable?
     @State private var saveSettingCancellable: AnyCancellable?
-    @State private var problem: GameSetupProblem?
 
     var actionButton: some View {
         VStack(alignment: .leading) {
-            if self.challengeCreatingCancellable != nil {
+            if creationRequest.isPending {
                 Spacer().frame(height: 15)
                 ProgressView()
             } else {
@@ -506,23 +507,20 @@ struct CustomGameForm: View {
     }
     
     func createChallenge() {
-        guard challengeCreatingCancellable == nil, !createButtonDisabled else { return }
-        challengeCreatingCancellable = ogs.sendChallenge(
-            opponent: draft.isOpen ? nil : draft.opponent, challenge: draft.challenge
-        )
-        .receive(on: DispatchQueue.main)
-        .sink(receiveCompletion: { completion in
-            challengeCreatingCancellable = nil
-            if case .failure = completion { problem = .challenge }
-        }, receiveValue: { _ in
+        guard !createButtonDisabled else { return }
+        let presentation = nav.home.newGamePresentation
+        creationRequest.perform(
+            using: ogs, failure: .challenge,
+            ogs.sendChallenge(opponent: draft.isOpen ? nil : draft.opponent, challenge: draft.challenge)
+        ) { _ in
             if let onChallengeCreated {
                 onChallengeCreated()
             } else if isRematchMode {
                 dismiss()
             } else {
-                nav.home.showingNewGameView = false
+                nav.home.dismissGameSetup(presentation)
             }
-        })
+        }
     }
 
     private func savePreferredSetting() {
@@ -541,7 +539,7 @@ struct CustomGameForm: View {
         saveSettingCancellable = request.receive(on: DispatchQueue.main)
             .sink(receiveCompletion: { completion in
                 saveSettingCancellable = nil
-                if case .failure(let error) = completion { problem = .setting(error) }
+                if case .failure(let error) = completion { creationRequest.problem = .setting(error) }
             }, receiveValue: { _ in
                 dismiss()
             })
@@ -604,7 +602,7 @@ struct CustomGameForm: View {
     }
 
     private var macActions: some View {
-        let submitting = challengeCreatingCancellable != nil || saveSettingCancellable != nil
+        let submitting = creationRequest.isPending || saveSettingCancellable != nil
         let inNewGame = isChallengeCreationMode && !isRematchMode && onChallengeCreated == nil
         return MacSheetFooter {
             if submitting {
@@ -657,7 +655,7 @@ struct CustomGameForm: View {
             if isPreferredSettingMode && !pinned { preferredPreview }
             scrollContent(width: width)
         }
-        .disabled(saveSettingCancellable != nil || challengeCreatingCancellable != nil)
+        .disabled(saveSettingCancellable != nil || creationRequest.isPending)
         .scrollDismissesKeyboard(.interactively)
 
         #if targetEnvironment(macCatalyst)
@@ -692,7 +690,8 @@ struct CustomGameForm: View {
             macActions
             #endif
         }
-        .gameSetupProblem($problem)
+        .gameSetupProblem($creationRequest.problem)
+        .appReviewPresentationBlocked(creationRequest.isPending || saveSettingCancellable != nil)
         .onAppear {
             if stackRouter.tabRoot == nil { stackRouter.formDraft = draft }
             if !isPreferredSettingMode {

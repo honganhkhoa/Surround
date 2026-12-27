@@ -11,6 +11,35 @@ final class StackRouterTests: XCTestCase {
     private var firstPlayer: User { User(username: "First player", id: 101) }
     private var secondPlayer: User { User(username: "Second player", id: 102) }
 
+    func testOnlyTheOriginatingChallengeSheetDismissesOnConfirmation() throws {
+        var home = HomeViewParameters()
+        home.showingNewGameView = true
+        let first = try XCTUnwrap(home.newGamePresentation)
+        home.showingNewGameView = true
+        XCTAssertEqual(home.newGamePresentation, first)
+        home.showingNewGameView = false
+        home.showingNewGameView = true
+        let second = try XCTUnwrap(home.newGamePresentation)
+        home.dismissGameSetup(first)
+        XCTAssertEqual(home.newGamePresentation, second)
+
+        var other = HomeViewParameters()
+        other.showingPreferredSettings = true
+        let settings = try XCTUnwrap(other.preferredSettingsPresentation)
+        other.dismissGameSetup(second)
+        XCTAssertEqual(other.preferredSettingsPresentation, settings)
+        other.showingPreferredSettings = false
+        other.showingPreferredSettings = true
+        let reopened = try XCTUnwrap(other.preferredSettingsPresentation)
+        other.dismissGameSetup(settings)
+        other.dismissGameSetup(nil)
+        XCTAssertEqual(other.preferredSettingsPresentation, reopened)
+        home.dismissGameSetup(second)
+        other.dismissGameSetup(reopened)
+        XCTAssertFalse(home.showingNewGameView)
+        XCTAssertFalse(other.showingPreferredSettings)
+    }
+
     func testGameTurnCycleFollowsHomeOrderWithoutRepeats() {
         func check(_ waiting: [Int], from current: Int?, next: Int?, previous: Int?,
                    line: UInt = #line) {
