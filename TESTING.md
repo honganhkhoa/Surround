@@ -1259,6 +1259,7 @@ device and multitasking mode that can create a second scene.
 -only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardOpensAGameLinkAndReturnsToTheSameBoard \
 -only-testing:SurroundUITests/SurroundUITests/testOpeningALinkRevealsThePendingStoneOnAnotherTab \
 -only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardStagesAndClearsACoordinate \
+-only-testing:SurroundUITests/SurroundUITests/testIPadAnalysisKeysFollowTheBoardAndLeaveTheChatCaretAlone \
 -only-testing:SurroundUITests/SurroundUITests/testKeyboardExtendsAnAnalysisBranchWithoutStagingALiveStone \
 -only-testing:SurroundUITests/SurroundUITests/testKeyboardMarksAndClearsTheLastStoneInAnalysis \
 -only-testing:SurroundUITests/SurroundUITests/testScoringCoordinatesReviewEveryPointAndOnlySendAnExplicitEdit \
@@ -1280,6 +1281,12 @@ original board with no pending move. Playback must keep entry disabled.
 Choose Letters and enter J13, the last stone in the fixture. This places
 label A. Adjust the board to row 13 to hear its label. Enter the same
 point again to remove the label. No stone should move.
+
+On iPad, check Left Arrow immediately after dismissing coordinate entry.
+In Analysis, Command-Left moves to the start and Command-Right returns to
+the live position. Focus Chat, type `ab`, press Left Arrow and type `c`.
+Check for `acb` and an unchanged board. Close Chat and press Left Arrow
+again to step back a move.
 
 Mac journey tests read the board’s text through an extra accessibility
 element in the offline fixture. Catalyst gives XCTest a numeric slider

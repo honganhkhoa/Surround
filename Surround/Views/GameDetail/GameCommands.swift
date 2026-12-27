@@ -155,6 +155,13 @@ struct PublishedGameCommands {
     #if !targetEnvironment(macCatalyst)
     /// Resolve again on key down. A sheet, a different tab or a text
     /// insertion point can take focus while a key command is installed.
+    func analysisAction(_ step: AnalysisNavigation.Step, in scene: WindowCommandTarget?) -> (() -> Void)? {
+        guard let scene, !selection.editing, scene.state.accountID == selection.account,
+              selection.steps.contains(step), let analysis = target.analysis,
+              target.accepts(selection, in: scene, needsBoardFocus: true) else { return nil }
+        return { analysis.follow(step) }
+    }
+
     func escapeAction(in scene: WindowCommandTarget?) -> (() -> Void)? {
         guard let scene, !selection.editing, scene.state.accountID == selection.account,
               selection.zen || selection.actions.contains(.clear),

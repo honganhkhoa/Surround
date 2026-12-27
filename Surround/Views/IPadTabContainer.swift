@@ -152,7 +152,7 @@ struct IPadTabContainer: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: UITabBarController, context: Context) {
-        (controller as? IPadTabBarController)?.updateEscape(gameCommands?.wrappedValue, in: commandTarget)
+        (controller as? IPadTabBarController)?.updateBoardKeys(gameCommands?.wrappedValue, in: commandTarget)
         context.coordinator.persistsSidebarChoice = context.environment.surroundAllowsLocalPersistence
         context.coordinator.update(
             self, regularWidth: context.environment.horizontalSizeClass == .regular,
@@ -1147,39 +1147,79 @@ private extension UIViewController {
 
 @available(iOS 18.0, *)
 private final class IPadTabBarController: UITabBarController {
-    /// iPadOS handles an unmodified Escape before the scene's SwiftUI
-    /// menu shortcut. Give it priority only for a cancellable board.
-    private var boardEscape: UIKeyCommand?
+    // Unmodified arrows and Escape normally reach the iPad focus system
+    // before the Game menu. Give only the visible board's available keys
+    // priority. A text editor or a sheet can take focus after registration.
+    private var boardKeys = [BoardKey: UIKeyCommand]()
     private var board: PublishedGameCommands?
     private var commandTarget: WindowCommandTarget?
 
-    func updateEscape(_ game: PublishedGameCommands?, in scene: WindowCommandTarget?) {
+    private enum BoardKey: Hashable {
+        case escape
+        case step(AnalysisNavigation.Step)
+
+        @MainActor
+        var input: String? {
+            switch self {
+            case .escape: UIKeyCommand.inputEscape
+            case .step(.previous), .step(.first): UIKeyCommand.inputLeftArrow
+            case .step(.next), .step(.live): UIKeyCommand.inputRightArrow
+            case .step(.previousBranch): UIKeyCommand.inputUpArrow
+            case .step(.nextBranch): UIKeyCommand.inputDownArrow
+            case .step(.fork): nil
+            }
+        }
+
+        var modifiers: UIKeyModifierFlags {
+            switch self {
+            case .step(.first), .step(.live): .command
+            default: []
+            }
+        }
+    }
+
+    func updateBoardKeys(_ game: PublishedGameCommands?, in scene: WindowCommandTarget?) {
         board = game
         commandTarget = scene
-        let needed = game.map { !$0.selection.editing &&
-            ($0.selection.zen || $0.selection.actions.contains(.clear)) } == true && scene != nil
-        if needed, boardEscape == nil {
-            let key = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [],
-                                   action: #selector(escapeBoard))
-            key.wantsPriorityOverSystemBehavior = true
-            boardEscape = key
-            addKeyCommand(key)
-        } else if !needed, let boardEscape {
-            removeKeyCommand(boardEscape)
-            self.boardEscape = nil
+        var needed = Set<BoardKey>()
+        if let state = game?.selection, !state.editing, scene != nil {
+            if state.zen || state.actions.contains(.clear) { needed.insert(.escape) }
+            for step in AnalysisNavigation.Step.menuOrder where state.steps.contains(step) {
+                needed.insert(.step(step))
+            }
+        }
+        for (key, command) in boardKeys where !needed.contains(key) {
+            removeKeyCommand(command)
+            boardKeys.removeValue(forKey: key)
+        }
+        for key in needed where boardKeys[key] == nil {
+            guard let input = key.input else { continue }
+            let command = UIKeyCommand(input: input, modifierFlags: key.modifiers,
+                                       action: #selector(handleBoardKey(_:)))
+            command.wantsPriorityOverSystemBehavior = true
+            command.allowsAutomaticMirroring = false
+            boardKeys[key] = command
+            addKeyCommand(command)
+        }
+    }
+
+    private func boardAction(_ sender: Any?) -> (() -> Void)? {
+        guard let command = sender as? UIKeyCommand, let board,
+              let key = boardKeys.first(where: {
+                  $0.value.input == command.input && $0.value.modifierFlags == command.modifierFlags
+              })?.key else { return nil }
+        switch key {
+        case .escape: return board.escapeAction(in: commandTarget)
+        case .step(let step): return board.analysisAction(step, in: commandTarget)
         }
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        if action == #selector(escapeBoard) {
-            return board?.escapeAction(in: commandTarget) != nil
-        }
+        if action == #selector(handleBoardKey(_:)) { return boardAction(sender) != nil }
         return super.canPerformAction(action, withSender: sender)
     }
 
-    @objc private func escapeBoard() {
-        board?.escapeAction(in: commandTarget)?()
-    }
+    @objc private func handleBoardKey(_ sender: UIKeyCommand) { boardAction(sender)?() }
 
     var onHorizontalSizeClassChange: ((Bool) -> Void)?
     var onLayout: (() -> Void)?

@@ -1493,7 +1493,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #endif
         XCTAssertTrue(pollUntil(timeout: 5) { !field.exists && board.value as? String == branch })
         app.typeKey(.leftArrow, modifierFlags: [])
-        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live })
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live },
+                      "Previous Move after Cancel should return to \(live), saw \(String(describing: board.value))")
         app.typeKey(.rightArrow, modifierFlags: [])
         XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == branch })
         app.typeKey("a", modifierFlags: [.command, .option])
@@ -1714,6 +1715,55 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     }
 
     #if !targetEnvironment(macCatalyst)
+    func testIPadAnalysisKeysFollowTheBoardAndLeaveTheChatCaretAlone() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument,
+        ], language: "en")
+        tap(id.homeGame(Contract.fixtureGameID), in: app)
+        try checkAnalysisArrows(in: app)
+    }
+
+    private func checkAnalysisArrows(in app: XCUIApplication,
+                                     file: StaticString = #filePath, line: UInt = #line) throws {
+        let id = SurroundUITestContract.AccessibilityID.self
+        let board = element(id.gameBoard, in: app)
+        let live = try XCTUnwrap(board.value as? String, file: file, line: line)
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        func shows(_ fragment: String) {
+            XCTAssertTrue(pollUntil(timeout: 5) {
+                (board.value as? String)?.contains(fragment) == true
+            }, "Expected \(fragment), saw \(String(describing: board.value))", file: file, line: line)
+        }
+
+        app.typeKey(.leftArrow, modifierFlags: [])
+        shows("move 184,")
+        app.typeKey(.leftArrow, modifierFlags: [.command])
+        shows("move 0")
+        app.typeKey(.rightArrow, modifierFlags: [])
+        shows("move 1,")
+        app.typeKey(.rightArrow, modifierFlags: [.command])
+        shows(live)
+
+        app.typeKey("l", modifierFlags: [.command, .option])
+        let input = app.textFields[id.gameChatInput].firstMatch
+        XCTAssertTrue(input.exists(within: 5), file: file, line: line)
+        app.typeText("ab")
+        app.typeKey(.leftArrow, modifierFlags: [])
+        app.typeText("c")
+        XCTAssertTrue(pollUntil(timeout: 5) { input.value as? String == "acb" }, file: file, line: line)
+        XCTAssertEqual(board.value as? String, live, file: file, line: line)
+        app.typeKey("c", modifierFlags: [.command, .option])
+        XCTAssertTrue(pollUntil(timeout: 5) { !input.exists }, file: file, line: line)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        shows("move 184,")
+        app.typeKey("a", modifierFlags: [.command, .option])
+        shows(live)
+    }
+
     func testIPadKeyboardStagesAndClearsACoordinate() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")
         typealias Contract = SurroundUITestContract
