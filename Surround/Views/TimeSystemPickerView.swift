@@ -7,30 +7,37 @@
 
 import SwiftUI
 
-struct TimeStepper<Label>: View where Label: View {
-    var value: Binding<Int?>
-    var range: ClosedRange<Int>
-    var canBeZero = false
-    var label: (Int) -> Label
-    
+private func timeLabel(prefix: String, value: String) -> AttributedString {
+    var label = AttributedString(prefix)
+    label.font = .body.bold()
+    label.append(AttributedString(value))
+    return label
+}
+
+private struct TimeStepper: View {
+    let value: Binding<Int?>
+    let range: ClosedRange<Int>
+    let canBeZero: Bool
+    let name: String
+
     var body: some View {
-        if let wrappedValue = value.wrappedValue {
+        if let seconds = value.wrappedValue {
             let steps = GameDurationSteps(range: range, canBeZero: canBeZero)
-            Stepper(
+            let duration = durationString(seconds: seconds, longFormat: true)
+            GameSettingStepper(
+                Text(verbatim: name),
                 value: Binding(
-                    get: { value.wrappedValue ?? wrappedValue },
+                    get: { value.wrappedValue ?? seconds },
                     set: { requested in
                         guard let current = value.wrappedValue else { return }
                         let next = steps.adjust(current, toward: requested)
                         if next != current { value.wrappedValue = next }
                     }
                 ),
-                in: steps.bounds
+                in: steps.bounds, reading: Text(verbatim: duration)
             ) {
-                label(wrappedValue)
+                Text(timeLabel(prefix: "\(name): ", value: duration))
             }
-        } else {
-            EmptyView()
         }
     }
 }
@@ -118,13 +125,6 @@ struct TimeControlAdjustmentSteppers: View {
         }
     }
 
-    private func boldLabel(prefix: String, value: String) -> AttributedString {
-        var label = AttributedString(prefix)
-        label.font = .body.bold()
-        label.append(AttributedString(value))
-        return label
-    }
-
     @ViewBuilder
     private func timeStepper(
         keyPath: WritableKeyPath<TimeControl.TimeControlCodingData, Int?>,
@@ -138,10 +138,8 @@ struct TimeControlAdjustmentSteppers: View {
                     set: { timeControl.codingData[keyPath: keyPath] = $0 }
                 ),
                 range: range,
-                canBeZero: canBeZero
-            ) { seconds in
-                Text(boldLabel(prefix: "\(label): ", value: durationString(seconds: seconds, longFormat: true)))
-            }
+                canBeZero: canBeZero, name: label
+            )
         }
     }
     
@@ -151,8 +149,12 @@ struct TimeControlAdjustmentSteppers: View {
             case .ByoYomi:
                 timeStepper(keyPath: \.mainTime, canBeZero: true, label: String(localized: "Main time"))
                 if let periods = timeControl.periods {
-                    Stepper(value: Binding(get: { periods }, set: { timeControl.periods = $0 }), in: 1...300) {
-                        Text(boldLabel(prefix: String(localized: "Periods: "), value: "\(periods)"))
+                    GameSettingStepper(
+                        Text("Periods"),
+                        value: Binding(get: { timeControl.periods ?? periods }, set: { timeControl.periods = $0 }),
+                        in: 1...300, reading: Text(verbatim: String(periods))
+                    ) {
+                        Text(timeLabel(prefix: String(localized: "Periods: "), value: "\(periods)"))
                     }
                 }
                 timeStepper(keyPath: \.periodTime, label: String(localized: "Time per period"))
@@ -164,14 +166,15 @@ struct TimeControlAdjustmentSteppers: View {
                 timeStepper(keyPath: \.mainTime, canBeZero: true, label: String(localized: "Main time"))
                 timeStepper(keyPath: \.periodTime, label: String(localized: "Time per period"))
                 if let stonePerPeriod = timeControl.stonesPerPeriod {
-                    Stepper(
+                    GameSettingStepper(
+                        Text("Stones per period"),
                         value: Binding(
-                            get: { stonePerPeriod },
+                            get: { timeControl.stonesPerPeriod ?? stonePerPeriod },
                             set: { timeControl.stonesPerPeriod = $0 }
                         ),
-                        in: 1...50
+                        in: 1...50, reading: Text(verbatim: String(stonePerPeriod))
                     ) {
-                        Text(boldLabel(prefix: String(localized: "Stone per period: "), value: "\(stonePerPeriod)"))
+                        Text(timeLabel(prefix: String(localized: "Stone per period: "), value: "\(stonePerPeriod)"))
                     }
                 }
             case .Simple:

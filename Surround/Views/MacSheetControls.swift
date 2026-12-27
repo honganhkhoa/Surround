@@ -3,8 +3,64 @@
 //  Surround
 //
 
-#if targetEnvironment(macCatalyst)
 import SwiftUI
+
+/// Catalyst exposes a native Stepper as two unnamed buttons. Keep the
+/// visible control and give VoiceOver one adjustable field. Its spoken
+/// value can be a rank, a duration, or a board size instead of an index.
+struct GameSettingStepper<Value: Strideable, Label: View>: View {
+    private let value: Binding<Value>
+    private let range: ClosedRange<Value>
+    private let step: Value.Stride
+    private let label: Label
+    #if targetEnvironment(macCatalyst)
+    @Environment(\.isEnabled) private var isEnabled
+    private let name: Text
+    private let reading: Text
+    #endif
+
+    init(_ name: Text, value: Binding<Value>, in range: ClosedRange<Value>, step: Value.Stride = 1,
+         reading: @autoclosure () -> Text, @ViewBuilder label: () -> Label) {
+        self.value = value
+        self.range = range
+        self.step = step
+        self.label = label()
+        #if targetEnvironment(macCatalyst)
+        self.name = name
+        self.reading = reading()
+        #endif
+    }
+
+    var body: some View {
+        Stepper(value: value, in: range, step: step) { label }
+            #if targetEnvironment(macCatalyst)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(name)
+            .accessibilityValue(reading)
+            .accessibilityAdjustableAction(adjust)
+            #endif
+    }
+
+    #if targetEnvironment(macCatalyst)
+    private func adjust(_ direction: AccessibilityAdjustmentDirection) {
+        guard isEnabled else { return }
+        let current = value.wrappedValue
+        let next: Value
+        switch direction {
+        case .increment:
+            guard current < range.upperBound else { return }
+            next = current.advanced(by: step)
+        case .decrement:
+            guard current > range.lowerBound else { return }
+            next = current.advanced(by: -step)
+        @unknown default: return
+        }
+        value.wrappedValue = min(range.upperBound, max(range.lowerBound, next))
+    }
+    #endif
+}
+
+#if targetEnvironment(macCatalyst)
 
 /// Propose the final size on the first pass, before Catalyst tries to fit
 /// the navigation stack's scroll view. Keep a solid surface under empty

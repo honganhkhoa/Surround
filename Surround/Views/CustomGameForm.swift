@@ -150,15 +150,18 @@ struct CustomGameForm: View {
         draft.handicap = min(draft.handicap, 9)
     }
 
-    private func handicapAttributedLabel(handicap: Int) -> AttributedString {
-        var label = AttributedString(String(localized: "Handicap: "))
-        label.font = .subheadline.bold()
-        let value = handicap == -1
+    private func handicapValue(_ handicap: Int) -> String {
+        handicap == -1
             ? String(localized: "Automatic", comment: "NewGameView handicap selection, automatic handicap")
             : handicap == 0
             ? String(localized: "No handicap", comment: "NewGameView handicap seletion, no handicap")
             : String(localized: "\(handicap) Stones", comment: "NewGameView handicap selection - vary for plural")
-        var valueAttributedString = AttributedString(value)
+    }
+
+    private func handicapAttributedLabel(handicap: Int) -> AttributedString {
+        var label = AttributedString(String(localized: "Handicap: "))
+        label.font = .subheadline.bold()
+        var valueAttributedString = AttributedString(handicapValue(handicap))
         valueAttributedString.font = .subheadline
         label.append(valueAttributedString)
         return label
@@ -171,11 +174,17 @@ struct CustomGameForm: View {
                     .font(.subheadline)
             }
             if draft.rankRestricted {
-                Stepper(value: $draft.minRank, in: rankRestrictionRange) {
+                GameSettingStepper(
+                    Text("Minimum opponent rank"), value: $draft.minRank, in: rankRestrictionRange,
+                    reading: Text(verbatim: RankUtils.formattedRank(Double(draft.minRank), longFormat: true))
+                ) {
                     Text("From **\(RankUtils.formattedRank(Double(draft.minRank), longFormat: true))**", comment: "Custom game rank restriction")
                         .font(.subheadline)
                 }
-                Stepper(value: $draft.maxRank, in: rankRestrictionRange) {
+                GameSettingStepper(
+                    Text("Maximum opponent rank"), value: $draft.maxRank, in: rankRestrictionRange,
+                    reading: Text(verbatim: RankUtils.formattedRank(Double(draft.maxRank), longFormat: true))
+                ) {
                     Text("To **\(RankUtils.formattedRank(Double(draft.maxRank), longFormat: true))**", comment: "Custom game rank restriction")
                         .font(.subheadline)
                 }
@@ -233,7 +242,10 @@ struct CustomGameForm: View {
                 Text("Automatically decide handicap").font(.subheadline)
             }
             if draft.handicap > -1 {
-                Stepper(value: $draft.handicap, in: 0...(draft.isRanked ? 9 : 36)) {
+                GameSettingStepper(
+                    Text("Handicap"), value: $draft.handicap, in: 0...(draft.isRanked ? 9 : 36),
+                    reading: Text(verbatim: handicapValue(draft.handicap))
+                ) {
                     Text(handicapAttributedLabel(handicap: draft.handicap))
                 }
             } else {
@@ -314,7 +326,8 @@ struct CustomGameForm: View {
                     .aspectRatio(1, contentMode: .fill)
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Width").font(.subheadline).bold()
-                    Stepper(
+                    GameSettingStepper(
+                        Text("Width"),
                         value: Binding(
                             get: { draft.standardBoardSize ? ([9, 13, 19].firstIndex(of: draft.boardWidth) ?? 2) : draft.boardWidth },
                             set: {
@@ -322,14 +335,17 @@ struct CustomGameForm: View {
                                 if draft.standardBoardSize { draft.boardHeight = draft.boardWidth }
                             }
                         ),
-                        in: draft.standardBoardSize ? 0...2 : 2...25, step: 1) {
-                            Text(verbatim: "\(draft.boardWidth)")
+                        in: draft.standardBoardSize ? 0...2 : 2...25,
+                        reading: Text(verbatim: String(draft.boardWidth))
+                    ) {
+                        Text(verbatim: String(draft.boardWidth))
                     }
                     Spacer().frame(height: 10)
                     Divider()
                     Spacer().frame(height: 10)
                     Text("Height").font(.subheadline).bold()
-                    Stepper(
+                    GameSettingStepper(
+                        Text("Height"),
                         value: Binding(
                             get: { draft.standardBoardSize ? ([9, 13, 19].firstIndex(of: draft.boardHeight) ?? 2) : draft.boardHeight },
                             set: {
@@ -337,8 +353,10 @@ struct CustomGameForm: View {
                                 if draft.standardBoardSize { draft.boardWidth = draft.boardHeight }
                             }
                         ),
-                        in: draft.standardBoardSize ? 0...2 : 2...25, step: 1) {
-                            Text(verbatim: "\(draft.boardHeight)")
+                        in: draft.standardBoardSize ? 0...2 : 2...25,
+                        reading: Text(verbatim: String(draft.boardHeight))
+                    ) {
+                        Text(verbatim: String(draft.boardHeight))
                     }
                 }
             }

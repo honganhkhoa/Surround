@@ -43,7 +43,10 @@ struct RulesPickerView: View {
                             .disabled(isRanked)
                             if !standardKomi {
                                 Spacer().frame(height: 10)
-                                Stepper(value: $komi, in: -36.5...36.5, step: 0.5) {
+                                GameSettingStepper(
+                                    Text("Komi"), value: $komi, in: -36.5...36.5, step: 0.5,
+                                    reading: Text(komi, format: .number.precision(.fractionLength(1)))
+                                ) {
                                     Text("Custom komi: **\(komi, specifier: "%.1f")**")
                                         .font(.subheadline)
                                 }

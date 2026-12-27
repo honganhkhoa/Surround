@@ -1321,10 +1321,12 @@ private extension QuickMatchForm {
                 }
                 .macFormRow()
                 Divider()
-                Stepper(value: $correspondenceGameCount, in: 1...10) {
+                GameSettingStepper(
+                    Text("Games to find"), value: $correspondenceGameCount, in: 1...10,
+                    reading: Text(verbatim: String(correspondenceGameCount))
+                ) {
                     Text("Games to find: \(correspondenceGameCount)")
                 }
-                .accessibilityValue(String(correspondenceGameCount))
                 .accessibilityIdentifier(ID.quickMatchGameCount)
                 .macFormRow()
             }
