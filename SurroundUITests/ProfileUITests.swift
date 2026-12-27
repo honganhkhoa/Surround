@@ -1403,6 +1403,37 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         element(SurroundUITestContract.AccessibilityID.gameDetail(gameID), in: app)
     }
 
+    private func revealOpenChallenge(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
+        let list = app.scrollViews[SurroundUITestContract.AccessibilityID.screenOpenChallenges].firstMatch
+        XCTAssertTrue(list.exists(within: 10))
+        let control = list.buttons[identifier].firstMatch
+        XCTAssertTrue(control.exists(within: 10))
+        #if targetEnvironment(macCatalyst)
+        scrollIntoTappableArea(control, in: app)
+        #else
+        if app.frame.height < 420 {
+            // Keep the search banner and pickers in the scrollable content.
+            // Pinning all three left only 180 pt for the list on iPhone.
+            XCTAssertGreaterThan(list.frame.height, app.frame.height * 0.65)
+        }
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        for _ in 0..<10 {
+            // The modal covers Home's tab bar. Drag the actual list, not
+            // the middle of the app or the team's horizontal avatar strip.
+            let safe = list.frame.intersection(app.frame).insetBy(dx: 0, dy: 16)
+            if control.isHittable && safe.contains(control.frame) { return control }
+            guard dragScrollView(
+                list, axis: .vertical, targetFrame: control.frame,
+                containerFrame: safe, interactionPoint: center,
+                dragStartPoint: CGPoint(x: safe.midX, y: safe.midY),
+                dragVelocity: .default, dragHoldDuration: 0.15
+            ) else { break }
+        }
+        #endif
+        XCTAssertTrue(control.isHittable, "Expected \(identifier) in the challenge list.")
+        return control
+    }
+
     private func assertOpenChallengeAction(_ name: String, host: String, in app: XCUIApplication) {
         // Check the exact challenge from the profile. Another row may also
         // have an Accept or Join button. Never press either during this test.
@@ -1423,8 +1454,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.CompatibilityScene.openChallenges.rawValue,
         ])
         let entryID = SurroundUITestContract.AccessibilityID.profileChallengeEntry(91_001, 801_001)
-        let entry = elementAfterScrolling(entryID, in: app, matching: .button)
-        scrollIntoTappableArea(entry, in: app)
+        let entry = revealOpenChallenge(entryID, in: app)
         keepScreenshot("Challenge card – compact profile target", in: app)
         tap(entry, description: "View the challenger", in: app)
         assertLoadedProfile(named: "BambooPath", in: app)
@@ -1447,10 +1477,10 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         // The fixture's twenty challenges are grouped and sorted by clock.
         // Exercise the first visible participant, without hunting a specific
         // card across the entire challenge list.
-        let avatar = avatars.allElementsBoundByIndex.first(where: { $0.isHittable })
-            ?? avatars.firstMatch
-        scrollIntoTappableArea(avatar, in: app)
-        let menuID = avatar.identifier
+        let menuID = (avatars.allElementsBoundByIndex.first(where: { $0.isHittable })
+            ?? avatars.firstMatch).identifier
+        let avatar = revealOpenChallenge(menuID, in: app)
+        keepScreenshot("Rengo – team member in the challenge list", in: app)
         let identifiers = menuID.dropFirst(prefix.count).split(separator: ".")
         guard identifiers.count == 2,
               let challengeID = Int(identifiers[0]),

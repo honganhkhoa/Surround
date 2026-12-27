@@ -29,7 +29,9 @@ struct MainActionButton: View {
     }
 }
 
-struct OpenChallengesForm: View {
+struct OpenChallengesForm<Header: View>: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let header: Header
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     let eligibleOpenChallenges: [OGSSeekgraphChallenge]
@@ -37,8 +39,22 @@ struct OpenChallengesForm: View {
         SurroundUITestContract.compatibilityScene == .rengoOpenChallenges ? .rengo : nil
 
     var body: some View {
+        #if targetEnvironment(macCatalyst)
+        contents(scrollsHeader: false)
+        #else
+        // Search banners and the two pickers can leave a landscape phone
+        // with less than one card on screen. Give the list the full height
+        // in short windows and at accessibility text sizes.
+        GeometryReader { geometry in
+            contents(scrollsHeader: geometry.size.height < 420 || dynamicTypeSize.isAccessibilitySize)
+        }
+        #endif
+    }
+
+    private func contents(scrollsHeader: Bool) -> some View {
         let groups = OpenChallengeGroups(eligibleOpenChallenges, selection: selection)
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
+            if !scrollsHeader { header }
             #if targetEnvironment(macCatalyst)
             // Keep the switch available even at the bottom of a long list.
             kindPicker(groups)
@@ -47,6 +63,7 @@ struct OpenChallengesForm: View {
             #endif
             ScrollView {
                 #if !targetEnvironment(macCatalyst)
+                if scrollsHeader { header }
                 kindPicker(groups)
                     .padding(.top, 10)
                 #endif
@@ -383,6 +400,13 @@ struct NewGameView: View {
         #endif
     }
     
+    private var optionsHeader: some View {
+        newGameOptionsPicker
+            #if !targetEnvironment(macCatalyst)
+            .background(Color(.systemGray6).shadow(radius: 2))
+            #endif
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if newGameOption == .quickMatch {
@@ -410,28 +434,20 @@ struct NewGameView: View {
                     },
                     header: newGameOptionsPicker
                 )
+            } else if newGameOption == .custom {
+                optionsHeader
+                CustomGameForm(draft: customGameDraft, onChooseOpponent: {
+                    stackRouter.openOpponentPicker(for: customGameDraft)
+                })
             } else {
-                newGameOptionsPicker
-                    #if !targetEnvironment(macCatalyst)
-                    .background(Color(.systemGray6).shadow(radius: 2))
-                    #endif
-
-                if newGameOption == .custom {
-                    CustomGameForm(draft: customGameDraft, onChooseOpponent: {
-                        stackRouter.openOpponentPicker(for: customGameDraft)
-                    })
-                } else if newGameOption == .openChallenges {
-                    OpenChallengesForm(
-                        eligibleOpenChallenges: eligibleOpenChallenges
-                    )
-                    #if targetEnvironment(macCatalyst)
-                    MacSheetFooter {} actions: {
-                        Button("Done") { nav.home.showingNewGameView = false }
-                            .keyboardShortcut(.cancelAction)
-                            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.newGameClose)
-                    }
-                    #endif
+                OpenChallengesForm(header: optionsHeader, eligibleOpenChallenges: eligibleOpenChallenges)
+                #if targetEnvironment(macCatalyst)
+                MacSheetFooter {} actions: {
+                    Button("Done") { nav.home.showingNewGameView = false }
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.newGameClose)
                 }
+                #endif
             }
         }
         .overlay(alignment: .bottom) {
