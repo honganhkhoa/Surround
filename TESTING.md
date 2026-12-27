@@ -1147,7 +1147,14 @@ The store journey visits Themes and Support in both directions and checks the co
 
 The drag check starts from the panel heading. Releasing Chat over the center leaves the board alone. Dragging it to the left preserves an unsubmitted stone. Moving Analysis to the bottom and then to the occupied left side brings Chat to the right. Right-click a heading to choose a position without dragging. The Game Layout popover and View menu use the same positions.
 
-The two translation checks choose their own app language for each launch. At the minimum window size, New Game should show the complete German challenge label and the Brazilian Portuguese correspondence option. Selecting all three board sizes must keep the clock names readable and all speeds above the footer. In French, the Chat button must accommodate “Discussion” and choosing “Gauche” must move Chat to the left of the board.
+The translation checks select a language on each launch. At the 900 × 600 pt
+minimum, New Game should show the complete German challenge label and the
+Brazilian Portuguese correspondence option. The Quick Match fixture includes
+both activity indicators. With 9×9, 13×13 and 19×19 selected, all clock names
+and the last line of the legend should fit above the footer before scrolling.
+Check German, Brazilian Portuguese, Vietnamese and Thai. In French, the Chat
+button must accommodate “Discussion” and choosing “Gauche” must move Chat to
+the left of the board.
 
 The Public Games check opens that tab directly with increased contrast and larger text in the test window. Refresh must stay visible and disabled while offline. This also exercises toolbar installation before any resize.
 
@@ -1321,6 +1328,10 @@ installation that retains its data.
   Route other games to a main window that can take them without losing
   work. Open a new window if needed. Check the same protection with a
   widget link, including when Settings is the last Mac window.
+- `AccountSessionTests` switches accounts while a game window is opening.
+  Signing back into the same account before attachment must not revive
+  the previous session’s board or close its source page. The pending
+  window remains unique and a local demo can complete its own transfer.
 - Start a private draft and scroll back in a conversation opened from a
   game window’s player profile. Navigate away and back to check that
   both survive. Sign out or switch accounts in a second window and then
