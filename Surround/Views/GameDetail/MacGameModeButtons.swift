@@ -1,50 +1,22 @@
 #if targetEnvironment(macCatalyst)
 import SwiftUI
 
-/// Leave the clocks and utilities in the title bar at the 900 pt minimum.
-/// Each optional icon occupies one more place beside the two panel buttons.
-struct MacGameModeLayout {
-    static let height: CGFloat = 36
-    static let spacing: CGFloat = 8
-    let conditional: Bool
-    let nextWidth: CGFloat
-    let analysisWidth: CGFloat
-    let chatWidth: CGFloat
-
-    init(windowWidth: CGFloat, conditional: Bool, flowingInk: Bool, hasNext: Bool) {
-        self.conditional = conditional
-        let step = Self.height + Self.spacing
-        let extra = windowWidth - CatalystDesktopWindowMetrics.minimumWidth
-        let space = extra - (conditional ? step : 0) - (flowingInk ? step : 0)
-        // At the tightest widths the extra toolbar items use all the
-        // space. Activity and the Go shortcuts still reach every game.
-        let offersNext = hasNext && space >= 0
-        let clockWidth: CGFloat = 105
-        // The two symbols add 44 pt together. Reserve the next game's
-        // clock before adding them so widening the window never hides it.
-        let widePanels = space >= step + (offersNext ? clockWidth + Self.spacing : 32)
-        // When both panels open, the window may be growing from 900
-        // to 962 pt as Catalyst measures the toolbar. Keep the shorter
-        // text buttons through that transition to avoid a second row.
-        if widePanels {
-            (analysisWidth, chatWidth) = (96, 76)
-        } else if space >= (offersNext ? step : 0) {
-            (analysisWidth, chatWidth) = (74, 54)
-        } else {
-            (analysisWidth, chatWidth) = (Self.height, Self.height)
-        }
-        // Keep a fixed slot as the clock ticks and the next opponent
-        // changes. A smaller slot shows just the avatar and stone.
-        let available = space - (widePanels ? step : 0) - Self.spacing
-        if !offersNext { nextWidth = 0 }
-        else if available >= 176 { nextWidth = 176 }
-        else if available >= clockWidth { nextWidth = clockWidth }
-        else { nextWidth = Self.height }
+extension MacGameModeLayout {
+    // Native toolbar slots need their width before Catalyst hosts the view.
+    // Use the same weight as the button style and measure once per launch.
+    private static func measure(_ title: String) -> CGFloat {
+        let font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+        return (title as NSString).size(withAttributes: [.font: font]).width
     }
 
-    var width: CGFloat {
-        analysisWidth + chatWidth + Self.spacing + (conditional ? Self.height + Self.spacing : 0)
-            + (nextWidth > 0 ? nextWidth + Self.spacing : 0)
+    private static let analysis = measure(String(localized: "Analysis"))
+    private static let playback = measure(String(localized: "Playback"))
+    private static let chat = measure(String(localized: "Chat"))
+
+    init(windowWidth: CGFloat, conditional: Bool, flowingInk: Bool, hasNext: Bool, playback: Bool) {
+        self.init(extraWidth: windowWidth - CatalystDesktopWindowMetrics.minimumWidth,
+                  conditional: conditional, flowingInk: flowingInk, hasNext: hasNext,
+                  analysisLabel: playback ? Self.playback : Self.analysis, chatLabel: Self.chat)
     }
 }
 
@@ -180,9 +152,11 @@ struct MacGameModeButtons: View {
                     }
                     Text(title)
                 }
-                .padding(.horizontal, 8)
+                .padding(.horizontal, MacGameModeLayout.labelInset)
                 .fixedSize()
-                if unread == 0 { Text(title).padding(.horizontal, 8).fixedSize() }
+                if unread == 0 {
+                    Text(title).padding(.horizontal, MacGameModeLayout.labelInset).fixedSize()
+                }
                 Image(systemName: unread > 0 ? "message.badge" : symbol)
                     .font(.system(size: 15, weight: .medium))
             }

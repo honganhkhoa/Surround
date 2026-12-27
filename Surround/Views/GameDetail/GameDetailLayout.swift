@@ -37,6 +37,58 @@ enum GameDetailClockStyle {
     }
 }
 
+/// The two panel buttons share the title bar with the players' clocks,
+/// a possible next game and a variable number of utility buttons.
+struct MacGameModeLayout {
+    static let height: CGFloat = 36
+    static let spacing: CGFloat = 8
+    static let labelInset: CGFloat = 8
+    let conditional: Bool
+    let nextWidth: CGFloat
+    let analysisWidth: CGFloat
+    let chatWidth: CGFloat
+
+    init(extraWidth: CGFloat, conditional: Bool, flowingInk: Bool, hasNext: Bool,
+         analysisLabel: CGFloat, chatLabel: CGFloat) {
+        self.conditional = conditional
+        let step = Self.height + Self.spacing
+        let space = extraWidth - (conditional ? step : 0) - (flowingInk ? step : 0)
+        // Activity and the Go shortcuts still reach every game when the
+        // title bar cannot fit a separate next-game button.
+        let offersNext = hasNext && space >= 0
+        let clockWidth: CGFloat = 105
+        let clockSlot = offersNext ? clockWidth + Self.spacing : 0
+
+        // Budget for the next clock before expanding longer translations.
+        // Growing the window should never switch a clock back to an avatar.
+        let analysisExtra = max(0, ceil(analysisLabel) + 2 * Self.labelInset - 74)
+        let chatExtra = max(0, ceil(chatLabel) + 2 * Self.labelInset - 54)
+        let labelExtra = analysisExtra + chatExtra
+        let labelsFit = space >= clockSlot + labelExtra
+        // Each symbol and its gap add 22 pt. Without another clock, keep
+        // the compact labels during the 900 to 962 pt panel transition.
+        let symbol: CGFloat = 22
+        let showSymbols = space >= 2 * symbol + labelExtra + (offersNext ? clockSlot : 32)
+        if space >= (offersNext ? step : 0) {
+            analysisWidth = 74 + (labelsFit ? analysisExtra : 0) + (showSymbols ? symbol : 0)
+            chatWidth = 54 + (labelsFit ? chatExtra : 0) + (showSymbols ? symbol : 0)
+        } else {
+            (analysisWidth, chatWidth) = (Self.height, Self.height)
+        }
+        // Add a name beside the clock only after the panel labels fit.
+        let nameSlot = 176 + Self.spacing + labelExtra + 2 * symbol
+        if !offersNext { nextWidth = 0 }
+        else if space >= nameSlot { nextWidth = 176 }
+        else if space >= clockSlot { nextWidth = clockWidth }
+        else { nextWidth = Self.height }
+    }
+
+    var width: CGFloat {
+        analysisWidth + chatWidth + Self.spacing + (conditional ? Self.height + Self.spacing : 0)
+            + (nextWidth > 0 ? nextWidth + Self.spacing : 0)
+    }
+}
+
 /// Shared between games. Visibility belongs to the current route, so remembering
 /// a bottom tree never puts a new game in Analysis.
 enum MacGameArrangement: String, CaseIterable {

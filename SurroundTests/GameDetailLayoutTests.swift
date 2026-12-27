@@ -2,6 +2,58 @@ import XCTest
 import SwiftUI
 
 final class GameDetailLayoutTests: XCTestCase {
+    func testMacToolbarReservesTheClockBeforeWideningTranslatedPanelButtons() {
+        func layout(_ extra: CGFloat, analysis: CGFloat, chat: CGFloat) -> MacGameModeLayout {
+            MacGameModeLayout(extraWidth: extra, conditional: false, flowingInk: false,
+                              hasNext: true, analysisLabel: analysis, chatLabel: chat)
+        }
+        // The English titles have no effect on existing toolbar thresholds.
+        let compact = layout(44, analysis: 53, chat: 30)
+        XCTAssertEqual(compact.analysisWidth, 74)
+        XCTAssertEqual(compact.chatWidth, 54)
+        XCTAssertEqual(layout(112, analysis: 53, chat: 30).nextWidth, 36)
+        XCTAssertEqual(layout(113, analysis: 53, chat: 30).nextWidth, 105)
+        XCTAssertEqual(layout(227, analysis: 53, chat: 30).nextWidth, 105)
+        XCTAssertEqual(layout(228, analysis: 53, chat: 30).nextWidth, 176)
+
+        // A long Playback and Chat title, including fractional-point glyph widths.
+        let justClock = layout(113, analysis: 87.5, chat: 68.5)
+        XCTAssertEqual(justClock.nextWidth, 105)
+        XCTAssertEqual(justClock.width, 249)
+        let titles = layout(174, analysis: 87.5, chat: 68.5)
+        XCTAssertEqual(titles.analysisWidth, 104)
+        XCTAssertEqual(titles.chatWidth, 85)
+        let wide = layout(300, analysis: 87.5, chat: 68.5)
+        XCTAssertEqual(wide.nextWidth, 176)
+        XCTAssertEqual(wide.analysisWidth, 126)
+        XCTAssertEqual(wide.chatWidth, 107)
+    }
+
+    func testMacToolbarKeepsItsButtonsAndClockAsTheWindowGrows() {
+        for conditional in [true, false] {
+            for ink in [true, false] {
+                for next in [true, false] {
+                    var previous: MacGameModeLayout?
+                    for extra in stride(from: CGFloat(-140), through: 500, by: 0.5) {
+                        let layout = MacGameModeLayout(
+                            extraWidth: extra, conditional: conditional, flowingInk: ink,
+                            hasNext: next, analysisLabel: 88, chatLabel: 69
+                        )
+                        if let previous {
+                            XCTAssertGreaterThanOrEqual(layout.analysisWidth, previous.analysisWidth)
+                            XCTAssertGreaterThanOrEqual(layout.chatWidth, previous.chatWidth)
+                            XCTAssertGreaterThanOrEqual(layout.nextWidth, previous.nextWidth)
+                        }
+                        // Conditional moves and the ink tools share this budget.
+                        let used = layout.width + (ink ? 44 : 0)
+                        XCTAssertLessThanOrEqual(used, max(168, 136 + extra))
+                        previous = layout
+                    }
+                }
+            }
+        }
+    }
+
     func testMacAnalysisTreeFitsSevenColumnsBeforeScrolling() {
         let metrics = AnalyzeTreeMetrics(mac: true)
         let width = MacGamePanels(chat: true, analysis: true).leading

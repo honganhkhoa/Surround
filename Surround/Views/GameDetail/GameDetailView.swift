@@ -2320,7 +2320,7 @@ private struct GameToolbarLayout: ViewModifier {
         let turn = nextTurn
         let layout = MacGameModeLayout(windowWidth: windowWidth, conditional: showsConditionalMoves,
                                        flowingInk: SurroundTheme.current(storedID: gameThemeID).isFlowingInk,
-                                       hasNext: turn != nil)
+                                       hasNext: turn != nil, playback: !game.analysisAvailable)
         ToolbarItem(placement: .topBarTrailing) {
             // Native toolbar conversion strips the label insets and substitutes
             // the system tint. Keep the three buttons in one hosted item.
