@@ -214,11 +214,10 @@ struct GameSpeedEstimate: View {
 }
 
 struct TimeSystemPickerView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var draft: ChallengeDraft
 
     private var speedPicker: some View {
-        Picker("Game speed", selection: $draft.timeControlSpeed.animation(reduceMotion ? nil : .default)) {
+        Picker("Game speed", selection: $draft.timeControlSpeed) {
             Text("Live").tag(TimeControlSpeed.live)
             Text("Correspondence").tag(TimeControlSpeed.correspondence)
         }
@@ -280,7 +279,9 @@ struct TimeSystemPickerView: View {
                     ForEach(defaultOptions, id: \.self) { option in
                         let selected = option.timeControlObject.timeControl == clock.wrappedValue.timeControl
                         GameSettingChoice(title: option.name, selected: selected) {
-                            withAnimation(reduceMotion ? nil : .default) { draft.selectClock(option) }
+                            // Swapping clocks replaces every control in the editor.
+                            // A cross-fade puts the outgoing values under the new ones.
+                            draft.selectClock(option)
                         } details: {
                             VStack(alignment: .leading, spacing: 8) {
                                 TimeControlAdjustmentSteppers(timeControl: clock, timeControlSpeed: speed)

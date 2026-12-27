@@ -16,7 +16,7 @@ struct RulesPickerView: View {
             GameSettingOptions {
                 ForEach(OGSRule.allCases, id: \.self) { rule in
                     GameSettingChoice(title: rule.fullName, selected: draft.rulesSet == rule) {
-                        withAnimation(reduceMotion ? nil : .default) { draft.rulesSet = rule }
+                        draft.rulesSet = rule
                     } details: {
                         VStack(alignment: .leading, spacing: 0) {
                             Toggle(isOn: $draft.standardKomi.animation(reduceMotion ? nil : .default)) {
