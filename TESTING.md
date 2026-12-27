@@ -1124,6 +1124,7 @@ The Mac game and form checks also run offline.
 
 ```sh
 -only-testing:SurroundUITests/SurroundUITests/testMacGameLayoutMovesPanelsAndRemembersPositions \
+-only-testing:SurroundUITests/SurroundUITests/testMacDraggingPanelTitlesKeepsTheBoardAndOtherPanelOpen \
 -only-testing:SurroundUITests/SurroundUITests/testMacViewMenuNamesPlaybackWhenAnalysisIsDisabled \
 -only-testing:SurroundUITests/SurroundUITests/testMacChatVariationOpensInAnalysisOnlyOnRequest \
 -only-testing:SurroundUITests/SurroundUITests/testMacNewGameUsesNativeSelectionsAndKeepsSearchActionsSeparate \
@@ -1136,6 +1137,8 @@ The Mac game and form checks also run offline.
 ```
 
 The store journey visits Themes and Support in both directions and checks the controls in the footer. It never starts a purchase or restore. The demo journey resizes a window with a stone waiting for Submit, then plays, undoes and clears the local board. In the game layout journey, opening Analysis along the bottom and swapping the panels must survive a resize. Reopening a game should remember the chosen panel positions.
+
+The drag check starts from the panel heading. Releasing Chat over the center leaves the board alone. Dragging it to the left preserves an unsubmitted stone. Moving Analysis to the bottom and then to the occupied left side brings Chat to the right. Right-click a heading to choose a position without dragging. The Game Layout popover and View menu use the same positions.
 
 The two translation checks choose their own app language for each launch. At the minimum window size, New Game should show the complete German challenge label and the Brazilian Portuguese correspondence option. Selecting all three board sizes must keep the clock names readable and all speeds above the footer. In French, the Chat button must accommodate “Discussion” and choosing “Gauche” must move Chat to the left of the board.
 

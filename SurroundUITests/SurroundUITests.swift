@@ -2230,6 +2230,53 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 8) { !tree.exists && board.frame.maxX <= chat.frame.minX })
     }
 
+    func testMacDraggingPanelTitlesKeepsTheBoardAndOtherPanelOpen() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument],
+                            size: CGSize(width: 1200, height: 760))
+        let window = mainWindow(app)
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Play")
+        let board = element(id.gameBoard, in: app)
+        let chat = element(id.gameChatLog, in: app)
+        let live = try XCTUnwrap(board.value as? String)
+        func move(_ title: String, to destination: XCUICoordinate) {
+            let heading = element("game.panel.\(title)", in: app)
+            heading.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .click(forDuration: 0.2, thenDragTo: destination)
+        }
+        let left = window.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.4))
+        let bottom = window.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.95))
+        XCTAssertGreaterThanOrEqual(chat.frame.minX, board.frame.maxX)
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025)).click()
+        XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String)?.contains("pending stone at A19") == true })
+        let pending = board.value as? String
+        move("chat", to: board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+        XCTAssertGreaterThanOrEqual(chat.frame.minX, board.frame.maxX)
+        XCTAssertEqual(board.value as? String, pending)
+        move("chat", to: left)
+        XCTAssertTrue(pollUntil(timeout: 8) { chat.frame.maxX <= board.frame.minX })
+        XCTAssertEqual(board.value as? String, pending)
+        keepWindowScreenshots("Chat moved with A19 still awaiting submission", in: app)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live })
+
+        app.typeKey("a", modifierFlags: [.command, .option])
+        let tree = element(id.gameAnalyzeTreeScroll, in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { tree.frame.minX >= board.frame.maxX })
+        let position = board.value as? String
+        move("analysis", to: bottom)
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            tree.exists && chat.exists && tree.frame.minY >= board.frame.maxY && chat.frame.maxX <= board.frame.minX
+        })
+        move("analysis", to: left)
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            tree.exists && chat.exists && tree.frame.maxX <= board.frame.minX && chat.frame.minX >= board.frame.maxX
+        })
+        XCTAssertEqual(board.value as? String, position)
+        keepWindowScreenshots("Analysis moved from the bottom to the left", in: app)
+    }
+
     func testMacChatPointerReturnsToThePinnedPreview() throws {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
