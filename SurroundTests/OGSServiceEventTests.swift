@@ -6851,16 +6851,18 @@ final class OGSServiceEventTests: XCTestCase {
     func testReplacingAChallengeSheetIgnoresTheOldWindowAndReleasesDroppedState() {
         let (service, socket) = seekGraphHoldService()
         let old = StackRouter(), replacement = StackRouter()
-        var screen: SeekGraphScreen? = SeekGraphScreen()
-        screen?.appear(using: service, in: old)
-        service.onSeekGraphEvent(data: [])
-        screen?.appear(using: service, in: replacement)
-        old.windowClosed()
-        XCTAssertEqual(seekGraphConnects(socket), 1)
-        XCTAssertEqual(seekGraphDisconnects(socket), 0)
-
-        weak var released = screen
-        screen = nil
+        weak var released: SeekGraphScreen?
+        do {
+            let screen = SeekGraphScreen()
+            released = screen
+            screen.appear(using: service, in: old)
+            service.onSeekGraphEvent(data: [])
+            screen.appear(using: service, in: replacement)
+            old.windowClosed()
+            XCTAssertEqual(seekGraphConnects(socket), 1)
+            XCTAssertEqual(seekGraphDisconnects(socket), 0)
+            withExtendedLifetime(screen) {}
+        }
         XCTAssertNil(released)
         drainMainQueue()
         XCTAssertEqual(seekGraphDisconnects(socket), 1)

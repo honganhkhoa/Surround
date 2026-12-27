@@ -6876,11 +6876,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     /// Phones keep 120 pt boards in one grouped list. Wide layouts put
     /// tiles side by side with a 266 pt minimum on iPad and Mac.
     func testHomeLayoutKeepsBoardSizesAcrossWidths() {
-        #if targetEnvironment(macCatalyst)
-        let isPhone = false
-        #else
         let isPhone = UIDevice.current.userInterfaceIdiom == .phone
-        #endif
         let app = launchApp(
             additionalLaunchArguments: [
                 SurroundUITestContract.compatibilityScreenshotLaunchArgument,
