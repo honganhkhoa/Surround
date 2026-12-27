@@ -143,6 +143,7 @@ struct MacGamePanelArea: ViewModifier {
 
 struct MacGamePanelHandle: ViewModifier {
     let panel: MacGamePanelMove.Panel
+    @Environment(\.surroundTheme) private var theme
     @Environment(\.panelArea) private var area
     @Environment(\.panelLayoutTarget) private var target
     @Environment(\.scenePhase) private var phase
@@ -192,7 +193,7 @@ struct MacGamePanelHandle: ViewModifier {
             .overlay(alignment: .trailing) {
                 Image(systemName: "circle.grid.3x3.fill")
                     .font(.system(size: 12))
-                    .foregroundStyle(hovered || dragging ? Color.primary : Color.secondary)
+                    .foregroundStyle(hovered || dragging ? theme.foreground : theme.detailSecondaryForeground)
                     .padding(.trailing, 12)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -267,7 +268,7 @@ struct MacGameLayoutPopover: View {
             HStack(spacing: 16) {
                 Text("Panel positions apply to all games.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .systemSecondaryText()
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Button("Reset") { target.reset() }

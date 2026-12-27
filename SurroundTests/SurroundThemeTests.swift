@@ -2878,7 +2878,7 @@ final class SurroundThemeTests: XCTestCase {
     }
 
     @MainActor
-    func testMacChatVisibilityLabelsReadOnEveryTintedBubble() {
+    func testMacPanelTextReadsOnAnalysisAndTintedChatSurfaces() {
         for style: UIUserInterfaceStyle in [.light, .dark] {
             let scheme: ColorScheme = style == .dark ? .dark : .light
             for level: UIAccessibilityContrast in [.normal, .high] {
@@ -2892,6 +2892,9 @@ final class SurroundThemeTests: XCTestCase {
                 let label = resolved(SurroundTheme.chatPrivacyLabel)
                 for theme in SurroundTheme.allCases where theme.colorScheme == nil || theme.colorScheme == scheme {
                     let panel = resolved(theme.panel)
+                    let move = resolved(theme.detailSecondaryForeground)
+                    XCTAssertGreaterThanOrEqual(contrast(over(move, panel, style), panel, style: style), 4.5,
+                                                "Analysis move number on \(theme) \(scheme) \(level)")
                     let hint = resolved(theme.chatPlaceholder)
                     XCTAssertGreaterThanOrEqual(contrast(over(hint, panel, style), panel, style: style), 4.5,
                                                 "Chat input on \(theme) \(scheme) \(level)")

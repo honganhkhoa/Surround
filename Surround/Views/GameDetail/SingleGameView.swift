@@ -1146,7 +1146,7 @@ struct SingleGameView: View {
                     if let position = analyticsPosition {
                         Text("Move \(position.lastMoveNumber)")
                             .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.detailSecondaryForeground)
                     }
                 }
                 .padding(.horizontal, GameChatMetrics.horizontalInset)
