@@ -75,7 +75,7 @@ struct PrivateMessageLine: View {
                         .foregroundStyle(MessagesStyle.mac && isOutgoing ? Color.white : Color.primary)
                         .padding(.horizontal, 12)
                         .padding(.vertical, MessagesStyle.mac ? 7 : 8)
-                        .background(MessagesStyle.mac && isOutgoing ? Color(.systemIndigo) : Color(.systemGray5),
+                        .background(MessagesStyle.mac && isOutgoing ? MessagesStyle.actionFill : Color(.systemGray5),
                                     in: RoundedRectangle(cornerRadius: 14))
                         .frame(maxWidth: MessagesStyle.mac ? 540 : nil, alignment: isOutgoing ? .trailing : .leading)
                 }

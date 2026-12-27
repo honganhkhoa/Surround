@@ -2411,7 +2411,7 @@ final class SurroundThemeTests: XCTestCase {
                         }
                     }
                 }
-                XCTAssertGreaterThanOrEqual(contrast(.white, theme.homeActionFill, style: style), 4.5,
+                XCTAssertGreaterThanOrEqual(contrast(.white, theme.prominentActionFill, style: style), 4.5,
                                             "\(theme) New game")
             }
         }
@@ -2810,6 +2810,30 @@ final class SurroundThemeTests: XCTestCase {
     }
 
     #if targetEnvironment(macCatalyst)
+    @MainActor
+    func testMacWhiteLabelsKeepTheirContrastWhenTheSystemBrightensItsAccent() {
+        for style: UIUserInterfaceStyle in [.light, .dark] {
+            let scheme: ColorScheme = style == .dark ? .dark : .light
+            for level: UIAccessibilityContrast in [.normal, .high] {
+                let traits = UITraitCollection {
+                    $0.userInterfaceStyle = style
+                    $0.accessibilityContrast = level
+                }
+                for theme in SurroundTheme.allCases where theme.colorScheme == nil || theme.colorScheme == scheme {
+                    let backgrounds = [
+                        theme.prominentActionFill, theme.statusBadge, SurroundTheme.inactiveClockBadge,
+                        theme.clockSuddenDeathBadge(scheme: scheme), theme.clockUndoBadge(scheme: scheme)
+                    ]
+                    for fill in backgrounds {
+                        let resolved = UIColor(fill).resolvedColor(with: traits)
+                        XCTAssertGreaterThanOrEqual(contrast(.white, Color(uiColor: resolved), style: style), 4.5,
+                                                    "\(theme) \(scheme) \(level) on \(resolved)")
+                    }
+                }
+            }
+        }
+    }
+
     @MainActor
     func testMacTintedGlassKeepsClockAndPlayerTextOnReadableFaces() {
         let themes = SurroundTheme.allCases.filter { $0.allowsGlassOnPlayerSurfaces && $0.usesGlassControls }

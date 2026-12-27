@@ -578,7 +578,7 @@ struct PrivateMessagesView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, MessagesStyle.mac ? 14 : 22)
                     .frame(minHeight: MessagesStyle.actionSize)
-                    .background(MessagesStyle.accent, in: Capsule())
+                    .background(MessagesStyle.actionFill, in: Capsule())
             }
             .buttonStyle(.plain)
         }
@@ -634,7 +634,7 @@ private struct MessagesConversationRow: View {
         .foregroundStyle(isSelected ? Color.white : Color.primary)
         .padding(.horizontal, 9)
         .frame(minHeight: 48)
-        .background(isSelected ? Color(uiColor: .systemIndigo) : Color.clear,
+        .background(isSelected ? MessagesStyle.actionFill : Color.clear,
                     in: RoundedRectangle(cornerRadius: MessagesStyle.cardRadius))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)

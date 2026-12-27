@@ -206,7 +206,7 @@ struct MacGameModeButtonStyle: ButtonStyle {
             .lineLimit(1)
             .frame(width: width, height: MacGameModeLayout.height)
             .foregroundStyle(ink)
-            .background(selected ? theme.homeActionFill : theme.panel, in: Capsule())
+            .background(selected ? theme.prominentActionFill : theme.panel, in: Capsule())
             .overlay {
                 Capsule().strokeBorder(ink.opacity(strong ? 1 : (selected ? 0.3 : 0.2)),
                                        lineWidth: strong ? 2 : 1)

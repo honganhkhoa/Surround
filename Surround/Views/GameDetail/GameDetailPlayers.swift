@@ -452,7 +452,7 @@ private struct GameDetailClockCard: View {
         if state.ownsUndoRequest { return theme.clockUndoBadge(scheme: colorScheme) }
         if state.showsEstimateBadge { return Color(white: 0.25) }
         if state.passed || (state.notStarted && !state.firstMoveDeadline) {
-            return Color(uiColor: .systemGray)
+            return SurroundTheme.inactiveClockBadge
         }
         if state.suddenDeath { return theme.clockSuddenDeathBadge(scheme: colorScheme) }
         if theme == .reefLight, state.running { return ReefLight.turnBadge(on: color) }

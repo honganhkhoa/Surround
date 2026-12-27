@@ -165,7 +165,7 @@ private struct MacHomeActions<PreferredSettings: View>: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 4)
                         .frame(minWidth: 18, minHeight: 18)
-                        .background(theme.homeActionFill, in: Capsule())
+                        .background(theme.prominentActionFill, in: Capsule())
                         .accessibilityIdentifier(ID.themeNewCount)
                 }
             }

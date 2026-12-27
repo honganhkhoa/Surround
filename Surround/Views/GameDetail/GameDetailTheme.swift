@@ -2661,7 +2661,11 @@ extension SurroundTheme {
         if self == .surroundStudio, scheme == .dark {
             return Color(themeHex: 0x8B3434)
         }
+        #if targetEnvironment(macCatalyst)
+        return Color(themeHex: 0xB52134)
+        #else
         return .red
+        #endif
     }
 
     /// Scoring acceptance remains green, with a deeper pigment on night ivory.
@@ -2726,7 +2730,11 @@ extension SurroundTheme {
         if self == .surroundStudio, scheme == .dark {
             return Color(themeHex: 0x835122)
         }
+        #if targetEnvironment(macCatalyst)
+        return Color(themeHex: 0x995100)
+        #else
         return Color(red: 196 / 255, green: 106 / 255, blue: 0)
+        #endif
     }
 
     /// The running clock's outline outside sudden death.
@@ -2782,12 +2790,25 @@ extension SurroundTheme {
         }
     }
 
+    /// Passed and waiting for the first move use a neutral capsule.
+    static var inactiveClockBadge: Color {
+        #if targetEnvironment(macCatalyst)
+        Color(white: 0.38)
+        #else
+        Color(uiColor: .systemGray)
+        #endif
+    }
+
     /// The status capsule (Your move, reconnecting) behind white text.
     var statusBadge: Color {
         switch self {
         case .flowingInk, .flowingInkJade, .flowingInkJadePlain, .flowingInkPlain:
             flowingInkAction
+        #if targetEnvironment(macCatalyst)
+        case .standard: prominentActionFill
+        #else
         case .standard: Color(uiColor: .systemIndigo)
+        #endif
         case .nebulaPearl: Color(themeHex: 0x6A4FD6)
         // Maple carries the badge's white text at over 6:1. Lantern amber
         // remains the turn glow; it is too light for white status text.
@@ -3153,9 +3174,9 @@ extension SurroundTheme {
         }
     }
 
-    /// Home's New game fill. Standard deepens the app's indigo so the white
-    /// title stays readable in both appearances.
-    var homeActionFill: Color {
+    /// Filled actions with white labels. The system indigo gets lighter
+    /// in dark mode with increased contrast, which washes out white text.
+    var prominentActionFill: Color {
         actionTint ?? Color(red: 80 / 255, green: 78 / 255, blue: 206 / 255)
     }
 

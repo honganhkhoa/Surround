@@ -18,6 +18,7 @@ enum MessagesStyle {
     static let card = Color(uiColor: .secondarySystemGroupedBackground)
     static let searchField = Color(uiColor: .systemGray5)
     static let accent = mac ? Color.accentColor : .indigo
+    static let actionFill = mac ? SurroundTheme.standard.prominentActionFill : accent
     static let paleAccent = accent.opacity(0.1)
 }
 

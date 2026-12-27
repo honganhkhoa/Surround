@@ -375,7 +375,7 @@ struct SuperchatCoverView: View {
                         .foregroundStyle(isSelected ? Color.white : MessagesStyle.accent)
                         .padding(.horizontal, 14)
                         .frame(minHeight: 36)
-                        .background(isSelected ? MessagesStyle.accent : MessagesStyle.paleAccent, in: Capsule())
+                        .background(isSelected ? MessagesStyle.actionFill : MessagesStyle.paleAccent, in: Capsule())
                         .padding(.vertical, 4)
                         .contentShape(Rectangle())
                     }
@@ -511,7 +511,7 @@ private struct SuperchatCoverLiveGameRow: View {
                         .foregroundStyle(facts.awaitsUser ? Color.white : MessagesStyle.accent)
                         .padding(.horizontal, 8)
                         .frame(minHeight: 20)
-                        .background(facts.awaitsUser ? MessagesStyle.accent : MessagesStyle.paleAccent,
+                        .background(facts.awaitsUser ? MessagesStyle.actionFill : MessagesStyle.paleAccent,
                                     in: Capsule())
                 }
             }

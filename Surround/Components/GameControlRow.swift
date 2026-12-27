@@ -78,7 +78,20 @@ private struct GameControlGlass<Surface: Shape>: ViewModifier {
     @Environment(\.surroundTheme) private var theme
 
     private var prominentFill: Color {
-        disabled ? Color(uiColor: .systemGray) : (theme.actionTint ?? Color.accentColor)
+        if disabled { return Color(uiColor: .systemGray) }
+        #if targetEnvironment(macCatalyst)
+        return theme.prominentActionFill
+        #else
+        return theme.actionTint ?? Color.accentColor
+        #endif
+    }
+
+    private var needsSolidSurface: Bool {
+        #if targetEnvironment(macCatalyst)
+        reduceTransparency || contrast == .increased
+        #else
+        reduceTransparency || (theme.usesLightSceneSurfaces && contrast == .increased)
+        #endif
     }
 
     func body(content: Content) -> some View {
@@ -108,7 +121,7 @@ private struct GameControlGlass<Surface: Shape>: ViewModifier {
                         PaperBlossomsActionOutline(prominent: prominent, interactive: interactive, disabled: disabled)
                     }
                 }
-        } else if reduceTransparency || (theme.usesLightSceneSurfaces && contrast == .increased) {
+        } else if needsSolidSurface {
             content.background(prominent ? prominentFill : Color(uiColor: .secondarySystemGroupedBackground), in: shape)
         } else if #available(iOS 26, *) {
             if prominent {

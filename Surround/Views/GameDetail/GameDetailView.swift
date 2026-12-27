@@ -2542,7 +2542,7 @@ private struct GameConnectionStatusCapsule: View {
                 Button { connection.retry() } label: {
                     Text("Retry")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Color(.systemIndigo))
+                        .foregroundStyle(SurroundTheme.standard.statusBadge)
                         .padding(.horizontal, 10)
                         .frame(height: 24)
                         .background(.white, in: Capsule())
@@ -2559,7 +2559,7 @@ private struct GameConnectionStatusCapsule: View {
         .padding(.horizontal, offersRetry ? 4 : 14)
         .padding(.leading, offersRetry ? 10 : 0)
         .frame(height: 32)
-        .background(Color(.systemIndigo), in: Capsule())
+        .background(SurroundTheme.standard.statusBadge, in: Capsule())
         .accessibilityElement(children: .contain)
     }
 }

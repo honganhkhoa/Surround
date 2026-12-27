@@ -910,7 +910,7 @@ struct HomeActionSurface: ViewModifier {
     func body(content: Content) -> some View {
         content
             .foregroundStyle(.white)
-            .background(theme.homeActionFill, in: Capsule())
+            .background(theme.prominentActionFill, in: Capsule())
             .overlay {
                 Capsule().strokeBorder(.white.opacity(contrast == .increased ? 1 : 0.3),
                                        lineWidth: contrast == .increased ? 2 : 1)
