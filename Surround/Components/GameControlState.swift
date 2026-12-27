@@ -131,25 +131,6 @@ final class GameControlState: ObservableObject {
         case refreshed
     }
 
-    private enum ScoringWaitResult {
-        case confirmed
-        case unconfirmed
-    }
-
-    private struct ScoringRecovery {
-        let id = UUID()
-        let context: Context
-        let snapshot: () -> AnyPublisher<Void, Error>
-        let phaseExit: AnyPublisher<Void, Never>
-        let connection: AnyPublisher<OGSWebsocketStatus, Never>
-        let refresh: () -> Void
-    }
-
-    private enum ScoringRecoverySignal: Equatable {
-        case snapshot
-        case phaseExit
-    }
-
     private struct Context: Equatable {
         let gameID: GameID
         let accountID: Int?
@@ -187,8 +168,8 @@ final class GameControlState: ObservableObject {
     }
     @Published var confirmation: GameControlConfirmation?
     @Published var rematchPresentation: GameRematchPresentation?
-    @Published private(set) var requiresScoringRefresh = false
     @Published private(set) var scoringNotice: ScoringNotice?
+    var requiresScoringRefresh: Bool { scoringNotice == .unconfirmed || scoringNotice == .refreshing }
 
     var blocksGameActions: Bool { isBusy || requiresScoringRefresh }
 
@@ -202,8 +183,9 @@ final class GameControlState: ObservableObject {
     /// are the ones this screen may take away without being asked, while the
     /// position still carries them.
     private let ownEstimates = NSMapTable<BoardPosition, OwnEstimate>.weakToStrongObjects()
-    private var scoringRecovery: ScoringRecovery?
-    private var scoringRecoveryObservation: AnyCancellable?
+    private var scoring: GameScoringSession?
+    private var scoringObservation: AnyCancellable?
+    private var scoringOwner = UUID()
     private let scoringDeadline: () -> AnyPublisher<Void, Never>
     private let haptics: MoveCommitHaptics
 
@@ -230,8 +212,8 @@ final class GameControlState: ObservableObject {
         coordinateRequest = nil
         typedStone = nil
         rematchPresentation = nil
-        clearScoringRecovery()
-        requiresScoringRefresh = false
+        scoringObservation = nil
+        scoring = nil
         scoringNotice = nil
         let previousRequest = request
         request = nil
@@ -278,12 +260,10 @@ final class GameControlState: ObservableObject {
         publisher: () -> P,
         receiveValue: @escaping (P.Output) -> Void,
         receiveFailure: @escaping (P.Failure) -> Void = { _ in },
-        onCancel: @escaping () -> Void = {},
-        allowsScoringRecovery: Bool = false
+        onCancel: @escaping () -> Void = {}
     ) -> Bool {
         updateContext(gameID: gameID, accountID: accountID)
-        guard !isBusy,
-              !requiresScoringRefresh || allowsScoringRecovery else { return false }
+        guard !blocksGameActions else { return false }
         let requestID = UUID()
         request = Request(id: requestID, onCancel: onCancel)
         isBusy = true
@@ -315,7 +295,7 @@ final class GameControlState: ObservableObject {
         let completedRequest = request
         request = nil
         if estimateRequestID == requestID { estimateRequestID = nil }
-        isBusy = false
+        isBusy = scoring?.phase.busy == true
         completedRequest?.cancellable?.cancel()
     }
 
@@ -472,6 +452,7 @@ final class GameControlState: ObservableObject {
         guard !stones.isEmpty, game.gamePhase == .stoneRemoval else { return }
         let position = game.currentPosition
         let expected = stones.subtracting(position.removedStones ?? [])
+        observeScoring(for: game, using: ogs)
         let phaseExit = ogs.scoringPhaseExits(game: game)
         let confirmation = position.$removedStones
             // Other players may change different groups in the same update.
@@ -506,6 +487,7 @@ final class GameControlState: ObservableObject {
         let acceptance = game.$removedStonesAccepted
             .filter { $0[color] == stones }
             .map { _ in () }
+        observeScoring(for: game, using: ogs)
         let phaseExit = ogs.scoringPhaseExits(game: game)
         performScoringRequest(
             gameID: game.ID,
@@ -522,6 +504,7 @@ final class GameControlState: ObservableObject {
 
     func resumeGameFromStoneRemoval(game: Game, using ogs: OGSService) {
         guard game.gamePhase == .stoneRemoval else { return }
+        observeScoring(for: game, using: ogs)
         let phaseExit = ogs.scoringPhaseExits(game: game)
         performScoringRequest(
             gameID: game.ID,
@@ -553,116 +536,51 @@ final class GameControlState: ObservableObject {
     ) -> Bool {
         updateContext(gameID: gameID, accountID: accountID)
         guard !blocksGameActions else { return false }
-        let recovery = ScoringRecovery(
-            context: Context(gameID: gameID, accountID: accountID),
-            snapshot: snapshot, phaseExit: phaseExit,
-            connection: connection, refresh: refresh
-        )
-        scoringRecovery = recovery
-        scoringNotice = nil
-        // Observe before sending and keep observing after the bounded wait.
-        // Reconnects can supply gamedata without a manual Refresh action.
-        observeScoringRecovery(recovery)
-        let started = performRequest(
-            gameID: gameID, accountID: accountID,
-            publisher: { scoringWait(confirmation, connection: connection) },
-            receiveValue: { [weak self] result in
-                guard let self else { return }
-                switch result {
-                case .confirmed:
-                    self.clearScoringRecovery()
-                    onConfirmed()
-                case .unconfirmed:
-                    self.requiresScoringRefresh = true
-                    self.scoringNotice = .unconfirmed
-                }
+        if scoring == nil { bindScoring(GameScoringSession(accountID: accountID)) }
+        guard let scoring else { return false }
+        return scoring.perform(confirmation: confirmation, connection: connection, snapshot: snapshot,
+                               phaseExit: phaseExit, deadline: scoringDeadline, send: send,
+                               refresh: refresh) { [weak self, owner = scoringOwner] in
+            // A response belongs only to the page that sent this action.
+            guard let self, self.scoring != nil, self.scoringOwner == owner else { return }
+            onConfirmed()
+        }
+    }
+
+    /// A second board starts watching when it appears, before the user
+    /// can submit a competing toggle, acceptance or request to resume.
+    func observeScoring(for game: Game, using ogs: OGSService) {
+        updateContext(gameID: game.ID, accountID: ogs.user?.id)
+        bindScoring(ogs.scoringSession(for: game.ID))
+    }
+
+    private func bindScoring(_ session: GameScoringSession) {
+        guard scoring !== session else { return }
+        scoringOwner = UUID()
+        scoring = session
+        scoringObservation = session.$phase.sink { [weak self] phase in
+            guard let self else { return }
+            let notice: ScoringNotice?
+            switch phase {
+            case .ready, .waiting: notice = nil
+            case .unconfirmed: notice = .unconfirmed
+            case .refreshing: notice = .refreshing
+            case .refreshed: notice = .refreshed
             }
-        )
-        if started { send() }
-        return started
-    }
-
-    private func observeScoringRecovery(_ recovery: ScoringRecovery) {
-        scoringRecoveryObservation?.cancel()
-        let recoveryID = recovery.id
-        let recoveryContext = recovery.context
-        let snapshots = recovery.snapshot()
-            .map { ScoringRecoverySignal.snapshot }
-            .catch { _ in Empty<ScoringRecoverySignal, Never>() }
-        scoringRecoveryObservation = snapshots
-            .merge(with: recovery.phaseExit.map { ScoringRecoverySignal.phaseExit })
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] signal in
-                guard let self,
-                      self.scoringRecovery?.id == recoveryID,
-                      self.context == recoveryContext else { return }
-                // During the original wait a phase exit is already a normal
-                // confirmation. After uncertainty it instead ends recovery.
-                if case .phaseExit = signal, !self.requiresScoringRefresh { return }
-
-                // A fresh snapshot settles the current state, not whether the
-                // old command succeeded. Never replay it or call onConfirmed.
-                // Cancelling also invalidates any queued timeout/refresh result.
-                if let requestID = self.request?.id {
-                    self.finishRequest(requestID)
-                }
-                self.requiresScoringRefresh = false
-                self.scoringNotice = signal == .snapshot ? .refreshed : nil
-                self.clearScoringRecovery()
-            }
-    }
-
-    private func clearScoringRecovery() {
-        scoringRecovery = nil
-        scoringRecoveryObservation?.cancel()
-        scoringRecoveryObservation = nil
-    }
-
-    private func scoringWait(
-        _ confirmation: AnyPublisher<Void, Error>,
-        connection: AnyPublisher<OGSWebsocketStatus, Never>
-    ) -> AnyPublisher<ScoringWaitResult, Never> {
-        let confirmed = confirmation
-            .map { ScoringWaitResult.confirmed }
-            .catch { _ in Just(ScoringWaitResult.unconfirmed) }
-        let disconnected = connection.filter { $0 != .connected }
-            .map { _ in ScoringWaitResult.unconfirmed }
-        let expired = scoringDeadline().map { ScoringWaitResult.unconfirmed }
-        return confirmed.merge(with: disconnected, expired)
-            .prefix(1).eraseToAnyPublisher()
+            if self.scoringNotice != notice { self.scoringNotice = notice }
+            let busy = self.request != nil || phase.busy
+            if self.isBusy != busy { self.isBusy = busy }
+            if busy, self.confirmation != nil { self.confirmation = nil }
+        }
     }
 
     func refreshScoringState() {
-        guard requiresScoringRefresh, !isBusy,
-              let recovery = scoringRecovery,
-              recovery.context == context else { return }
-        scoringNotice = .refreshing
-        observeScoringRecovery(recovery)
-        let started = performRequest(
-            gameID: recovery.context.gameID,
-            accountID: recovery.context.accountID,
-            publisher: {
-                scoringWait(recovery.snapshot(), connection: recovery.connection)
-            },
-            receiveValue: { [weak self] result in
-                guard let self else { return }
-                switch result {
-                case .confirmed:
-                    self.requiresScoringRefresh = false
-                    self.scoringNotice = .refreshed
-                    self.clearScoringRecovery()
-                case .unconfirmed:
-                    self.scoringNotice = .unconfirmed
-                }
-            },
-            allowsScoringRecovery: true
-        )
-        if started { recovery.refresh() }
+        guard !isBusy else { return }
+        scoring?.refresh()
     }
 
     func dismissScoringNotice() {
-        guard !requiresScoringRefresh else { return }
-        scoringNotice = nil
+        scoring?.dismissNotice()
     }
 
     func estimateTerritory(game: Game, using ogs: OGSService) {

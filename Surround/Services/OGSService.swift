@@ -1066,6 +1066,24 @@ class OGSService: ObservableObject {
     private struct MoveAlreadySubmitted: Error {}
     @Published private var pendingMoveSubmissions = [Int: PendingMoveSubmission]()
 
+    #if MAIN_APP || TESTING
+    /// Screens keep the session alive, so closing one window leaves the
+    /// other able to recover without retaining closed screens or old games.
+    private struct ScoringEntry {
+        weak var session: GameScoringSession?
+    }
+    private var scoringSessions = [GameID: ScoringEntry]()
+
+    @MainActor
+    func scoringSession(for id: GameID) -> GameScoringSession {
+        if let session = scoringSessions[id]?.session, session.accountID == user?.id { return session }
+        scoringSessions = scoringSessions.filter { $0.value.session != nil }
+        let session = GameScoringSession(accountID: user?.id)
+        scoringSessions[id] = ScoringEntry(session: session)
+        return session
+    }
+    #endif
+
     /// Account-scoped configuration, session metadata, caches, and read state.
     let preferences: UserDefaults
     private let remoteSettingStore: OGSRemoteSetting
@@ -4258,6 +4276,9 @@ class OGSService: ObservableObject {
     /// authentication context. This must run before closing the socket.
     private func invalidateAllGameConnections() {
         pendingMoveSubmissions.removeAll()
+        #if MAIN_APP || TESTING
+        scoringSessions.removeAll()
+        #endif
         failAllConditionalMoveSubmissions(
             with: OGSServiceError.conditionalMovesUpdateInterrupted
         )

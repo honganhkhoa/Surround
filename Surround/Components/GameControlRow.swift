@@ -879,7 +879,7 @@ struct GameControlPresentation: ViewModifier {
     }
 
     private func updateContext() {
-        state.updateContext(gameID: game.ID, accountID: ogs.user?.id)
+        state.observeScoring(for: game, using: ogs)
     }
 
     /// A confirmation answers for the game as it stood when it was asked.

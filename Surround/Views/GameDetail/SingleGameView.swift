@@ -218,8 +218,9 @@ struct SingleGameView: View {
                 stoneRemovalSelectedPoints = points
                 // A board commit is an action even when the same group remains
                 // selected after an unconfirmed request and explicit refresh.
+                let selection = $stoneRemovalSelectedPoints
                 gameControlState.toggleRemovedStones(points, game: game, using: ogs) {
-                    stoneRemovalSelectedPoints.removeAll()
+                    selection.wrappedValue.removeAll()
                 }
             }
         )

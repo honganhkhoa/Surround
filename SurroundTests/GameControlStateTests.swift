@@ -949,6 +949,97 @@ final class GameControlStateTests: XCTestCase {
     }
 
     @MainActor
+    func testOtherWindowWaitsForTheScoringEditAndDropsItsOldConfirmation() throws {
+        let (game, service, socket, _) = try scoringFixture()
+        game.currentPosition.removedStones = []
+        game.removedStonesAccepted = [:]
+        let first = GameControlState(), second = GameControlState()
+        second.observeScoring(for: game, using: service)
+        second.confirm(.acceptScore(position: ObjectIdentifier(game.currentPosition), stones: []),
+                       gameID: game.ID, accountID: service.user?.id)
+        XCTAssertNotNil(second.confirmation)
+        let points: Set<[Int]> = [[1, 2]]
+        var confirmations = 0
+        first.toggleRemovedStones(points, game: game, using: service) { confirmations += 1 }
+        XCTAssertTrue(first.isBusy)
+        XCTAssertTrue(second.isBusy)
+        XCTAssertNil(second.confirmation)
+        let sent = socket.commands
+        XCTAssertEqual(sent.last, "game/removed_stones/set")
+        second.acceptRemovedStones(game: game, using: service)
+        second.resumeGameFromStoneRemoval(game: game, using: service)
+        second.toggleRemovedStones([[2, 3]], game: game, using: service) { XCTFail("Second edit") }
+        XCTAssertEqual(socket.commands, sent)
+
+        socket.serverEventCallback?("game/27053412/removed_stones", [
+            "all_removed": BoardPosition.positionString(fromPoints: points)
+        ])
+        drainMainQueue()
+        XCTAssertEqual(confirmations, 1)
+        XCTAssertFalse(first.blocksGameActions)
+        XCTAssertFalse(second.blocksGameActions)
+        second.acceptRemovedStones(game: game, using: service)
+        XCTAssertTrue(first.blocksGameActions)
+        XCTAssertEqual(socket.commands, sent + ["game/removed_stones/accept"])
+    }
+
+    @MainActor
+    func testScoringRecoverySurvivesTheSendingWindowAndOnlyRefreshesOnce() throws {
+        let (game, service, socket, raw) = try scoringFixture()
+        game.currentPosition.removedStones = []
+        let timeout = PassthroughSubject<Void, Never>()
+        var sender: GameControlState? = GameControlState(scoringDeadline: { timeout.eraseToAnyPublisher() })
+        let other = GameControlState(), reopened = GameControlState()
+        other.observeScoring(for: game, using: service)
+        sender?.toggleRemovedStones([[1, 2]], game: game, using: service) { XCTFail("No echo") }
+        weak var closed = sender
+        sender = nil
+        XCTAssertNil(closed)
+        XCTAssertTrue(other.isBusy)
+        timeout.send(())
+        drainMainQueue()
+        XCTAssertTrue(other.requiresScoringRefresh)
+        reopened.observeScoring(for: game, using: service)
+        XCTAssertEqual(reopened.scoringNotice, .unconfirmed)
+        let sent = socket.commands
+        reopened.refreshScoringState()
+        other.refreshScoringState()
+        XCTAssertEqual(other.scoringNotice, .refreshing)
+        XCTAssertEqual(socket.commands, sent + ["game/disconnect", "game/connect"])
+        socket.serverEventCallback?("game/27053412/gamedata", raw)
+        drainMainQueue()
+        XCTAssertEqual(reopened.scoringNotice, .refreshed)
+        XCTAssertFalse(other.blocksGameActions)
+        XCTAssertEqual(socket.removedStonePayloads.count, 1)
+    }
+
+    @MainActor
+    func testScoringIsIndependentAcrossGamesAndServicesAndCannotClearANewerSelection() throws {
+        let (game, service, socket, _) = try scoringFixture()
+        let (otherGame, otherService, _, _) = try scoringFixture()
+        let first = GameControlState(), second = GameControlState(), separate = GameControlState()
+        game.currentPosition.removedStones = []
+        first.toggleRemovedStones([[1, 2]], game: game, using: service) {
+            XCTFail("The original page has left this game.")
+        }
+        second.observeScoring(for: game, using: service)
+        XCTAssertTrue(second.isBusy)
+        separate.observeScoring(for: otherGame, using: otherService)
+        XCTAssertFalse(separate.isBusy, "The same game ID in a different service is independent.")
+        let another = Game(width: 9, height: 9, blackName: "black", whiteName: "white", gameId: secondGame)
+        first.observeScoring(for: another, using: service)
+        XCTAssertFalse(first.blocksGameActions)
+        first.observeScoring(for: game, using: service)
+        XCTAssertTrue(first.isBusy, "Reopening while the other window is present must see the existing wait.")
+        socket.serverEventCallback?("game/27053412/removed_stones", [
+            "all_removed": BoardPosition.positionString(fromPoints: [[1, 2]])
+        ])
+        drainMainQueue()
+        XCTAssertFalse(first.blocksGameActions)
+        XCTAssertFalse(second.blocksGameActions)
+    }
+
+    @MainActor
     func testToggleWaitsForRequestedStonesAndSettlesWhenScoringEnds() throws {
         let (game, service, socket, _) = try scoringFixture()
         game.currentPosition.removedStones = []
