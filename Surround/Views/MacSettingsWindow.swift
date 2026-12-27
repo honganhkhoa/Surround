@@ -183,8 +183,9 @@ final class MacSettingsWindow {
             case .game(let id, let board, let account):
                 guard account == source.ogs.user?.id,
                       let route = AppRoute(rootView: .home, ogsGameID: id) else { return }
-                AppWindowCoordinator.shared.openLocalGame(route, in: source.nav, activate: activate) { key in
-                    if let board, board.ogsID == id, board.gameData != nil,
+                let loaded = board?.gameData != nil && board?.ogsID == id ? board : nil
+                AppWindowCoordinator.shared.openLocalGame(route, in: source.nav, loaded: loaded, activate: activate) { key in
+                    if let board = loaded,
                        let request = GameWindowRequest(game: board, accountID: account) {
                         AppWindowCoordinator.shared.show(request, using: openWindow)
                     } else {

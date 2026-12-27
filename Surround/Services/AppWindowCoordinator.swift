@@ -116,7 +116,7 @@ final class AppWindowCoordinator: ObservableObject {
 
     /// A user picked a game locally. Bring the source forward only when
     /// it will display the game. Settings can be a different window.
-    func openLocalGame(_ route: AppRoute, in source: NavigationService,
+    func openLocalGame(_ route: AppRoute, in source: NavigationService, loaded: Game? = nil,
                        activate: () -> Void = {}, separately: (GameWindowID) -> Void) {
         guard let id = route.ogsGameID, !focusGame(.game(id)) else { return }
         switch source.placement(forGameLink: route) {
@@ -126,6 +126,12 @@ final class AppWindowCoordinator: ObservableObject {
             source.select(tab)
         case .inTab:
             source.requestGameOpen(route)
+            // The same completion path as a Home fetch. Never complete
+            // another game or a request deferred by a covering sheet.
+            if let loaded, loaded.ogsID == id, let pending = source.pendingGameOpen,
+               pending.ogsGameID == id, pending.rootView == route.rootView {
+                source.finishGameOpen(pending, with: loaded)
+            }
         case .separate:
             separately(.game(id))
             return

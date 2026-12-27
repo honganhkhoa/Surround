@@ -90,6 +90,24 @@ final class OGSGameLinkTests: XCTestCase {
         XCTAssertNil(windows.waiting)
     }
 
+    @MainActor
+    func testALocalPickOnlyCompletesWithTheMatchingBoard() throws {
+        let windows = AppWindowCoordinator(focus: .init()) { _ in XCTFail("Main is open") }
+        let route = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 56))
+        let main = NavigationService()
+        main.select(.publicGames)
+        let loaded = NavigationProbe.game(56)
+        windows.openLocalGame(route, in: main, loaded: loaded) { _ in XCTFail("Idle main") }
+        XCTAssertEqual(main.rootView, .home)
+        XCTAssertTrue(main.stack(for: .home).pages[.homeGame]?.game === loaded)
+        XCTAssertNil(main.pendingGameOpen)
+
+        let other = NavigationService()
+        windows.openLocalGame(route, in: other, loaded: NavigationProbe.game(57)) { _ in XCTFail("Idle main") }
+        XCTAssertTrue(other.stack(for: .home).path.isEmpty)
+        XCTAssertEqual(other.pendingGameOpen?.ogsGameID, 56)
+    }
+
     func testPasteAndDropRejectAnythingExceptOneAbsoluteHTTPSGameLink() throws {
         let origin = OGSEnvironment.current.rootURL.absoluteString
         let host = try XCTUnwrap(OGSEnvironment.current.rootURL.host)
