@@ -456,7 +456,7 @@ struct NewGameView: View {
                     #if targetEnvironment(macCatalyst)
                     MacSheetFooter {
                         if eligibleOpenChallenges.isEmpty {
-                            Text("There are currently no open challenges.").foregroundStyle(.secondary)
+                            Text("There are currently no open challenges.").systemSecondaryText()
                         }
                     } actions: {
                         Button("Done") { nav.home.showingNewGameView = false }

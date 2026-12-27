@@ -84,14 +84,14 @@ private struct QuickMatchActionArea: View {
                 }
                 Text(verbatim: recap.firstLine)
                     .lineLimit(2)
-                    .foregroundStyle(.secondary)
+                    .systemSecondaryText()
                     .accessibilityLabel(Text(verbatim: accessibleRecap))
                     .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchRecap)
                     .help(accessibleRecap)
                 if let disabledReason {
                     Text(disabledReason)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .systemSecondaryText()
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchConnectionReason)
                 }
@@ -338,7 +338,7 @@ private struct QuickMatchActivityLegend: View {
             }
         }
         .font(.caption)
-        .foregroundStyle(.secondary)
+        .systemSecondaryText()
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -358,6 +358,9 @@ private struct QuickMatchActivityLegend: View {
             }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(status == .playersWaiting
+            ? SurroundUITestContract.AccessibilityID.quickMatchWaitingLegend
+            : SurroundUITestContract.AccessibilityID.quickMatchPopularLegend)
     }
 }
 
@@ -1242,7 +1245,7 @@ private extension QuickMatchForm {
     typealias ID = SurroundUITestContract.AccessibilityID
 
     var macOptions: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             MacFormGroup {
                 HStack {
                     Text("Board size")
@@ -1279,7 +1282,7 @@ private extension QuickMatchForm {
                     Spacer(minLength: 8)
                     if displayedDraft.quickMatchIsCorrespondenceOnly {
                         Text("Fischer")
-                            .foregroundStyle(.secondary)
+                            .systemSecondaryText()
                             .accessibilityIdentifier(ID.quickMatchClockSystem)
                     } else {
                         clockPicker.labelsHidden().pickerStyle(.menu)
@@ -1339,7 +1342,7 @@ private extension QuickMatchForm {
                     }
                 }
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
+                .systemSecondaryText()
                 .padding(.horizontal, 12)
                 MacFormGroup {
                     ForEach(OGSQuickMatchDraft.quickMatchSpeeds.filter(\.isRealtime), id: \.self) { speed in
@@ -1363,7 +1366,7 @@ private extension QuickMatchForm {
                                 }
                                 Text(speedEstimate(speed))
                                     .font(.callout)
-                                    .foregroundStyle(.secondary)
+                                    .systemSecondaryText()
                                     .padding(.leading, 20)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .accessibilityHidden(true)
@@ -1388,7 +1391,7 @@ private extension QuickMatchForm {
             ForEach(rows, id: \.system) { row in
                 HStack(spacing: 10) {
                     Text(row.system.quickMatchTitle)
-                        .foregroundStyle(.secondary)
+                        .systemSecondaryText()
                         .fixedSize()
                     ForEach(row.presets, id: \.boardSize) { preset in
                         Text(preset.quickMatchShortDescription)
@@ -1411,7 +1414,7 @@ private extension QuickMatchForm {
             for: speed, fallbackPreference: displayedClockPreference
         )
         return Text(verbatim: ([speedEstimate(speed)] + clocks).joined(separator: " · "))
-            .foregroundStyle(.secondary)
+            .systemSecondaryText()
             .monospacedDigit()
             .multilineTextAlignment(.trailing)
             .fixedSize(horizontal: false, vertical: true)

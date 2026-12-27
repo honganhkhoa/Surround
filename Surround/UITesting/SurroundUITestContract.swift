@@ -1336,6 +1336,8 @@ enum SurroundUITestContract {
         static let quickMatchSearching = "quickMatch.searching"
         static let quickMatchConnectionReason = "quickMatch.connectionReason"
         static let quickMatchWaitingBanner = "quickMatch.waitingBanner"
+        static let quickMatchWaitingLegend = "quickMatch.legend.waiting"
+        static let quickMatchPopularLegend = "quickMatch.legend.popular"
         static let quickMatchAdvanced = "quickMatch.advanced"
         static let quickMatchClockSystem = "quickMatch.clockSystem"
         static let quickMatchGameCount = "quickMatch.gameCount"

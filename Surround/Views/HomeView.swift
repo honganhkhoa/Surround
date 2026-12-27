@@ -1327,7 +1327,9 @@ struct NewGamePresenter: ViewModifier {
                     }
                     .takesNavigation(of: nav)
                     #if targetEnvironment(macCatalyst)
-                    .macSheetSize(width: 640, height: 560)
+                    // Reserve room for three translated clock columns
+                    // and the activity legend at the minimum window size.
+                    .macSheetSize(width: 704, height: 576)
                     #else
                     .presentationSizing(.page)
                     #endif

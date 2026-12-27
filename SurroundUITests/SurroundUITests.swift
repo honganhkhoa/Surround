@@ -2884,10 +2884,16 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
     func testMacNewGameFitsTranslatedGameAndSpeedChoices() {
         let id = SurroundUITestContract.AccessibilityID.self
-        for (language, title) in [("de", "Offene Herausforderungen"), ("pt-BR", "Por correspondência")] {
-            let app = launchMac([], size: CGSize(width: 900, height: 600), language: language)
-            tap(id.homeNewGame, in: app)
-            element(id.quickMatchRecap, in: app)
+        let arguments = [
+            SurroundUITestContract.compatibilityScreenshotLaunchArgument,
+            SurroundUITestContract.compatibilitySceneLaunchArgument,
+            SurroundUITestContract.CompatibilityScene.quickMatch.rawValue,
+        ]
+        let labels = [("de", "Offene Herausforderungen"), ("pt-BR", "Por correspondência"),
+                      ("vi", "Thời gian thực"), ("th", "เรียลไทม์")]
+        for (language, title) in labels {
+            let app = launchMac(arguments, size: CGSize(width: 900, height: 600),
+                                screen: id.quickMatchRecap, language: language)
             let choice = app.descendants(matching: .any)
                 .matching(NSPredicate(format: "title == %@ OR label == %@", title, title)).firstMatch
             let font = UIFont.systemFont(ofSize: 13, weight: .medium)
@@ -2906,6 +2912,13 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 rapid.label.contains("19×19") && rapid.label.contains("13×13") &&
                     rapid.frame.height <= oneBoardHeight + 1 && live.frame.maxY < find.frame.minY
             }, "All three \(language) clock columns must fit without breaking system names across lines.")
+            // The last line sits inside the scroll view. The persistent
+            // footer starts 16 points above its 24-point default button.
+            let waiting = element(id.quickMatchWaitingLegend, in: app)
+            let popular = element(id.quickMatchPopularLegend, in: app)
+            XCTAssertTrue(pollUntil(timeout: 5) {
+                max(waiting.frame.maxY, popular.frame.maxY) <= find.frame.midY - 28
+            }, "The \(language) legend should fit above the footer before scrolling.")
             keepWindowScreenshots("Three clock columns – \(language)", in: app)
             app.terminate()
         }
