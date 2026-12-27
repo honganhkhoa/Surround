@@ -6534,7 +6534,7 @@ class OGSService: ObservableObject {
         if !challenge.useCustomKomi {
             challenge.game.komi = nil
         }
-        return Future<Int, Error> { promise in
+        return Future<Int, Error> { [self] promise in
             let encoder = JSONEncoder()
             encoder.keyEncodingStrategy = .convertToSnakeCase
             var url = "\(self.ogsRoot)/api/v1/challenges"
