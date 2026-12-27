@@ -98,6 +98,14 @@ Advanced time settings keep a duration from a saved setup or rematch
 until you change it. For example, for a 37-second period, decreasing
 chooses 35 seconds and increasing chooses 40.
 
+You can compare clocks in the same draft without losing your edits.
+Reverting to the standard time setting resets only the current speed.
+In Fischer, the maximum covers both the starting time and the increment.
+
+OGS estimates the speed from the clock and the board size. If the estimate
+differs from the selected speed, you’ll see it beside the time settings.
+You can keep the clock or adjust it before creating the game.
+
 #### Joining a game
 
 Open **New Game ▸ Open Challenges**. When only team games are available,

@@ -1160,6 +1160,43 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     }
 
     #if !targetEnvironment(macCatalyst)
+    func testAdvancedTimePreservesPeriodsAndShowsTheEstimatedBoardSpeed() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.compatibilityScreenshotLaunchArgument, Contract.compatibilitySceneLaunchArgument,
+            Contract.CompatibilityScene.advancedTime.rawValue,
+        ], orientation: .portrait, language: "en")
+
+        let periods = element(id.timePeriods, in: app, matching: .stepper)
+        let before = periods.value as? String
+        tap(periods.buttons[id.timePeriods + "-Increment"], description: "Add a period", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { periods.value as? String != before })
+        guard let changed = periods.value as? String else {
+            return XCTFail("The period count should be readable.")
+        }
+        let japanese = app.buttons["Japanese Byo-Yomi"].firstMatch
+        let fischer = app.buttons["Fischer"].firstMatch
+        tap(japanese, description: "Select the same edited clock", in: app)
+        XCTAssertTrue(japanese.isSelected)
+        XCTAssertEqual(periods.value as? String, changed)
+        tap(fischer, description: "Compare the live Fischer clock", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { !periods.exists })
+        tap(japanese, description: "Return to the edited clock", in: app)
+        XCTAssertTrue(waitForValue(changed, in: periods, timeout: 5))
+        keepScreenshot("Advanced time – periods retained after changing systems", in: app)
+
+        let blitz = app.switches["Blitz"].firstMatch
+        setSwitch(blitz, to: "1", description: "Use Blitz")
+        XCTAssertTrue(waitForValue("1", in: blitz, timeout: 5))
+        tap(fischer, description: "Compare the default Blitz Fischer clock", in: app)
+        let estimate = element(id.customGameEstimatedSpeed, in: app)
+        XCTAssertTrue(estimate.label.localizedCaseInsensitiveContains("live"), estimate.label)
+        keepScreenshot("Advanced time – expected speed on this board", in: app)
+        tap(japanese, description: "Choose a clock within the Blitz range", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { !estimate.exists })
+    }
+
     func testCustomGameKeepsColorAndKomiWhenReturningFromAdvancedRules() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self

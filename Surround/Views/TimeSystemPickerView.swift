@@ -158,6 +158,7 @@ struct TimeControlAdjustmentSteppers: View {
                     ) {
                         Text(timeLabel(prefix: String(localized: "Periods: "), value: "\(periods)"))
                     }
+                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.timePeriods)
                 }
                 timeStepper(keyPath: \.periodTime, label: String(localized: "Time per period"))
             case .Fischer:

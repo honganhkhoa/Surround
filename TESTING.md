@@ -1158,6 +1158,7 @@ releases its control and a reply from an earlier sign-in cannot open a game.
 For the shared form, run these selectors on iPad and iPhone.
 
 ```sh
+-only-testing:SurroundUITests/SurroundUITests/testAdvancedTimePreservesPeriodsAndShowsTheEstimatedBoardSpeed \
 -only-testing:SurroundUITests/SurroundUITests/testCustomGameKeepsColorAndKomiWhenReturningFromAdvancedRules \
 -only-testing:SurroundUITests/SurroundUITests/testPreferredSettingEditorRetainsRulesAcrossNavigation \
 -only-testing:SurroundUITests/SurroundUITests/testPreferredSettingRemovalAsksFirstAndKeepsUnconfirmedSettings \
@@ -1456,7 +1457,13 @@ dimensions in intersections and clock values in time units.
 - Check all five clocks in Advanced time settings. With Japanese Byo-Yomi,
   increase 10 minutes to 12, then go back. Periods changes by one, while
   30 seconds per period steps down to 25. In Canadian Byo-Yomi, the number
-  of stones per period changes by one. Cancel without creating a challenge.
+  of stones per period changes by one. Return to Japanese Byo-Yomi and
+  verify that the edits survived. Selecting the same option again also
+  leaves its values alone.
+- Pick Fischer and raise the starting time or increment above the maximum.
+  The maximum must rise with it. Choose Blitz and its default Fischer clock
+  on 19×19. The speed estimate should read live. Switch to Japanese Byo-Yomi
+  to clear the estimate. Cancel without creating a challenge.
 
 ### System integration and release checks
 
