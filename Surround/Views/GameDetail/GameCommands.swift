@@ -302,9 +302,11 @@ struct GameCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
+            // A divider after the first item split this group on Catalyst,
+            // dropping the window command from File. Keep the game actions together.
+            Divider()
             Button("Open Game in New Window") { run { $0.windowActions?.open(false) } }
                 .disabled(selection?.canOpenWindow != true)
-            Divider()
             Button("Copy Game Link") { link(GameLinkActions.copy) }
                 .disabled(gameURL == nil)
             Button("Share…") { link { scene?.window.share($0) } }

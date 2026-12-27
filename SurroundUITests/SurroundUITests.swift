@@ -2128,7 +2128,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             XCTAssertTrue(pollUntil(timeout: 5) { !field.exists }, line: line)
         }
 
-        row.rightClick()
+        // Catalyst can report the underlying ScrollView as the row’s
+        // hit target. Use its visible center, just as the drag test does.
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
         let open = requiredMenuButton(id.gameMenuWindow(first), title: "Open in New Window", in: app)
         open.click()
         XCTAssertTrue(pollUntil(timeout: 12) { scenes.count == 2 && home.exists && live.exists })
