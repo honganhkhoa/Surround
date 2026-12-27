@@ -670,6 +670,7 @@ struct GameControlRow: View {
                 .allowsHitTesting(false)
         }
         #endif
+        .help("More actions")
         .accessibilityIdentifier(
             SurroundUITestContract.AccessibilityID.gameActionsMenu
         )
@@ -728,6 +729,7 @@ struct GameControlRow: View {
                                             .font(Font.caption2.bold())
                                     }
                                 }
+                                .help("Next Game That Needs You")
                                 .accessibilityIdentifier(
                                     SurroundUITestContract.AccessibilityID.gameNext
                                 )

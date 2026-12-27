@@ -1688,6 +1688,7 @@ struct GameDetailPlayerIdentity: View {
         if !game.rengo, let player, player.id > 0, let openPlayerProfile {
             Button { openPlayerProfile(player) } label: { content().contentShape(Rectangle()) }
                 .buttonStyle(.plain)
+                .help(Text("View \(player.username)’s profile"))
                 .accessibilityLabel(Text("View \(player.username)’s profile"))
                 .accessibilityValue(Text(verbatim: player.usernameAndRank))
                 .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileBannerAvatarEntry(player.id))
@@ -1825,6 +1826,7 @@ struct GameDetailPlayerIdentity: View {
             Button { openPlayerProfile(player) } label: { content().contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .frame(minWidth: isAvatar ? targetHeight : 0, minHeight: targetHeight)
+                .help(Text("View \(player.username)’s profile"))
                 .accessibilityLabel(Text("View \(player.username)’s profile"))
                 .accessibilityValue(Text(verbatim: player.usernameAndRank))
                 .accessibilityIdentifier(isAvatar

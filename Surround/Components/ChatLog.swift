@@ -919,22 +919,35 @@ struct NewChatInput: View {
         )
     }
 
-    private func channelMenuButton(
-        _ channel: OGSChatSendChannel,
-        title: LocalizedStringResource,
-        subtitle: LocalizedStringResource
-    ) -> some View {
+    private func channelVisibility(_ channel: OGSChatSendChannel) -> LocalizedStringResource {
+        switch channel {
+        case .main:
+            return LocalizedStringResource(
+                "Visible to everyone",
+                comment: "Subtitle for the public game-chat channel"
+            )
+        case .malkovich:
+            return LocalizedStringResource(
+                "Hidden from opponent, visible to spectators",
+                comment: "Malkovich game-chat visibility; used as the channel subtitle and accessibility value"
+            )
+        case .personal:
+            return personalVisibilityDescription
+        }
+    }
+
+    private func channelMenuButton(_ channel: OGSChatSendChannel) -> some View {
         Button {
             guard session.isActiveComposer(composerID) else { return }
             onInteraction()
             selectedChannel.wrappedValue = channel
         } label: {
             Label {
-                Text(title)
+                Text(channelTitle(channel))
             } icon: {
                 Image(systemName: selectedChannel.wrappedValue == channel ? "checkmark.circle.fill" : "circle")
             }
-            Text(subtitle)
+            Text(channelVisibility(channel))
         }
         .accessibilityAddTraits(
             selectedChannel.wrappedValue == channel ? .isSelected : []
@@ -1061,27 +1074,9 @@ struct NewChatInput: View {
             HStack(spacing: GameChatMetrics.composerSpacing) {
                 if game.isUserPlaying {
                     Menu {
-                        channelMenuButton(
-                            .main,
-                            title: channelTitle(.main),
-                            subtitle: LocalizedStringResource(
-                                "Visible to everyone",
-                                comment: "Subtitle for the public game-chat channel"
-                            )
-                        )
-                        channelMenuButton(
-                            .malkovich,
-                            title: channelTitle(.malkovich),
-                            subtitle: LocalizedStringResource(
-                                "Hidden from opponent, visible to spectators",
-                                comment: "Malkovich game-chat visibility; used as the channel subtitle and accessibility value"
-                            )
-                        )
-                        channelMenuButton(
-                            .personal,
-                            title: channelTitle(.personal),
-                            subtitle: personalVisibilityDescription
-                        )
+                        channelMenuButton(.main)
+                        channelMenuButton(.malkovich)
+                        channelMenuButton(.personal)
                     } label: {
                         HStack(spacing: 4) {
                             Text(selectedChannelTitle)
@@ -1106,6 +1101,9 @@ struct NewChatInput: View {
                         )
                     )
                     .accessibilityValue(Text(selectedChannelTitle))
+                    // Keep the audience available after typing hides the placeholder.
+                    .help(Text(channelVisibility(effectiveChannel)))
+                    .accessibilityHint(Text(channelVisibility(effectiveChannel)))
                     Divider()
                         .frame(height: channelDividerHeight)
                 }

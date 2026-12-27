@@ -965,6 +965,7 @@ struct MessagesConversationView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(Text("View \(peer.username)’s profile"))
         .accessibilityLabel(Text("View \(peer.username)’s profile"))
         .accessibilityValue(peerSubtitle ?? Text(verbatim: ""))
         .accessibilityIdentifier("messages.conversation.profile.\(peer.id)")

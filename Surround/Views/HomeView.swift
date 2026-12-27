@@ -472,6 +472,7 @@ struct HomeView: View {
                 .modifier(HomeCard())
             }
             .buttonStyle(.plain)
+            .help("Opens Activity.")
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.homeSearching)
             .padding(.top, 12)
         }
