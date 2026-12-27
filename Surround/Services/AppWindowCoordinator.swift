@@ -74,7 +74,7 @@ final class AppWindowCoordinator: ObservableObject {
     /// Settings can outlive the window that opened it. A game scene is
     /// never a substitute for a main window, even when it has focus.
     var preferredMainNavigation: NavigationService? {
-        preferred { $0.gameWindow == nil }?.navigation
+        preferred { $0.windowRole == .main }?.navigation
     }
 
     init(focus: AppAnnouncerWindowRegistry, supportsMultipleScenes: Bool = true,
@@ -88,7 +88,7 @@ final class AppWindowCoordinator: ObservableObject {
         if let game = navigation.gameWindow {
             // A move still needs a receipt from the board itself.
             if openings[game]?.handoff == nil { openings[game] = nil }
-        } else {
+        } else if navigation.windowRole == .main {
             mainRequest = nil
         }
         entries = entries.filter { $0.value.navigation != nil }
@@ -237,7 +237,7 @@ final class AppWindowCoordinator: ObservableObject {
         // Even the widget's Home link resets stacks. On a multi-window
         // device, choose another window before discarding local work.
         func canReceive(_ navigation: NavigationService) -> Bool {
-            guard navigation.gameWindow == nil else { return false }
+            guard navigation.windowRole == .main else { return false }
             #if targetEnvironment(macCatalyst)
             // These use their own windows and leave the tab stacks intact.
             if route.rootView == .settings || route.rootView == .about { return true }

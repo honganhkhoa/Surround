@@ -144,9 +144,11 @@ final class MacSettingsWindow {
         scene?.session.persistentIdentifier == session.persistentIdentifier
     }
 
-    fileprivate func source(for id: UUID?) -> (ogs: OGSService, sgs: SurroundService)? {
+    fileprivate typealias Source = (ogs: OGSService, sgs: SurroundService, report: NavigationService.AccountPhaseUpdate?)
+
+    fileprivate func source(for id: UUID?) -> Source? {
         guard let id, request == id, let source = owner?.source ?? main?.source else { return nil }
-        return (source.ogs, source.sgs)
+        return (source.ogs, source.sgs, source.nav.accountPhaseUpdate)
     }
 
     fileprivate func attach(_ window: UIWindowScene, for id: UUID?) {
@@ -210,8 +212,10 @@ final class MacSettingsWindow {
 struct MacSettingsRoot: View {
     let request: UUID?
     @Environment(\.openWindow) private var openWindow
-    @State private var source: (ogs: OGSService, sgs: SurroundService)?
-    @StateObject private var nav = NavigationService()
+    @Environment(\.scenePhase) private var phase
+    @State private var source: MacSettingsWindow.Source?
+    @StateObject private var lifetime = ViewLifetime()
+    @StateObject private var nav = NavigationService(windowRole: .settings)
     @StateObject private var chats = GameChatSessionStore()
 
     init(request: UUID?) {
@@ -224,7 +228,12 @@ struct MacSettingsRoot: View {
             if let source {
                 MacSettingsView { MacSettingsWindow.shared.present($0, using: openWindow) }
                     .letsOpensClearItsWindow(of: nav)
-                    .onAppear { nav.attach(source.ogs) }
+                    .onAppear {
+                        nav.attach(source.ogs)
+                        nav.trackAccountVisibility(using: source.report, lifetime: lifetime)
+                        nav.reportAccountPhase(phase)
+                    }
+                    .onChange(of: phase) { _, phase in nav.reportAccountPhase(phase) }
                     .modifier(SuperchatCoverMount(ogs: source.ogs, nav: nav, store: .shared))
                     .modifier(GameControlWindowClassHost())
                     .environmentObject(source.ogs)

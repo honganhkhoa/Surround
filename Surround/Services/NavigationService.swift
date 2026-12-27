@@ -303,11 +303,24 @@ struct HomeViewParameters {
 
 class NavigationService: ObservableObject {
     #if MAIN_APP || TESTING
-    /// A dedicated window never replaces its game with an unrelated route.
-    let gameWindow: GameWindowID?
+    /// Settings participates in scene cleanup but cannot display a
+    /// notification's destination. Only a main window owns the tab stacks.
+    enum WindowRole: Equatable {
+        case main, game(GameWindowID), settings
+    }
 
-    init(gameWindow: GameWindowID? = nil) {
-        self.gameWindow = gameWindow
+    let windowRole: WindowRole
+    var gameWindow: GameWindowID? {
+        if case .game(let id) = windowRole { return id }
+        return nil
+    }
+
+    init(windowRole: WindowRole = .main) {
+        self.windowRole = windowRole
+    }
+
+    convenience init(gameWindow: GameWindowID?) {
+        self.init(windowRole: gameWindow.map(WindowRole.game) ?? .main)
     }
 
     var canUseWindowCommands: Bool {
@@ -349,7 +362,7 @@ class NavigationService: ObservableObject {
     /// A failed load or obstructing sheet still needs routing.
     @MainActor
     func displaysGame(_ id: Int) -> Bool {
-        guard gameWindow == nil, canRevealGame else { return false }
+        guard windowRole == .main, canRevealGame else { return false }
         let selected = stack(for: rootView)
         guard let top = selected.path.last else { return false }
         return selected.pages[top]?.game?.ogsID == id
@@ -367,13 +380,26 @@ class NavigationService: ObservableObject {
     /// Only switch tabs to reveal a staged board if it is still on top.
     @MainActor
     func stagedGameTab(_ id: Int) -> RootView? {
-        guard gameWindow == nil, canRevealGame else { return nil }
+        guard windowRole == .main, canRevealGame else { return nil }
         if stack(for: rootView).stagedGameOnTop == id { return rootView }
         return RootView.allCases.first { stack(for: $0).stagedGameOnTop == id }
     }
     #endif
-    /// Withdraws this scene's foreground claim on UIKit disconnect.
-    var accountWindowClosed: (() -> Void)?
+    /// Settings can be the last visible Mac window. It inherits the
+    /// reporting function alone, never the main window's identity.
+    /// Previews and offline windows have no live account to report to.
+    typealias AccountPhaseUpdate = (UUID, ScenePhase?) -> Void
+    private(set) var accountPhaseUpdate: AccountPhaseUpdate?
+
+    func trackAccountVisibility(using update: AccountPhaseUpdate?, lifetime: ViewLifetime) {
+        accountPhaseUpdate = update
+        let id = announcerWindow
+        lifetime.release = { update?(id, nil) }
+    }
+
+    func reportAccountPhase(_ phase: ScenePhase?) {
+        accountPhaseUpdate?(announcerWindow, phase)
+    }
     /// This window in the app-wide announcer (AppAnnouncer.swift), which
     /// speaks and plays haptics once per app, not once per window.
     let announcerWindow = UUID()
@@ -796,7 +822,7 @@ class NavigationService: ObservableObject {
     /// outlive it, and a sheet's did each time (seen on iPadOS 18.6, 26.5
     /// and 27.2).
     func windowClosed() {
-        accountWindowClosed?()
+        reportAccountPhase(nil)
         #if targetEnvironment(macCatalyst)
         if macStore != nil { macStore = nil }
         #endif
@@ -889,6 +915,7 @@ class NavigationService: ObservableObject {
     func placement(forGameLink route: AppRoute) -> GameLinkPlacement {
         guard let id = route.ogsGameID else { return .inTab }
         if let gameWindow { return gameWindow == .game(id) ? .current : .separate }
+        guard windowRole == .main else { return .separate }
         // Settings can send a pick to a window that is showing a sheet
         // or the local demo. The window itself would reject a drop there.
         guard canUseWindowCommands, demoGames.presentation == nil, pendingGameOpen == nil else {
@@ -921,7 +948,7 @@ class NavigationService: ObservableObject {
     /// window. A delivered or queued URL/notification wins even on Home.
     @discardableResult
     func restoreMainWindow(_ bookmark: MainWindowBookmark, account: Int?, hasWaitingRoute: Bool) -> Bool {
-        guard gameWindow == nil, rootView == .home, stack(for: .home).path.isEmpty,
+        guard windowRole == .main, rootView == .home, stack(for: .home).path.isEmpty,
               !hasReceivedExternalRoute, !hasWaitingRoute, pendingGameOpen == nil, heldTap == nil,
               let route = bookmark.route(for: account) else { return false }
         if let id = route.ogsGameID {

@@ -72,6 +72,32 @@ final class AccountSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testSettingsKeepsTheAccountVisibleAfterTheLastMainWindowCloses() {
+        let session = makeSession()
+        let main = session.makeNavigation(), settings = NavigationService(windowRole: .settings)
+        let owner = ViewLifetime(), accessory = ViewLifetime()
+        var transitions: [AccountSession.Change] = []
+        main.trackAccountVisibility(using: { id, phase in
+            if let change = session.update(window: id, phase: phase) { transitions.append(change) }
+        }, lifetime: owner)
+        main.reportAccountPhase(.active)
+        settings.trackAccountVisibility(using: main.accountPhaseUpdate, lifetime: accessory)
+        settings.reportAccountPhase(.active)
+        main.windowClosed()
+        owner.release?()
+        XCTAssertEqual(transitions, [.foreground(firstLaunch: true)])
+
+        settings.reportAccountPhase(.background)
+        XCTAssertEqual(transitions, [.foreground(firstLaunch: true), .background])
+        settings.reportAccountPhase(.active)
+        XCTAssertEqual(transitions.last, .foreground(firstLaunch: false))
+        accessory.release?()
+        settings.windowClosed()
+        XCTAssertEqual(transitions, [.foreground(firstLaunch: true), .background,
+                                     .foreground(firstLaunch: false), .background])
+    }
+
+    @MainActor
     func testSharingAnAccountKeepsWindowNavigationIndependentAndReleasesIt() {
         let session = makeSession()
         let other = session.makeNavigation()

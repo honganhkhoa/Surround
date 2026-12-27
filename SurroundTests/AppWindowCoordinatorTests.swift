@@ -46,6 +46,38 @@ final class AppWindowCoordinatorTests: XCTestCase {
         XCTAssertNil(windows.preferredMainNavigation)
     }
 
+    @MainActor
+    func testOpeningSettingsCannotConsumeAPendingNotificationOrBecomeItsDestination() throws {
+        let focus = AppAnnouncerWindowRegistry()
+        var requests = 0
+        let windows = AppWindowCoordinator(focus: focus) { _ in requests += 1 }
+        let home = NavigationService(), owner = UUID()
+        let settings = NavigationService(windowRole: .settings), accessory = UUID()
+        windows.connect(home, owner: owner) {}
+        windows.disconnect(home.announcerWindow, owner: owner)
+        let first = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 17))
+        let latest = try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 18))
+        windows.open(first)
+        XCTAssertEqual(requests, 1)
+        windows.connect(settings, owner: accessory) { XCTFail("Settings cannot show a game") }
+        focus.update(settings.announcerWindow, owner: accessory, activation: .active, focused: true)
+        windows.deliverWaitingRoute()
+        XCTAssertEqual(windows.waiting, first)
+        XCTAssertNil(windows.preferredMainNavigation)
+        XCTAssertEqual(settings.placement(forGameLink: latest), .separate)
+        windows.open(latest, from: settings)
+        XCTAssertEqual(requests, 1, "An accessory cannot complete a main-window request")
+        XCTAssertEqual(windows.waiting, latest)
+        XCTAssertFalse(settings.hasReceivedExternalRoute)
+        let replacement = NavigationService()
+        windows.connect(replacement, owner: UUID()) {}
+        windows.deliverWaitingRoute()
+        XCTAssertTrue(windows.preferredMainNavigation === replacement)
+        XCTAssertNil(windows.waiting)
+        XCTAssertEqual(replacement.pendingGameOpen?.ogsGameID, 18)
+        XCTAssertNil(settings.pendingGameOpen)
+    }
+
     func testNotificationsNeedTheGameAndNumericIDExpectedByBothSenders() {
         XCTAssertEqual(AppRoute(notification: ["rootView": "home", "ogsGameId": 91]),
                        AppRoute(rootView: .home, ogsGameID: 91))

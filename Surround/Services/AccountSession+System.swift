@@ -111,13 +111,10 @@ final class AccountWindow: ObservableObject {
         ogs = account.session.ogs
         navigation = account.session.makeNavigation(gameWindow: gameWindow)
         navigation.holdNavigationWhileCovered(by: ogs, store: .shared)
-        let id = navigation.announcerWindow
-        let close = { account.update(window: id, phase: nil) }
-        navigation.accountWindowClosed = close
-        lifetime.release = close
+        navigation.trackAccountVisibility(using: account.update, lifetime: lifetime)
     }
 
     func update(_ phase: ScenePhase) {
-        LiveAccount.shared.update(window: navigation.announcerWindow, phase: phase)
+        navigation.reportAccountPhase(phase)
     }
 }
