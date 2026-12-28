@@ -52,7 +52,6 @@ struct HomeView: View {
     #endif
     @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     @Environment(\.surroundAllowsLocalPersistence) private var allowsLocalPersistence
-    @Environment(\.openPlayerProfile) private var openPlayerProfile
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject var nav: NavigationService
     /// With Whole app, Home wears the theme Game Detail shows.
@@ -864,7 +863,7 @@ struct HomeView: View {
                 if NavigationService.usesIPadAccountSheets {
                     nav.main.accountSheet = .profile
                 } else if let user = ogs.user {
-                    openPlayerProfile?(user)
+                    stackRouter.openProfile(user)
                 }
             }
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.accountMenuProfile)

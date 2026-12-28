@@ -1863,6 +1863,44 @@ final class AppRouteTests: XCTestCase {
         }
     }
 
+    /// No route's page gets a closure where its stack makes it
+    /// (`StackHost.destination(for:)`). SwiftUI calls that each time it draws
+    /// the pages again (`PushedPage`), so a page with a closure is a new one
+    /// every time, and the app stopped for seconds as the challenge's form
+    /// opened its time settings. This reads the function's source, where only
+    /// a condition may open a brace, at the end of its line. A method handed
+    /// over by its name, and an object made there, which is a new one every
+    /// time too, are left to review.
+    func testNoRoutesPageIsMadeWithAClosure() throws {
+        // A brace on a line that is no condition, or one with more after it. A
+        // line that begins with `let` goes on with a condition after a comma.
+        let pattern = #"(?m)^(?!\s*(if|let|switch|\} else)\b).*\{|(?<!,\n)^[ \t]*let\b.*\{|\{[ \t]*\S"#
+        for line in ["CustomGameForm(onChallengeCreated: { navigation.remove(.challenge(id)) },",
+                     "               onChooseOpponent: { navigation.openOpponentPicker(for: draft) })",
+                     "UserSelectionView(selection: selection) {",
+                     "let remove = { navigation.remove(.challenge(id)) }", "let remove = {",
+                     "let form = CustomGameForm(draft: draft) {"] {
+            XCTAssertNotNil(line.range(of: pattern, options: .regularExpression), line)
+        }
+        for line in ["switch route {", "    if let draft = navigation.drafts[id] {", "    } else {",
+                     "if let player = navigation.users[playerID],\n   let games = navigation.activeGamesByPlayer[playerID] {",
+                     "ChallengeRouteScreen(navigation: navigation, id: id, draft: draft)"] {
+            XCTAssertNil(line.range(of: pattern, options: .regularExpression), line)
+        }
+        let router = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Surround/Services/StackRouter.swift")
+        guard FileManager.default.isReadableFile(atPath: #filePath) else {
+            throw XCTSkip("The source tree is not readable from this test run.")
+        }
+        let text = try String(contentsOf: router, encoding: .utf8)
+        let start = try XCTUnwrap(text.range(of: "    private func destination(for route: StackRoute) -> some View {\n"))
+        let end = try XCTUnwrap(text.range(of: "\n    }\n", range: start.upperBound..<text.endIndex))
+        let pages = String(text[start.upperBound..<end.lowerBound])
+        XCTAssertTrue(pages.contains("ChallengeRouteScreen("), "This is the function that makes the routes' pages")
+        XCTAssertNil(pages.range(of: pattern, options: .regularExpression),
+                     "A route's page is made with a closure, which can stop the app for seconds. It needs a view of its own that holds only what stays the same, as ChallengeRouteScreen does.")
+    }
+
     /// No view writes the window's record of where it is, which only the
     /// window (NavigationService.swift) and its stacks (StackRouter.swift)
     /// keep. The compiler sees to most of it: no other file can write the
@@ -1870,11 +1908,13 @@ final class AppRouteTests: XCTestCase {
     /// app's sources for the rest. No other file takes a tab's stack from the
     /// window, which would let one tab's views take another's screens away.
     /// None links by value to what may be a game's route, which SwiftUI would
-    /// push with no page. And none names the window's reset, its game slots
-    /// or Game history's flag, the second record that went
-    /// (`NavigationTwinTests`). Detours no pattern finds, such as a bare
-    /// reference to `stack(for:)`, are left to review: none exists, and each
-    /// would be deliberate.
+    /// push with no page. None pushes a page by SwiftUI's own flag or item, or
+    /// by its own link with a view: `appNavigationDestination` and
+    /// `AppNavigationLink` spare the app a freeze (`PushedPage`). And none
+    /// names the window's reset, its game slots or Game history's flag, the
+    /// second record that went (`NavigationTwinTests`). Detours no pattern
+    /// finds, such as a bare reference to `stack(for:)`, are left to review:
+    /// none exists, and each would be deliberate.
     @MainActor
     func testNoViewWritesTheNavigationRecord() throws {
         typealias Name = (pattern: String, what: String, finds: [String], passes: [String])
@@ -1888,6 +1928,20 @@ final class AppRouteTests: XCTestCase {
              ["NavigationLink(value: StackRoute.homeGame) {", "NavigationLink(value: StackRoute.game(5)) {",
               "NavigationLink(\"Game\", value: route)", "NavigationLink(\n    value: StackRoute.waitingGamesToo) {"],
              ["NavigationLink(value: StackRoute.waitingGames) {", "AppNavigationLink(destination: ThanksView()) {"]),
+            // Without a `value:` between its own brackets.
+            (#"\bNavigationLink\s*(\{|\((?!(?:[^(){}]|\((?:[^(){}]|\([^(){}]*\))*\))*?\bvalue\s*:))"#,
+             "pushes a page by SwiftUI's own link, which can stop the app for seconds, not by AppNavigationLink",
+             ["NavigationLink {", "NavigationLink(destination: ThanksView()) {", "NavigationLink(\"Thanks\") {",
+              "NavigationLink(\"Thanks\", destination: ThanksView())\nNavigationLink(value: StackRoute.waitingGames) {"],
+             ["NavigationLink(value: StackRoute.waitingGames) {",
+              "NavigationLink(String(localized: \"Waiting\"), value: StackRoute.waitingGames)",
+              "NavigationLink(\"Waiting (\\(count))\", value: StackRoute.waitingGames)",
+              "AppNavigationLink {", "AppNavigationLink(destination: ThanksView()) {"]),
+            (#"\bnavigationDestination\s*\(\s*(isPresented|item)\s*:"#,
+             "pushes a page by SwiftUI's own flag or item, which can stop the app for seconds, not by appNavigationDestination",
+             [".navigationDestination(isPresented: $showsTiers) {", "navigationDestination(\n    isPresented: $showsTiers",
+              ".navigationDestination(item: $shownTheme) { theme in"],
+             [".appNavigationDestination(isPresented: $showsTiers) {", ".navigationDestination(for: StackRoute.self) { route in"]),
             (#"\bnavigationResetID\b"#, "names the window's reset", ["nav.navigationResetID"], []),
             (#"\b(home|publicGames|gameHistory)\.activeGame|\$(home|publicGames|gameHistory)\b[^\n]*\bactiveGame"#,
              "names one of the window's game slots",
@@ -1920,7 +1974,7 @@ final class AppRouteTests: XCTestCase {
         XCTAssertGreaterThan(sources.count, 100, "The scan found the app's sources")
         for source in sources {
             for name in names where source.text.range(of: name.pattern, options: .regularExpression) != nil {
-                XCTFail("\(source.name) \(name.what). Only the window and its stacks may.")
+                XCTFail("\(source.name) \(name.what). Only NavigationService.swift and StackRouter.swift may.")
             }
         }
     }

@@ -1399,7 +1399,9 @@ struct AppVerticalToolbarGroup<Content: View>: ToolbarContent {
 }
 
 /// Direct-view pushes need the same content layout as the stack's routed pushes.
-/// Use a value-based NavigationLink for StackRoute, or this wrapper for views.
+/// Use a value-based NavigationLink for StackRoute, or this wrapper for views:
+/// SwiftUI's own link with a view can also stop the app for seconds as its page
+/// opens (`PushedPage`).
 /// Never link to a game's route by its value: SwiftUI would push it with no
 /// page. A game comes with its page, through `StackRouter.openGame(_:using:)`
 /// or the window.
@@ -1420,12 +1422,7 @@ struct AppNavigationLink<Label: View, Destination: View>: View {
 
     var body: some View {
         NavigationLink {
-            destination()
-                // A pushed screen has no line under its title, though it
-                // was built inside the root.
-                .environment(\.sceneTitleConnectionLine, nil)
-                .activityCustomBar(.pushed)
-                .modifier(AppNavigationContentLayout())
+            PushedPage(destination())
         } label: {
             label
         }
@@ -1435,16 +1432,58 @@ struct AppNavigationLink<Label: View, Destination: View>: View {
 extension View {
     /// Boolean destinations have their own navigation content host, independent
     /// of the root and StackRoute destination builder of a stack (`StackHost`).
+    /// SwiftUI's own modifier can also stop the app for seconds as the page
+    /// opens (`PushedPage`).
     func appNavigationDestination<Destination: View>(
         isPresented: Binding<Bool>,
         @ViewBuilder destination: @escaping () -> Destination
     ) -> some View {
         navigationDestination(isPresented: isPresented) {
-            destination()
-                .environment(\.sceneTitleConnectionLine, nil)
-                .activityCustomBar(.pushed)
-                .modifier(AppNavigationContentLayout())
+            PushedPage(destination())
         }
+    }
+}
+
+/// The page of a link or a Boolean push, handed to SwiftUI behind one
+/// reference.
+///
+/// Until SwiftUI has worked out, in the background, how to compare the page's
+/// types, it compares copies of the page byte by byte, and two copies can then
+/// look different though nothing has changed. After such a push SwiftUI drew
+/// the new page, and those below it that were pushed the same way or by an
+/// item, again and again until that work was done: the app stood still for
+/// seconds (seen on iOS 18, 26 and 27, for example as the demo game's Unlock
+/// page, All themes or a theme's page opened). A reference is the same in
+/// every copy.
+///
+/// The view that pushes makes a new one each time its own body runs, so its
+/// body must not run each time SwiftUI draws the pages again. It did in the
+/// challenge form, which its route's closure made with closures of its own
+/// (`ChallengeRouteScreen`). On iOS 18 it did in the theme row too, which had
+/// a binding made of closures (`SurroundTheme.storedBinding`), and, in a Debug
+/// build, in the signed-out Home, which read a closure from the environment.
+private struct PushedPage<Page: View>: View {
+    private final class Box {
+        let page: Page
+
+        init(_ page: Page) {
+            self.page = page
+        }
+    }
+
+    private let box: Box
+
+    init(_ page: Page) {
+        box = Box(page)
+    }
+
+    var body: some View {
+        box.page
+            // A pushed screen has no line under its title, though it was
+            // built inside the root.
+            .environment(\.sceneTitleConnectionLine, nil)
+            .activityCustomBar(.pushed)
+            .modifier(AppNavigationContentLayout())
     }
 }
 
@@ -1691,11 +1730,7 @@ private struct StackHost<Content: View>: View {
             }
         case .challenge(let id):
             if let draft = navigation.drafts[id] {
-                CustomGameForm(onChallengeCreated: { navigation.remove(.challenge(id)) },
-                               draft: draft,
-                               onChooseOpponent: { navigation.openOpponentPicker(for: draft) })
-                    .navigationTitle("Challenge")
-                    .navigationBarTitleDisplayMode(.inline)
+                ChallengeRouteScreen(navigation: navigation, id: id, draft: draft)
             }
         case .opponentPicker(let id):
             if let selection = navigation.selections[id] {
@@ -1706,6 +1741,26 @@ private struct StackHost<Content: View>: View {
         case .activityItem(let itemID):
             ActivityItemCard(itemID: itemID)
         }
+    }
+}
+
+/// A challenge's form as a route's page. SwiftUI calls
+/// `StackHost.destination(for:)` each time it draws the pages again
+/// (`PushedPage`). The form takes closures, so made there it was a new one
+/// every time, with new links to its time and rules settings, and the app
+/// stopped for seconds as one of them opened. This holds only what stays the
+/// same.
+private struct ChallengeRouteScreen: View {
+    let navigation: StackRouter
+    let id: UUID
+    let draft: ChallengeDraft
+
+    var body: some View {
+        CustomGameForm(onChallengeCreated: { navigation.remove(.challenge(id)) },
+                       draft: draft,
+                       onChooseOpponent: { navigation.openOpponentPicker(for: draft) })
+            .navigationTitle("Challenge")
+            .navigationBarTitleDisplayMode(.inline)
     }
 }
 
