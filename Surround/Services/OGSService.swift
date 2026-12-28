@@ -1817,7 +1817,11 @@ class OGSService: ObservableObject {
             usesSurroundOverviewService: OGSEnvironment.current.hasCompanionService,
             enablesAppSideEffects: true,
             setApplicationBadge: { count in
-                #if MAIN_APP
+                #if SURROUND_MAC_PUSH_TEST && MAIN_APP
+                UNUserNotificationCenter.current().setBadgeCount(count) { error in
+                    MacPushTest.report(error == nil ? "badge-set" : "badge-error", number: count)
+                }
+                #elseif MAIN_APP
                 UNUserNotificationCenter.current().setBadgeCount(count)
                 #endif
             },

@@ -478,6 +478,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
                 #if SURROUND_MAC_PUSH_TEST && MAIN_APP
                 MacPushTest.report(granted ? "allowed" : "denied")
+                UNUserNotificationCenter.current().getNotificationSettings { settings in
+                    MacPushTest.report(settings.badgeSetting == .enabled ? "badge-enabled" : "badge-disabled")
+                    MacPushTest.report(settings.alertSetting == .enabled ? "alerts-enabled" : "alerts-disabled")
+                }
                 #endif
                 if granted {
                     DispatchQueue.main.async {
@@ -517,7 +521,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
             let notice = MacGameNotice(route: route, focusedWindow: navigation?.windowRole,
                                        notificationsEnabled: userDefaults[.notificationEnabled] == true)
             #if SURROUND_MAC_PUSH_TEST && MAIN_APP
-            MacPushTest.report(notice == .banner ? "banner" : "quiet", game: route?.ogsGameID)
+            MacPushTest.report(notice == .banner ? "banner" : "quiet", number: route?.ogsGameID)
             #endif
             // The shared account owns the current Dock badge and sounds.
             // Only a click can switch windows or navigate away.
@@ -540,7 +544,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         DispatchQueue.main.async {
             AppWindowCoordinator.shared.open(route)
             #if SURROUND_MAC_PUSH_TEST && MAIN_APP
-            MacPushTest.report("opened", game: route.ogsGameID)
+            MacPushTest.report("opened", number: route.ogsGameID)
             #endif
             completionHandler()
         }
