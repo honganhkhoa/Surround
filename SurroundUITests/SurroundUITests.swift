@@ -2679,13 +2679,17 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         app.typeKey("l", modifierFlags: [.command, .option])
         let input = app.textFields[id.gameChatInput].firstMatch
         XCTAssertTrue(input.exists(within: 5))
-        app.typeText("ab")
+        // A spelling suggestion for a partial word can consume the first
+        // arrow. Digits let us check the insertion point with autocorrect on.
+        app.typeText("12")
+        XCTAssertTrue(pollUntil(timeout: 5) { input.value as? String == "12" })
         app.typeKey("l", modifierFlags: [.command])
         XCTAssertFalse(app.textFields["game.coordinate.field"].firstMatch.exists)
         app.typeKey(.leftArrow, modifierFlags: [])
-        app.typeText("c")
-        XCTAssertTrue(pollUntil(timeout: 5) { input.value as? String == "acb" })
+        app.typeText("3")
+        let insertedAtCaret = pollUntil(timeout: 5) { input.value as? String == "132" }
         XCTAssertEqual(board.value as? String, previous, "Chat editing owns the arrow keys.")
+        XCTAssertTrue(insertedAtCaret, "Expected 132 after moving left in chat, got \(String(describing: input.value))")
         app.typeKey("c", modifierFlags: [.command, .option])
         XCTAssertTrue(pollUntil(timeout: 5) { !input.exists })
         app.typeKey(.rightArrow, modifierFlags: [])
