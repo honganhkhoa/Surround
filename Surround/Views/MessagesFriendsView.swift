@@ -471,7 +471,7 @@ struct MessagesPlayerSearchResults: View {
         .background(MessagesStyle.canvas)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.screenMessages)
-        .task(id: identity) {
+        .messagesPlayerSearchTask(id: identity) {
             await search(identity: identity)
         }
     }
