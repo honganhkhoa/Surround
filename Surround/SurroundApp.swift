@@ -499,6 +499,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         MacPushTest.report("registration-failed")
     }
+
+    func applicationWillTerminate(_ application: UIApplication) {
+        // A notification launch rebuilds the fixture from the signed bundle.
+        // Discard the temporary companion login and cached test games.
+        userDefaults.removePersistentDomain(forName: userDefaultsSuite)
+    }
     #endif
     
     #if targetEnvironment(macCatalyst)
