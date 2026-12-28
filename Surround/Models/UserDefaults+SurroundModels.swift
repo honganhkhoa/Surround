@@ -9,7 +9,39 @@ import Foundation
 import Combine
 import SwiftUI
 
-#if OGS_BETA
+#if SURROUND_MAC_PUSH_TEST && MAIN_APP
+let userDefaultsSuite = "com.honganhkhoa.Surround.Beta.LocalPushTest"
+
+/// The signed Beta Debug fixture has its own account and preferences.
+/// An ordinary Beta build never reads this configuration.
+enum MacPushTest {
+    static let fixture: [String: Any] = {
+        guard Bundle.main.bundleIdentifier == "com.honganhkhoa.Surround.Beta",
+              let fixture = Bundle.main.infoDictionary?["SurroundMacPushTest"] as? [String: Any],
+              let expires = fixture["expires"] as? Double, Date().timeIntervalSince1970 < expires,
+              SurroundService.isProductionEnvironment() == false else {
+            fatalError("The Mac push test requires a current fixture and sandbox signing.")
+        }
+        return fixture
+    }()
+
+    static func preferences() -> UserDefaults {
+        guard let defaults = UserDefaults(suiteName: userDefaultsSuite),
+              let config = fixture["config"] as? Data,
+              let account = try? JSONDecoder().decode(OGSUIConfig.self, from: config),
+              let session = fixture["session"] as? String, !session.isEmpty,
+              let csrf = account.csrfToken, !csrf.isEmpty, account.user.anonymous == false else {
+            fatalError("The Mac push test needs its own signed-in fixture account.")
+        }
+        defaults.removePersistentDomain(forName: userDefaultsSuite)
+        defaults[.ogsUIConfig] = account
+        defaults[.ogsSessionId] = session
+        defaults[.ogsCsrfCookie] = csrf
+        defaults[.notificationEnabled] = true
+        return defaults
+    }
+}
+#elseif OGS_BETA
 let userDefaultsSuite = "group.com.honganhkhoa.Surround.Beta"
 #else
 let userDefaultsSuite = "group.com.honganhkhoa.Surround"
@@ -21,6 +53,9 @@ enum SurroundWidgetContract {
 }
 
 private func makeSurroundUserDefaults() -> UserDefaults {
+    #if SURROUND_MAC_PUSH_TEST && MAIN_APP
+    return MacPushTest.preferences()
+    #else
     #if DEBUG && MAIN_APP
     if SurroundUITestContract.isEnabled {
         let suiteName = SurroundUITestContract.preferencesSuite
@@ -57,6 +92,7 @@ private func makeSurroundUserDefaults() -> UserDefaults {
     ThemeNews.seedIfNeeded(defaults, inUseBefore: ThemeNews.wasInUse(defaults, suiteName: userDefaultsSuite))
     #endif
     return defaults
+    #endif
 }
 
 let userDefaults = makeSurroundUserDefaults()

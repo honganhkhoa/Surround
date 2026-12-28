@@ -775,7 +775,8 @@ final class OGSServiceIsolationTests: XCTestCase {
     /// The push notification test's servers are on this Mac or not used.
     func testThePushTestServersAreOnThisMacOnly() {
         XCTAssertEqual(LocalPushTestServers.address("http://127.0.0.1:8123")?.port, 8123)
-        for other in [nil, "", "http://127.0.0.1", "https://127.0.0.1:8123", "http://127.0.0.1:8123/", "http://127.0.0.1:8123/path",
+        for other in [nil, "", "http://127.0.0.1", "http://127.0.0.1:0", "http://127.0.0.1:65536",
+                      "https://127.0.0.1:8123", "http://127.0.0.1:8123/", "http://127.0.0.1:8123/path",
                       "http://name@127.0.0.1:8123", "http://127.0.0.1.example.com:8123", "http://example.com:8123", "https://online-go.com"] {
             XCTAssertNil(LocalPushTestServers.address(other), other ?? "nil")
         }

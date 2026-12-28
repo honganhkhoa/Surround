@@ -87,13 +87,14 @@ class SurroundService: NSObject, ObservableObject {
     }()
     #endif
 
-    /// Production OGS and the paired simulator servers each have their own companion.
+    /// Production OGS and the paired push-test servers each have their own companion.
     private static var isAvailableForCurrentOGSEnvironment: Bool {
         OGSEnvironment.current.hasCompanionService
     }
     
-//    static let sgsRoot = "http://192.168.1.118:8000"
-    #if DEBUG && targetEnvironment(simulator) && !OGS_BETA
+    #if SURROUND_MAC_PUSH_TEST && MAIN_APP
+    static let sgsRoot = LocalPushTestServers.saved.companion!.absoluteString
+    #elseif DEBUG && targetEnvironment(simulator) && !OGS_BETA
     static let sgsRoot = LocalPushTestServers.saved.companion?.absoluteString ?? "https://surround.honganhkhoa.com"
     #else
     static let sgsRoot = "https://surround.honganhkhoa.com"
@@ -134,6 +135,7 @@ class SurroundService: NSObject, ObservableObject {
             }
         }
         #endif
+        #if !(SURROUND_MAC_PUSH_TEST && MAIN_APP)
         if allowsRemoteActivity {
             transactionUpdatesTask = observeTransactionUpdates()
             #if MAIN_APP
@@ -147,6 +149,7 @@ class SurroundService: NSObject, ObservableObject {
             }
             #endif
         }
+        #endif
     }
     
     /// Use the signed Mac value first. Some builds also carry the iOS
@@ -277,10 +280,15 @@ class SurroundService: NSObject, ObservableObject {
                 parameters["ogsCsrfCookie"] = ogsCsrfCookie
             }
             Task { @MainActor in
+                #if SURROUND_MAC_PUSH_TEST && MAIN_APP
+                // Fixture accounts never read or forward this Mac's purchases.
+                let parametersWithStoreKit2Data = parameters
+                #else
                 var parametersWithStoreKit2Data = parameters
                 if let renewalInfo = await self.supporterRenewalInfoJSONString() {
                     parametersWithStoreKit2Data["renewalInfo"] = renewalInfo
                 }
+                #endif
                 guard stillCurrent(), userDefaults[.notificationEnabled] == true else { finish(); return }
                 AF.request(
                     "\(self.sgsRoot)/register",

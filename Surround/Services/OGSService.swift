@@ -245,10 +245,10 @@ struct OGSEnvironment: Equatable {
     static let beta = OGSEnvironment(rootURL: URL(string: "https://beta.online-go.com")!)
 
     /// The environment selected by the active app build configuration.
-    #if OGS_BETA
-    static let current = beta
-    #elseif DEBUG && targetEnvironment(simulator)
+    #if (DEBUG && targetEnvironment(simulator) && !OGS_BETA) || (SURROUND_MAC_PUSH_TEST && MAIN_APP)
     static let current = LocalPushTestServers.saved.environment
+    #elseif OGS_BETA
+    static let current = beta
     #else
     static let current = production
     #endif
@@ -258,7 +258,7 @@ struct OGSEnvironment: Equatable {
     /// the stand-in that the push notification test runs beside its own
     /// companion server.
     var hasCompanionService: Bool {
-        #if DEBUG && targetEnvironment(simulator) && !OGS_BETA
+        #if (DEBUG && targetEnvironment(simulator) && !OGS_BETA) || (SURROUND_MAC_PUSH_TEST && MAIN_APP)
         return LocalPushTestServers.saved.hasCompanionService(for: self)
         #else
         return self == .production
@@ -279,12 +279,11 @@ struct OGSEnvironment: Equatable {
     }
 }
 
-#if DEBUG && targetEnvironment(simulator) && !OGS_BETA
+#if (DEBUG && targetEnvironment(simulator) && !OGS_BETA) || (SURROUND_MAC_PUSH_TEST && MAIN_APP)
 /// The servers on this Mac that stand in for OGS and the companion service
-/// while `PushNotificationUITests` runs. The test's runner saves their
-/// addresses in the app group, so that the notification service extension and
-/// a launch from a tapped notification use them too. Debug simulator builds
-/// only, and only addresses on this Mac.
+/// during a push test. The simulator shares them with its notification
+/// extension. A dedicated Mac test build reads them from its signed fixture,
+/// including when a notification launches a new process.
 enum LocalPushTestServers: Equatable {
     /// No address is saved: the real services, as in every other build.
     case unused
@@ -297,10 +296,24 @@ enum LocalPushTestServers: Equatable {
     static let ogsKey = "com.honganhkhoa.Surround.pushTest.ogs"
     static let companionKey = "com.honganhkhoa.Surround.pushTest.companion"
 
+    #if SURROUND_MAC_PUSH_TEST && MAIN_APP
+    #if !DEBUG || !OGS_BETA || !targetEnvironment(macCatalyst)
+    #error("SURROUND_MAC_PUSH_TEST requires a Mac Catalyst Beta Debug app.")
+    #endif
+    static let saved: LocalPushTestServers = {
+        let servers = LocalPushTestServers(ogs: MacPushTest.fixture["ogs"] as? String,
+                                           companion: MacPushTest.fixture["companion"] as? String)
+        guard case let .running(ogs, companion) = servers, ogs != companion else {
+            fatalError("The Mac push test requires two distinct loopback servers.")
+        }
+        return servers
+    }()
+    #else
     static let saved = LocalPushTestServers(
         ogs: userDefaults.string(forKey: ogsKey),
         companion: userDefaults.string(forKey: companionKey)
     )
+    #endif
 
     init(ogs: String?, companion: String?) {
         if ogs == nil, companion == nil {
@@ -335,7 +348,8 @@ enum LocalPushTestServers: Equatable {
     static func address(_ string: String?) -> URL? {
         guard let string, let components = URLComponents(string: string),
               components.scheme == "http", components.host == "127.0.0.1",
-              let port = components.port, components.string == "http://127.0.0.1:\(port)" else { return nil }
+              let port = components.port, (1...65535).contains(port),
+              components.string == "http://127.0.0.1:\(port)" else { return nil }
         return components.url
     }
 }
@@ -362,11 +376,15 @@ final class AlamofireOGSHTTPClient: OGSHTTPClient {
     let session: Session
     let cookieStorage: HTTPCookieStorage?
 
+    #if SURROUND_MAC_PUSH_TEST && MAIN_APP
+    static let shared = isolated()
+    #else
     /// Preserves the app's existing shared-session and persistent-cookie behavior.
     static let shared = AlamofireOGSHTTPClient(
         session: .default,
         cookieStorage: Session.default.sessionConfiguration.httpCookieStorage
     )
+    #endif
 
     init(session: Session, cookieStorage: HTTPCookieStorage?) {
         self.session = session
@@ -7722,7 +7740,11 @@ class OGSService: ObservableObject {
 /// filesystem overhead and unrelated files. Payloads larger than the budget are
 /// not stored and leave existing entries intact. Reads do not refresh dates.
 final class FinishedGameCache {
+    #if SURROUND_MAC_PUSH_TEST && MAIN_APP
+    static let shared = FinishedGameCache(directoryURL: nil)
+    #else
     static let shared = FinishedGameCache()
+    #endif
 
     /// Serializes payload reads, writes, pruning, and deletion. Generation and
     /// advisory existence checks do not wait for these potentially long operations.
