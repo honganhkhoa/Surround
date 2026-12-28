@@ -1131,6 +1131,7 @@ class OGSService: ObservableObject {
     private let remoteSettingStore: OGSRemoteSetting
     private let usesSurroundOverviewService: Bool
     private let enablesAppSideEffects: Bool
+    private let setApplicationBadge: (Int) -> Void
     private let startsTimers: Bool
 
     private let ogsWebsocket: OGSWebsocketProtocol
@@ -1734,11 +1735,9 @@ class OGSService: ObservableObject {
             ($0.ogsID ?? .max) < ($1.ogsID ?? .max)
         }
         
-        #if MAIN_APP
-        if enablesAppSideEffects {
-            UNUserNotificationCenter.current().setBadgeCount(self.sortedActiveCorrespondenceGamesOnUserTurn.count)
-        }
-        #endif
+        // A push can change the Dock or Home Screen between refreshes,
+        // even when our own count hasn't changed. Reapply it each time.
+        setApplicationBadge(sortedActiveCorrespondenceGamesOnUserTurn.count)
     }
     
     private func apply(_ state: BootstrapState) {
@@ -1817,6 +1816,11 @@ class OGSService: ObservableObject {
             connectsAutomatically: true,
             usesSurroundOverviewService: OGSEnvironment.current.hasCompanionService,
             enablesAppSideEffects: true,
+            setApplicationBadge: { count in
+                #if MAIN_APP
+                UNUserNotificationCenter.current().setBadgeCount(count)
+                #endif
+            },
             startsTimers: true,
             installsObservers: true,
             remoteSettings: .shared,
@@ -1869,8 +1873,10 @@ class OGSService: ObservableObject {
     ///     private Surround companion service. Keep this false for OGS-only
     ///     tests so requests go directly to the selected environment.
     ///   - enablesAppSideEffects: Enables app-global behavior such as device
-    ///     registration, widgets, badges, and remote-setting synchronization.
+    ///     registration, widgets, and remote-setting synchronization.
     ///     Tests should keep this false.
+    ///   - setApplicationBadge: The shared live account writes to the system.
+    ///     Isolated clients can observe the counts without touching the Dock.
     ///   - startsTimers: Subscribes to the app clock timer to continuously
     ///     update live game clocks. Deterministic tests normally keep this
     ///     false and drive clock inputs themselves.
@@ -1893,6 +1899,7 @@ class OGSService: ObservableObject {
         connectsAutomatically: Bool = true,
         usesSurroundOverviewService: Bool = false,
         enablesAppSideEffects: Bool = false,
+        setApplicationBadge: @escaping (Int) -> Void = { _ in },
         startsTimers: Bool = false,
         installsObservers: Bool = true,
         gameResynchronizationTimeout: TimeInterval = 15,
@@ -1922,6 +1929,7 @@ class OGSService: ObservableObject {
         self.ogsWebsocket = ogsWebsocket
         self.usesSurroundOverviewService = usesSurroundOverviewService
         self.enablesAppSideEffects = enablesAppSideEffects
+        self.setApplicationBadge = setApplicationBadge
         self.startsTimers = startsTimers
 
         if initialState == nil {

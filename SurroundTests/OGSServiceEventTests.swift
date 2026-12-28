@@ -3325,6 +3325,55 @@ final class OGSServiceEventTests: XCTestCase {
         XCTAssertEqual(service.unclassifiedActiveGames.compactMap(\.ogsID), [326])
     }
 
+    func testApplicationBadgeRestoresTheCorrespondenceCountAfterEachOverviewAndClearsOnLogout() throws {
+        var badges = [Int]()
+        let service = makeService(socket: FakeWebsocket(), setApplicationBadge: { badges.append($0) })
+        let players = try makeEmptyGameData(id: 100).players
+        service.ogsUIConfig = try makeUIConfig(jwt: "test", userID: players.black.id)
+        service.user = players.black
+        badges.removeAll()
+        let live = try makeOverviewGameData(id: 101, speed: "live", currentPlayerID: players.black.id)
+        let mine = try makeOverviewGameData(id: 102, speed: "correspondence", currentPlayerID: players.black.id)
+        let theirs = try makeOverviewGameData(id: 103, speed: "correspondence", currentPlayerID: players.white.id)
+        let mixed = ["active_games": [live, mine, theirs]]
+        service.processOverview(overview: mixed)
+        // A delivered notification can set a different count between two
+        // identical overviews. The app must restore its count both times.
+        service.processOverview(overview: mixed)
+        service.processOverview(overview: ["active_games": [live, theirs]])
+        service.processOverview(overview: mixed)
+        service.logout()
+        XCTAssertEqual(badges, [1, 1, 0, 1, 0])
+    }
+
+    func testApplicationBadgeUsesScoreAcceptanceEvenWhenTheClockPointsElsewhere() throws {
+        var badges = [Int]()
+        let service = makeService(socket: FakeWebsocket(), setApplicationBadge: { badges.append($0) })
+        let players = try makeEmptyGameData(id: 100).players
+        service.user = players.black
+        func scoring(_ id: Int, clock: Int, accepted: String?) throws -> [String: Any] {
+            var row = try makeOverviewGameData(id: id, speed: "correspondence", currentPlayerID: clock)
+            var game = try XCTUnwrap(row["json"] as? [String: Any])
+            var seats = try XCTUnwrap(game["players"] as? [String: Any])
+            var black = try XCTUnwrap(seats["black"] as? [String: Any])
+            black["accepted_stones"] = accepted
+            seats["black"] = black
+            game["players"] = seats
+            game["phase"] = "stone removal"
+            game["removed"] = "aa"
+            row["json"] = game
+            row["phase"] = "stone removal"
+            return row
+        }
+        let review = try scoring(112, clock: players.white.id, accepted: nil)
+        let accepted = try scoring(113, clock: players.black.id, accepted: "aa")
+        let changed = try scoring(114, clock: players.white.id, accepted: "bb")
+        service.processOverview(overview: ["active_games": [review, accepted, changed]])
+        XCTAssertEqual(Set(service.sortedActiveCorrespondenceGamesOnUserTurn.compactMap(\.ogsID)), [112, 114])
+        service.processOverview(overview: ["active_games": [accepted]])
+        XCTAssertEqual(badges, [2, 0])
+    }
+
     func testOverviewSortsTiedCorrespondenceGamesByGameID() throws {
         let socket = FakeWebsocket()
         let service = makeService(socket: socket, installsObservers: false)
@@ -7566,6 +7615,7 @@ final class OGSServiceEventTests: XCTestCase {
         urlProtocolClass: AnyClass = RejectingURLProtocol.self,
         eventMonitors: [EventMonitor] = [],
         installsObservers: Bool = false,
+        setApplicationBadge: @escaping (Int) -> Void = { _ in },
         gameResynchronizationTimeout: TimeInterval = 15,
         conditionalMoveSubmissionTimeout: TimeInterval = 10,
         automatchReconciliationTimeout: TimeInterval = 5,
@@ -7601,6 +7651,7 @@ final class OGSServiceEventTests: XCTestCase {
             connectsAutomatically: false,
             usesSurroundOverviewService: false,
             enablesAppSideEffects: false,
+            setApplicationBadge: setApplicationBadge,
             startsTimers: false,
             installsObservers: installsObservers,
             gameResynchronizationTimeout: gameResynchronizationTimeout,
