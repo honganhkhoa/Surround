@@ -1513,7 +1513,8 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
     }
 
     func testPlayerSearchProfileBackAndMessageOnlyActions() {
-        let app = launchMessages()
+        let app = launchMessages(additionalLaunchArguments: isFullSizeIPadJob
+            ? [SurroundUITestContract.messagesSearchProbeLaunchArgument] : [])
         let wide = usesColumns(in: app)
         let bounds = wide ? assertWideRoot(in: app) : nil
         assertDefaultFriendsStrip(in: app)
@@ -2117,11 +2118,23 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
     private func visibleElement(_ identifier: String, in app: XCUIApplication,
                                 matching type: XCUIElement.ElementType = .button) -> XCUIElement {
         var found: XCUIElement?
-        XCTAssertTrue(waitForCondition {
+        let appeared = waitForCondition {
             found = app.descendants(matching: type).matching(identifier: identifier)
                 .allElementsBoundByIndex.first(where: { $0.isHittable })
             return found != nil
-        }, "Expected a usable \(identifier) on the visible destination.")
+        }
+        // Capture the indicator before the assertion ends the journey. Friends
+        // and invitations share this spinner with player search.
+        if !appeared, identifier.hasPrefix("messages.search."),
+           app.launchArguments.contains(SurroundUITestContract.messagesSearchProbeLaunchArgument) {
+            let status = app.activityIndicators.matching(identifier: "messages.loadingStatus").firstMatch
+            let label = listedSnapshot(of: status)?.label ?? "Loading indicator unavailable"
+            let attachment = XCTAttachment(string: label)
+            attachment.name = "Messages search loading status"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        XCTAssertTrue(appeared, "Expected a usable \(identifier) on the visible destination.")
         return found ?? query(identifier, in: app)
     }
 

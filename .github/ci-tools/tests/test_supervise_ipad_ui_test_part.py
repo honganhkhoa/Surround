@@ -4469,6 +4469,29 @@ class SupervisorProcessTests(unittest.TestCase):
     def springboard_calls(self):
         return [call for call in self.calls("xcrun.jsonl") if call[-1] == supervise.SPRINGBOARD_LOG_PREDICATE]
 
+    def test_failed_player_search_keeps_the_trace_and_warning_in_the_one_step_read(self):
+        selector = "SurroundUITests/MessagesNavigationUITests/testPlayerSearchProfileBackAndMessageOnlyActions"
+        failure = "XCTAssertTrue failed - Expected a usable messages.search.profile.429553 on the visible destination."
+        summary = dict(ASSERTION_SUMMARY, testFailures=[{
+            "targetName": "SurroundUITests", "testIdentifierString": selector.split("/", 1)[1] + "()",
+            "failureText": failure}])
+        console = result_lines(selector, "failed", CANCELLED_TOUCH_START_PRINTED, "error: {} : " + failure)
+        trace = dict(xctest_line(CANCELLED_AT, "player search task=4 start length=3"),
+                     subsystem="com.honganhkhoa.Surround", category="KeyboardInvestigation")
+        warning = dict(xctest_line(CANCELLED_AT, "onChange(of: SearchIdentity) action tried to update multiple times per frame."),
+                       subsystem="com.apple.SwiftUI", category="Invalid Configuration")
+        lines = pace_log(trace, warning)
+        (self.root / "step-log.ndjson").write_text(lines)
+        result = self.run_supervisor({"first": {"exit": 65, "summary": summary, "console": console}})
+        self.assertEqual(result.returncode, 65, result.stdout)
+        self.assertEqual(len(self.status()["attempts"]), 1)
+        self.assertEqual(len(self.step_log_calls()), 1)
+        predicate = self.step_log_calls()[0][-1]
+        self.assertIn(supervise.STEP_LOG_PREDICATE, predicate)
+        self.assertIn('category == "KeyboardInvestigation"', predicate)
+        self.assertIn('eventMessage CONTAINS "SearchIdentity"', predicate)
+        self.assertEqual((self.diagnostics / "simulator-step-log.ndjson").read_text(), lines)
+
     def test_a_step_reads_its_log_once_and_keeps_the_lines_only_when_it_fails(self):
         self.env["TZ"] = "UTC"  # The console's start times are the runner's, UTC on CI.
         start = datetime(2026, 11, 28, 10, 24, 4, 686000, tzinfo=timezone.utc).timestamp()

@@ -1,6 +1,5 @@
-// The iPhone Activity bar journey. A stalled XCTest idle check can outlive
-// both the keyboard and the transition that dismissed it. Keep the events
-// leading up to the wait, and inspect layers only on the supervisor's signal.
+// The iPhone Activity bar and iPad player search journeys share keyboard
+// and focus events. Only the Activity bar probe listens for layer snapshots.
 #if DEBUG && MAIN_APP
 import OSLog
 import UIKit
@@ -9,11 +8,15 @@ import UIKit
 final class KeyboardIdleProbe: NSObject {
     private static let log = Logger(subsystem: "com.honganhkhoa.Surround", category: "KeyboardInvestigation")
     private static var probe: KeyboardIdleProbe?
+    private static var searchSequence: Int?
 
     static func startIfRequested() {
-        guard probe == nil, SurroundUITestContract.isEnabled,
-              ProcessInfo.processInfo.arguments.contains(SurroundUITestContract.keyboardIdleProbeLaunchArgument)
-        else { return }
+        guard probe == nil, SurroundUITestContract.isEnabled else { return }
+        let arguments = ProcessInfo.processInfo.arguments
+        let snapshots = arguments.contains(SurroundUITestContract.keyboardIdleProbeLaunchArgument)
+        let search = SurroundUITestContract.probesMessagesSearch(in: arguments)
+        guard snapshots || search else { return }
+        if search { searchSequence = 0 }
         let observer = KeyboardIdleProbe()
         probe = observer
         for name in [UIResponder.keyboardWillShowNotification, UIResponder.keyboardDidShowNotification,
@@ -22,6 +25,8 @@ final class KeyboardIdleProbe: NSObject {
             NotificationCenter.default.addObserver(observer, selector: #selector(keyboardChanged(_:)),
                                                    name: name, object: nil)
         }
+        record("started")
+        guard snapshots else { return }
         CFNotificationCenterAddObserver(
             CFNotificationCenterGetDarwinNotifyCenter(), Unmanaged.passUnretained(observer).toOpaque(),
             { _, _, _, _, _ in
@@ -29,7 +34,17 @@ final class KeyboardIdleProbe: NSObject {
             },
             "com.honganhkhoa.Surround.debug.keyboard.snapshot" as CFString, nil, .deliverImmediately
         )
-        record("started")
+    }
+
+    static func nextSearchTask() -> Int? {
+        guard let previous = searchSequence else { return nil }
+        searchSequence = previous + 1
+        return searchSequence
+    }
+
+    static func recordSearch(_ event: @autoclosure () -> String) {
+        guard searchSequence != nil else { return }
+        record("player search \(event())")
     }
 
     static func record(_ event: @autoclosure () -> String) {
