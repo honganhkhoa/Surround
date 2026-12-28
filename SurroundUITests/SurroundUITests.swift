@@ -28,12 +28,13 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
     private func openGameFailureAlert(
         in app: XCUIApplication,
+        timeout: TimeInterval = 10,
         file: StaticString = #filePath,
         line: UInt = #line
     ) -> XCUIElement {
         let alert = app.alerts["Unable to open game"].firstMatch
         let retry = alert.buttons["Retry"].firstMatch
-        let appeared = retry.exists(within: 10)
+        let appeared = retry.exists(within: timeout)
         if !appeared {
             let hierarchy = XCTAttachment(string: app.debugDescription)
             hierarchy.name =
@@ -6157,7 +6158,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
         openGameHistory()
         openLink(to: SurroundUITestContract.widgetRoutingMissingGameID)
-        let failure = openGameFailureAlert(in: app)
+        // On a busy iOS 26 simulator, Home showed “Opening game…” while
+        // History closed. Retry appeared nearly a minute into this wait.
+        let failure = openGameFailureAlert(in: app, timeout: 75)
         XCTAssertFalse(history.exists, "Home's list shows while the link's game is fetched.")
         tap(failure.buttons["Cancel"].firstMatch, description: "Cancel", in: app)
         element(id.screenHome, in: app)
