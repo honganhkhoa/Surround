@@ -2359,11 +2359,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let board = element(id.gameBoard, in: app)
         let original = try XCTUnwrap(board.value as? String)
         let rows = element(id.gameBoard + ".rows", in: app)
-        XCTAssertEqual(rows.elementType, .slider)
+        // Catalyst's AXSlider can appear as Other in XCTest. Check the
+        // separate row control over the board through both reading modes.
+        let rowType = rows.elementType
+        XCTAssertTrue(rowType == .slider || rowType == .other, "Unexpected row control \(rowType)")
+        XCTAssertFalse(rows.frame.isEmpty)
         XCTAssertEqual(rows.frame, board.frame)
         XCTAssertEqual(rows.label, "Go board")
-        XCTAssertTrue(original.contains("19 by 19"))
-        XCTAssertTrue(original.contains("last move at"))
+        XCTAssertEqual(original, "19 by 19, move 185, last move at J13")
         try stageAndClearCoordinate(in: app, on: board)
         app.typeKey("a", modifierFlags: [.command, .option])
         element(id.gameAnalyzeControlBar, in: app)

@@ -183,16 +183,16 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         let problem = app.staticTexts.matching(
             NSPredicate(format: "label == %@ OR value == %@", message, message)
         ).firstMatch
-        tap(cardButton("Accept", in: app), description: "Accept the offline challenge once", in: app)
+        chooseOnHome(homeChallengeButton("Accept", in: app), named: "Accept the offline challenge once", in: app)
         XCTAssertTrue(problem.exists(within: 12))
         XCTAssertFalse(query(game, in: app).exists)
         keepScreenshot("Home challenge – first reply lost", in: app)
         tap(app.buttons["OK"].firstMatch, description: "Acknowledge the missing reply", in: app)
         XCTAssertTrue(waitForAbsence(problem, timeout: stateSettleTimeout))
-        let accept = cardButton("Accept", in: app)
+        let accept = homeChallengeButton("Accept", in: app)
         XCTAssertTrue(accept.isEnabled)
         XCTAssertFalse(query(game, in: app).exists)
-        tap(accept, description: "Retry the fixture challenge after checking Home", in: app)
+        chooseOnHome(accept, named: "Retry the fixture challenge after checking Home", in: app)
         element(game, in: app)
         keepScreenshot("Home challenge – live game after explicit retry", in: app)
     }
@@ -200,8 +200,8 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
     func testHomeAcceptStaysOnHomeForACorrespondenceInvitation() {
         let app = launch(.nothingLeads, actions: .succeed)
         let gameID = FixtureID.acceptedGameID(FixtureID.correspondenceChallengeID)
-        let accept = cardButton("Accept", in: app)
-        tap(accept, description: "Accept a correspondence invitation from Home", in: app)
+        let accept = homeChallengeButton("Accept", in: app)
+        chooseOnHome(accept, named: "Accept a correspondence invitation from Home", in: app)
         element(ID.homeGame(gameID), in: app)
         XCTAssertTrue(waitForAbsence(accept, timeout: stateSettleTimeout))
         element(ID.screenHome, in: app)
@@ -289,7 +289,7 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
                 ID.profileChallengeEntry(FixtureID.usualChallengeID, 851_001), in: app, matching: .button
             )
             for name in ["Accept", "Reject"] {
-                let button = cardButton(name, in: app)
+                let button = homeChallengeButton(name, in: app)
                 if offline {
                     XCTAssertTrue(waitUntilDisabled(button), "\(name) must wait for the window to reconnect")
                     XCTAssertEqual(button.value as? String, reconnecting)
@@ -299,13 +299,17 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
                     #if targetEnvironment(macCatalyst)
                     let summary = button.value as? String ?? ""
                     XCTAssertTrue(summary.contains("CedarWave") && summary.contains("19×19"), summary)
-                    XCTAssertTrue(button.isHittable)
                     #endif
                 }
             }
             XCTAssertTrue(profile.isEnabled)
-            XCTAssertTrue(profile.isHittable)
             keepScreenshot(offline ? "Home challenge while reconnecting" : "Home challenge while connected", in: app)
+            #if targetEnvironment(macCatalyst)
+            click(profile, name: "Open CedarWave’s profile")
+            element(ID.screenPlayerProfile, in: app)
+            #else
+            XCTAssertTrue(profile.isHittable)
+            #endif
             app.terminate()
         }
     }
@@ -492,6 +496,34 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
     private func warning(in app: XCUIApplication) -> XCUIElement {
         query(ID.activityList, in: app).descendants(matching: .any)
             .matching(NSPredicate(format: "label BEGINSWITH %@", "Custom komi")).firstMatch
+    }
+
+    /// Catalyst can report visible buttons inside Home as unhittable.
+    /// Scope the match to the scroll view, then check the actual click point.
+    private func homeChallengeButton(_ label: String, in app: XCUIApplication,
+                                     file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        #if targetEnvironment(macCatalyst)
+        let home = app.scrollViews.matching(identifier: ID.screenHome).firstMatch
+        let buttons = home.buttons.matching(NSPredicate(format: "label == %@", label))
+        let button = buttons.firstMatch
+        XCTAssertTrue(pollUntil(timeout: 10) {
+            buttons.count == 1 && self.hasTappableInteractionPoint(
+                CGVector(dx: 0.5, dy: 0.5), button.frame, in: home.frame
+            )
+        }, "Home shows one visible \(label) button", file: file, line: line)
+        return button
+        #else
+        return cardButton(label, in: app, file: file, line: line)
+        #endif
+    }
+
+    private func chooseOnHome(_ button: XCUIElement, named name: String, in app: XCUIApplication,
+                              file: StaticString = #filePath, line: UInt = #line) {
+        #if targetEnvironment(macCatalyst)
+        click(button, name: name, file: file, line: line)
+        #else
+        tap(button, description: name, in: app, file: file, line: line)
+        #endif
     }
 
     /// A pushed challenge card's own Accept or Reject, which have no
