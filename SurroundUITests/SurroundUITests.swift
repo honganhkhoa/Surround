@@ -2578,7 +2578,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         // Catalyst can report the underlying ScrollView as the row’s
         // hit target. Use its visible center, just as the drag test does.
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
-        let open = requiredMenuButton(id.gameMenuWindow(first), title: "Open in New Window", in: app)
+        // The native context menu can replace the SwiftUI identifier and
+        // expose the command as a title, with no accessibility label.
+        let open = app.menuItems.matching(NSPredicate(
+            format: "identifier == %@ OR title == %@", id.gameMenuWindow(first), "Open in New Window"
+        )).firstMatch
+        XCTAssertTrue(open.exists(within: 10))
         open.click()
         XCTAssertTrue(pollUntil(timeout: 12) { scenes.count == 2 && home.exists && live.exists })
         app.typeKey("a", modifierFlags: [.command, .option])
@@ -2621,8 +2626,13 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(menu.menuItems["Pass…"].firstMatch.isEnabled)
         XCTAssertFalse(menu.menuItems["Submit Move"].firstMatch.isEnabled)
         menu.menuItems["Pass…"].firstMatch.click()
-        let confirmation = app.alerts.firstMatch
+        // The Mac presents this alert as a sheet with a destructive Pass
+        // button. Scope both actions to it so the board's Pass cannot match.
+        let confirmation = app.sheets.containing(NSPredicate(
+            format: "elementType == %lu AND title == %@", XCUIElement.ElementType.button.rawValue, "Dismiss"
+        )).firstMatch
         XCTAssertTrue(confirmation.exists(within: 5))
+        XCTAssertTrue(confirmation.buttons.matching(NSPredicate(format: "title == %@", "Pass")).firstMatch.exists)
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(pollUntil(timeout: 5) { !confirmation.exists })
 
