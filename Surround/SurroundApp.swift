@@ -476,6 +476,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         UNUserNotificationCenter.current().delegate = self
         if OGSEnvironment.current.hasCompanionService, userDefaults[.notificationEnabled] == true {
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
+                #if SURROUND_MAC_PUSH_TEST && MAIN_APP
+                MacPushTest.report(granted ? "allowed" : "denied")
+                #endif
                 if granted {
                     DispatchQueue.main.async {
                         SystemPlatformServices.shared.registerForRemoteNotifications()
@@ -491,6 +494,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         guard !SurroundUITestContract.isEnabled else { return }
         SurroundService.shared.registerDeviceIfLoggedIn(pushToken: deviceToken)
     }
+
+    #if SURROUND_MAC_PUSH_TEST && MAIN_APP
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        MacPushTest.report("registration-failed")
+    }
+    #endif
     
     #if targetEnvironment(macCatalyst)
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
@@ -501,6 +510,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
             let navigation = AppWindowCoordinator.shared.frontmostNavigation
             let notice = MacGameNotice(route: route, focusedWindow: navigation?.windowRole,
                                        notificationsEnabled: userDefaults[.notificationEnabled] == true)
+            #if SURROUND_MAC_PUSH_TEST && MAIN_APP
+            MacPushTest.report(notice == .banner ? "banner" : "quiet", game: route?.ogsGameID)
+            #endif
             // The shared account owns the current Dock badge and sounds.
             // Only a click can switch windows or navigate away.
             completionHandler(notice == .banner ? [.banner, .list] : [])
@@ -521,6 +533,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         }
         DispatchQueue.main.async {
             AppWindowCoordinator.shared.open(route)
+            #if SURROUND_MAC_PUSH_TEST && MAIN_APP
+            MacPushTest.report("opened", game: route.ogsGameID)
+            #endif
             completionHandler()
         }
     }

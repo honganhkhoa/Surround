@@ -15,6 +15,18 @@ let userDefaultsSuite = "com.honganhkhoa.Surround.Beta.LocalPushTest"
 /// The signed Beta Debug fixture has its own account and preferences.
 /// An ordinary Beta build never reads this configuration.
 enum MacPushTest {
+    /// Prove a quiet foreground delivery reached the delegate. Only the
+    /// decision and the fixture game number go to the local test runner.
+    static func report(_ decision: String, game: Int? = nil) {
+        let url = LocalPushTestServers.saved.environment.rootURL
+            .appendingPathComponent("push-test")
+            .appendingPathComponent(decision)
+        let id = URLQueryItem(name: "kind", value: game.map { String($0) })
+        var request = URLRequest(url: url.appending(queryItems: [id]))
+        request.httpMethod = "POST"
+        URLSession.shared.dataTask(with: request).resume()
+    }
+
     static let fixture: [String: Any] = {
         guard Bundle.main.bundleIdentifier == "com.honganhkhoa.Surround.Beta",
               let fixture = Bundle.main.infoDictionary?["SurroundMacPushTest"] as? [String: Any],
