@@ -104,6 +104,7 @@ final class AppRouteTests: XCTestCase {
             gameId: .OGS(40)
         ), in: navigation)
         navigation.main.activity = ActivityRequest(source: .homeSearching, style: .sheet)
+        navigation.home.showingSupporterTiers = true
         navigation.home.showingNewGameView = true
         navigation.home.showingPreferredSettings = true
         navigation.home.showingSettings = true
@@ -116,6 +117,7 @@ final class AppRouteTests: XCTestCase {
 
         XCTAssertEqual(navigation.rootView, .home)
         XCTAssertNil(navigation.main.activity, "A link closes the Activity list.")
+        XCTAssertFalse(navigation.home.showingSupporterTiers)
         XCTAssertFalse(navigation.home.showingNewGameView)
         XCTAssertFalse(navigation.home.showingPreferredSettings)
         XCTAssertFalse(navigation.home.showingSettings)
@@ -503,6 +505,7 @@ final class AppRouteTests: XCTestCase {
         ))
         navigation.openActivity(source: .activityBar, anchor: CGRect(x: 100, y: 60, width: 120, height: 44),
                                 horizontalSizeClass: .regular)
+        navigation.home.showingSupporterTiers = true
         navigation.home.showingNewGameView = true
         navigation.home.showingPreferredSettings = true
         navigation.home.showingSettings = true
@@ -517,6 +520,7 @@ final class AppRouteTests: XCTestCase {
                        "Home's game takes the place of Game history and its game, in one change.")
         XCTAssertNil(navigation.historysGame)
         XCTAssertNil(navigation.main.activity, "Opening a game closes the Activity list.")
+        XCTAssertFalse(navigation.home.showingSupporterTiers)
         XCTAssertFalse(navigation.home.showingNewGameView)
         XCTAssertFalse(navigation.home.showingPreferredSettings)
         XCTAssertFalse(navigation.home.showingSettings)
@@ -1439,7 +1443,8 @@ final class AppRouteTests: XCTestCase {
     /// A window that closes starts each of its tabs over, and none of its
     /// stacks is active, whether or not its views have gone. The tab stays
     /// selected and Home keeps its game, as the window always kept them for
-    /// when it comes back.
+    /// when it comes back. So does a sheet of Home's, but Preferred Settings
+    /// comes back on its list.
     @MainActor
     func testAWindowThatClosesStartsItsTabsOver() {
         let navigation = NavigationService()
@@ -1448,9 +1453,13 @@ final class AppRouteTests: XCTestCase {
         home.openProfile(playerID: 7)
         about.openProfile(playerID: 8)
         navigation.hostAppeared(UUID(), of: home, inSelectedTab: true)
+        navigation.home.preferredSettingsStartsWithNewSetting = true
+        navigation.home.showingPreferredSettings = true
 
         navigation.windowClosed()
 
+        XCTAssertTrue(navigation.home.showingPreferredSettings)
+        XCTAssertFalse(navigation.home.preferredSettingsStartsWithNewSetting)
         XCTAssertEqual(navigation.rootView, .home)
         XCTAssertEqual(home.path, [.homeGame])
         XCTAssertEqual(navigation.homesGame?.ogsID, 45)
@@ -1976,6 +1985,55 @@ final class AppRouteTests: XCTestCase {
             for name in names where source.text.range(of: name.pattern, options: .regularExpression) != nil {
                 XCTFail("\(source.name) \(name.what). Only NavigationService.swift and StackRouter.swift may.")
             }
+        }
+    }
+
+    /// No tab's first screen shows a sheet or a cover of its own, which would
+    /// lose what it holds (`TabStack`), and Home's Appearance popover takes the
+    /// window's environment (`windowPopover(isPresented:content:)`). This reads
+    /// those screens' files, without `HomeSheets`, which the window shows.
+    /// Settings' own may stay, as `TabStack` says. A sheet or a popover that a
+    /// component brings to such a screen from another file, such as the
+    /// conditional moves on Home's cards, is left to review.
+    @MainActor
+    func testNoTabsFirstScreenShowsASheetOfItsOwn() throws {
+        func files(of tab: RootView) -> [String] {
+            switch tab {
+            case .home: ["HomeView", "WelcomeView"]
+            case .publicGames: ["PublicGamesList"]
+            case .privateMessages: ["PrivateMessagesView"]
+            case .profile: ["PlayerProfileView", "WelcomeView"]
+            case .settings: []
+            case .about: ["AboutView"]
+            case .browser, .forums: ["OGSBrowserView"]
+            }
+        }
+        let pattern = #"\b(sheet|fullScreenCover|popover)\s*\(\s*(isPresented|item)\s*:"#
+        for line in [".sheet(isPresented: $shows) {", "sheet(\n            item: $page\n", ".fullScreenCover(item: $game) {",
+                     ".popover(isPresented: $shows) {"] {
+            XCTAssertNotNil(line.range(of: pattern, options: .regularExpression), line)
+        }
+        for line in [".windowPopover(isPresented: $shows) {", "SupporterSheet(isPresented: $shows, store: store)", "/// as a sheet (`TabStack`)"] {
+            XCTAssertNil(line.range(of: pattern, options: .regularExpression), line)
+        }
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Surround")
+        guard FileManager.default.isReadableFile(atPath: #filePath) else {
+            throw XCTSkip("The source tree is not readable from this test run.")
+        }
+        let window = try String(contentsOf: app.appendingPathComponent("Views/MainView.swift"), encoding: .utf8)
+        XCTAssertNotNil(window.range(of: #"return WindowEnvironmentHost \{ tabNavigation\(in: \$0\) \}\s*\.modifier\(HomeSheets\(\)\)\s*\.modifier\(ActivitySheetPresenter\(\)\)"#,
+                                     options: .regularExpression),
+                        "The window shows Home's sheets, inside Activity's.")
+        for name in Set(RootView.allCases.flatMap(files)).sorted() {
+            var text = try String(contentsOf: app.appendingPathComponent("Views/\(name).swift"), encoding: .utf8)
+            if name == "HomeView",
+               let sheets = text.range(of: #"(?s)\nstruct HomeSheets: ViewModifier \{.*?\n\}\n"#, options: .regularExpression) {
+                XCTAssertNotNil(text[sheets].range(of: pattern, options: .regularExpression), "Home's sheets are found")
+                text.removeSubrange(sheets)
+            }
+            XCTAssertNil(text.range(of: pattern, options: .regularExpression),
+                         "\(name).swift shows a sheet, a cover or a popover. A tab's first screen lets the window show a sheet or a cover, as Home does (HomeSheets), and gives a popover the window's environment (windowPopover). If the window shows it already, or a screen that is only ever pushed does, move it to a file of its own.")
         }
     }
 

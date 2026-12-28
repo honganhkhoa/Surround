@@ -238,13 +238,14 @@ struct DemoGamePresenter: Equatable {
 /// Holds one window's demo game while it is open, and says which of the
 /// mounted screens presents it.
 ///
-/// The screens that open the demo are rebuilt when the window's layout
-/// changes under them: the Duo switches between its screens when it folds,
-/// and between a rail and a bar when it turns. A cover presented from one of
-/// them goes with it. So each such screen is a host (`demoGameHost`), the
-/// topmost host the person can see presents the demo
-/// (`DemoGamePresenter.presenting`), and when that host goes the next one
-/// presents it again, with the same game.
+/// A screen that opens the demo can go while the demo is open, as the
+/// window's layout changes: the Duo switches between its screens when it
+/// folds, and between a rail and a bar when it turns. A sheet over the
+/// Settings tab is built anew then (`TabStack`), without a theme's page that
+/// was open in it, and a cover presented from that page goes with it. So each
+/// such screen is a host (`demoGameHost`), the topmost host the person can see
+/// presents the demo (`DemoGamePresenter.presenting`), and when that host goes
+/// the next one presents it again, with the same game.
 @MainActor
 final class DemoGameHosts<Opening: AnyObject>: ObservableObject {
     @Published private(set) var presentation: Opening?

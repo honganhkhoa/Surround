@@ -275,8 +275,9 @@ struct GameplaySettings: View {
             }
         }
         .padding(.horizontal)
-        // Settings is rebuilt when the window's layout changes; the demo
-        // it opened stays open (DemoGameCoordinator).
+        // Where UIKit hosts Settings as a tab, what it presents is built anew
+        // when the window's layout changes (TabStack); the demo it opened
+        // stays open (DemoGameCoordinator).
         .demoGameHost(withDemoOption ? demoGames : nil, depth: 1)
     }
 }

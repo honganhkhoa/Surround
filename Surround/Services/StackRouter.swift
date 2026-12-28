@@ -1528,6 +1528,100 @@ extension EnvironmentValues {
     }
 }
 
+private struct WindowEnvironmentKey: EnvironmentKey {
+    static let defaultValue: EnvironmentValues? = nil
+}
+
+private struct PlaceEnvironmentKey: EnvironmentKey {
+    static let defaultValue: EnvironmentValues? = nil
+}
+
+extension EnvironmentValues {
+    /// The environment around the window's tabs, for a popover in one of them
+    /// (`windowPopover(isPresented:content:)`). Nil without tabs
+    /// (compatibility scenes, previews).
+    var windowEnvironment: EnvironmentValues? {
+        get { self[WindowEnvironmentKey.self] }
+        set { self[WindowEnvironmentKey.self] = newValue }
+    }
+
+    /// The environment around a `WindowPopover`.
+    fileprivate var placeEnvironment: EnvironmentValues? {
+        get { self[PlaceEnvironmentKey.self] }
+        set { self[PlaceEnvironmentKey.self] = newValue }
+    }
+}
+
+/// Holds a window's tabs, which find its environment in `windowEnvironment`.
+/// `content` gets it too, for the tabs that UIKit hosts outside this view's
+/// tree.
+///
+/// Here and in `windowPopover` the environment is taken with
+/// `transformEnvironment`. The one that a view reads with
+/// `@Environment(\.self)` is that view's own and not one to hand on: it stays
+/// as it is until a value changes that this view has used, and it records what
+/// the views below read from it. iOS 18 and 26 read any key of the type
+/// `EnvironmentValues` that way, so both keys are optional.
+struct WindowEnvironmentHost<Content: View>: View {
+    @ViewBuilder let content: (EnvironmentValues?) -> Content
+
+    var body: some View {
+        Reader(content: content)
+            .transformEnvironment(\.self) { $0.windowEnvironment = $0 }
+    }
+
+    private struct Reader: View {
+        @Environment(\.windowEnvironment) private var windowEnvironment
+        @ViewBuilder let content: (EnvironmentValues?) -> Content
+
+        var body: some View { content(windowEnvironment) }
+    }
+}
+
+extension View {
+    /// The popover of a bar button on a tab's first screen. Its content takes
+    /// the window's environment, not the button's. Of a bar's looks it keeps
+    /// two: larger symbols and, on the Mac, buttons without a border. What only
+    /// the screen or its tab has, such as the screen's theme, `content` has to
+    /// set itself.
+    ///
+    /// SwiftUI hands an open popover its button's environment again with every
+    /// change. On a tab's first screen that comes from two hosts in turn
+    /// (`TabStack`): an update between the two builds the popover anew, and
+    /// what it had opened closes. As the app was left, a theme's page closed
+    /// that way on an iPad with iPadOS 18.6, and one with the demo game over it
+    /// on an iPad mini with 27.2. The window's environment comes from one host.
+    func windowPopover<Popover: View>(
+        isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> Popover
+    ) -> some View {
+        modifier(WindowPopover(isPresented: isPresented, popover: content))
+            .transformEnvironment(\.self) { $0.placeEnvironment = $0 }
+    }
+}
+
+private struct WindowPopover<Popover: View>: ViewModifier {
+    let isPresented: Binding<Bool>
+    @ViewBuilder let popover: () -> Popover
+    @Environment(\.placeEnvironment) private var placeEnvironment
+
+    func body(content: Content) -> some View {
+        // `windowPopover` sets it around this modifier.
+        let environment = placeEnvironment ?? EnvironmentValues()
+        content
+            // The button keeps its own.
+            .environment(\.self, environment)
+            .popover(isPresented: isPresented) {
+                // As in a bar, where the Mac draws buttons without a border.
+                popover().buttonStyle(.borderless)
+            }
+            // In a bar and its popovers SwiftUI draws symbols larger and, from
+            // iOS 26 on, text without a font of its own heavier. Only the
+            // symbols' size can be handed on.
+            .imageScale(environment.imageScale)
+            .environment(\.self, environment.windowEnvironment ?? environment)
+    }
+}
+
 /// A tab's own stack. Its router is the window's
 /// (`NavigationService.stack(for:)`), made with the window and kept for its
 /// life: SwiftUI may build this view again, as it does Messages' for a new
@@ -1536,6 +1630,29 @@ extension EnvironmentValues {
 /// window closes, the stack starts over: back to its root, or to the game or
 /// Game history its list showed, with their pages
 /// (`StackRouter.windowClosed()`).
+///
+/// A tab's first screen shows no sheet of its own: the window shows it, as it
+/// does Home's (`HomeSheets`). In a tab that UIKit hosts, the first screen of
+/// this `NavigationStack` gets each change of its environment twice, from the
+/// tab's host and then from the stack's own, and SwiftUI builds a sheet anew
+/// when its environment comes from another host than before. So a sheet on
+/// that screen lost its state and its pushed screens each time the app turned
+/// inactive, light and dark switched, the device was turned, or a Duo was
+/// folded or unfolded (iPadOS 18.6, 26.5 and 27.2, iOS 27.2). Hung around the
+/// stack, a sheet keeps what it holds, but a second sheet that it opens does
+/// not. That one lost its screens on iPhones with iOS 18.6 and 26.5 too, where
+/// SwiftUI hosts the tabs. Hung from the window, both keep theirs. A pushed
+/// screen's sheets keep theirs too, but a second sheet over one of those does
+/// not. Home's Appearance popover has to hang from its button, and takes the
+/// window's environment instead (`windowPopover(isPresented:content:)`). The
+/// conditional moves on a game's card keep their button's: they hold only
+/// their scroll place.
+///
+/// The exception is Settings, the only tab in the UIKit containers with
+/// sheets of its own. It is a tab where an iPhone with iOS 27 has the
+/// sidebar, on the open Duo and on a large iPhone on its side, and stays one
+/// until another tab is chosen. There its sheets still lose the screens
+/// pushed in them, but nothing that was entered.
 struct TabStack<Content: View>: View {
     private let navigation: StackRouter
     private let content: () -> Content

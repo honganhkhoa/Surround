@@ -265,7 +265,7 @@
     },
     {
       "file": "Surround/Views/HomeView.swift",
-      "where": "HomeView.body",
+      "where": "HomeSheets.body",
       "class": "modifier",
       "starts": ".modifier(CompatibilityScreenshotReadinessModifier(scene: SurroundUITestContract",
       "digest": "564421733fbb",

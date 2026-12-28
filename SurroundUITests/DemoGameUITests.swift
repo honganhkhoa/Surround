@@ -21,26 +21,16 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         #endif
     }
 
-    /// The Duo's open screen, wide or tall (951 × 669 or 669 × 951 pt), is a
-    /// phone at regular width: Settings is in its sidebar, and Home has no
-    /// avatar menu. Device Hub sets the pose, so the window tells.
-    private func skipOnTheDuosOpenScreen(_ app: XCUIApplication) throws {
-        #if !targetEnvironment(macCatalyst)
-        element(ID.screenHome, in: app)
-        let window = windowFrame(in: app)
-        try XCTSkipIf(isDuo && min(window.width, window.height) >= 600,
-                      "Settings opens from the sidebar on the Duo's open screen, which has no avatar menu.")
-        #endif
-    }
-
     /// The Duo's cover screen on its side (678 × 466 pt) puts the demo's
-    /// panel beside the board: its themes are a grid that scrolls down,
-    /// where the tray under the board has a row that scrolls sideways.
-    /// Call after `skipOnTheDuosOpenScreen`, which waits for Home.
+    /// panel beside the board: its themes are a grid that scrolls down, with
+    /// Unlock below them, where the tray under the board has a row that
+    /// scrolls sideways. So does the open screen held wide, for a journey that
+    /// runs there. Call it once Home shows, as `skipOnTheDuosOpenScreen` waits
+    /// for it.
     private func skipOnTheDuosCoverScreenOnItsSide(_ app: XCUIApplication) throws {
         let window = windowFrame(in: app)
         try XCTSkipIf(isDuo && window.width > window.height,
-                      "The Duo's cover screen on its side shows the demo's themes in a panel beside the board, not in the tray's row.")
+                      "The Duo held wide shows the demo's themes in a panel beside the board, not in the tray's row.")
     }
 
     private func skipUnlessIPad() throws {
@@ -60,7 +50,8 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
 
     /// Scrolls the screen up until the element can be tapped.
     private func scrolledTo(_ element: XCUIElement, in app: XCUIApplication) -> XCUIElement {
-        for _ in 0..<10 where !element.isHittable {
+        for _ in 0..<10 {
+            if waitUntilHittable(element, timeout: 1) { break }
             app.swipeUp()
         }
         return element
@@ -112,18 +103,20 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
     }
 
     /// Drags a horizontal row in the tray or theme picker until the tile is inside the
-    /// window. It reads frames: asking an element off the side of a row
-    /// whether it can be tapped fails the test.
-    private func revealedInTrayRow(_ element: XCUIElement, in app: XCUIApplication) -> XCUIElement {
-        let window = app.windows.firstMatch
+    /// window, or inside the popover that holds the row. It reads frames:
+    /// asking an element off the side of a row whether it can be tapped fails
+    /// the test.
+    private func revealedInTrayRow(_ element: XCUIElement, popover: XCUIElement? = nil,
+                                   in app: XCUIApplication) -> XCUIElement {
+        let area = popover ?? app.windows.firstMatch
         for _ in 0..<12 {
-            let frame = element.frame, bounds = window.frame
+            let frame = element.frame, bounds = area.frame
             if frame.minX >= bounds.minX + 8, frame.maxX <= bounds.maxX - 8 { break }
             let row = (frame.midY - bounds.minY) / bounds.height
             let towardStart = frame.midX < bounds.midX
-            window.coordinate(withNormalizedOffset: CGVector(dx: towardStart ? 0.3 : 0.7, dy: row))
+            area.coordinate(withNormalizedOffset: CGVector(dx: towardStart ? 0.3 : 0.7, dy: row))
                 .press(forDuration: 0.05,
-                       thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: towardStart ? 0.7 : 0.3, dy: row)))
+                       thenDragTo: area.coordinate(withNormalizedOffset: CGVector(dx: towardStart ? 0.7 : 0.3, dy: row)))
         }
         return element
     }
@@ -212,8 +205,8 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         case .settings:
             openSettings(in: app)
         case .homeAppearance, .homeAllThemes:
-            let appearance = app.navigationBars.buttons.matching(identifier: ID.homeAppearance).firstMatch
-            tap(appearance, description: "Open Appearance", in: app)
+            // Not only in the navigation bar: the closed Duo has it in its rail.
+            tap(element(ID.homeAppearance, in: app, matching: .button), description: "Open Appearance", in: app)
             element(ID.homeDisplayMode, in: app, matching: .segmentedControl)
             XCTAssertTrue(app.popovers.firstMatch.exists, "Appearance opens as a popover.")
         }
@@ -229,7 +222,8 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
             tap(draggedIntoView(frost, in: app), description: "Open Frost & Pine from All themes", in: app)
         } else {
             let frost = element(tile, in: app, matching: .button)
-            tap(revealedInTrayRow(frost, in: app), description: "Open Frost & Pine from the strip", in: app)
+            let popover = source == .homeAppearance ? app.popovers.firstMatch : nil
+            tap(revealedInTrayRow(frost, popover: popover, in: app), description: "Open Frost & Pine from the strip", in: app)
         }
         element(ID.screenThemePage, in: app)
         if source == .settings {
@@ -237,8 +231,46 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         } else if source == .homeAppearance {
             element(ID.themeSheetDone, in: app, matching: .button)
         }
-        tap(element(ID.themeTryDemo, in: app, matching: .button), description: "Try it in a demo game", in: app)
+        tap(scrolledTo(element(ID.themeTryDemo, in: app, matching: .button), in: app),
+            description: "Try it in a demo game", in: app)
         element(ID.screenDemoGame, in: app)
+    }
+
+    /// What Home's Appearance opened stays while the app is away: the page
+    /// that Unlock opened in the demo, the demo, the locked theme's page
+    /// under it, and the popover. While the popover had its button's
+    /// environment, the demo was back at its board after the return, on every
+    /// system (`windowPopover`).
+    func testWhatHomesAppearanceOpensStaysWhileTheAppIsAway() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("iOS only: it leaves the app through the Home Screen.")
+        #else
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.themeAccessLaunchArgument, "free",
+            SurroundUITestContract.sceneActivationLaunchArgument,
+        ], orientation: .portrait)
+        element(ID.screenHome, in: app)
+        try skipOnTheDuosCoverScreenOnItsSide(app)
+        openLockedThemeDemo(from: .homeAppearance, in: app)
+        tap(ID.demoUnlock, in: app, matching: .button)
+        let closeDemo = app.buttons[ID.demoClose]
+        XCTAssertTrue(pollUntil(timeout: 10) { !closeDemo.exists }, "Unlock opens the theme's page in the demo.")
+
+        try returnThroughHomeScreen(app, probe: sceneProbe(in: app), step: "Unlock's page over Home's Appearance", after: 3)
+        XCTAssertFalse(closeDemo.exists, "The page that Unlock opened is still there.")
+        keepScreenshot("Unlock's page over Home's Appearance after the app was away", in: app)
+        // iOS 18 names Back after the demo.
+        let back = visibleBack(NSPredicate(
+            format: "identifier == %@ OR label == %@ OR label == %@", "BackButton", "Demo game", "Back"
+        ), in: app, description: "the page's Back")
+        guard let back else { return }
+        tap(back, description: "Back to the demo", in: app)
+        XCTAssertEqual(caption(in: app).label, "Trying Frost & Pine. Your theme stays Classic until you unlock it.")
+        tap(ID.demoClose, in: app, matching: .button)
+        tap(ID.themeSheetDone, in: app, matching: .button)
+        XCTAssertTrue(pollUntil(timeout: 5) { !app.buttons[ID.themeSheetDone].exists })
+        element(ID.homeDisplayMode, in: app, matching: .segmentedControl)
+        #endif
     }
 
     /// The strip used to add a sheet above Settings. A link back into
@@ -589,9 +621,9 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
 
     /// Opt-in: the demo stays open, with its board and its tab, while the
     /// operator changes the Duo's pose under it
-    /// (`TEST_RUNNER_SURROUND_DUO_POSES=<how many changes>`). The window is
-    /// rebuilt when the Duo switches screens or turns; the demo belongs to
-    /// the window, not to the screen that opened it. The run prints
+    /// (`TEST_RUNNER_SURROUND_DUO_POSES=<how many changes>`). The demo
+    /// belongs to the window, not to the screen that opened it, which can be
+    /// built anew as the Duo switches screens or turns. The run prints
     /// `DEMO_DUO waiting for pose change <n>` when it is ready for each.
     func testTheDemoGameStaysOpenWhileTheDuoChangesPose() throws {
         #if targetEnvironment(macCatalyst)
@@ -600,10 +632,8 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
         guard let changes = ProcessInfo.processInfo.environment["SURROUND_DUO_POSES"].flatMap(Int.init), changes > 0 else {
             throw XCTSkip("Set TEST_RUNNER_SURROUND_DUO_POSES to the number of pose changes the operator will make.")
         }
-        // Through Settings, as a person opens it: Settings is rebuilt with
-        // the window, and the demo it opened must not go with it.
-        // It starts on the cover screen, upright, where Settings opens from
-        // the account menu.
+        // Through Settings, as a person opens it. It starts on the cover
+        // screen, upright, where Settings opens from the account menu.
         let app = launchApp(additionalLaunchArguments: [SurroundUITestContract.themeAccessLaunchArgument, "free"],
                             orientation: .portrait)
         openSettings(in: app)

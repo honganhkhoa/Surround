@@ -6190,7 +6190,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #else
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "The iPad tab sidebar only.")
         let id = SurroundUITestContract.AccessibilityID.self
-        let app = launchApp()
+        let app = launchApp(additionalLaunchArguments: [SurroundUITestContract.sceneActivationLaunchArgument])
         element(id.screenHome, in: app)
         let settingsRow = app.cells.matching(identifier: id.navigationSettings).firstMatch
         XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Landscape opens with the sidebar shown")
@@ -6214,17 +6214,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         // Let the sidebar finish its change.
         Thread.sleep(forTimeInterval: 1)
 
-        XCUIDevice.shared.press(.home)
-        // On iPadOS 18 XCTest can go on reporting the app in the foreground
-        // under the Home Screen, so its state only paces this.
-        if !app.wait(for: .runningBackground, timeout: 4) {
-            XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
-            _ = app.wait(for: .runningBackground, timeout: 6)
-        }
         // As the app leaves, iPadOS 18 lays it out in other sizes for the app
         // switcher's pictures and opens the sidebar. That is over by then.
-        Thread.sleep(forTimeInterval: 3)
-        app.activate()
+        try returnThroughHomeScreen(app, probe: sceneProbe(in: app), step: "A game's bar", after: 3)
         element(id.gameBoard, in: app)
         XCTAssertTrue(
             pollUntil(timeout: 10, condition: barHasItsPlace),
@@ -6270,6 +6262,61 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         element(id.gameDetail(gameID), in: app)
         tapBackFromGame(to: "Active games", in: app)
         element(id.screenHome, in: app)
+        #endif
+    }
+
+    /// New game keeps what was chosen in it, and the page opened over its
+    /// form, while the app is away. On iPads, and on iPhones with iOS 27,
+    /// SwiftUI made the sheet's content anew as the app left and came back,
+    /// while the sheet hung on Home's list (`HomeSheets`).
+    func testNewGameKeepsItsFormWhileTheAppIsAway() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("iOS only: it leaves the app through the Home Screen.")
+        #else
+        let id = SurroundUITestContract.AccessibilityID.self
+        let app = launchApp(
+            additionalLaunchArguments: [SurroundUITestContract.sceneActivationLaunchArgument],
+            orientation: UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .landscapeLeft
+        )
+        try skipOnTheDuosOpenScreen(app, "XCTest calls New game's rules not hittable on the Duo's open screen, though they take a tap.")
+        tap(id.homeNewGame, in: app, matching: .button)
+        let custom = app.segmentedControls[id.newGameOptionPicker].buttons["Custom"]
+        XCTAssertTrue(custom.exists(within: 10))
+        // Not `tap`: on iOS 27 the bar's area reaches over the picker, and
+        // XCTest calls its segments not hittable, though they take a tap.
+        activate(custom)
+        XCTAssertTrue(pollUntil(timeout: 10) { custom.isSelected }, "Custom is chosen")
+        let form = element(id.screenCustomGame, in: app, matching: .scrollView)
+        let rule = form.buttons.matching(NSPredicate(
+            format: "label == %@ OR label BEGINSWITH %@", "AGA", "AGA "
+        )).firstMatch
+        let advancedRules = app.buttons["Advanced rules settings"].firstMatch
+        let rulesBar = app.navigationBars["Advanced rules settings"].firstMatch
+        func openRules() {
+            XCTAssertTrue(advancedRules.exists(within: 10))
+            scrollIntoTappableArea(advancedRules, in: app)
+            tap(advancedRules, description: "Open New game's advanced rules", in: app)
+            XCTAssertTrue(rulesBar.exists(within: 10))
+        }
+        func goBack() {
+            // The Duo has it outside the bar.
+            visibleBack(NSPredicate(
+                format: "identifier == %@ OR label == %@ OR label == %@", "BackButton", "New game", "Back"
+            ), in: app, description: "Back to New game's form")?.tap()
+            XCTAssertTrue(pollUntil(timeout: 10) { !rulesBar.exists }, "Back closes the rules")
+        }
+        // The form starts with Japanese rules.
+        openRules()
+        tap(app.buttons["AGA"].firstMatch, description: "Choose AGA rules", in: app)
+        goBack()
+        XCTAssertTrue(rule.exists(within: 10), "New game's form has the chosen rules")
+        openRules()
+
+        try returnThroughHomeScreen(app, probe: sceneProbe(in: app), step: "New game's rules", after: 3)
+        XCTAssertTrue(rulesBar.exists(within: 10), "The page opened in New game is still there")
+        keepScreenshot("New game's advanced rules after the app was away", in: app)
+        goBack()
+        XCTAssertTrue(rule.exists(within: 10), "New game's form still has the chosen rules")
         #endif
     }
 }

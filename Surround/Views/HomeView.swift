@@ -60,7 +60,6 @@ struct HomeView: View {
     @AppStorage(SettingKey<Bool>.themeAppliesToWholeApp.name, store: userDefaults)
     private var themeAppliesToWholeApp = true
     @State private var showingAppearance = false
-    @State private var showingSupporterTiers = false
 
     @State var displayMode: GameCell.CellDisplayMode
 
@@ -82,7 +81,6 @@ struct HomeView: View {
     @EnvironmentObject private var stackRouter: StackRouter
     /// Saved setups being sent from the star menu, one request each.
     @State private var preferredSettingRequests: [OGSChallengeTemplate: AnyCancellable] = [:]
-    @State private var preferredSettingsStartsWithNewSetting = false
     
     init(previewGames: [Game] = []) {
         _recentFinishedGames = State(initialValue: previewGames)
@@ -513,7 +511,7 @@ struct HomeView: View {
                 // The card brings its own space above, so none is left when
                 // there is no card.
                 ThemeLapseCard {
-                    showingSupporterTiers = true
+                    nav.home.showingSupporterTiers = true
                 }
                 .frame(maxWidth: usesBands ? HomeLayout.newGameMaximumWidth : .infinity, alignment: .leading)
                 newGameCapsule
@@ -730,8 +728,9 @@ struct HomeView: View {
         }
         .accessibilityValue(displayMode == .compact ? Text("Compact") : Text("Large"))
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.homeAppearance)
-        .popover(isPresented: $showingAppearance) {
+        .windowPopover(isPresented: $showingAppearance) {
             HomeAppearanceOptions(displayMode: $displayMode)
+                .surroundTheme(theme, setsAppearance: false)
                 .presentationCompactAdaptation(.popover)
         }
     }
@@ -818,7 +817,7 @@ struct HomeView: View {
     }
 
     private func openPreferredSettings(creatingNewSetting: Bool) {
-        preferredSettingsStartsWithNewSetting = creatingNewSetting
+        nav.home.preferredSettingsStartsWithNewSetting = creatingNewSetting
         nav.home.showingPreferredSettings = true
     }
 
@@ -905,21 +904,6 @@ struct HomeView: View {
         }
     }
 
-    private var initialNewGameOption: NewGameView.NewGameOption {
-        switch SurroundUITestContract.compatibilityScene {
-        case .quickMatch?:
-            .quickMatch
-        case .openChallenges?, .rengoOpenChallenges?:
-            .openChallenges
-        case .customGame?:
-            .custom
-        default:
-            SurroundUITestContract.isCapturingAppStoreScreenshots
-                ? .openChallenges
-                : .quickMatch
-        }
-    }
-
     var body: some View {
         return VStack {
             if ogs.isLoggedIn {
@@ -1001,10 +985,6 @@ struct HomeView: View {
             // An automatic logout must not leave Appearance to reopen later.
             showingAppearance = false
         }
-        .sheet(isPresented: $showingSupporterTiers) {
-            SupporterSheet(isPresented: $showingSupporterTiers, store: .active)
-                .takesNavigation(of: nav)
-        }
         .onChange(of: ogs.user?.id) { _, _ in
             resetRecentFinishedGames()
         }
@@ -1037,66 +1017,6 @@ struct HomeView: View {
             theme: theme
         ))
         .surroundTheme(theme)
-        .sheet(isPresented: $nav.home.showingNewGameView) {
-            AppNavigationStack {
-                NewGameView(newGameOption: initialNewGameOption)
-                    .navigationTitle("New game")
-                    .navigationBarTitleDisplayMode(.inline)
-                    #if DEBUG && MAIN_APP
-                    .modifier(CompatibilityScreenshotReadinessModifier(
-                        scene: SurroundUITestContract.compatibilityScene
-                            .flatMap { $0.isNewGame ? $0 : nil }
-                    ))
-                    #endif
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button(action: { nav.home.showingNewGameView = false }) {
-                                Label("Close", systemImage: "xmark")
-                            }
-                            .labelStyle(.iconOnly)
-                            .accessibilityIdentifier(
-                                SurroundUITestContract.AccessibilityID.newGameClose
-                            )
-                        }
-                    }
-                    .environmentObject(ogs)
-                    .environmentObject(nav)
-            }
-            .takesNavigation(of: nav)
-            .presentationSizing(.page)
-        }
-        .sheet(isPresented: $nav.home.showingPreferredSettings) {
-            AppNavigationStack {
-                PreferredSettingsView(startsCreatingNewSetting: preferredSettingsStartsWithNewSetting)
-                    .navigationTitle("Preferred Settings")
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button(action: { nav.home.showingPreferredSettings = false }) {
-                                Text("Cancel")
-                            }
-                        }
-                    }
-                    .environmentObject(ogs)
-                    .environmentObject(nav)
-            }
-            .takesNavigation(of: nav)
-        }
-        .sheet(isPresented: $nav.home.showingSettings) {
-            AppNavigationStack {
-                SettingsView()
-                    .navigationTitle("Settings")
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done", systemImage: "checkmark") {
-                                nav.home.showingSettings = false
-                            }
-                        }
-                    }
-                    .environmentObject(ogs)
-                    .environmentObject(nav)
-            }
-            .takesNavigation(of: nav)
-        }
         // A Task, not a task(id:). A task(id:) doesn't run while Home's own
         // game covers Home, so an open from that game, such as Activity's,
         // would wait for Back. And as Home appears in a tab switch, its body
@@ -1132,6 +1052,107 @@ struct HomeView: View {
                 || recentFinishedLoadState == .loading
                 || recentFinishedLoadState == .failed
         ))
+    }
+}
+
+/// Home's own sheets, which the window shows (`MainView`) and not Home's list:
+/// there they lost what they held (`TabStack`).
+struct HomeSheets: ViewModifier {
+    @EnvironmentObject private var ogs: OGSService
+    @EnvironmentObject private var sgs: SurroundService
+    @EnvironmentObject private var nav: NavigationService
+    @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
+    private var gameThemeID = SurroundTheme.standard.rawValue
+    @AppStorage(SettingKey<Bool>.themeAppliesToWholeApp.name, store: userDefaults)
+    private var themeAppliesToWholeApp = true
+
+    private var initialNewGameOption: NewGameView.NewGameOption {
+        switch SurroundUITestContract.compatibilityScene {
+        case .quickMatch?:
+            .quickMatch
+        case .openChallenges?, .rengoOpenChallenges?:
+            .openChallenges
+        case .customGame?:
+            .custom
+        default:
+            SurroundUITestContract.isCapturingAppStoreScreenshots
+                ? .openChallenges
+                : .quickMatch
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $nav.home.showingSupporterTiers) {
+                // It wears Home's theme, as the card that opens it.
+                SupporterSheet(isPresented: $nav.home.showingSupporterTiers, store: .active)
+                    .surroundTheme(
+                        SurroundTheme.current(storedID: gameThemeID, appliesToWholeApp: themeAppliesToWholeApp),
+                        setsAppearance: false
+                    )
+                    .takesNavigation(of: nav)
+            }
+            .sheet(isPresented: $nav.home.showingNewGameView) {
+                AppNavigationStack {
+                    NewGameView(newGameOption: initialNewGameOption)
+                        .navigationTitle("New game")
+                        .navigationBarTitleDisplayMode(.inline)
+                        #if DEBUG && MAIN_APP
+                        .modifier(CompatibilityScreenshotReadinessModifier(
+                            scene: SurroundUITestContract.compatibilityScene
+                                .flatMap { $0.isNewGame ? $0 : nil }
+                        ))
+                        #endif
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button(action: { nav.home.showingNewGameView = false }) {
+                                    Label("Close", systemImage: "xmark")
+                                }
+                                .labelStyle(.iconOnly)
+                                .accessibilityIdentifier(
+                                    SurroundUITestContract.AccessibilityID.newGameClose
+                                )
+                            }
+                        }
+                        .environmentObject(ogs)
+                        .environmentObject(nav)
+                }
+                .takesNavigation(of: nav)
+                .presentationSizing(.page)
+            }
+            .sheet(isPresented: $nav.home.showingPreferredSettings) {
+                AppNavigationStack {
+                    PreferredSettingsView(startsCreatingNewSetting: nav.home.preferredSettingsStartsWithNewSetting)
+                        .navigationTitle("Preferred Settings")
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button(action: { nav.home.showingPreferredSettings = false }) {
+                                    Text("Cancel")
+                                }
+                            }
+                        }
+                        .environmentObject(ogs)
+                        .environmentObject(nav)
+                }
+                .takesNavigation(of: nav)
+            }
+            .sheet(isPresented: $nav.home.showingSettings) {
+                AppNavigationStack {
+                    SettingsView()
+                        .navigationTitle("Settings")
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done", systemImage: "checkmark") {
+                                    nav.home.showingSettings = false
+                                }
+                            }
+                        }
+                        .environmentObject(ogs)
+                        .environmentObject(sgs)
+                        .environmentObject(nav)
+                }
+                .takesNavigation(of: nav)
+            }
     }
 }
 
@@ -1556,6 +1577,7 @@ private struct PreferredSettingsLabelStyle: LabelStyle {
         )
             .modifier(RootViewSwitchingMenu())
     }
+    .modifier(HomeSheets())
     .environmentObject(
         OGSService.previewInstance(
             user: OGSUser(username: "kata-bot", id: 592684),
@@ -1567,6 +1589,7 @@ private struct PreferredSettingsLabelStyle: LabelStyle {
             automatchEntries: [OGSAutomatchEntry.sampleEntry]
         )
     )
+    .environmentObject(SurroundService.previewInstance())
     .environmentObject(NavigationService())
     .environment(\.surroundAllowsRemoteActivity, false)
     .environment(\.surroundAllowsLocalPersistence, false)
