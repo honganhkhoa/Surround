@@ -5487,6 +5487,54 @@ final class SurroundThemeTests: XCTestCase {
         }
     }
 
+    // Lossy HEVC can give translucent artwork a bright fringe on 26.5.
+    private static let losslessThemeArtwork: [(folder: String, suffixes: [String])] = [
+        ("FrostPine", ["BoardFrost", "Pine", "Pinecone", "Twig"]),
+        ("SurroundStudio", ["Tree", "Foliage"]),
+        ("RakedGarden", ["Maple", "Rocks"]),
+        ("ChristmasKeepsakes", ["Tree", "GoldHollyCorner", "CopperHollyCorner"]),
+        ("NebulaPearl", ["Planet"] + (0...8).map { "Fragment\($0)" })
+    ]
+
+    // Guard the catalog even on runtimes that decode the lossy rendition correctly.
+    func testTranslucentThemeArtworkUsesLosslessCompression() throws {
+        guard FileManager.default.isReadableFile(atPath: #filePath) else {
+            throw XCTSkip("The source tree is not readable from this test run.")
+        }
+        let catalog = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Surround/Assets.xcassets")
+        for (folder, suffixes) in Self.losslessThemeArtwork {
+            for suffix in suffixes {
+                let name = folder + suffix
+                let manifest = catalog.appendingPathComponent("\(folder)/\(name).imageset/Contents.json")
+                let contents = try JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any]
+                let properties = try XCTUnwrap(contents?["properties"] as? [String: Any], name)
+                XCTAssertEqual(properties["compression-type"] as? String, "lossless", name)
+            }
+        }
+    }
+
+    func testTranslucentThemeArtworkRespectsAlphaWhenDecoded() throws {
+        let bundle = Bundle(for: SurroundThemeTests.self)
+        for (folder, suffixes) in Self.losslessThemeArtwork {
+            for suffix in suffixes {
+                let name = folder + suffix
+                let image = try XCTUnwrap(UIImage(named: name, in: bundle, compatibleWith: nil), name)
+                // Keep both native dimensions. Resampling can hide the fringe.
+                let pixels = try rgbaPixels(for: XCTUnwrap(image.cgImage, name))
+                // In premultiplied RGBA, each channel is bounded by alpha (allow rounding).
+                for i in stride(from: 0, to: pixels.count, by: 4) {
+                    let brightest = max(pixels[i], pixels[i + 1], pixels[i + 2])
+                    let alpha = pixels[i + 3]
+                    if Int(brightest) > Int(alpha) + 1 {
+                        XCTFail("\(name) pixel \(i / 4) has a premultiplied channel of \(brightest) at alpha \(alpha)")
+                        break
+                    }
+                }
+            }
+        }
+    }
+
     /// Release and Beta Release leave out `DebugThemes.xcassets`, so a
     /// Debug-only theme's art, sounds and thumbnail live there and a released
     /// theme's never do. Releasing a theme moves its assets and thumbnail
@@ -11081,14 +11129,16 @@ final class SurroundThemeTests: XCTestCase {
         }
     }
 
-    private func rgbaPixels(for source: CGImage, side: Int) throws -> [UInt8] {
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+    private func rgbaPixels(for source: CGImage, side: Int? = nil) throws -> [UInt8] {
+        let width = side ?? source.width
+        let height = side ?? source.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
         try pixels.withUnsafeMutableBytes { buffer in
             let context = try XCTUnwrap(CGContext(data: buffer.baseAddress,
-                width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                 space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-            context.draw(source, in: CGRect(x: 0, y: 0, width: side, height: side))
+            context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
         }
         return pixels
     }
