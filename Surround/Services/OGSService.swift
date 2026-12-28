@@ -2018,15 +2018,26 @@ class OGSService: ObservableObject {
         // observers so sample players cannot trigger follow-up requests.
         guard installsObservers else { return }
         
-        activeGamesSortingCancellable = self.$activeGames.collect(.byTime(DispatchQueue.main, 1.0)).receive(on: RunLoop.main).sink(receiveValue: { activeGamesValues in
-            if let activeGames = activeGamesValues.last {
-                self.sortActiveGames(activeGames: activeGames.values)
-                for game in activeGames.values {
-                    self.cachedUserIds.formUnion(Set(game.playerByOGSId.keys))
+        activeGamesSortingCancellable = self.$activeGames
+            #if targetEnvironment(macCatalyst)
+            // The initial empty dictionary is not an overview. A restored
+            // account can already have a Dock badge while OGS reconnects.
+            .dropFirst(initialState == nil && OverviewAccount(preferences) != nil ? 1 : 0)
+            #endif
+            .map { _ in () }
+            .collect(.byTime(DispatchQueue.main, 1.0))
+            .receive(on: RunLoop.main)
+            .sink { [weak self] changes in
+                guard let self, !changes.isEmpty else { return }
+                // A sign-out or a newer overview can land between collecting
+                // a batch and handling it on the next run-loop turn.
+                let games = self.activeGames.values
+                self.sortActiveGames(activeGames: games)
+                for game in games {
+                    self.cachedUserIds.formUnion(game.playerByOGSId.keys)
                 }
                 self.fetchCachedPlayersIfNecessary()
             }
-        })
         
         cachedUsersFetchingCancellable = self.$cachedUserIds.collect(.byTime(DispatchQueue.main, 3.0)).receive(on: RunLoop.main).sink(receiveValue: { values in
             if values.last != nil {

@@ -3325,6 +3325,31 @@ final class OGSServiceEventTests: XCTestCase {
         XCTAssertEqual(service.unclassifiedActiveGames.compactMap(\.ogsID), [326])
     }
 
+    #if targetEnvironment(macCatalyst)
+    @MainActor
+    func testDockBadgeWaitsForActualGamesWhenRestoringAnAccount() async throws {
+        let beforeOverview = expectation(description: "No badge write from the initial empty dictionary")
+        beforeOverview.isInverted = true
+        var waiting = true
+        var badges = [Int]()
+        let service = makeService(
+            socket: FakeWebsocket(), installsObservers: true,
+            restoredAccount: try makeUIConfig(jwt: "test", userID: 1),
+            setApplicationBadge: { count in
+                if waiting { beforeOverview.fulfill() }
+                badges.append(count)
+            }
+        )
+        XCTAssertTrue(service.isLoggedIn)
+        // Let the one-second sorting batch run with the overview still outstanding.
+        await fulfillment(of: [beforeOverview], timeout: 1.5)
+        waiting = false
+        XCTAssertTrue(badges.isEmpty)
+        service.processOverview(overview: ["active_games": [[String: Any]]()])
+        XCTAssertEqual(badges, [0], "An empty response clears the badge.")
+    }
+    #endif
+
     func testApplicationBadgeRestoresTheCorrespondenceCountAfterEachOverviewAndClearsOnLogout() throws {
         var badges = [Int]()
         let service = makeService(socket: FakeWebsocket(), setApplicationBadge: { badges.append($0) })
@@ -7615,6 +7640,7 @@ final class OGSServiceEventTests: XCTestCase {
         urlProtocolClass: AnyClass = RejectingURLProtocol.self,
         eventMonitors: [EventMonitor] = [],
         installsObservers: Bool = false,
+        restoredAccount: OGSUIConfig? = nil,
         setApplicationBadge: @escaping (Int) -> Void = { _ in },
         gameResynchronizationTimeout: TimeInterval = 15,
         conditionalMoveSubmissionTimeout: TimeInterval = 10,
@@ -7643,10 +7669,15 @@ final class OGSServiceEventTests: XCTestCase {
             )
             initialState = state
         }
+        let preferences = UserDefaults(suiteName: preferenceSuite)!
+        if let restoredAccount {
+            preferences[.ogsUIConfig] = restoredAccount
+            preferences[.ogsSessionId] = "fixture"
+        }
         return OGSService(
             environment: environment,
             httpClient: httpClient,
-            preferences: UserDefaults(suiteName: preferenceSuite)!,
+            preferences: preferences,
             ogsWebsocket: socket,
             connectsAutomatically: false,
             usesSurroundOverviewService: false,
