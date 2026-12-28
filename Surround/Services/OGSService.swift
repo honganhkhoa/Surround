@@ -999,6 +999,55 @@ struct OGSQuickMatchActivitySnapshot: Equatable {
     }
 }
 
+#if targetEnvironment(macCatalyst)
+/// The Dock can create an empty tile on relaunch even though the notification
+/// service remembers a nonzero badge. Writing that same number again can
+/// succeed without updating the tile. Reset it once, with the first real count.
+@MainActor
+final class MacDockBadge {
+    typealias Write = (Int, @escaping @MainActor () -> Void) -> Void
+    private let write: Write
+    private var firstWrite = true
+    private var writing = false
+    private var pending: Int?
+
+    init(write: @escaping Write) {
+        self.write = write
+    }
+
+    func update(_ count: Int) {
+        pending = count
+        writeNext()
+    }
+
+    private func writeNext() {
+        guard !writing, let count = pending else { return }
+        let reset = firstWrite && count > 0
+        firstWrite = false
+        // Keep only the latest count while the system is writing. A move
+        // or logout during the reset must supersede the original count.
+        if !reset { pending = nil }
+        writing = true
+        write(reset ? 0 : count) { [weak self] in
+            guard let self else { return }
+            writing = false
+            writeNext()
+        }
+    }
+
+    #if MAIN_APP
+    static let shared = MacDockBadge { count, finished in
+        UNUserNotificationCenter.current().setBadgeCount(count) { error in
+            #if SURROUND_MAC_PUSH_TEST
+            MacPushTest.report(error == nil ? "badge-set" : "badge-error", number: count)
+            #endif
+            DispatchQueue.main.async { finished() }
+        }
+    }
+    #endif
+}
+#endif
+
 class OGSService: ObservableObject {
     /// Optional state supplied by previews and deterministic clients at
     /// construction time. The service applies this snapshot internally so its
@@ -1817,10 +1866,8 @@ class OGSService: ObservableObject {
             usesSurroundOverviewService: OGSEnvironment.current.hasCompanionService,
             enablesAppSideEffects: true,
             setApplicationBadge: { count in
-                #if SURROUND_MAC_PUSH_TEST && MAIN_APP
-                UNUserNotificationCenter.current().setBadgeCount(count) { error in
-                    MacPushTest.report(error == nil ? "badge-set" : "badge-error", number: count)
-                }
+                #if MAIN_APP && targetEnvironment(macCatalyst)
+                DispatchQueue.main.async { MacDockBadge.shared.update(count) }
                 #elseif MAIN_APP
                 UNUserNotificationCenter.current().setBadgeCount(count)
                 #endif

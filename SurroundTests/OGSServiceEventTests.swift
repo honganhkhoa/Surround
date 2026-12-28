@@ -3327,6 +3327,57 @@ final class OGSServiceEventTests: XCTestCase {
 
     #if targetEnvironment(macCatalyst)
     @MainActor
+    func testDockReappliesOnlyTheFirstPositiveLaunchCount() {
+        var writes = [Int]()
+        let badge = MacDockBadge { count, done in
+            writes.append(count)
+            done()
+        }
+        badge.update(2)
+        badge.update(2)
+        badge.update(1)
+        badge.update(0)
+        badge.update(1)
+        XCTAssertEqual(writes, [0, 2, 2, 1, 0, 1])
+
+        writes.removeAll()
+        let initiallyEmpty = MacDockBadge { count, done in
+            writes.append(count)
+            done()
+        }
+        initiallyEmpty.update(0)
+        initiallyEmpty.update(1)
+        XCTAssertEqual(writes, [0, 1])
+    }
+
+    @MainActor
+    func testNewerDockCountWinsDuringResetAndPendingWrites() throws {
+        var writes = [Int]()
+        var finish: (@MainActor () -> Void)?
+        let badge = MacDockBadge { count, done in
+            XCTAssertNil(finish, "Badge writes must be serialized.")
+            writes.append(count)
+            finish = done
+        }
+        @MainActor func complete() throws {
+            let done = try XCTUnwrap(finish)
+            finish = nil
+            done()
+        }
+        badge.update(3)
+        badge.update(2)
+        XCTAssertEqual(writes, [0])
+        try complete()
+        XCTAssertEqual(writes, [0, 2], "A move during startup replaced the older count.")
+        badge.update(1)
+        badge.update(0)
+        try complete()
+        try complete()
+        XCTAssertNil(finish)
+        XCTAssertEqual(writes, [0, 2, 0], "Logout must not be followed by a stale turn count.")
+    }
+
+    @MainActor
     func testDockBadgeWaitsForActualGamesWhenRestoringAnAccount() async throws {
         let beforeOverview = expectation(description: "No badge write from the initial empty dictionary")
         beforeOverview.isInverted = true
