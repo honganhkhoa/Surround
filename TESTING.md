@@ -468,6 +468,13 @@ refresh. A fresh overview reasserts the number of correspondence games
 requiring action, even if the app last wrote the same count. An empty
 list or logout clears it. Run these checks locally on an unlocked Mac.
 
+Quit with one correspondence move due and reopen the same signed app.
+Check the visible Dock tile before quitting, after the first game list
+returns and after playing the move. It should show 1, then 1 again,
+then no badge. A successful badge write can leave a new tile blank.
+During scoring, compare the player's acceptance with the proposed dead
+stones. The clock alone does not tell you who needs to review the score.
+
 ### Opt-in animation-stall diagnostics
 
 For a focused reproduction, a Debug app built for it can log draft creation, focus requests, keyboard notifications, and composer/Analyze-menu appearance and frame changes. Only a build that sets the `SURROUND_ANIMATION_DIAGNOSTICS` compilation condition compiles these diagnostics. Their view modifiers change a view tree even while switched off (see [Debug and Release view trees](#debug-and-release-view-trees)), so an ordinary Debug build has none of them. In such a build, tracing requires both the offline UI-test launch argument and `--surround-animation-diagnostics`; the test runner forwards the latter only when its `SURROUND_UI_ANIMATION_DIAGNOSTICS` environment variable equals `1`. Products built without the condition never trace silently: the test fails before it launches the app, and a Debug app launched with the argument stops. A Release build that sets the condition does not compile. The logs contain event metadata rather than chat contents. Appearance callbacks and observation identifiers describe SwiftUI observations; they do not prove that a UIKit menu presenter was destroyed.
@@ -1365,6 +1372,12 @@ a fresh session, record that outcome separately from an incorrect route
 in a reopened session. The fixture uses a separate bookmark key and lets
 the system manage the windows. Omit the restore flag to return to the
 usual single-window setup. Screenshot and replay runs ignore the flag.
+
+`testMacOfflineRelaunchStartsWithOneWindowAtTheNewSize` checks the
+ordinary offline setup. It quits with two main windows and requests
+a different size on the next launch. `launchMac` waits for the content
+size to settle before any commands can open additional windows. After
+launch, live resizing stays under the test's control.
 
 On a multiwindow iPad simulator, use the normal iPad destination and these
 selectors. Repeat in a resizable window. The multiwindow journey needs a
