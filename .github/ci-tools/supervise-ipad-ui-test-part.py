@@ -1261,6 +1261,12 @@ ANIMATION_COUNT_LINES = (("launches", "Correcting XCTest's count of running anim
 # have been enough.
 STEP_LOG_PREDICATE = "({}) OR ({}) OR ({}) OR ({})".format(
     PACE_PREDICATE, MINUTE_TICK_PREDICATE, TOUCH_LOG_PREDICATE, ANIMATION_COUNT_PREDICATE)
+# A player search can stay in "Searching…" while every XCTest query
+# completes promptly. Include these events without requiring an idle wait.
+MESSAGES_SEARCH_PREDICATE = (
+    'process == "Surround" AND ('
+    '(subsystem == "com.honganhkhoa.Surround" AND category == "KeyboardInvestigation") OR '
+    '(subsystem == "com.apple.SwiftUI" AND eventMessage CONTAINS "SearchIdentity"))')
 TOUCHES_LISTED = 20
 # SpringBoard's own lines, read once a step has failed, for each failed test
 # in which a touch went down, to find SpringBoard's longest silence inside
@@ -2745,8 +2751,12 @@ def read_step_log(simulator, since, windows, output, limit, stopped):
     at its limit records its size and its last whole entry, which shows how far
     it got."""
     seconds, begun = time.time() - since, utc_stamp()
+    predicate = STEP_LOG_PREDICATE
+    if any("/MessagesNavigationUITests/" in window["test"] and window["outcome"] == "failed"
+           for window in windows):
+        predicate += " OR (" + MESSAGES_SEARCH_PREDICATE + ")"
     command = ["xcrun", "simctl", "spawn", simulator, "log", "show", "--start", "@{}".format(int(since)),
-               "--signpost", "--style", "ndjson", "--predicate", STEP_LOG_PREDICATE]
+               "--signpost", "--style", "ndjson", "--predicate", predicate]
     query = collect(command, output, limit, stopped)
     query.update(startedAtUTC=begun, limitSeconds=round(limit, 1), logSeconds=round(seconds, 1))
     record = {"query": query}

@@ -14,6 +14,7 @@ enum SurroundUITestContract {
     /// socket and network path (in-app notices). Production root only.
     static let connectionStatusProbeLaunchArgument = "--surround-connection-status-probe"
     static let keyboardIdleProbeLaunchArgument = "--surround-keyboard-idle-probe"
+    static let messagesSearchProbeLaunchArgument = "--surround-messages-search-probe"
     static let animationDiagnosticsLaunchArgument =
         "--surround-animation-diagnostics"
     static let screenshotLaunchArgument = "--surround-app-store-screenshots"
@@ -1557,6 +1558,11 @@ extension SurroundUITestContract {
     static func probesKeyboardIdle(in caller: String, environment: [String: String]) -> Bool {
         guard let method = environment["SURROUND_UI_KEYBOARD_IDLE"] else { return false }
         return caller == method + "()"
+    }
+
+    static func probesMessagesSearch(in arguments: [String]) -> Bool {
+        arguments.contains(launchArgument) && arguments.contains(messagesContentLaunchArgument)
+            && arguments.contains(messagesSearchProbeLaunchArgument)
     }
 
     /// Opens the Activity list once at launch, over the offline root:
