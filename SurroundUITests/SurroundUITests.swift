@@ -3668,7 +3668,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
         let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
-        let home = app.windows.containing(.any, identifier: id.screenHome)
+        // Catalyst also lists an unnamed window containing the same
+        // accessibility elements. Count only actual scene windows.
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let home = scenes.containing(.any, identifier: id.screenHome)
         XCTAssertTrue(pollUntil(timeout: 10) { home.count == 1 && home.firstMatch.title == "Home" })
         let settings = openMacSettings(in: app)
         selectMacSettingsTab("Gameplay", in: app)
@@ -3677,7 +3680,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 8) { home.count == 0 && settings.exists })
 
         click(element(id.settingsTryDemo, in: app), name: "Try It in a Demo Game")
-        let demo = app.windows.containing(.any, identifier: id.demoBoard)
+        let demo = scenes.containing(.any, identifier: id.demoBoard)
         XCTAssertTrue(pollUntil(timeout: 12) { demo.count == 1 && settings.exists })
         XCTAssertFalse(settings.descendants(matching: .any).matching(identifier: id.demoBoard).firstMatch.exists)
         let board = element(id.demoBoard, in: app)
@@ -3703,7 +3706,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
         let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
-        let first = app.windows.containing(.any, identifier: id.gameDetail(Contract.fixtureGameID))
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let first = scenes.containing(.any, identifier: id.gameDetail(Contract.fixtureGameID))
         app.typeKey(.tab, modifierFlags: [.control])
         XCTAssertTrue(first.firstMatch.exists(within: 5))
         openMacSettings(in: app)
@@ -3715,6 +3719,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertEqual(app.windows.matching(NSPredicate(format: "title == %@", "Settings")).count, 1)
         click(element(id.settingsTryDemo, in: app), name: "Try It in a Demo Game")
         element(id.screenDemoGame, in: app)
+        let demo = scenes.containing(.any, identifier: id.demoBoard)
+        XCTAssertTrue(pollUntil(timeout: 8) { demo.count == 1 && first.count == 1 },
+                      "The demo must open alongside the original game.")
         closeMacDemo(in: app)
         app.typeKey("2", modifierFlags: [.command])
         element(id.screenPublicGames, in: app)
