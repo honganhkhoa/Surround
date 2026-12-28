@@ -444,6 +444,30 @@ On iOS 27 a SwiftUI `Menu` item wrapped in a `Section` loses its accessibility i
 
 It launches the app without `--surround-ui-testing`, because the offline run leaves notifications out. Instead, a Debug simulator build reads the addresses of a stand-in for OGS and of the companion server from the app group (`LocalPushTestServers` in `OGSService.swift`), so the extension and a launch from a banner use them too. Only `http://127.0.0.1:<port>` is accepted. The two count only together: if one is missing or refused, the app uses the real OGS and no companion service, so nothing is registered. Build with signing on: `CODE_SIGNING_ALLOWED=NO` leaves out the entitlements for push and the app group.
 
+#### Signed Mac fixture
+
+For a local Catalyst delivery check, build the Surround Beta scheme in Beta
+Debug with `SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) SURROUND_MAC_PUSH_TEST`.
+Use development signing and a separate, disposable product directory. This
+mode requires the Beta bundle identifier and the sandbox push entitlement.
+Ordinary Beta builds have no companion service and ignore the fixture.
+
+The local runner starts both servers and adds a `SurroundMacPushTest`
+dictionary to the temporary app's Info.plist **before signing**. Its `ogs`
+and `companion` strings must name distinct HTTP ports on 127.0.0.1.
+`expires` is a short-lived Unix timestamp. `config` is JSON data for a
+synthetic signed-in `OGSUIConfig`, and `session` is that fixture's session
+string. Never use a real account. The app uses a separate preferences
+suite and ephemeral OGS cookies, including on a cold launch. The sender
+alone holds the sandbox signing key.
+
+Check one registration, the plain alert and its game after a click. Cover
+the background, a closed app, and foreground windows with and without
+in-app activity. Compare the Dock badge on delivery to the count after
+refresh. A fresh overview reasserts the number of correspondence games
+requiring action, even if the app last wrote the same count. An empty
+list or logout clears it. Run these checks locally on an unlocked Mac.
+
 ### Opt-in animation-stall diagnostics
 
 For a focused reproduction, a Debug app built for it can log draft creation, focus requests, keyboard notifications, and composer/Analyze-menu appearance and frame changes. Only a build that sets the `SURROUND_ANIMATION_DIAGNOSTICS` compilation condition compiles these diagnostics. Their view modifiers change a view tree even while switched off (see [Debug and Release view trees](#debug-and-release-view-trees)), so an ordinary Debug build has none of them. In such a build, tracing requires both the offline UI-test launch argument and `--surround-animation-diagnostics`; the test runner forwards the latter only when its `SURROUND_UI_ANIMATION_DIAGNOSTICS` environment variable equals `1`. Products built without the condition never trace silently: the test fails before it launches the app, and a Debug app launched with the argument stops. A Release build that sets the condition does not compile. The logs contain event metadata rather than chat contents. Appearance callbacks and observation identifiers describe SwiftUI observations; they do not prove that a UIKit menu presenter was destroyed.
