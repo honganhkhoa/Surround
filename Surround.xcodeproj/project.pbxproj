@@ -578,7 +578,9 @@
 		D907000A202609070000000A /* AppReviewGameActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = D90700092026090700000009 /* AppReviewGameActivity.swift */; };
 		D907000B202609070000000B /* AppReviewGameActivityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D907000C202609070000000C /* AppReviewGameActivityTests.swift */; };
 		DA2612020000000000000002 /* DahliaNurseryScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA2612020000000000000001 /* DahliaNurseryScene.swift */; };
+		FD2612220000000000000002 /* FestivalDeckScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2612220000000000000001 /* FestivalDeckScene.swift */; };
 		DA2612020000000000000003 /* DahliaNurseryScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA2612020000000000000001 /* DahliaNurseryScene.swift */; };
+		FD2612220000000000000003 /* FestivalDeckScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2612220000000000000001 /* FestivalDeckScene.swift */; };
 		DA2612020000000000000012 /* DahliaNurseryControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA2612020000000000000011 /* DahliaNurseryControls.swift */; };
 		DA2612020000000000000013 /* DahliaNurseryControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA2612020000000000000011 /* DahliaNurseryControls.swift */; };
 		DB7E00022026102700000001 /* DebugThemes.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DB7E00012026102700000001 /* DebugThemes.xcassets */; };
@@ -1018,6 +1020,7 @@
 		D90700092026090700000009 /* AppReviewGameActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppReviewGameActivity.swift; sourceTree = "<group>"; };
 		D907000C202609070000000C /* AppReviewGameActivityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppReviewGameActivityTests.swift; sourceTree = "<group>"; };
 		DA2612020000000000000001 /* DahliaNurseryScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DahliaNurseryScene.swift; sourceTree = "<group>"; };
+		FD2612220000000000000001 /* FestivalDeckScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FestivalDeckScene.swift; sourceTree = "<group>"; };
 		DA2612020000000000000011 /* DahliaNurseryControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DahliaNurseryControls.swift; sourceTree = "<group>"; };
 		DB6E63D75AB347B8BACD9A02 /* GameDetailClockStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameDetailClockStateTests.swift; sourceTree = "<group>"; };
 		DB7E00012026102700000001 /* DebugThemes.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = DebugThemes.xcassets; sourceTree = "<group>"; };
@@ -1559,6 +1562,7 @@
 				EC2611260000000000000001 /* GoldenCrumbScene.swift */,
 				ED2612010000000000000001 /* SummitMistScene.swift */,
 				DA2612020000000000000001 /* DahliaNurseryScene.swift */,
+				FD2612220000000000000001 /* FestivalDeckScene.swift */,
 				DA2612020000000000000011 /* DahliaNurseryControls.swift */,
 				AC2611250000000000000001 /* KoiPondScene.swift */,
 				AC2611250000000000000011 /* KoiPondSwimming.swift */,
@@ -2013,6 +2017,7 @@
 				EC2611260000000000000003 /* GoldenCrumbScene.swift in Sources */,
 				ED2612010000000000000003 /* SummitMistScene.swift in Sources */,
 				DA2612020000000000000003 /* DahliaNurseryScene.swift in Sources */,
+				FD2612220000000000000003 /* FestivalDeckScene.swift in Sources */,
 				DA2612020000000000000013 /* DahliaNurseryControls.swift in Sources */,
 				EF2611250000B00000000003 /* KoiPondBoard.swift in Sources */,
 				AC2611250000000000000003 /* KoiPondScene.swift in Sources */,
@@ -2277,6 +2282,7 @@
 				EC2611260000000000000002 /* GoldenCrumbScene.swift in Sources */,
 				ED2612010000000000000002 /* SummitMistScene.swift in Sources */,
 				DA2612020000000000000002 /* DahliaNurseryScene.swift in Sources */,
+				FD2612220000000000000002 /* FestivalDeckScene.swift in Sources */,
 				DA2612020000000000000012 /* DahliaNurseryControls.swift in Sources */,
 				EF2611250000B00000000002 /* KoiPondBoard.swift in Sources */,
 				AC2611250000000000000002 /* KoiPondScene.swift in Sources */,

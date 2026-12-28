@@ -172,6 +172,7 @@ struct Goban: View {
         let size = stoneSize(geometry: geometry, boardSize: max(width, height), displayScale: displayScale)
         let padded = appearance.gridStyle.usesPaddedCells(at: size)
         let engraved = appearance.gridStyle.usesEngraving(at: size)
+        let customStars = engraved || (appearance.gridStyle == .satinBrass && usesDetailedStoneRendering(at: size))
         let engravedInk = engraved ? appearance.engravedInk : nil
         let coordinateColor = engravedInk?.coordinates ?? appearance.coordinateColor
         let grid = StraightGridGeometry(width: width, height: height, cellSize: size)
@@ -288,6 +289,13 @@ struct Goban: View {
                 .animation(nil, value: appearance.gridStyle.usesRaggedEdges(at: size))
                 .animation(nil, value: engraved)
                 .animation(nil, value: coreOpacity)
+                if appearance.gridStyle == .satinBrass {
+                    SatinBrassGrid(
+                        geometry: EngravedGridGeometry(width: width, height: height,
+                                                      cellSize: size, lineScale: appearance.gridLineScale),
+                        ink: appearance.gridColor
+                    ).equatable()
+                }
                 if appearance.gridStyle == .stitched {
                     StitchedGobanGrid(
                         geometry: StitchedGridGeometry(width: width, height: height, cellSize: size),
@@ -305,18 +313,24 @@ struct Goban: View {
                             path.addEllipse(in: starPointRect)
                         }
                     }.fill(appearance.gridColor)
-                        .opacity(engraved ? 0 : 1)
-                        .animation(nil, value: engraved)
+                        .opacity(customStars ? 0 : 1)
+                        .animation(nil, value: customStars)
                 }
                 if drawnColumn >= 0 && drawnColumn < width && drawnRow >= 0 && drawnRow < height {
-                    Path { path in
+                    let crosshair = Path { path in
                         path.move(to: CGPoint(x: size / 2, y: (CGFloat(drawnRow) + 0.5) * size))
                         path.addLine(to: CGPoint(x: (CGFloat(width) - 0.5) * size, y:(CGFloat(drawnRow) + 0.5) * size))
 
                         path.move(to: CGPoint(x: (CGFloat(drawnColumn) + 0.5) * size, y: size / 2))
                         path.addLine(to: CGPoint(x: (CGFloat(drawnColumn) + 0.5) * size, y: (CGFloat(height) - 0.5) * size))
                     }
-                    .stroke(highlightColor, lineWidth: appearance.crosshairWidth)
+                    // On a large deck the dark groove can be wider than the crosshair.
+                    if appearance.gridStyle == .satinBrass, let casing = appearance.highlightCasing {
+                        crosshair.stroke(casing, lineWidth: appearance.crosshairWidth + 1.5)
+                            .opacity(usesDetailedStoneRendering(at: size) ? 1 : 0)
+                            .animation(nil, value: usesDetailedStoneRendering(at: size))
+                    }
+                    crosshair.stroke(highlightColor, lineWidth: appearance.crosshairWidth)
                 }
             }
         }
@@ -1070,6 +1084,7 @@ private struct ImageStoneCanvas: View, Equatable {
     var shadowStyle: ImageStoneShadowStyle
     var shading: ImageStoneShading
     var hasIvoryPaperBacking: Bool
+    var lanternGrid: EngravedGridGeometry?
     var blackPalette: StonePalette
     var whitePalette: StonePalette
     // The raised profile is capped at a 3 pt blur and 3 pt offset; allow
@@ -1097,7 +1112,12 @@ private struct ImageStoneCanvas: View, Equatable {
                 original + (phone - original) * phoneGlass
             }
 
-            if shadowStyle == .ice {
+            if let lanternGrid {
+                drawShadow(in: context, radius: min(1.8, cellSize * 0.04),
+                           x: min(0.8, cellSize * 0.015), y: min(1.7, cellSize * 0.035),
+                           inset: 0.1, opacity: 0.52, whiteOpacity: 0.18)
+                drawLanternLight(in: context, grid: lanternGrid)
+            } else if shadowStyle == .ice {
                 drawShadow(in: context, radius: min(1.8, max(0.65, cellSize * 0.04)),
                            x: min(0.8, cellSize * 0.018), y: min(1.2, cellSize * 0.03),
                            inset: 0.25, opacity: shadowStyle.contactOpacity(for: .black, cellSize: cellSize))
@@ -1160,11 +1180,12 @@ private struct ImageStoneCanvas: View, Equatable {
                                                                         dy: backingOffset.height))
                 }
                 var artworkContext = stoneContext
-                if stone.color == .black, images.blackFaceGain != 1 {
+                let faceGain = images.faceGain(for: stone.color)
+                if faceGain != 1 {
                     var matrix = ColorMatrix()
-                    matrix.r1 = Float(images.blackFaceGain)
-                    matrix.g2 = Float(images.blackFaceGain)
-                    matrix.b3 = Float(images.blackFaceGain)
+                    matrix.r1 = Float(faceGain)
+                    matrix.g2 = Float(faceGain)
+                    matrix.b3 = Float(faceGain)
                     // Grade only the face. Native contact shadows, surface
                     // accents and all game marks retain their own colors.
                     artworkContext.addFilter(.colorMatrix(matrix))
@@ -1195,6 +1216,9 @@ private struct ImageStoneCanvas: View, Equatable {
                     fiberWisps[index].addPath(fibers.wisps, transform: offset)
                 }
             }
+            if lanternGrid != nil {
+                drawReflectedLight(in: context)
+            }
             for index in 0..<4 where !fiberBodies[index].isEmpty || !fiberWisps[index].isEmpty {
                 let palette = index < 2 ? blackPalette : whitePalette
                 var fibers = context
@@ -1213,6 +1237,60 @@ private struct ImageStoneCanvas: View, Equatable {
         .padding(-overhang)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    /// The soft light falls on the wood. A narrower reflection follows the
+    /// brass lip and disappears before the next intersection. Draw underneath
+    /// the whole position, so placing a stone never changes the light order.
+    private func drawLanternLight(in context: GraphicsContext, grid: EngravedGridGeometry) {
+        let amber = Color(red: 1, green: 0.63, blue: 0.17)
+        let gold = Color(red: 1, green: 0.88, blue: 0.45)
+        // Keep the amber pool tight where neighbouring lanterns overlap.
+        // The fine glint on the brass can travel farther along the grid.
+        let radius = cellSize * 0.80
+        let reach = cellSize * 0.94
+        let bounds = grid.gridRect
+        var surface = context
+        surface.clip(to: Path(CGRect(x: 0, y: 0, width: CGFloat(grid.width) * cellSize,
+                                     height: CGFloat(grid.height) * cellSize)))
+        for stone in stones where stone.color == .white && !stone.isRemoved {
+            let center = CGPoint(x: stone.rect.midX, y: stone.rect.midY)
+            let halo = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+            surface.fill(Path(ellipseIn: halo), with: .radialGradient(
+                Gradient(colors: [amber.opacity(0.40), amber.opacity(0.13), amber.opacity(0)]),
+                center: center, startRadius: stone.rect.width / 2, endRadius: radius))
+            guard !bounds.isEmpty else { continue }
+            let offset = min(2, cellSize * 0.021)
+            var glint = Path()
+            glint.move(to: CGPoint(x: max(bounds.minX, center.x - reach), y: center.y + offset))
+            glint.addLine(to: CGPoint(x: min(bounds.maxX, center.x + reach), y: center.y + offset))
+            glint.move(to: CGPoint(x: center.x + offset, y: max(bounds.minY, center.y - reach)))
+            glint.addLine(to: CGPoint(x: center.x + offset, y: min(bounds.maxY, center.y + reach)))
+            surface.stroke(glint, with: .radialGradient(Gradient(colors: [gold, gold.opacity(0)]),
+                center: center, startRadius: stone.rect.width / 2, endRadius: reach),
+                lineWidth: min(1.8, max(0.48, cellSize * 0.026)))
+        }
+    }
+
+    /// One clip for all dark lanterns. Only a living neighbour's near rim
+    /// can fall inside a White's radius, keeping the mulberry centre unlit.
+    private func drawReflectedLight(in context: GraphicsContext) {
+        var silk = Path()
+        for stone in stones where stone.color == .black && !stone.isRemoved {
+            silk.addEllipse(in: stone.rect)
+        }
+        guard !silk.isEmpty else { return }
+        var reflected = context
+        reflected.clip(to: silk)
+        let gold = Color(red: 1, green: 0.66, blue: 0.25)
+        let radius = cellSize * 0.74
+        for stone in stones where stone.color == .white && !stone.isRemoved {
+            let center = CGPoint(x: stone.rect.midX, y: stone.rect.midY)
+            let area = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+            reflected.fill(Path(ellipseIn: area), with: .radialGradient(
+                Gradient(colors: [gold.opacity(0.5), gold.opacity(0.1), gold.opacity(0)]),
+                center: center, startRadius: cellSize / 2, endRadius: radius))
+        }
     }
 
     private func drawArtworkShadow(in context: GraphicsContext,
@@ -1425,6 +1503,8 @@ struct Stones: View {
                                  shadowStyle: appearance.imageStoneShadow,
                                  shading: appearance.imageStoneShading,
                                  hasIvoryPaperBacking: appearance.hasIvoryPaperBacking,
+                                 lanternGrid: appearance.gridStyle == .satinBrass
+                                     ? EngravedGridGeometry(width: width, height: height, cellSize: size) : nil,
                                  blackPalette: black, whitePalette: white)
                 .equatable()
             }
@@ -1461,6 +1541,9 @@ struct Stones: View {
                             path.addEllipse(in: CGRect(x: center.x - radius, y: center.y - radius,
                                                        width: radius * 2, height: radius * 2))
                         }
+                    }
+                    if !lastMove.pending, let fill = palette.detailedLastMoveFill {
+                        mark.fill(drawsShadow ? fill : .clear)
                     }
                     // A solid, symmetric keyline, never an offset glow. Only
                     // themes with a casing draw it; it stays in place, clear,

@@ -1,30 +1,5 @@
 import SwiftUI
 
-/// Observe the panel layout once, plus the two content-sized corner controls.
-/// Their layout slots can be much wider than the chips actually drawn there.
-struct KoiPondGameLayout {
-    let bounds: Anchor<CGRect>
-    let panels: [CGRect]
-    let showsBoard: Bool
-
-    /// SwiftUI places slots from the leading edge. Canvas and the measured
-    /// board and control anchors use physical coordinates.
-    static func panelFrames(_ panels: [CGRect], in game: CGRect, direction: LayoutDirection) -> [CGRect] {
-        panels.map { panel in
-            let x = direction == .rightToLeft ? game.maxX - panel.maxX : game.minX + panel.minX
-            return CGRect(origin: CGPoint(x: x, y: game.minY + panel.minY), size: panel.size)
-        }
-    }
-}
-
-extension View {
-    func koiPondControlReservation(_ visible: Bool) -> some View {
-        transformAnchorPreference(key: GameDetailForegroundAnchorsKey.self, value: .bounds) { anchors, bounds in
-            if visible { anchors.pondControlReservations.append(bounds) }
-        }
-    }
-}
-
 /// The water and shoreline stay fixed to the window. The glass can move to
 /// either pane of a Duo or give up space to chat, so the fish beneath it use
 /// the board's measured face rather than a device-specific crop.

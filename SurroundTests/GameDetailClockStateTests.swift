@@ -392,6 +392,60 @@ final class GameDetailClockStateTests: XCTestCase {
         XCTAssertTrue(reconnected.running)
     }
 
+    func testFestivalDeckHighlightFollowsTheRunningTurnAcrossClockSizes() throws {
+        let game = try game()
+        let black = GameDetailClockState(game: game, color: .black)
+        let white = GameDetailClockState(game: game, color: .white)
+        XCTAssertEqual(FestivalDeckClockHighlight(state: black, showsBadge: true), .badge)
+        XCTAssertEqual(FestivalDeckClockHighlight(state: black, showsBadge: false), .rim)
+        XCTAssertEqual(FestivalDeckClockHighlight(state: white, showsBadge: false), .none)
+
+        let service = OGSService(previewState: .init(user: game.blackPlayer, isLoggedIn: true))
+        game.ogs = service
+        XCTAssertEqual(FestivalDeckClockHighlight(state: black, showsBadge: true), .badge)
+        game.clock?.currentPlayerColor = .white
+        game.clock?.currentPlayerId = game.whitePlayer?.id ?? 0
+        XCTAssertEqual(FestivalDeckClockHighlight(state: black, showsBadge: true), .none)
+        XCTAssertEqual(FestivalDeckClockHighlight(state: white, showsBadge: true), .badge)
+        XCTAssertEqual(FestivalDeckClockHighlight(state: white, showsBadge: false), .rim)
+
+        game.pauseControl = try JSONDecoder().decode(OGSPauseControl.self, from: Data(#"{"weekend":true}"#.utf8))
+        XCTAssertFalse(white.badgeTitle().isEmpty)
+        XCTAssertEqual(FestivalDeckClockHighlight(state: white, showsBadge: true), .none)
+    }
+
+    func testFestivalDeckLeavesEstimatesAndUndoBadgesUnlit() throws {
+        let game = try game()
+        let black = GameDetailClockState(game: game, color: .black)
+        game.gameData?.komi = 6.5
+        setEstimate(game, black: 12, white: 5)
+        XCTAssertTrue(black.showsEstimateBadge)
+        XCTAssertEqual(FestivalDeckClockHighlight(state: black, showsBadge: true), .rim)
+        setEstimate(game, black: 8, white: 5)
+        XCTAssertTrue(black.badgeTitle().isEmpty)
+        XCTAssertEqual(FestivalDeckClockHighlight(state: black, showsBadge: true), .rim)
+
+        game.currentPosition.estimatedScores = nil
+        game.undoRequest = OGSUndoRequest(moveNumber: game.currentPosition.lastMoveNumber,
+                                          requestedBy: game.blackPlayer?.id)
+        XCTAssertTrue(black.ownsUndoRequest)
+        XCTAssertEqual(FestivalDeckClockHighlight(state: black, showsBadge: true), .rim)
+        game.undoRequest = nil
+        XCTAssertEqual(FestivalDeckClockHighlight(state: black, showsBadge: true), .badge)
+    }
+
+    func testFestivalDeckWarningTakesPrecedenceOnlyWhileRunning() throws {
+        let game = try game()
+        game.clock?.blackTime = ThinkingTime(thinkingTimeLeft: 0, periods: 1, periodsLeft: 1,
+            periodTime: 30, periodTimeLeft: 8)
+        let black = GameDetailClockState(game: game, color: .black)
+        let frozen = GameDetailClockState(game: game, color: .black, clockOverride: game.clock, isConnected: false)
+        for showsBadge in [true, false] {
+            XCTAssertEqual(FestivalDeckClockHighlight(state: black, showsBadge: showsBadge), .warning)
+            XCTAssertEqual(FestivalDeckClockHighlight(state: frozen, showsBadge: showsBadge), .none)
+        }
+    }
+
     func testTurnBadgeBelongsOnlyToPlayerToMoveAndUsesPerspective() throws {
         let game = try game()
         XCTAssertEqual(GameDetailClockState(game: game, color: .black).badgeTitle(), "To move")

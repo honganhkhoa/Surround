@@ -80,6 +80,7 @@ struct GameDetailView: View {
     /// Closed alike), so remember whether this pose uses it outside Zen: Duo
     /// Closed landscape's Zen keeps the single column (canvas v146).
     @State private var verticalToolbarOutsideZen = false
+    @State private var festivalPlayViewport: FestivalDeckViewport?
     @State private var hasActiveVerticalDisplayDivision = false
     @State var zenMode = false
     @State var interaction = GameDetailInteraction()
@@ -821,20 +822,44 @@ struct GameDetailView: View {
         }
     }
     
+    private var zenAnimation: Animation? {
+        guard SurroundTheme.current(storedID: gameThemeID) == .festivalDeck else { return .default }
+        return reduceMotion ? nil : .easeInOut(duration: 0.44)
+    }
+
     func enterZenMode() {
         closeGameControlPopover()
-        withAnimation {
+        if festivalPlayViewport == nil, SurroundTheme.current(storedID: gameThemeID) == .festivalDeck, hasDisplayDivision,
+           !compactLayout, let windowGeometry {
+            festivalPlayViewport = FestivalDeckViewport(
+                size: windowGeometry.contentFrame.size,
+                top: windowGeometry.contentFrame.minY - windowGeometry.windowFrame.minY,
+                verticalToolbar: isVerticalToolbar)
+        }
+        withAnimation(zenAnimation) {
             zenMode = true
         }
     }
     
     func exitZenMode() {
-        withAnimation {
+        withAnimation(zenAnimation) {
             zenMode = false
+        } completion: {
+            if !zenMode { festivalPlayViewport = nil }
         }
     }
     
-    private func gameBody(compact: Bool, geometry: GeometryProxy) -> some View {
+    private func festivalViewport(in geometry: GeometryProxy) -> FestivalDeckViewport? {
+        guard !compactLayout, hasDisplayDivision, let windowGeometry,
+              SingleGameView.activeDivision(in: geometry) == nil else { return nil }
+        let play = festivalPlayViewport ?? FestivalDeckViewport(
+            size: geometry.size,
+            top: geometry.frame(in: .global).minY - windowGeometry.globalWindowOrigin.y,
+            verticalToolbar: isVerticalToolbar)
+        return zenMode ? play.expanded(width: windowGeometry.windowSize.width) : play
+    }
+
+    private func gameBody(compact: Bool, geometry: GeometryProxy, festival: FestivalDeckViewport?) -> some View {
         let availableWidth = geometry.size.width
             + geometry.safeAreaInsets.leading
             + geometry.safeAreaInsets.trailing
@@ -845,6 +870,9 @@ struct GameDetailView: View {
             ?? (availableWidth > unoccludedHeight)
         let connection = windowConnection
 
+        let top = festival?.top ?? windowGeometry.map { $0.contentFrame.minY - $0.windowFrame.minY }
+        let band = festival != nil && openLandscape
+            ? max(0, max(24, windowGeometry?.windowSafeAreaTop ?? 0) - (top ?? 0)) : chromeBandTop
         return VStack(alignment: .leading, spacing: compact ? nil : 0) {
             // Keep this view in one structural slot as the size class changes,
             // so folding preserves analysis and pending board moves.
@@ -855,8 +883,9 @@ struct GameDetailView: View {
                     goToNextGame: goToNextGame,
                     horizontal: horizontal,
                     zenMode: $zenMode,
-                    zenBoardCenterY: windowGeometry.map { $0.windowFrame.midY - $0.contentFrame.minY },
-                    chromeBandTop: chromeBandTop,
+                    zenBoardCenterY: windowGeometry.map { $0.windowSize.height / 2 - (top ?? 0) },
+                    chromeBandTop: band,
+                    festivalViewport: festival,
                     // Only compact landscape (Duo Closed landscape) keeps the
                     // remembered toolbar pose in Zen. Book and Open wide also
                     // use the vertical toolbar outside Zen, but their Zen has
@@ -988,6 +1017,7 @@ struct GameDetailView: View {
         .onChange(of: isVerticalToolbar, initial: true) { _, vertical in
             if !zenMode { verticalToolbarOutsideZen = vertical }
         }
+        .onChange(of: windowGeometry?.windowSize) { festivalPlayViewport = nil }
         .onGeometryChange(for: Bool.self) { hasDisplayDivision(in: $0) } action: { hasDivision in
             hasDisplayDivision = hasDivision
         }
@@ -1059,12 +1089,14 @@ struct GameDetailView: View {
         #endif
         
         let theme = SurroundTheme.current(storedID: gameThemeID)
-        let result = gameBody(compact: compactLayout, geometry: geometry)
+        let festival = theme == .festivalDeck ? festivalViewport(in: geometry) : nil
+        let result = gameBody(compact: compactLayout, geometry: geometry, festival: festival)
         .environment(\.christmasKeepsakesLightContext,
                      ChristmasKeepsakesLightContext(size: geometry.size, safeAreaInsets: geometry.safeAreaInsets))
         .environment(\.excludesBoardsFromSceneShadows, theme == .frostPine || theme == .sakuraStream)
         .environment(\.keepsCompactBoardsUnlit, theme == .reefLight || theme == .summitMist)
-        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+        .frame(width: festival == nil ? geometry.size.width : nil,
+               height: festival == nil ? geometry.size.height : nil, alignment: .topLeading)
         .coordinateSpace(name: ChristmasKeepsakesLightContext.coordinateSpace)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(
@@ -1076,23 +1108,33 @@ struct GameDetailView: View {
         }
         .backgroundPreferenceValue(GameDetailForegroundAnchorsKey.self) { anchors in
             Group {
-                if theme == .koiPond {
+                if theme.usesSceneControlReservations {
                     GeometryReader { scene in
-                        let layout = anchors.pondLayout
-                        let game = layout.map { scene[$0.bounds] }
+                        let layout = anchors.sceneLayout
                         let panels = layout.map {
-                            KoiPondGameLayout.panelFrames($0.panels, in: scene[$0.bounds], direction: layoutDirection)
+                            GameDetailSceneLayout.panelFrames($0.panels, in: scene[$0.bounds], direction: layoutDirection)
                         } ?? []
-                        let corners = anchors.pondControlReservations.map { scene[$0] }
-                        KoiPondScene(scheme: colorScheme, boards: scene.boardShadowRegions(anchors.boards),
-                                     gameArea: game, controlReservations: panels + corners,
-                                     windowInScene: windowGeometry?.bounds(relativeTo: scene.frame(in: .global)) ?? .zero,
-                                     layout: KoiPondSwimLayout(panel: interaction.panel,
-                                                               divided: SingleGameView.activeDivision(in: geometry) != nil,
-                                                               hidesChatBoard: interaction.isChatVisible && !showsCompactChatBoard),
-                                     boardIsHidden: layout?.showsBoard == false,
-                                     swimSession: SurroundUITestContract.freezesKoiPond ? nil : koiPondVisit,
-                                     gameID: currentGame.ID)
+                        let corners = anchors.controlReservations.map { scene[$0] }
+                        if theme == .festivalDeck {
+                            // The toolbar can relinquish its inset a pass before the
+                            // host expands. Cover the window throughout that pass.
+                            let size = festival == nil ? nil : windowGeometry?.windowSize
+                            FestivalDeckScene(boards: scene.boardShadowRegions(anchors.boards),
+                                              controls: panels + corners,
+                                              keepsCrossings: zenMode || festivalPlayViewport != nil)
+                                .frame(width: size?.width, height: size?.height)
+                        } else {
+                            let game = layout.map { scene[$0.bounds] }
+                            KoiPondScene(scheme: colorScheme, boards: scene.boardShadowRegions(anchors.boards),
+                                         gameArea: game, controlReservations: panels + corners,
+                                         windowInScene: windowGeometry?.bounds(relativeTo: scene.frame(in: .global)) ?? .zero,
+                                         layout: KoiPondSwimLayout(panel: interaction.panel,
+                                                                   divided: SingleGameView.activeDivision(in: geometry) != nil,
+                                                                   hidesChatBoard: interaction.isChatVisible && !showsCompactChatBoard),
+                                         boardIsHidden: layout?.showsBoard == false,
+                                         swimSession: SurroundUITestContract.freezesKoiPond ? nil : koiPondVisit,
+                                         gameID: currentGame.ID)
+                        }
                     }
                 } else if theme.usesBoardAlignedBackdrop {
                     GeometryReader { scene in
@@ -1103,6 +1145,9 @@ struct GameDetailView: View {
                 }
             }
             .overlay {
+                if theme == .festivalDeck && !hidesZenChrome {
+                    FestivalDeckToolbarShade()
+                }
                 GameDetailSceneFoliage(hasTopEdgeClocks: hasActiveVerticalDisplayDivision(in: geometry))
             }
             .overlay {
@@ -1119,6 +1164,7 @@ struct GameDetailView: View {
             }
             .ignoresSafeArea(.container)
         }
+        .ignoresSafeArea(.container, edges: festival == nil ? [] : [.top, .trailing])
         .overlay(alignment: .topTrailing) { zenExitOverlay(in: geometry) }
         .overlay(alignment: .topLeading) { duoSidebarButton }
         .overlay(alignment: .topTrailing) { duoBackButton(in: geometry) }
@@ -1180,6 +1226,7 @@ struct GameDetailView: View {
                 showSettings = false
                 closeGameControlPopover()
                 if GameDetailDisplayReset.restoresDisplayDefaults(from: oldGame, to: newGame) {
+                    festivalPlayViewport = nil
                     zenMode = false
                     interaction.resetPanels()
                     showsCompactChatBoard = true
@@ -1194,6 +1241,7 @@ struct GameDetailView: View {
             chatSessions.discardOtherAccounts(keeping: newAccountID)
             clearKeyboardVisibility()
             selectedConditionalVariation = nil
+            festivalPlayViewport = nil
             zenMode = false
             interaction.resetPanels()
             showsCompactChatBoard = true

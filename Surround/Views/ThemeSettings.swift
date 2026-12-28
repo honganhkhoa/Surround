@@ -49,7 +49,7 @@ struct ThemeLivePreview: View {
                 }
                 BoardView(boardPosition: Self.position, surfaceIsInScene: theme.usesSceneBoardSurface)
                     .environment(\.excludesBoardsFromSceneShadows,
-                                 theme == .frostPine || theme == .sakuraStream || theme == .summitMist || theme == .dahliaNursery)
+                                 theme == .frostPine || theme == .sakuraStream || theme == .summitMist || theme == .dahliaNursery || theme == .festivalDeck)
                     .frame(width: boardSide, height: boardSide)
                     .offset(x: side * 0.22, y: side * 0.22)
             }

@@ -137,11 +137,12 @@ final class StonePlacementSoundPlayer: ObservableObject {
         self.uptime = uptime
     }
 
-    /// Golden Crumb and Dahlia Nursery share the dry paper pat; Koi Pond the glass contact,
-    /// Summit Mist the garden's mineral contact, and Flowing Ink Classic.
+    /// Golden Crumb, Dahlia Nursery and Festival Deck share the dry paper pat.
+    /// Koi Pond uses glass, Summit Mist uses the garden's mineral contact,
+    /// and Flowing Ink uses Classic.
     private static func soundTheme(for theme: SurroundTheme) -> SurroundTheme {
         if theme == .summitMist { return .rakedGarden }
-        if theme == .goldenCrumb || theme == .dahliaNursery { return .paperBlossoms }
+        if theme == .goldenCrumb || theme == .dahliaNursery || theme == .festivalDeck { return .paperBlossoms }
         if theme == .koiPond { return .nightGarden }
         return theme.isFlowingInk ? .standard : theme
     }

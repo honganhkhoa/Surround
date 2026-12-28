@@ -637,6 +637,30 @@ final class GameDetailIPadArtboardAuditTests: SurroundJourneyUITestCase {
                                appearance: .dark)
     }
 
+    func testFestivalDeckThemeOrientations() {
+        auditThemeOrientations(theme: "festivalDeck", title: "Festival Deck",
+                               suffix: "-festival-deck", appearance: .dark)
+    }
+
+    func testFestivalDeckThemePanels() {
+        auditThemePanels(theme: "festivalDeck", title: "Festival Deck",
+                         suffix: "-festival-deck", appearance: .dark)
+    }
+
+    func testFestivalDeckThemePanelTransitions() {
+        auditThemePanelTransitions(theme: "festivalDeck", title: "Festival Deck",
+                                   suffix: "-festival-deck", appearance: .dark)
+    }
+
+    func testFestivalDeckThemeNarrowWindow() {
+        auditNarrowNativeWindowArtboard(theme: "festivalDeck", suffix: "-festival-deck", appearance: .dark)
+    }
+
+    func testFestivalDeckThemeTallWindow() {
+        auditNarrowNativeWindowArtboard(theme: "festivalDeck", suffix: "-festival-deck-tall",
+                                        appearance: .dark, requestedSize: CGSize(width: 375, height: 1000))
+    }
+
     func testDahliaNurseryThemeOrientations() {
         auditThemeOrientations(theme: "dahliaNursery", title: "Dahlia Nursery",
                                suffix: "-dahlia-nursery", appearance: .light)
@@ -1776,7 +1800,7 @@ final class GameDetailIPadArtboardAuditTests: SurroundJourneyUITestCase {
                                                  requestedSize: CGSize = CGSize(width: 375, height: 548)) {
         let app = launchGame(artboard: 84, portrait: true, theme: theme, appearance: appearance)
         defer {
-            if theme?.hasPrefix("flowingInk") == true || ["paperBlossoms", "sakuraStream", "reefLight", "koiPond", "goldenCrumb", "summitMist", "dahliaNursery"].contains(theme) {
+            if theme?.hasPrefix("flowingInk") == true || ["paperBlossoms", "sakuraStream", "reefLight", "koiPond", "goldenCrumb", "summitMist", "dahliaNursery", "festivalDeck"].contains(theme) {
                 restoreFullWindow(in: app)
                 app.terminate()
             }

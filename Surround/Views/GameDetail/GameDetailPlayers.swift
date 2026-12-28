@@ -313,7 +313,7 @@ struct GameDetailClockConnection: Equatable {
     var marksOneClock = false
 }
 
-private struct GameDetailClockUndoAnchor: PreferenceKey {
+private struct GameDetailClockBadgeAnchor: PreferenceKey {
     static let defaultValue: Anchor<CGRect>? = nil
     static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
         value = nextValue() ?? value
@@ -361,6 +361,9 @@ private struct GameDetailClockCard: View {
     }
     private var foreground: Color {
         theme.clockForeground(color, scheme: colorScheme)
+    }
+    private var metadataForeground: Color {
+        theme == .festivalDeck || state.suddenDeath ? accent : foreground
     }
     private var accent: Color {
         if state.suddenDeath {
@@ -431,16 +434,25 @@ private struct GameDetailClockCard: View {
     private var hasUndoMenu: Bool {
         displaysStatus && isConnected && (state.canAnswerUndo || state.canWithdrawUndo)
     }
-    private var badgeBackground: Color {
-        if state.showsConnectionMark { return theme.statusBadge }
-        if state.ownsUndoRequest { return theme.clockUndoBadge(scheme: colorScheme) }
-        if state.showsEstimateBadge { return Color(white: 0.25) }
+    private var festivalHighlight: FestivalDeckClockHighlight {
+        guard theme == .festivalDeck else { return .none }
+        // Inline clocks use unboxed status text. With stronger contrast or
+        // opaque surfaces the solid rim also works without the light spill.
+        return FestivalDeckClockHighlight(state: state, showsBadge: style != .inline && displaysStatus
+                                             && !reduceTransparency && contrast != .increased)
+    }
+    private var badgeColors: (fill: Color, ink: Color) {
+        if state.showsConnectionMark { return (theme.statusBadge, .white) }
+        if state.ownsUndoRequest { return (theme.clockUndoBadge(scheme: colorScheme), .white) }
+        if state.showsEstimateBadge { return (Color(white: 0.25), .white) }
         if state.passed || (state.notStarted && !state.firstMoveDeadline) {
-            return Color(uiColor: .systemGray)
+            if theme == .festivalDeck { return (theme.identitySecondary(color), theme.clockSolidSurface(color)) }
+            return (Color(uiColor: .systemGray), .white)
         }
-        if state.suddenDeath { return theme.clockSuddenDeathBadge(scheme: colorScheme) }
-        if theme == .reefLight, state.running { return ReefLight.turnBadge(on: color) }
-        return theme.statusBadge
+        if state.suddenDeath { return (theme.clockSuddenDeathBadge(scheme: colorScheme), .white) }
+        if theme == .reefLight, state.running { return (ReefLight.turnBadge(on: color), .white) }
+        if theme == .festivalDeck { return (turnOutline, theme.clockSolidSurface(.black)) }
+        return (theme.statusBadge, .white)
     }
     private var agreementColor: Color {
         theme.clockAgreementAccent(color, scheme: colorScheme)
@@ -454,7 +466,7 @@ private struct GameDetailClockCard: View {
             // Reconnecting has replaced the undo label; its badge pigment
             // is too dark as text on night slate or charcoal felt clocks.
             return theme.isFlowingInk || theme.usesCustomDetailTint || (theme == .surroundStudio && colorScheme == .dark)
-                ? foreground : badgeBackground
+                ? foreground : badgeColors.fill
         }
         return theme.clockUndoAccent(color, scheme: colorScheme)
     }
@@ -474,6 +486,14 @@ private struct GameDetailClockCard: View {
                 .padding(.trailing, trailingContentPadding)
                 .frame(minWidth: 44, maxWidth: style == .inline && !cardWidth.isFinite ? nil : .infinity)
                 .frame(height: style == .inline ? max(34, height - 10) : height)
+                .backgroundPreferenceValue(GameDetailClockBadgeAnchor.self) { anchor in
+                    if festivalHighlight == .badge, let anchor {
+                        GeometryReader { geometry in
+                            FestivalDeckTurnLight(color: color, badge: geometry[anchor], clockSize: geometry.size,
+                                                  cornerRadius: clockCornerRadius)
+                        }
+                    }
+                }
                 .background {
                     surface
                         .overlay {
@@ -516,7 +536,7 @@ private struct GameDetailClockCard: View {
         // still lists it; only the clock on screen carries the clock's name.
         .accessibilityIdentifier((color == .black ? "game.clock.black" : "game.clock.white")
             + (slotVisible ? "" : ".hidden"))
-        .overlayPreferenceValue(GameDetailClockUndoAnchor.self) { anchor in
+        .overlayPreferenceValue(GameDetailClockBadgeAnchor.self) { anchor in
             if hasUndoMenu, let anchor {
                 GeometryReader { geometry in
                     let frame = geometry[anchor]
@@ -572,7 +592,7 @@ private struct GameDetailClockCard: View {
 
     private var statusBadgeSlot: some View {
         statusBadge.opacity(hasUndoMenu ? 0 : 1)
-            .anchorPreference(key: GameDetailClockUndoAnchor.self, value: .bounds) { $0 }
+            .anchorPreference(key: GameDetailClockBadgeAnchor.self, value: .bounds) { $0 }
     }
 
     /// A lost connection on a chip with no room for its label: the badge's
@@ -611,25 +631,32 @@ private struct GameDetailClockCard: View {
                 .foregroundStyle(inlineStatusForeground)
                 .lineLimit(1).minimumScaleFactor(0.7)
             } else {
-            HStack(spacing: 3) {
-                if state.showsConnectionMark {
-                    ProgressView().controlSize(.mini).tint(.white)
-                } else if state.ownsUndoRequest {
-                    Image(systemName: "arrow.uturn.left").font(.system(size: 10 * scale))
-                } else if state.showsEstimateBadge {
-                    Image(systemName: "dot.squareshape.split.2x2").font(.system(size: 10 * scale))
-                } else if theme != .koiPond && state.running && !state.ownsUndoRequest && !state.notStarted {
-                    // The hourglass, like the glow, means the time is running.
-                    Image(systemName: "hourglass").font(.system(size: 10 * scale))
+                let badge = badgeColors
+                HStack(spacing: 3) {
+                    if state.showsConnectionMark {
+                        ProgressView().controlSize(.mini).tint(badge.ink)
+                    } else if state.ownsUndoRequest {
+                        Image(systemName: "arrow.uturn.left").font(.system(size: 10 * scale))
+                    } else if state.showsEstimateBadge {
+                        Image(systemName: "dot.squareshape.split.2x2").font(.system(size: 10 * scale))
+                    } else if theme != .koiPond && state.running && !state.ownsUndoRequest && !state.notStarted {
+                        // The hourglass, like the glow, means the time is running.
+                        Image(systemName: "hourglass").font(.system(size: 10 * scale))
+                    }
+                    Text(verbatim: badgeTitle)
+                    if hasUndoMenu { Image(systemName: "chevron.down").font(.system(size: 8 * scale, weight: .semibold)) }
                 }
-                Text(verbatim: badgeTitle)
-                if hasUndoMenu { Image(systemName: "chevron.down").font(.system(size: 8 * scale, weight: .semibold)) }
-            }
-            .font(.system(size: 12 * scale, weight: .semibold))
-            .lineLimit(1).minimumScaleFactor(0.7)
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .foregroundStyle(.white)
-            .background(badgeBackground, in: Capsule())
+                .font(.system(size: 12 * scale, weight: .semibold))
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .foregroundStyle(badge.ink)
+                .background {
+                    if festivalHighlight == .badge {
+                        FestivalDeckTurnBadge(color: color)
+                    } else {
+                        Capsule().fill(badge.fill)
+                    }
+                }
             }
         }
     }
@@ -695,6 +722,8 @@ private struct GameDetailClockCard: View {
                     face.strokeBorder(foreground.opacity(contrast == .increased ? 0.5 : 0.22),
                                       lineWidth: contrast == .increased ? 2 : 1)
                 }
+        } else if theme == .festivalDeck {
+            FestivalDeckPlayerSurface(color: color, cornerRadius: clockCornerRadius)
         } else if theme.isFlowingInk {
             shape.fill(theme.clockSolidSurface(color))
         } else if theme == .feltMeadow {
@@ -738,6 +767,17 @@ private struct GameDetailClockCard: View {
             } else if theme.isFlowingInk {
                 GameDetailMatteClockOutline(color: color, isRunning: state.running,
                                            isWarning: state.suddenDeath, cornerRadius: clockCornerRadius)
+            } else if theme == .festivalDeck {
+                // The amber rim needs a dark inside edge against ivory, especially
+                // when a folded clock has no room for the turn badge.
+                let highlight = festivalHighlight
+                if highlight == .rim || highlight == .warning {
+                    let width: CGFloat = contrast == .increased ? 2.5 : 1.5
+                    if color == .white {
+                        shape.strokeBorder(theme.clockSolidSurface(.black), lineWidth: width + 1)
+                    }
+                    shape.strokeBorder(turnOutline, lineWidth: width)
+                }
             } else if theme != .goldenCrumb || reduceTransparency || contrast == .increased {
                 let highlightsOutline = state.running && theme != .feltMeadow && !theme.usesTintedClockShoulder
                 if highlightsOutline && contrast != .increased {
@@ -967,7 +1007,8 @@ private struct GameDetailClockCard: View {
 
     @ViewBuilder private var komiHeader: some View {
         if color == .white, let komi = game.gameData?.komi {
-            Text("\(gameDetailPoints(komi)) komi")
+            let label = Text("\(gameDetailPoints(komi)) komi")
+            if theme == .festivalDeck { label.foregroundStyle(metadataForeground) } else { label }
         }
     }
 
@@ -1162,14 +1203,14 @@ private struct GameDetailClockCard: View {
             // The card's own foreground: a nil colour would reset the line to
             // the system primary (black on the black card, white on white in
             // dark mode). A tinted detail keeps its tint on its own segment.
-            .foregroundColor(state.suddenDeath ? accent : foreground)
+            .foregroundColor(metadataForeground)
             // v149: a second line rather than an ellipsis (German), still
             // with the 75% minimum scale.
             .lineLimit(columnDetailLayout.wraps ? 2 : 1).minimumScaleFactor(0.75)
         } else if style == .compact {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: alignment, spacing: 0) {
-                    metadataLine(detail, symbol: symbol).foregroundColor(detailColor ?? (state.suddenDeath ? accent : foreground))
+                    metadataLine(detail, symbol: symbol).foregroundColor(detailColor ?? metadataForeground)
                     captures
                 }
                 .font(.system(size: 13 * scale))
@@ -1181,13 +1222,14 @@ private struct GameDetailClockCard: View {
                         metadataLine(compactDetail(detail), symbol: symbol)
                     }
                 }
+                    .foregroundColor(metadataForeground)
                     .lineLimit(columnDetailLayout.wraps ? 2 : 1).minimumScaleFactor(0.75)
                     .font(detailFont.weight(emphasized ? .semibold : .regular))
             }
         } else if narrowFullCard {
             VStack(alignment: alignment, spacing: 0) {
                 metadataLine(detail, symbol: symbol).fontWeight(emphasized ? .semibold : .regular)
-                    .foregroundColor(detailColor ?? (state.suddenDeath ? accent : foreground))
+                    .foregroundColor(detailColor ?? metadataForeground)
                 captures
             }.font(detailFont)
         } else {
@@ -1196,13 +1238,13 @@ private struct GameDetailClockCard: View {
                     if mirrored { captures.fixedSize() }
                     if mirrored { Spacer(minLength: 0) }
                     metadataLine(detail, symbol: symbol).fontWeight(emphasized ? .semibold : .regular).fixedSize()
-                        .foregroundColor(detailColor ?? (state.suddenDeath ? accent : foreground))
+                        .foregroundColor(detailColor ?? metadataForeground)
                     if !mirrored { Spacer(minLength: 0) }
                     if !mirrored { captures.fixedSize() }
                 }
                 VStack(alignment: alignment, spacing: 0) {
                     metadataLine(detail, symbol: symbol).fontWeight(emphasized ? .semibold : .regular)
-                        .foregroundColor(detailColor ?? (state.suddenDeath ? accent : foreground))
+                        .foregroundColor(detailColor ?? metadataForeground)
                     captures
                 }
             }
@@ -1239,16 +1281,21 @@ private struct GameDetailClockCard: View {
         return mirrored ? Text("\(capturesText)\(detailText)") : Text("\(detailText)\(capturesText)")
     }
 
+    private var captureCount: Text {
+        let label = Text("\(state.captures) captures")
+        return theme == .festivalDeck ? label.foregroundColor(metadataForeground) : label
+    }
+
     @ViewBuilder private var captures: some View {
         if style == .compact && dynamicTypeSize.isAccessibilitySize
             && showsRoleName && game.userStoneColor == color {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(state.roleName).font(.system(size: 11 * scale, weight: .medium))
                 Spacer(minLength: 2)
-                Text("\(state.captures) captures")
+                captureCount
             }
         } else {
-            Text("\(state.captures) captures")
+            captureCount
         }
     }
 }
@@ -1459,6 +1506,8 @@ struct GameDetailPlayerIdentity: View {
                         PaperBlossomsIdentityOutline(color: color, cornerRadius: chipCornerRadius,
                                                      compact: compactPaperCorner)
                     }
+            } else if theme == .festivalDeck {
+                FestivalDeckPlayerSurface(color: color, cornerRadius: chipCornerRadius)
             } else if theme.isFlowingInk {
                 RoundedRectangle(cornerRadius: chipCornerRadius)
                     .fill(theme.clockSolidSurface(color))
@@ -1741,7 +1790,9 @@ struct GameDetailPlayerIdentity: View {
 
     private func framedAvatar(_ player: OGSUser?, size: CGFloat) -> some View {
         let rim = RoundedRectangle(cornerRadius: 6)
-        return GameDetailAvatar(player: player, size: size)
+        let initials = theme == .festivalDeck
+            ? (fill: theme.identityForeground(color), ink: theme.clockSolidSurface(color)) : nil
+        return GameDetailAvatar(player: player, size: size, initialColors: initials)
             .overlay {
                 if theme == .whittledWoodland && contrast != .increased {
                     // The top wall of the recess is in shadow; its lower lip catches light.
@@ -1749,7 +1800,7 @@ struct GameDetailPlayerIdentity: View {
                         .strokeBorder(LinearGradient(colors: [.black.opacity(0.8), .black.opacity(0.55),
                                                               .white.opacity(color == .black ? 0.28 : 0.6)],
                                                      startPoint: .top, endPoint: .bottom), lineWidth: 2)
-                } else {
+                } else if theme != .festivalDeck || contrast == .increased {
                     rim.strokeBorder(roleColor(player), lineWidth: 2)
                 }
             }
@@ -1774,19 +1825,24 @@ struct GameDetailPlayerIdentity: View {
 private struct GameDetailAvatar: View {
     let player: OGSUser?
     let size: CGFloat
+    var initialColors: (fill: Color, ink: Color)? = nil
     var body: some View {
         Group {
-            #if DEBUG && MAIN_APP
-            if SurroundUITestContract.gameDetailDesignArtboard != nil, let player {
-                GameDetailDesignAvatar(player: player, size: size)
-            } else if (SurroundUITestContract.isCapturingAppStoreScreenshots || OGSService.previewOpeningEnabled), let player {
-                AppStoreScreenshotAvatar(player: player, size: size)
+            if initialColors != nil && player?.icon == nil && player?.iconUrl == nil {
+                placeholder
             } else {
+                #if DEBUG && MAIN_APP
+                if SurroundUITestContract.gameDetailDesignArtboard != nil, let player {
+                    GameDetailDesignAvatar(player: player, size: size)
+                } else if (SurroundUITestContract.isCapturingAppStoreScreenshots || OGSService.previewOpeningEnabled), let player {
+                    AppStoreScreenshotAvatar(player: player, size: size)
+                } else {
+                    remoteAvatar
+                }
+                #else
                 remoteAvatar
+                #endif
             }
-            #else
-            remoteAvatar
-            #endif
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -1796,10 +1852,19 @@ private struct GameDetailAvatar: View {
         AsyncImage(url: player?.iconURL(ofSize: Int(size * 2))) { image in
             image.resizable().scaledToFill()
         } placeholder: {
-            ZStack {
-                (player?.uiColor ?? .gray).opacity(0.22)
-                Text(verbatim: String(player?.username.prefix(1) ?? "?"))
-                    .font(.system(size: size * 0.44, weight: .semibold))
+            placeholder
+        }
+    }
+
+    private var placeholder: some View {
+        ZStack {
+            initialColors?.fill ?? (player?.uiColor ?? .gray).opacity(0.22)
+            let letter = Text(verbatim: String(player?.username.prefix(1) ?? "?"))
+                .font(.system(size: size * 0.44, weight: .semibold))
+            if let initialColors {
+                letter.textCase(.uppercase).foregroundStyle(initialColors.ink)
+            } else {
+                letter
             }
         }
     }
@@ -1991,6 +2056,7 @@ private struct GameDetailClockDetails: View {
 /// otherwise empty information pane. Long titles and accessibility text scroll.
 struct GameDetailInformationCard: View {
     @ObservedObject var game: Game
+    let reservesVisibleCard: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var body: some View {
         GeometryReader { geometry in
@@ -2001,6 +2067,7 @@ struct GameDetailInformationCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(GameDetailAppearance.panel, in: RoundedRectangle(cornerRadius: 14))
                     .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(GameDetailAppearance.panelBorder) }
+                    .sceneControlReservation(reservesVisibleCard)
                     .modifier(SummitMistAtmosphereExclusion(cornerRadius: 14))
             }
         }
