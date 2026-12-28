@@ -211,6 +211,8 @@ run_supervised_tests() {
     if [[ "${GITHUB_ACTIONS:-}" == true && "$result_label" == iPhone-iOS26 ]]; then
       supervisor_arguments+=(--rerun-late-popover-release)
     fi
+  elif [[ "$result_name" == Navigation && "${GITHUB_ACTIONS:-}" == true && "$result_label" == iPhone-iOS26 ]]; then
+    supervisor_arguments+=(--watch-springboard-focus)
   elif [[ "$result_name" == ActivityBar ]]; then
     # The app launch and the supervisor follow the same checked selector.
     export TEST_RUNNER_SURROUND_UI_KEYBOARD_IDLE="${keyboard_test#*/}"

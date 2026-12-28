@@ -1044,7 +1044,10 @@ OWN_GAME_CHECKPOINT = re.compile(
     r"^\[OwnGameFreezeRegression\] cycle=(?P<cycle>\d+/\d+) phase=(?P<phase>\S+) "
     r"orientation=(?P<orientation>\d+) state=(?P<state>\w+)\b")
 QUERY_RETRY = re.compile(r" \(retry \d+\)$")
-QUIET_SECONDS = {"appIdleWait": 20, "touchConfirmation": 4, "ownGameQuery": 10}
+ORIENTATION_START = "Setting device orientation to "
+ORIENTATION_NOTES = ("Device orientation changed to ", "Interface orientation changed to ")
+INTERRUPTION_CHECK = "Check for interrupting elements affecting "
+QUIET_SECONDS = {"appIdleWait": 20, "touchConfirmation": 4, "ownGameQuery": 10, "springBoardFocus": 30}
 APP_STALLS = ("appIdleWait", "ownGameQuery")
 # In the popover's failures (December 4 and 5, 2026) SpringBoard went silent
 # for 2.5 to 3.7 s at a drag's first move, its event queue overflowed, and
@@ -1065,7 +1068,7 @@ DROP_WATCH_STREAM_SECONDS = 60
 DROP_BURST_SECONDS = 10
 DROP_WATCH_FAILURE_LIMIT = 5
 STACK_CAPTURE_LIMITS = {"appIdleWait": 3, "touchConfirmation": 6, "droppedEvents": 3, "ownGameQuery": 3,
-                        "keyboardIdleWait": 1}
+                        "keyboardIdleWait": 1, "springBoardFocus": 2}
 # In run 429 three earlier queries could have used the whole budget before
 # Game Detail stalled. Leave room for either it or the second game's button.
 PRIORITY_QUERY_IDS = ('"game.detail.26268398"', '"game.activeGames.entry.26268399"')
@@ -1074,7 +1077,8 @@ OTHER_QUERY_LIMIT = 2
 # events on to backboardd: in the preflight's failure of PR run 47371086726
 # (December 5, 2026) it logged the event 7.3 s after XCTest began it.
 CAPTURE_ROLES = {"appIdleWait": ("app",), "touchConfirmation": ("backboardd", "SpringBoard", "testmanagerd"),
-                 "droppedEvents": ("SpringBoard", "app"), "ownGameQuery": ("app",)}
+                 "droppedEvents": ("SpringBoard", "app"), "ownGameQuery": ("app",),
+                 "springBoardFocus": ("SpringBoard",)}
 # Each round samples for SAMPLE_SECONDS, and the rounds start
 # SAMPLE_PERIOD_SECONDS apart, each on its own time: a round never waits for
 # the one before it to read its symbols. They count from the first, which
@@ -1091,7 +1095,8 @@ CAPTURE_ROLES = {"appIdleWait": ("app",), "touchConfirmation": ("backboardd", "S
 # first hosted run both iOS 26.5 idle-wait captures that sampled began their
 # first round 3.3 to 4.2 s after their wait had ended, after job lists of 4.4
 # and 9.6 s.
-CAPTURE_ROUNDS = {"appIdleWait": 3, "touchConfirmation": 3, "droppedEvents": 1, "ownGameQuery": 1}
+CAPTURE_ROUNDS = {"appIdleWait": 3, "touchConfirmation": 3, "droppedEvents": 1, "ownGameQuery": 1,
+                  "springBoardFocus": 1}
 SAMPLE_PERIOD_SECONDS = 5
 SAMPLE_SECONDS = 2
 # `sample` suspends the process at each of its samples, 10 ms apart, takes
@@ -1743,6 +1748,18 @@ def is_priority_query(activity):
 
 
 def simulator_app_process(simulator, pid=None):
+    app = re.compile(r"/.*/CoreSimulator/Devices/" + re.escape(simulator.upper())
+                     + r"/data/Containers/Bundle/Application/" + UUID_PATTERN + r"/Surround\.app/Surround")
+    return process_identity(app, pid)
+
+
+def springboard_process(pid):
+    # Only look up a PID named by this simulator's launchctl. All booted
+    # devices on a given runtime use the same SpringBoard binary.
+    return process_identity(re.compile(r"/.*/System/Library/CoreServices/SpringBoard\.app/SpringBoard"), pid)
+
+
+def process_identity(executable, pid):
     """Return the private process identity, a public outcome and elapsed seconds.
 
     Simulator apps are host processes. Read executable names, never arguments,
@@ -1763,12 +1780,12 @@ def simulator_app_process(simulator, pid=None):
         return result("timeout")
     except (OSError, subprocess.SubprocessError):
         return result("error")
-    app = re.compile(r"/.*/CoreSimulator/Devices/" + re.escape(simulator.upper())
-                     + r"/data/Containers/Bundle/Application/" + UUID_PATTERN + r"/Surround\.app/Surround")
     found = None
     for line in listing.stdout.splitlines():
         fields = line.split(None, 6)
-        if len(fields) != 7 or not fields[0].isdigit() or not app.fullmatch(fields[-1]):
+        if len(fields) != 7 or not fields[0].isdigit() or not executable.fullmatch(fields[-1]):
+            continue
+        if pid is not None and int(fields[0]) != pid:
             continue
         if found is not None or int(fields[0]) <= 0:
             return result("ambiguous")
@@ -1780,8 +1797,10 @@ class StackCaptures:
     """Samples the processes a stalled activity waits on, off the console
     thread. Only the first keyboard capture can overlap a regular capture."""
 
-    def __init__(self, simulator, output, stop, period=SAMPLE_PERIOD_SECONDS):
+    def __init__(self, simulator, output, stop, period=SAMPLE_PERIOD_SECONDS, watch_springboard_focus=False):
         self.simulator, self.output, self.stop, self.period = simulator, output, stop, period
+        self.watch_springboard_focus = watch_springboard_focus
+        self.springboard = None
         # One ordinary capture, the first keyboard capture and its notice.
         # The notice and process discovery must never wait for each other.
         self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=3)
@@ -1905,11 +1924,23 @@ class StackCaptures:
         info.update(source="launchctl", reason="unverified" if candidate else "no candidate")
         return self.jobs(directory, record)
 
+    def focus_jobs(self, directory, record, still):
+        # On these loaded simulators a new launchctl can take the rest of
+        # the wait. Recheck the probe's PID, start time and executable first.
+        candidate = self.springboard
+        if candidate and still():
+            current, outcome, seconds = springboard_process(candidate[0])
+            record["verificationSeconds"] = seconds
+            record["verification"] = "matched" if current == candidate else "mismatch" if current else outcome
+            if current == candidate:
+                return {"SpringBoard": candidate[0]}
+        return self.jobs(directory, record) if still() else {}
+
     def release_query_slot(self, record):
         # Keep the discovery record, but no sample used these slots.
         with self.lock:
-            self.counts["ownGameQuery"] -= 1
-            if not is_priority_query(record["activity"]):
+            self.counts[record["kind"]] -= 1
+            if record["kind"] == "ownGameQuery" and not is_priority_query(record["activity"]):
                 self.other_queries -= 1
 
     def capture(self, kind, directory, record, still, requested, keyboard=False, query_app=None):
@@ -1923,6 +1954,8 @@ class StackCaptures:
             if kind == "ownGameQuery" and query_app is not None:
                 record["discoveryDelaySeconds"] = round(time.monotonic() - requested, 3)
                 pids = self.query_jobs(directory, record, query_app, still)
+            elif kind == "springBoardFocus":
+                pids = self.focus_jobs(directory, record, still)
             else:
                 pids = self.jobs(directory, record)
             record["pids"] = pids
@@ -1930,7 +1963,7 @@ class StackCaptures:
             if not roles:
                 if "launchctl" in record:
                     record["error"] = missing_jobs(record["launchctl"], CAPTURE_ROLES[kind])
-                if kind == "ownGameQuery":
+                if kind in ("ownGameQuery", "springBoardFocus"):
                     record["rounds"] = []
                     if not still():
                         record["activityEndedBeforeRound"] = 1
@@ -1948,7 +1981,7 @@ class StackCaptures:
                     if number > 1 and self.stop.wait(max(0, started + (number - 1) * self.period - time.monotonic())):
                         break
                     # A wait or query can end during process discovery. Check even the first round.
-                    if kind in APP_STALLS and not still():
+                    if (kind in APP_STALLS or kind == "springBoardFocus") and not still():
                         record["activityEndedBeforeRound"] = number
                         break
                     taken = {"atUTC": utc_stamp()}
@@ -1957,8 +1990,13 @@ class StackCaptures:
                     elif kind == "touchConfirmation":
                         taken["activityStillLatest"] = still()
                     record["rounds"].append(taken)
+                    # Background symbol reads timed out in all three affected
+                    # jobs. Take one second on SpringBoard alone. The daemon's
+                    # log already records its request and the eventual reply.
+                    options = ({"seconds": 1, "background": False} if kind == "springBoardFocus"
+                               else {"background": not keyboard})
                     submitted.append((taken, {role: pool.submit(self.sample, pids[role], directory / "{}-{}.txt".format(
-                        role, number), background=not keyboard) for role in roles}))
+                        role, number), **options) for role in roles}))
                 for taken, futures in submitted:
                     samples = {role: future.result() for role, future in futures.items()}
                     if kind in APP_STALLS:
@@ -1968,7 +2006,7 @@ class StackCaptures:
         except Exception as error:  # A capture never ends the step.
             record["error"] = "{}: {}".format(type(error).__name__, error)
         finally:
-            if kind == "ownGameQuery" and not record.get("rounds"):
+            if kind in ("ownGameQuery", "springBoardFocus") and not record.get("rounds"):
                 self.release_query_slot(record)
             if notice is not None:
                 record["keyboardSnapshot"] = notice.result()
@@ -1993,6 +2031,8 @@ class StackCaptures:
             directory = self.output / "stacks" / "probe"
             directory.mkdir(parents=True)
             pids = record["pids"] = self.jobs(directory, record, PROBE_LAUNCHCTL_LIMIT_SECONDS)
+            if self.watch_springboard_focus and "SpringBoard" in pids:
+                self.springboard, record["springBoardIdentity"], _ = springboard_process(pids["SpringBoard"])
             if PROBE_ROLE not in pids:
                 stopped = (record["launchctl"].get("error") or "").startswith("stopped")
                 record.update(outcome="stopped" if stopped else "noProcess",
@@ -2063,8 +2103,9 @@ class StallWatch:
     "start", "end" (epoch seconds), "endedWith" (the line that ended it)}."""
 
     def __init__(self, request, scale=1, idle_waits=None, watch_own_game_queries=False, watch_keyboard_idle=None,
-                 prepare_query_app=None):
+                 prepare_query_app=None, watch_springboard_focus=False):
         self.request = request
+        self.watch_springboard_focus = watch_springboard_focus
         self.watch_own_game_queries = watch_own_game_queries
         self.prepare_query_app = prepare_query_app
         self.watch_keyboard_idle = watch_keyboard_idle
@@ -2096,6 +2137,12 @@ class StallWatch:
                 self.test_started = wall_time(now)
         elif activity:
             description = activity.group(1)
+            # Changing orientation reports progress even while XCTest is
+            # still asking SpringBoard which apps have focus (run 514).
+            if (self.activity and self.activity["kind"] == "springBoardFocus"
+                    and self.activity["description"].startswith(ORIENTATION_START)
+                    and description.startswith(ORIENTATION_NOTES)):
+                return
             # XCTest can retry while the app is still evaluating the first request.
             # Keep the original timer and pending capture only for that exact query.
             if (self.activity and self.activity["kind"] == "ownGameQuery"
@@ -2104,6 +2151,8 @@ class StallWatch:
                 return
             self.close(now, description[:200])
             kind = {APP_IDLE_WAIT: "appIdleWait", SYNTHESIZE_EVENT: "touchConfirmation"}.get(description)
+            if self.watch_springboard_focus and description.startswith((ORIENTATION_START, INTERRUPTION_CHECK)):
+                kind = "springBoardFocus"
             self.activity = {"description": description, "since": now, "kind": kind, "asked": False}
             # A slow launch can use up the snapshot before Messages opens.
             if self.test and self.test == self.watch_keyboard_idle and PLAYER_SEARCH_FIELD in description:
@@ -2117,6 +2166,8 @@ class StallWatch:
                     if self.prepare_query_app and self.query_app is None:
                         self.query_app = self.prepare_query_app()
                     self.activity.update(kind="ownGameQuery", checkpoint=self.checkpoint)
+        elif (self.activity or {}).get("kind") == "springBoardFocus" and ": error: -[" in text:
+            self.close(now, text)
         elif self.watch_own_game_queries and self.test == OWN_GAME_TEST:
             checkpoint = OWN_GAME_CHECKPOINT.match(text)
             if (checkpoint or ": error: -[" in text) and (self.activity or {}).get("kind") == "ownGameQuery":
@@ -3586,14 +3637,16 @@ def run(args):
     # host tool also stops by itself after the step's longest possible run.
     host = HostSampler(output, args.deadline_seconds + args.interrupt_grace_seconds
                        + args.terminate_grace_seconds + 600)
-    captures = StackCaptures(args.simulator, output, threading.Event(), SAMPLE_PERIOD_SECONDS * args.stall_scale)
+    captures = StackCaptures(args.simulator, output, threading.Event(), SAMPLE_PERIOD_SECONDS * args.stall_scale,
+                             watch_springboard_focus=args.watch_springboard_focus)
     drops = DropWatch(args.simulator, output, captures.request,
                       lambda: getattr(supervisor.watch, "test", None)) if args.watch_dropped_events else None
     idle_waits = []  # The stall watch's, kept should the watch fail.
     try:
         host.start()
         supervisor.watch = StallWatch(captures.request, args.stall_scale, idle_waits, args.watch_own_game_queries,
-                                      args.watch_keyboard_idle, captures.prepare_query_app)
+                                      args.watch_keyboard_idle, captures.prepare_query_app,
+                                      watch_springboard_focus=args.watch_springboard_focus)
         status["stackProbe"] = stack_probe(captures)
         if drops is not None:
             drops.start()
@@ -3774,8 +3827,11 @@ def main():
                         help="Seconds the simulator's log may take to say which touches it cancelled")
     parser.add_argument("--stall-scale", type=float, default=1,
                         help="Scales the quiet times after which stacks are sampled (20 s for the app's idle "
-                             "wait, 4 s for a synthesized event, 10 s for an own-game query) and the time "
+                             "wait, 4 s for a synthesized event, 10 s for an own-game query, "
+                             "30 s for orientation or interruption checks) and the time "
                              "between their rounds")
+    parser.add_argument("--watch-springboard-focus", action="store_true",
+                        help="Sample SpringBoard during slow orientation changes and interruption checks")
     parser.add_argument("--watch-own-game-queries", action="store_true",
                         help="Sample the app during slow existence checks and Find queries in the iPad own-game test")
     parser.add_argument("--watch-keyboard-idle", metavar="TARGET/CLASS/METHOD",
