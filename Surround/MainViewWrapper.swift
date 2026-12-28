@@ -795,7 +795,9 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
                     }
                 }
 
-                isAccessibilityElement = true
+                // launchMac waits on this probe before sending window commands.
+                // Don't expose a transient match during state restoration.
+                isAccessibilityElement = geometryUpdateCompleted || requestedContentSize == nil
                 ownsWindowScene = true
                 updateAccessibilityGeometry()
                 setNeedsLayout()
@@ -842,14 +844,8 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
                 return
             }
 
-            guard !windowScene.isFullScreen else {
-                geometryRequestInFlight = false
-                return
-            }
-
-            guard let contentSize = requestedContentSize else {
-                geometryRequestInFlight = false
-                geometryUpdateCompleted = true
+            guard !windowScene.isFullScreen, let contentSize = requestedContentSize else {
+                finishLaunch()
                 return
             }
             let currentSystemFrame = windowScene.effectiveGeometry.systemFrame
@@ -926,6 +922,7 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
             let requestAttempt = geometryUpdateAttempts
             windowScene.requestGeometryUpdate(preferences) { [weak self] error in
                 guard let self,
+                      geometryRequestInFlight,
                       geometryUpdateAttempts == requestAttempt else {
                     return
                 }
@@ -938,9 +935,11 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
             validateLaunchSize(contentSize, attempt: requestAttempt)
         }
 
-        // Even a restored window that starts at the requested size can
-        // change as the native toolbar is installed.
-        private func validateLaunchSize(_ contentSize: CGSize, attempt requestAttempt: Int) {
+        // Catalyst can restore the previous frame after the toolbar is
+        // installed, even when the first check already sees the right size.
+        private func validateLaunchSize(
+            _ contentSize: CGSize, attempt requestAttempt: Int, confirming: Bool = false
+        ) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 [weak self] in
                 guard let self,
@@ -963,17 +962,30 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
                     retryGeometryUpdate()
                     return
                 }
-                geometryRequestInFlight = false
-                geometryUpdateCompleted = true
+                if confirming {
+                    finishLaunch()
+                } else {
+                    validateLaunchSize(contentSize, attempt: requestAttempt, confirming: true)
+                }
+            }
+        }
+
+        private func finishLaunch() {
+            geometryRequestInFlight = false
+            geometryUpdateCompleted = true
+            isAccessibilityElement = true
+            updateAccessibilityGeometry()
+            if let scene = window?.windowScene {
+                OfflineUITestWindowCoordinator.didFinishSizing(scene)
             }
         }
 
         private func retryGeometryUpdate() {
             geometryRequestInFlight = false
-            geometryUpdateCompleted = false
-            guard geometryUpdateAttempts < 3,
-                  !geometryRetryScheduled,
-                  geometryRetryCount < 30 else {
+            guard !geometryRetryScheduled else { return }
+            guard geometryUpdateAttempts < 3, geometryRetryCount < 30 else {
+                // Publish the actual size so a failed request is diagnosable.
+                finishLaunch()
                 return
             }
 
@@ -990,7 +1002,8 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
 
         private func updateAccessibilityGeometry() {
             let contentSize = bounds.size
-            guard window != nil,
+            guard geometryUpdateCompleted || requestedContentSize == nil,
+                  window != nil,
                   contentSize.width.isFinite,
                   contentSize.height.isFinite,
                   contentSize.width > 0,
@@ -1067,6 +1080,13 @@ private enum OfflineUITestWindowCoordinator {
 
     private static var claimedSessionIdentifier: String?
     private static var launchSessions = Set<String>()
+    private static var primaryWindowReady = false
+
+    static func didFinishSizing(_ scene: UIWindowScene) {
+        if scene.session.persistentIdentifier == claimedSessionIdentifier {
+            primaryWindowReady = true
+        }
+    }
 
     /// Discard stale restored scenes once. A new main or game window
     /// opened during the journey is deliberately part of the test.
@@ -1114,7 +1134,10 @@ private enum OfflineUITestWindowCoordinator {
         }
         if let claimedSessionIdentifier {
             if claimedSessionIdentifier == sessionIdentifier { return .primary }
-            return isBootstrap(windowScene.session) ? .rejected : .additional
+            // Restored sessions can connect after the first openSessions
+            // snapshot. The journey opens new windows only after launchMac
+            // has the settled geometry of the primary window.
+            return primaryWindowReady && !isBootstrap(windowScene.session) ? .additional : .rejected
         }
         launchSessions = Set(UIApplication.shared.openSessions.map(\.persistentIdentifier))
         claimedSessionIdentifier = sessionIdentifier

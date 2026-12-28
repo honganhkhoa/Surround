@@ -2463,6 +2463,22 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         }
     }
 
+    func testMacOfflineRelaunchStartsWithOneWindowAtTheNewSize() {
+        let arguments = [SurroundUITestContract.homeStatesLaunchArgument]
+        let app = launchMac(arguments, size: CGSize(width: 1180, height: 760))
+        app.typeKey("n", modifierFlags: [.shift, .command])
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        XCTAssertTrue(pollUntil(timeout: 12) { scenes.count == 2 })
+        app.terminate()
+
+        // The next fixture must start clean even when Catalyst restores
+        // both main windows and their previous frames.
+        let size = CGSize(width: 1160, height: 740)
+        let fresh = launchMac(arguments, size: size)
+        XCTAssertEqual(fresh.windows.matching(identifier: "SceneWindow").count, 1)
+        XCTAssertEqual(contentSize(in: fresh), size)
+    }
+
     func testMacNewWindowStartsAtHomeAndLeavesTheOtherGameAlone() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
