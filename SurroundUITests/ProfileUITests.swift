@@ -62,15 +62,21 @@ final class ProfileUITests: SurroundJourneyUITestCase {
 
     @discardableResult
     private func revealProfileControl(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
-        let control = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
         let profileID = SurroundUITestContract.AccessibilityID.screenPlayerProfile
+        #if targetEnvironment(macCatalyst)
+        // The Settings sheet can expose the profile and its rows without
+        // the enclosing ScrollView. Keep both the lookup and any wheel
+        // events in the window that owns the loaded profile.
+        let window = app.windows.containing(.any, identifier: SurroundUITestContract.AccessibilityID.profileLoaded)
+            .firstMatch
+        XCTAssertTrue(window.exists(within: 5))
+        let control = window.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        let area = window.scrollViews[profileID].firstMatch
+        let scroll = area.exists ? area : window
+        #else
+        let control = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
         let scroll = app.scrollViews[profileID].firstMatch
         XCTAssertTrue(scroll.exists(within: 10))
-        #if targetEnvironment(macCatalyst)
-        // The profile can be in Settings or a detached game. The app's
-        // own frame can be empty, and Home can still be on screen.
-        let window = app.windows.containing(.scrollView, identifier: profileID).firstMatch
-        XCTAssertTrue(window.exists(within: 5))
         #endif
         let interactionPoint = CGVector(dx: 0.5, dy: 0.5)
         for _ in 0..<14 {
