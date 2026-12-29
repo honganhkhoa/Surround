@@ -2333,11 +2333,15 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         // At 1,038 pt the clock fits beside the shorter panel labels.
         // Adding the panel symbols too early used to displace the clock.
         for (width, buttonWidth) in [(1100, 105), (1038, 105), (900, 36)] {
+            // Switching games can close Chat. With no side panel even
+            // a narrow window can fit both clocks beside the board.
+            if width == 900 { openGameChat(in: app) }
             resizeMacWindow(toContent: CGSize(width: width, height: 600), in: app)
             XCTAssertTrue(pollUntil(timeout: 5) { abs(turn.frame.width - CGFloat(buttonWidth)) <= 3 })
-            let white = element("game.clock.white", in: app)
             XCTAssertLessThanOrEqual(turn.frame.maxX, tools.frame.minX)
             if width == 900 {
+                let white = macToolbarItems(in: mainWindow(app)).matching(identifier: "game.clock.white").firstMatch
+                XCTAssertTrue(white.exists(within: 5))
                 XCTAssertLessThanOrEqual(white.frame.maxX, turn.frame.minX)
                 XCTAssertEqual(white.frame.midY, turn.frame.midY, accuracy: 6)
             }
@@ -3068,11 +3072,16 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     func testMacViewMenuNamesPlaybackWhenAnalysisIsDisabled() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
+        // The static Analysis screenshot has no window command target.
+        // Open the same game from Home with its actual menu commands.
         let app = launchMac([
             Contract.compatibilityScreenshotLaunchArgument,
-            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.gameAnalysis.rawValue,
+            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.home.rawValue,
             Contract.analysisDisabledLaunchArgument,
-        ], size: CGSize(width: 1200, height: 760), screen: id.gameBoard)
+        ], size: CGSize(width: 1200, height: 760))
+        click(element(id.homeGame(Contract.screenshotPrimaryGameID), in: app), name: "Open the game without Analysis")
+        element(id.gameBoard, in: app)
+        macCommand("View", "Playback", in: app).click()
         let bar = element(id.gameAnalyzeControlBar, in: app)
         let bottom = macCommand("View", "Playback Along the Bottom", in: app)
         let items = app.menuBars.menuBarItems["View"].firstMatch.menuItems

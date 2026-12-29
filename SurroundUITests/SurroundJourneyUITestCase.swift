@@ -203,6 +203,14 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         title: String,
         in app: XCUIApplication
     ) -> XCUIElement {
+        #if targetEnvironment(macCatalyst)
+        // A Catalyst context menu belongs to a window. Its items can
+        // expose only the native title, also used by the main menu bar.
+        app.windows.menuItems.matching(NSPredicate(
+            format: "identifier == %@ OR title == %@ OR label == %@",
+            accessibilityIdentifier, title, title
+        )).firstMatch
+        #else
         app.descendants(matching: .any).matching(
             NSPredicate(
                 format: "(elementType == %lu OR elementType == %lu) AND (identifier == %@ OR (identifier == '' AND (label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@)))",
@@ -214,6 +222,7 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
                 title + " ("
             )
         ).firstMatch
+        #endif
     }
 
     @discardableResult
