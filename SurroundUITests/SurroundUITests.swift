@@ -2973,14 +2973,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             submit.exists && (board.value as? String)?.contains("pending stone at A19") == true
         })
         let pending = try XCTUnwrap(board.value as? String)
-        message.hover()
+        center(of: message).hover()
         // Wait past the pointer dwell. Escape must still belong to the stone.
         XCTAssertFalse(pollUntil(timeout: 1) { board.value as? String != pending || !submit.exists })
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live && !submit.exists })
 
         board.hover()
-        message.hover()
+        center(of: message).hover()
         XCTAssertTrue(pollUntil(timeout: 5) { board.label == "Board preview" })
         click(message, name: "Pin the incoming variation")
         assertSelected(variationID, in: app)
@@ -3008,7 +3008,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let live = try XCTUnwrap(board.value as? String)
         let variationID = id.gameChatLine("app-store-chat-variation")
         let message = revealChatItem(variationID, in: app, matching: .button)
-        message.hover()
+        center(of: message).hover()
         XCTAssertTrue(pollUntil(timeout: 5) {
             (board.value as? String)?.hasPrefix("variation:91:ii-hh-hi-cq") == true
         })
@@ -3019,7 +3019,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         assertSelected(variationID, in: app)
         let pinned = try XCTUnwrap(board.value as? String)
         let move = revealChatItem(id.gameChatMove(91), in: app, matching: .button)
-        move.hover()
+        center(of: move).hover()
         XCTAssertTrue(pollUntil(timeout: 5) {
             (board.value as? String)?.hasPrefix("position:91:") == true
         })
@@ -3047,7 +3047,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertFalse(controls.exists)
         let preview = board.value as? String
         XCTAssertTrue(preview?.hasPrefix("variation:91:ii-hh-hi-cq") == true)
-        message.rightClick()
+        center(of: message).rightClick()
         let open = app.menuItems["Open in Analysis"].firstMatch
         XCTAssertTrue(open.exists(within: 5))
         open.click()

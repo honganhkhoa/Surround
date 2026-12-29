@@ -627,18 +627,6 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         }
         let dragDelta = clampedDelta
 
-        #if targetEnvironment(macCatalyst)
-        switch (axis, dragDelta.sign) {
-        case (.horizontal, .plus):
-            scrollView.swipeRight(velocity: .slow)
-        case (.horizontal, .minus):
-            scrollView.swipeLeft(velocity: .slow)
-        case (.vertical, .plus):
-            scrollView.swipeDown(velocity: .slow)
-        case (.vertical, .minus):
-            scrollView.swipeUp(velocity: .slow)
-        }
-        #else
         let start: XCUICoordinate
         if let dragStartPoint {
             let scrollFrame = scrollView.frame
@@ -659,6 +647,11 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         case .vertical:
             offset = CGVector(dx: 0, dy: dragDelta)
         }
+        #if targetEnvironment(macCatalyst)
+        // A Mac swipe requires a hit point for the scroll view itself.
+        // Scroll at the measured point inside the visible pane instead.
+        start.scroll(byDeltaX: offset.dx, deltaY: offset.dy)
+        #else
         if let dragVelocity {
             start.press(
                 forDuration: 0.05,
@@ -1256,11 +1249,16 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
             ?? app.windows.firstMatch
     }
 
-    /// A click at the element's centre: on the Mac XCTest calls the content
-    /// unhittable even with nothing over it.
+    /// For a visible element, use the same point for clicks and hovers.
+    /// Acting on the element directly can make XCTest try to scroll an
+    /// already visible row via a container with no accessibility hit point.
+    func center(of element: XCUIElement) -> XCUICoordinate {
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    }
+
     func click(_ element: XCUIElement, name: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.exists(within: 10), "Expected \(name)", file: file, line: line)
-        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        center(of: element).click()
     }
 
     /// The toolbar's Back: by its identifier, or by its label, never the

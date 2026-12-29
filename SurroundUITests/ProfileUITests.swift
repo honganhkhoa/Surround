@@ -63,10 +63,20 @@ final class ProfileUITests: SurroundJourneyUITestCase {
     @discardableResult
     private func revealProfileControl(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
         let control = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
-        let scroll = app.scrollViews[SurroundUITestContract.AccessibilityID.screenPlayerProfile].firstMatch
+        let profileID = SurroundUITestContract.AccessibilityID.screenPlayerProfile
+        let scroll = app.scrollViews[profileID].firstMatch
         XCTAssertTrue(scroll.exists(within: 10))
+        #if targetEnvironment(macCatalyst)
+        // The profile can be in Settings or a detached game. The app's
+        // own frame can be empty, and Home can still be on screen.
+        let window = app.windows.containing(.scrollView, identifier: profileID).firstMatch
+        XCTAssertTrue(window.exists(within: 5))
+        #endif
         let interactionPoint = CGVector(dx: 0.5, dy: 0.5)
         for _ in 0..<14 {
+            #if targetEnvironment(macCatalyst)
+            let safeFrame = scroll.frame.intersection(window.frame).insetBy(dx: 0, dy: 12)
+            #else
             var safeFrame = scroll.frame.intersection(app.frame).insetBy(dx: 0, dy: 12)
             // The scroll view extends behind system chrome. A large history
             // card can exceed the visible reading area even when it is shorter
@@ -78,17 +88,26 @@ final class ProfileUITests: SurroundJourneyUITestCase {
                                    width: safeFrame.width,
                                    height: max(0, safeFrame.maxY - top - 12))
             }
+            #endif
             guard control.exists else {
                 // A lazy grid does not expose the target's position until
                 // its row approaches the viewport.
+                #if targetEnvironment(macCatalyst)
+                center(of: scroll).scroll(byDeltaX: 0, deltaY: -safeFrame.height * 0.5)
+                #else
                 scroll.swipeUp()
+                #endif
                 continue
             }
             let targetFrame = control.frame
-            let center = CGPoint(x: targetFrame.midX, y: targetFrame.midY)
+            let midpoint = CGPoint(x: targetFrame.midX, y: targetFrame.midY)
             let visibleEnough = safeFrame.contains(targetFrame)
-                || (targetFrame.height > safeFrame.height && safeFrame.contains(center))
+                || (targetFrame.height > safeFrame.height && safeFrame.contains(midpoint))
+            #if targetEnvironment(macCatalyst)
+            if visibleEnough { return control }
+            #else
             if visibleEnough && control.isHittable { return control }
+            #endif
             // Full swipes can repeatedly overshoot a large Dynamic Type
             // headline. Move toward its measured center in bounded steps.
             guard dragScrollView(
@@ -1212,14 +1231,23 @@ final class ProfileUITests: SurroundJourneyUITestCase {
     }
 
     #if targetEnvironment(macCatalyst)
+    private func launchMacProfileHome() -> XCUIApplication {
+        typealias Contract = SurroundUITestContract
+        return launchMac([
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.home.rawValue,
+            Contract.profileContentLaunchArgument,
+        ], size: CGSize(width: 1200, height: 760))
+    }
+
     func testMacSettingsHistoryKeepsTheOriginalGameAndReusesItsOwnWindow() throws {
         typealias Contract = SurroundUITestContract
         let ids = Contract.AccessibilityID.self
-        let app = launchProfileContent()
+        let app = launchMacProfileHome()
         let primary = Contract.screenshotPrimaryGameID
         let finished = try XCTUnwrap(Contract.screenshotHistoryGameIDs.first)
         XCTAssertNotEqual(primary, finished)
-        tap(elementAfterScrolling(ids.homeGame(primary), in: app), description: "Open a live board", in: app)
+        click(element(ids.homeGame(primary), in: app), name: "Open a live board")
         element(ids.gameDetail(primary), in: app)
         let scenes = app.windows.matching(identifier: "SceneWindow")
         let original = scenes.containing(.any, identifier: ids.gameDetail(primary))
@@ -1231,7 +1259,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             click(element(ids.profileSettingsEntry, in: app), name: "Profile")
             assertLoadedProfile(named: "JuniperStone", isOwnProfile: true, in: app)
             let row = revealProfileControl(ids.profileHistoryGame(finished), in: app)
-            tap(row, description: "Open the finished game from Settings", in: app)
+            click(row, name: "Open the finished game from Settings")
             XCTAssertTrue(pollUntil(timeout: 12) { original.count == 1 && history.count == 1 })
             XCTAssertTrue(pollUntil(timeout: 6) { !app.buttons["settings.mac.done"].firstMatch.exists })
         }
@@ -1241,25 +1269,24 @@ final class ProfileUITests: SurroundJourneyUITestCase {
     func testMacBackAndProfileGamePicksStayWithTheirGameWindow() throws {
         typealias Contract = SurroundUITestContract
         let ids = Contract.AccessibilityID.self
-        let app = launchProfileContent()
+        let app = launchMacProfileHome()
         let game = Contract.screenshotPrimaryGameID
         let scenes = app.windows.matching(identifier: "SceneWindow")
         let home = scenes.containing(.any, identifier: ids.screenHome)
         let board = scenes.containing(.any, identifier: ids.gameDetail(game))
         let profile = scenes.containing(.any, identifier: ids.profileLoaded)
-        let row = elementAfterScrolling(ids.homeGame(game), in: app)
-        let open = openProfileContextMenu(for: row, expecting: ids.gameMenuWindow(game),
-                                          title: "Open in New Window", in: app)
-        open.click()
+        let row = element(ids.homeGame(game), in: app)
+        center(of: row).rightClick()
+        requiredMenuButton(ids.gameMenuWindow(game), title: "Open in New Window", in: app).click()
         XCTAssertTrue(pollUntil(timeout: 12) { scenes.count == 2 && home.count == 1 && board.count == 1 })
-        let avatar = ids.profileBannerAvatarEntry(Contract.profileFixtureOpponentID)
-        tap(avatar, in: app, matching: .button)
+        let avatar = app.buttons[ids.profileBannerAvatarEntry(Contract.profileFixtureOpponentID)].firstMatch
+        click(avatar, name: "Open CopperKoi’s profile")
         assertLoadedProfile(named: "CopperKoi", in: app)
         app.typeKey("[", modifierFlags: [.command])
         XCTAssertTrue(pollUntil(timeout: 8) {
             scenes.count == 2 && home.count == 1 && profile.count == 0 && board.count == 1
         })
-        tap(avatar, in: app, matching: .button)
+        click(avatar, name: "Reopen CopperKoi’s profile after Back")
         assertLoadedProfile(named: "CopperKoi", in: app)
         app.typeKey("o", modifierFlags: [.command])
         let link = app.textFields["game.link.input"].firstMatch
@@ -1271,12 +1298,12 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 8) {
             scenes.count == 2 && home.count == 1 && profile.count == 0 && board.count == 1
         })
-        tap(avatar, in: app, matching: .button)
+        click(avatar, name: "Reopen CopperKoi’s profile after opening a link")
         assertLoadedProfile(named: "CopperKoi", in: app)
         let related = try XCTUnwrap(Contract.profileFixtureActiveGameIDs.first)
         let other = scenes.containing(.any, identifier: ids.gameDetail(related))
         let active = revealProfileControl(ids.profileActiveGame(related), in: app)
-        tap(active, description: "Open another game from a dedicated window", in: app)
+        click(active, name: "Open another game from a dedicated window")
         XCTAssertTrue(pollUntil(timeout: 12) {
             scenes.count == 3 && home.count == 1 && profile.count == 1 && other.count == 1
         })
