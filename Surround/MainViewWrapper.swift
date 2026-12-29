@@ -443,7 +443,9 @@ private extension NavigationService {
             select(.browser)
         case .quickMatch, .openChallenges, .rengoOpenChallenges, .customGame:
             select(.home)
-            home.showingNewGameView = true
+            home.showingNewGameView = scene != .quickMatch || !ProcessInfo.processInfo.arguments.contains(
+                SurroundUITestContract.quickMatchFromHomeLaunchArgument
+            )
         default:
             select(.home)
         }

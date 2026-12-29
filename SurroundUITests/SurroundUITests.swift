@@ -3010,6 +3010,15 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live })
     }
 
+    /// The pointer can still be over a chat line from the last window.
+    /// Check the fixture’s live position before recording any previews.
+    private func liveChatPosition(on board: XCUIElement, line: UInt = #line) -> String {
+        board.hover()
+        let live = "position:101:cq"
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live }, line: line)
+        return live
+    }
+
     func testMacChatPointerReturnsToThePinnedPreview() throws {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
@@ -3018,8 +3027,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.gameChat.rawValue,
         ], size: CGSize(width: 1200, height: 760), screen: id.gameBoard)
         let board = element(id.gameBoard, in: app)
-        board.hover()
-        let live = try XCTUnwrap(board.value as? String)
+        let live = liveChatPosition(on: board)
         let variationID = id.gameChatLine("app-store-chat-variation")
         let message = revealChatItem(variationID, in: app, matching: .button)
         center(of: message).hover()
@@ -3052,7 +3060,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.gameChat.rawValue,
         ], size: CGSize(width: 1200, height: 760), screen: id.gameBoard)
         let board = element(id.gameBoard, in: app)
-        let original = board.value as? String
+        let original = liveChatPosition(on: board)
         let messageID = id.gameChatLine("app-store-chat-variation")
         let message = revealChatItem(messageID, in: app, matching: .button)
         let controls = app.descendants(matching: .any).matching(identifier: id.gameAnalyzeControlBar).firstMatch
@@ -3268,30 +3276,18 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         assertNotSelected(position(selected), in: app)
     }
 
-    /// These two compatibility scenes can finish restoring a previous window
-    /// after the fixture has sized it. Exercise their layouts at the minimum
-    /// using a real resize if necessary. The separate launch-size and
-    /// restoration tests still check the initial frame without any input.
+    /// A restored frame can replace the requested size. If necessary, resize
+    /// the actual window before measuring its controls or opening a sheet.
     private func minimumMacFixture(_ arguments: [String], screen: String, language: String? = nil,
                                    file: StaticString = #filePath, line: UInt = #line) -> XCUIApplication {
-        typealias Contract = SurroundUITestContract
         let app = launchApp(additionalLaunchArguments: arguments + [
-            Contract.catalystWindowSizeLaunchArgument, "900x600",
+            SurroundUITestContract.catalystWindowSizeLaunchArgument, "900x600",
         ], language: language)
-        let content = element(screen, in: app, file: file, line: line)
+        element(screen, in: app, file: file, line: line)
         let minimum = CGSize(width: 900, height: 600)
-        let hasSheet = screen == Contract.AccessibilityID.quickMatchRecap
         let atMinimum = pollUntil(timeout: 5) { self.contentSize(in: app, isAbout: minimum) }
-        if atMinimum { return app }
-        // The sheet can cover the geometry probe and blocks corner drags.
-        if hasSheet {
-            click(macNewGameClose(in: app), name: "Close New Game", file: file, line: line)
-            XCTAssertTrue(pollUntil(timeout: 5) { !content.exists }, file: file, line: line)
-        }
-        resizeMacWindow(toContent: minimum, in: app, file: file, line: line)
-        if hasSheet {
-            app.typeKey("n", modifierFlags: [.command])
-            element(screen, in: app, file: file, line: line)
+        if !atMinimum {
+            resizeMacWindow(toContent: minimum, in: app, file: file, line: line)
         }
         return app
     }
@@ -3453,11 +3449,16 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
             SurroundUITestContract.compatibilitySceneLaunchArgument,
             SurroundUITestContract.CompatibilityScene.quickMatch.rawValue,
+            SurroundUITestContract.quickMatchFromHomeLaunchArgument,
         ]
         let labels = [("de", "Offene Herausforderungen"), ("pt-BR", "Por correspondência"),
                       ("vi", "Thời gian thực"), ("th", "เรียลไทม์")]
         for (language, title) in labels {
-            let app = minimumMacFixture(arguments, screen: id.quickMatchRecap, language: language)
+            // Opening a sheet before Catalyst finishes restoring the window
+            // can block resizing and leave the sheet at the previous width.
+            let app = minimumMacFixture(arguments, screen: id.screenHome, language: language)
+            app.typeKey("n", modifierFlags: [.command])
+            element(id.quickMatchRecap, in: app)
             let choice = app.descendants(matching: .any)
                 .matching(NSPredicate(format: "title == %@ OR label == %@", title, title)).firstMatch
             let font = UIFont.systemFont(ofSize: 13, weight: .medium)

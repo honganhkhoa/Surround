@@ -149,6 +149,8 @@ enum SurroundUITestContract {
     /// Caps Home's Appearance popover at this many points, as a short screen
     /// or window does: `--surround-ui-appearance-popover-height 360`.
     static let appearancePopoverHeightLaunchArgument = "--surround-ui-appearance-popover-height"
+    /// Keep the Quick Match fixture’s activity indicators but open New Game from Home.
+    static let quickMatchFromHomeLaunchArgument = "--surround-quick-match-from-home"
     static let holdQuickMatchAcknowledgementsLaunchArgument =
         "--surround-hold-quick-match-acknowledgements"
     static let analysisDisabledLaunchArgument =
