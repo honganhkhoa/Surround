@@ -1364,6 +1364,13 @@ the same build twice with these arguments and a normal Quit in between.
 --surround-ui-testing --surround-home-states --surround-ui-restore-windows
 ```
 
+Start with an isolated build that has no saved windows. On the first launch
+and again with **File > New Window**, check that Home has `1200x760` points
+of usable content. At the standard 52 pt toolbar height, both outer windows
+measure `1200x812`. The desktop sizing test above checks the second path.
+This launch mode leaves the first window and later resizes to the system.
+Close the new window and resize the original to a distinct size.
+
 Open a game on Home, show Analysis and Chat, and type an unsent draft.
 Open another game in its own window. Leave both windows open at Quit.
 On relaunch, compare each window's game, panels and frame. The chat field

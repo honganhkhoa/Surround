@@ -12,9 +12,10 @@ enum CatalystDesktopWindowMetrics {
     static let defaultContentWidth: CGFloat = 1_200
     static let defaultGameWidth: CGFloat = 900
     static let defaultContentHeight: CGFloat = 760
-    // Catalyst sizes a new scene with a 32 pt title bar. Home's native
-    // toolbar brings it to 52 pt after activation, keeping the outer frame.
-    static let defaultWindowHeight = defaultContentHeight + (52 - 32)
+    // The launch window already has its 52 pt toolbar when Catalyst sizes it.
+    // Additional windows start with a 32 pt title bar. The toolbar then takes
+    // 20 pt from their content while the outer frame stays the same.
+    static let additionalWindowHeight = defaultContentHeight + (52 - 32)
     static let minimumWidth: CGFloat = 900
     static let minimumHeight: CGFloat = 600
 }
@@ -23,6 +24,10 @@ enum CatalystDesktopWindowMetrics {
 @main
 struct SurroundApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+
+    #if targetEnvironment(macCatalyst)
+    @State private var hasPresentedMainWindow = false
+    #endif
 
     init() {
         #if DEBUG && MAIN_APP
@@ -79,7 +84,9 @@ struct SurroundApp: App {
         #if targetEnvironment(macCatalyst)
         .defaultSize(
             width: CatalystDesktopWindowMetrics.defaultContentWidth,
-            height: CatalystDesktopWindowMetrics.defaultWindowHeight
+            height: hasPresentedMainWindow
+                ? CatalystDesktopWindowMetrics.additionalWindowHeight
+                : CatalystDesktopWindowMetrics.defaultContentHeight
         )
         .windowResizability(.contentMinSize)
         // View > Activity, the keyboard's way to the window's Activity.
@@ -118,7 +125,7 @@ struct SurroundApp: App {
         #if targetEnvironment(macCatalyst)
         .defaultSize(
             width: CatalystDesktopWindowMetrics.defaultGameWidth,
-            height: CatalystDesktopWindowMetrics.defaultWindowHeight
+            height: CatalystDesktopWindowMetrics.additionalWindowHeight
         )
         .windowResizability(.contentMinSize)
         #endif
@@ -141,6 +148,7 @@ struct SurroundApp: App {
         MainViewWrapper()
             #if targetEnvironment(macCatalyst)
             .modifier(CatalystMainWindow())
+            .onAppear { hasPresentedMainWindow = true }
             #endif
             .modifier(WholeAppThemeAppearance())
             .modifier(FixtureColorScheme(colorScheme: Self.fixtureColorScheme))
