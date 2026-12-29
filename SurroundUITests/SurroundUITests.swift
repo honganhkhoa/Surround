@@ -3261,14 +3261,42 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         assertNotSelected(position(selected), in: app)
     }
 
+    /// These two compatibility scenes can finish restoring a previous window
+    /// after the fixture has sized it. Exercise their layouts at the minimum
+    /// using a real resize if necessary. The separate launch-size and
+    /// restoration tests still check the initial frame without any input.
+    private func minimumMacFixture(_ arguments: [String], screen: String, language: String? = nil,
+                                   file: StaticString = #filePath, line: UInt = #line) -> XCUIApplication {
+        typealias Contract = SurroundUITestContract
+        let app = launchApp(additionalLaunchArguments: arguments + [
+            Contract.catalystWindowSizeLaunchArgument, "900x600",
+        ], language: language)
+        let content = element(screen, in: app, file: file, line: line)
+        let minimum = CGSize(width: 900, height: 600)
+        let hasSheet = screen == Contract.AccessibilityID.quickMatchRecap
+        let atMinimum = pollUntil(timeout: 5) { self.contentSize(in: app, isAbout: minimum) }
+        if atMinimum { return app }
+        // The sheet can cover the geometry probe and blocks corner drags.
+        if hasSheet {
+            click(macNewGameClose(in: app), name: "Close New Game", file: file, line: line)
+            XCTAssertTrue(pollUntil(timeout: 5) { !content.exists }, file: file, line: line)
+        }
+        resizeMacWindow(toContent: minimum, in: app, file: file, line: line)
+        if hasSheet {
+            app.typeKey("n", modifierFlags: [.command])
+            element(screen, in: app, file: file, line: line)
+        }
+        return app
+    }
+
     func testMacPausedToolbarClocks() {
         typealias Contract = SurroundUITestContract
-        let app = launchMac([
+        let app = minimumMacFixture([
             Contract.compatibilityScreenshotLaunchArgument,
             Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.activeGameBoard.rawValue,
             Contract.gameDetailDesignArtboardLaunchArgument, "79",
             Contract.gameDetailClockStateLaunchArgument, "paused",
-        ], size: CGSize(width: 900, height: 600), screen: Contract.AccessibilityID.gameBoard)
+        ], screen: Contract.AccessibilityID.gameBoard)
         let toolbar = macToolbarItems(in: mainWindow(app))
         let clocks = ["game.clock.black", "game.clock.white"].map { toolbar.matching(identifier: $0).firstMatch }
         XCTAssertTrue(pollUntil(timeout: 10) { clocks.allSatisfy { $0.exists && !$0.frame.isEmpty } })
@@ -3422,8 +3450,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let labels = [("de", "Offene Herausforderungen"), ("pt-BR", "Por correspondência"),
                       ("vi", "Thời gian thực"), ("th", "เรียลไทม์")]
         for (language, title) in labels {
-            let app = launchMac(arguments, size: CGSize(width: 900, height: 600),
-                                screen: id.quickMatchRecap, language: language)
+            let app = minimumMacFixture(arguments, screen: id.quickMatchRecap, language: language)
             let choice = app.descendants(matching: .any)
                 .matching(NSPredicate(format: "title == %@ OR label == %@", title, title)).firstMatch
             let font = UIFont.systemFont(ofSize: 13, weight: .medium)
@@ -3450,6 +3477,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 max(waiting.frame.maxY, popular.frame.maxY) <= find.frame.midY - 28
             }, "The \(language) legend should fit above the footer before scrolling.")
             keepWindowScreenshots("Three clock columns – \(language)", in: app)
+            click(macNewGameClose(in: app), name: "Close New Game")
+            XCTAssertTrue(pollUntil(timeout: 5) { !find.exists })
             app.terminate()
         }
     }
