@@ -317,6 +317,29 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
                       "The picker keeps its line while the theme stays locked.")
     }
 
+    /// The window holds which of Home's sheets is open (`HomeSheets`). Home's
+    /// card opens the tiers. With nothing saved, the star opens Preferred
+    /// Settings on the form for a new setting.
+    func testHomesCardAndStarOpenTheirSheets() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("This checks the iPhone and iPad layouts.")
+        #else
+        let app = launchSelling("lapsed:frostPine")
+        element(ID.themeLapseCard, in: app)
+        tap(app.buttons["See Supporter tiers"].firstMatch, description: "See the Supporter tiers", in: app)
+        let tiers = element(ID.screenSupporter, in: app)
+        // The Duo has it outside the bar.
+        visibleBack(NSPredicate(format: "label == %@", "Close"), in: app, description: "Close over the tiers")?.tap()
+        XCTAssertTrue(pollUntil(timeout: 5) { !tiers.exists }, "Close closes the tiers.")
+
+        tap(ID.homePreferredSettings, in: app)
+        tap(requiredMenuButton(ID.homePreferredSettingsAdd, title: "Add a preferred setting…", in: app),
+            description: "Add a first preferred setting", in: app)
+        XCTAssertTrue(app.navigationBars["New preferred setting"].firstMatch.exists(within: 10),
+                      "Preferred Settings opens on the form for a new setting.")
+        #endif
+    }
+
     /// Where purchases are turned off, nothing is offered for sale: no tiers
     /// on Home's card or the picker's line, no offer and no price in All
     /// themes, no buy button on a theme's page. Restore Purchases stays,

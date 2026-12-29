@@ -104,6 +104,7 @@ final class AppRouteTests: XCTestCase {
             gameId: .OGS(40)
         ), in: navigation)
         navigation.main.activity = ActivityRequest(source: .homeSearching, style: .sheet)
+        navigation.home.showingSupporterTiers = true
         navigation.home.showingNewGameView = true
         navigation.home.showingPreferredSettings = true
         navigation.home.showingSettings = true
@@ -116,6 +117,7 @@ final class AppRouteTests: XCTestCase {
 
         XCTAssertEqual(navigation.rootView, .home)
         XCTAssertNil(navigation.main.activity, "A link closes the Activity list.")
+        XCTAssertFalse(navigation.home.showingSupporterTiers)
         XCTAssertFalse(navigation.home.showingNewGameView)
         XCTAssertFalse(navigation.home.showingPreferredSettings)
         XCTAssertFalse(navigation.home.showingSettings)
@@ -503,6 +505,7 @@ final class AppRouteTests: XCTestCase {
         ))
         navigation.openActivity(source: .activityBar, anchor: CGRect(x: 100, y: 60, width: 120, height: 44),
                                 horizontalSizeClass: .regular)
+        navigation.home.showingSupporterTiers = true
         navigation.home.showingNewGameView = true
         navigation.home.showingPreferredSettings = true
         navigation.home.showingSettings = true
@@ -517,6 +520,7 @@ final class AppRouteTests: XCTestCase {
                        "Home's game takes the place of Game history and its game, in one change.")
         XCTAssertNil(navigation.historysGame)
         XCTAssertNil(navigation.main.activity, "Opening a game closes the Activity list.")
+        XCTAssertFalse(navigation.home.showingSupporterTiers)
         XCTAssertFalse(navigation.home.showingNewGameView)
         XCTAssertFalse(navigation.home.showingPreferredSettings)
         XCTAssertFalse(navigation.home.showingSettings)
@@ -1439,7 +1443,8 @@ final class AppRouteTests: XCTestCase {
     /// A window that closes starts each of its tabs over, and none of its
     /// stacks is active, whether or not its views have gone. The tab stays
     /// selected and Home keeps its game, as the window always kept them for
-    /// when it comes back.
+    /// when it comes back. So does a sheet of Home's, but Preferred Settings
+    /// comes back on its list.
     @MainActor
     func testAWindowThatClosesStartsItsTabsOver() {
         let navigation = NavigationService()
@@ -1448,9 +1453,13 @@ final class AppRouteTests: XCTestCase {
         home.openProfile(playerID: 7)
         about.openProfile(playerID: 8)
         navigation.hostAppeared(UUID(), of: home, inSelectedTab: true)
+        navigation.home.preferredSettingsStartsWithNewSetting = true
+        navigation.home.showingPreferredSettings = true
 
         navigation.windowClosed()
 
+        XCTAssertTrue(navigation.home.showingPreferredSettings)
+        XCTAssertFalse(navigation.home.preferredSettingsStartsWithNewSetting)
         XCTAssertEqual(navigation.rootView, .home)
         XCTAssertEqual(home.path, [.homeGame])
         XCTAssertEqual(navigation.homesGame?.ogsID, 45)
@@ -1863,6 +1872,44 @@ final class AppRouteTests: XCTestCase {
         }
     }
 
+    /// No route's page gets a closure where its stack makes it
+    /// (`StackHost.destination(for:)`). SwiftUI calls that each time it draws
+    /// the pages again (`PushedPage`), so a page with a closure is a new one
+    /// every time, and the app stopped for seconds as the challenge's form
+    /// opened its time settings. This reads the function's source, where only
+    /// a condition may open a brace, at the end of its line. A method handed
+    /// over by its name, and an object made there, which is a new one every
+    /// time too, are left to review.
+    func testNoRoutesPageIsMadeWithAClosure() throws {
+        // A brace on a line that is no condition, or one with more after it. A
+        // line that begins with `let` goes on with a condition after a comma.
+        let pattern = #"(?m)^(?!\s*(if|let|switch|\} else)\b).*\{|(?<!,\n)^[ \t]*let\b.*\{|\{[ \t]*\S"#
+        for line in ["CustomGameForm(onChallengeCreated: { navigation.remove(.challenge(id)) },",
+                     "               onChooseOpponent: { navigation.openOpponentPicker(for: draft) })",
+                     "UserSelectionView(selection: selection) {",
+                     "let remove = { navigation.remove(.challenge(id)) }", "let remove = {",
+                     "let form = CustomGameForm(draft: draft) {"] {
+            XCTAssertNotNil(line.range(of: pattern, options: .regularExpression), line)
+        }
+        for line in ["switch route {", "    if let draft = navigation.drafts[id] {", "    } else {",
+                     "if let player = navigation.users[playerID],\n   let games = navigation.activeGamesByPlayer[playerID] {",
+                     "ChallengeRouteScreen(navigation: navigation, id: id, draft: draft)"] {
+            XCTAssertNil(line.range(of: pattern, options: .regularExpression), line)
+        }
+        let router = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Surround/Services/StackRouter.swift")
+        guard FileManager.default.isReadableFile(atPath: #filePath) else {
+            throw XCTSkip("The source tree is not readable from this test run.")
+        }
+        let text = try String(contentsOf: router, encoding: .utf8)
+        let start = try XCTUnwrap(text.range(of: "    private func destination(for route: StackRoute) -> some View {\n"))
+        let end = try XCTUnwrap(text.range(of: "\n    }\n", range: start.upperBound..<text.endIndex))
+        let pages = String(text[start.upperBound..<end.lowerBound])
+        XCTAssertTrue(pages.contains("ChallengeRouteScreen("), "This is the function that makes the routes' pages")
+        XCTAssertNil(pages.range(of: pattern, options: .regularExpression),
+                     "A route's page is made with a closure, which can stop the app for seconds. It needs a view of its own that holds only what stays the same, as ChallengeRouteScreen does.")
+    }
+
     /// No view writes the window's record of where it is, which only the
     /// window (NavigationService.swift) and its stacks (StackRouter.swift)
     /// keep. The compiler sees to most of it: no other file can write the
@@ -1870,11 +1917,13 @@ final class AppRouteTests: XCTestCase {
     /// app's sources for the rest. No other file takes a tab's stack from the
     /// window, which would let one tab's views take another's screens away.
     /// None links by value to what may be a game's route, which SwiftUI would
-    /// push with no page. And none names the window's reset, its game slots
-    /// or Game history's flag, the second record that went
-    /// (`NavigationTwinTests`). Detours no pattern finds, such as a bare
-    /// reference to `stack(for:)`, are left to review: none exists, and each
-    /// would be deliberate.
+    /// push with no page. None pushes a page by SwiftUI's own flag or item, or
+    /// by its own link with a view: `appNavigationDestination` and
+    /// `AppNavigationLink` spare the app a freeze (`PushedPage`). And none
+    /// names the window's reset, its game slots or Game history's flag, the
+    /// second record that went (`NavigationTwinTests`). Detours no pattern
+    /// finds, such as a bare reference to `stack(for:)`, are left to review:
+    /// none exists, and each would be deliberate.
     @MainActor
     func testNoViewWritesTheNavigationRecord() throws {
         typealias Name = (pattern: String, what: String, finds: [String], passes: [String])
@@ -1888,6 +1937,20 @@ final class AppRouteTests: XCTestCase {
              ["NavigationLink(value: StackRoute.homeGame) {", "NavigationLink(value: StackRoute.game(5)) {",
               "NavigationLink(\"Game\", value: route)", "NavigationLink(\n    value: StackRoute.waitingGamesToo) {"],
              ["NavigationLink(value: StackRoute.waitingGames) {", "AppNavigationLink(destination: ThanksView()) {"]),
+            // Without a `value:` between its own brackets.
+            (#"\bNavigationLink\s*(\{|\((?!(?:[^(){}]|\((?:[^(){}]|\([^(){}]*\))*\))*?\bvalue\s*:))"#,
+             "pushes a page by SwiftUI's own link, which can stop the app for seconds, not by AppNavigationLink",
+             ["NavigationLink {", "NavigationLink(destination: ThanksView()) {", "NavigationLink(\"Thanks\") {",
+              "NavigationLink(\"Thanks\", destination: ThanksView())\nNavigationLink(value: StackRoute.waitingGames) {"],
+             ["NavigationLink(value: StackRoute.waitingGames) {",
+              "NavigationLink(String(localized: \"Waiting\"), value: StackRoute.waitingGames)",
+              "NavigationLink(\"Waiting (\\(count))\", value: StackRoute.waitingGames)",
+              "AppNavigationLink {", "AppNavigationLink(destination: ThanksView()) {"]),
+            (#"\bnavigationDestination\s*\(\s*(isPresented|item)\s*:"#,
+             "pushes a page by SwiftUI's own flag or item, which can stop the app for seconds, not by appNavigationDestination",
+             [".navigationDestination(isPresented: $showsTiers) {", "navigationDestination(\n    isPresented: $showsTiers",
+              ".navigationDestination(item: $shownTheme) { theme in"],
+             [".appNavigationDestination(isPresented: $showsTiers) {", ".navigationDestination(for: StackRoute.self) { route in"]),
             (#"\bnavigationResetID\b"#, "names the window's reset", ["nav.navigationResetID"], []),
             (#"\b(home|publicGames|gameHistory)\.activeGame|\$(home|publicGames|gameHistory)\b[^\n]*\bactiveGame"#,
              "names one of the window's game slots",
@@ -1920,8 +1983,57 @@ final class AppRouteTests: XCTestCase {
         XCTAssertGreaterThan(sources.count, 100, "The scan found the app's sources")
         for source in sources {
             for name in names where source.text.range(of: name.pattern, options: .regularExpression) != nil {
-                XCTFail("\(source.name) \(name.what). Only the window and its stacks may.")
+                XCTFail("\(source.name) \(name.what). Only NavigationService.swift and StackRouter.swift may.")
             }
+        }
+    }
+
+    /// No tab's first screen shows a sheet or a cover of its own, which would
+    /// lose what it holds (`TabStack`), and Home's Appearance popover takes the
+    /// window's environment (`windowPopover(isPresented:content:)`). This reads
+    /// those screens' files, without `HomeSheets`, which the window shows.
+    /// Settings' own may stay, as `TabStack` says. A sheet or a popover that a
+    /// component brings to such a screen from another file, such as the
+    /// conditional moves on Home's cards, is left to review.
+    @MainActor
+    func testNoTabsFirstScreenShowsASheetOfItsOwn() throws {
+        func files(of tab: RootView) -> [String] {
+            switch tab {
+            case .home: ["HomeView", "WelcomeView"]
+            case .publicGames: ["PublicGamesList"]
+            case .privateMessages: ["PrivateMessagesView"]
+            case .profile: ["PlayerProfileView", "WelcomeView"]
+            case .settings: []
+            case .about: ["AboutView"]
+            case .browser, .forums: ["OGSBrowserView"]
+            }
+        }
+        let pattern = #"\b(sheet|fullScreenCover|popover)\s*\(\s*(isPresented|item)\s*:"#
+        for line in [".sheet(isPresented: $shows) {", "sheet(\n            item: $page\n", ".fullScreenCover(item: $game) {",
+                     ".popover(isPresented: $shows) {"] {
+            XCTAssertNotNil(line.range(of: pattern, options: .regularExpression), line)
+        }
+        for line in [".windowPopover(isPresented: $shows) {", "SupporterSheet(isPresented: $shows, store: store)", "/// as a sheet (`TabStack`)"] {
+            XCTAssertNil(line.range(of: pattern, options: .regularExpression), line)
+        }
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Surround")
+        guard FileManager.default.isReadableFile(atPath: #filePath) else {
+            throw XCTSkip("The source tree is not readable from this test run.")
+        }
+        let window = try String(contentsOf: app.appendingPathComponent("Views/MainView.swift"), encoding: .utf8)
+        XCTAssertNotNil(window.range(of: #"return WindowEnvironmentHost \{ tabNavigation\(in: \$0\) \}\s*\.modifier\(HomeSheets\(\)\)\s*\.modifier\(ActivitySheetPresenter\(\)\)"#,
+                                     options: .regularExpression),
+                        "The window shows Home's sheets, inside Activity's.")
+        for name in Set(RootView.allCases.flatMap(files)).sorted() {
+            var text = try String(contentsOf: app.appendingPathComponent("Views/\(name).swift"), encoding: .utf8)
+            if name == "HomeView",
+               let sheets = text.range(of: #"(?s)\nstruct HomeSheets: ViewModifier \{.*?\n\}\n"#, options: .regularExpression) {
+                XCTAssertNotNil(text[sheets].range(of: pattern, options: .regularExpression), "Home's sheets are found")
+                text.removeSubrange(sheets)
+            }
+            XCTAssertNil(text.range(of: pattern, options: .regularExpression),
+                         "\(name).swift shows a sheet, a cover or a popover. A tab's first screen lets the window show a sheet or a cover, as Home does (HomeSheets), and gives a popover the window's environment (windowPopover). If the window shows it already, or a screen that is only ever pushed does, move it to a file of its own.")
         }
     }
 

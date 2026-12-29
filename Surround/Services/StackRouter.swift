@@ -1399,7 +1399,9 @@ struct AppVerticalToolbarGroup<Content: View>: ToolbarContent {
 }
 
 /// Direct-view pushes need the same content layout as the stack's routed pushes.
-/// Use a value-based NavigationLink for StackRoute, or this wrapper for views.
+/// Use a value-based NavigationLink for StackRoute, or this wrapper for views:
+/// SwiftUI's own link with a view can also stop the app for seconds as its page
+/// opens (`PushedPage`).
 /// Never link to a game's route by its value: SwiftUI would push it with no
 /// page. A game comes with its page, through `StackRouter.openGame(_:using:)`
 /// or the window.
@@ -1420,12 +1422,7 @@ struct AppNavigationLink<Label: View, Destination: View>: View {
 
     var body: some View {
         NavigationLink {
-            destination()
-                // A pushed screen has no line under its title, though it
-                // was built inside the root.
-                .environment(\.sceneTitleConnectionLine, nil)
-                .activityCustomBar(.pushed)
-                .modifier(AppNavigationContentLayout())
+            PushedPage(destination())
         } label: {
             label
         }
@@ -1435,16 +1432,58 @@ struct AppNavigationLink<Label: View, Destination: View>: View {
 extension View {
     /// Boolean destinations have their own navigation content host, independent
     /// of the root and StackRoute destination builder of a stack (`StackHost`).
+    /// SwiftUI's own modifier can also stop the app for seconds as the page
+    /// opens (`PushedPage`).
     func appNavigationDestination<Destination: View>(
         isPresented: Binding<Bool>,
         @ViewBuilder destination: @escaping () -> Destination
     ) -> some View {
         navigationDestination(isPresented: isPresented) {
-            destination()
-                .environment(\.sceneTitleConnectionLine, nil)
-                .activityCustomBar(.pushed)
-                .modifier(AppNavigationContentLayout())
+            PushedPage(destination())
         }
+    }
+}
+
+/// The page of a link or a Boolean push, handed to SwiftUI behind one
+/// reference.
+///
+/// Until SwiftUI has worked out, in the background, how to compare the page's
+/// types, it compares copies of the page byte by byte, and two copies can then
+/// look different though nothing has changed. After such a push SwiftUI drew
+/// the new page, and those below it that were pushed the same way or by an
+/// item, again and again until that work was done: the app stood still for
+/// seconds (seen on iOS 18, 26 and 27, for example as the demo game's Unlock
+/// page, All themes or a theme's page opened). A reference is the same in
+/// every copy.
+///
+/// The view that pushes makes a new one each time its own body runs, so its
+/// body must not run each time SwiftUI draws the pages again. It did in the
+/// challenge form, which its route's closure made with closures of its own
+/// (`ChallengeRouteScreen`). On iOS 18 it did in the theme row too, which had
+/// a binding made of closures (`SurroundTheme.storedBinding`), and, in a Debug
+/// build, in the signed-out Home, which read a closure from the environment.
+private struct PushedPage<Page: View>: View {
+    private final class Box {
+        let page: Page
+
+        init(_ page: Page) {
+            self.page = page
+        }
+    }
+
+    private let box: Box
+
+    init(_ page: Page) {
+        box = Box(page)
+    }
+
+    var body: some View {
+        box.page
+            // A pushed screen has no line under its title, though it was
+            // built inside the root.
+            .environment(\.sceneTitleConnectionLine, nil)
+            .activityCustomBar(.pushed)
+            .modifier(AppNavigationContentLayout())
     }
 }
 
@@ -1489,6 +1528,100 @@ extension EnvironmentValues {
     }
 }
 
+private struct WindowEnvironmentKey: EnvironmentKey {
+    static let defaultValue: EnvironmentValues? = nil
+}
+
+private struct PlaceEnvironmentKey: EnvironmentKey {
+    static let defaultValue: EnvironmentValues? = nil
+}
+
+extension EnvironmentValues {
+    /// The environment around the window's tabs, for a popover in one of them
+    /// (`windowPopover(isPresented:content:)`). Nil without tabs
+    /// (compatibility scenes, previews).
+    var windowEnvironment: EnvironmentValues? {
+        get { self[WindowEnvironmentKey.self] }
+        set { self[WindowEnvironmentKey.self] = newValue }
+    }
+
+    /// The environment around a `WindowPopover`.
+    fileprivate var placeEnvironment: EnvironmentValues? {
+        get { self[PlaceEnvironmentKey.self] }
+        set { self[PlaceEnvironmentKey.self] = newValue }
+    }
+}
+
+/// Holds a window's tabs, which find its environment in `windowEnvironment`.
+/// `content` gets it too, for the tabs that UIKit hosts outside this view's
+/// tree.
+///
+/// Here and in `windowPopover` the environment is taken with
+/// `transformEnvironment`. The one that a view reads with
+/// `@Environment(\.self)` is that view's own and not one to hand on: it stays
+/// as it is until a value changes that this view has used, and it records what
+/// the views below read from it. iOS 18 and 26 read any key of the type
+/// `EnvironmentValues` that way, so both keys are optional.
+struct WindowEnvironmentHost<Content: View>: View {
+    @ViewBuilder let content: (EnvironmentValues?) -> Content
+
+    var body: some View {
+        Reader(content: content)
+            .transformEnvironment(\.self) { $0.windowEnvironment = $0 }
+    }
+
+    private struct Reader: View {
+        @Environment(\.windowEnvironment) private var windowEnvironment
+        @ViewBuilder let content: (EnvironmentValues?) -> Content
+
+        var body: some View { content(windowEnvironment) }
+    }
+}
+
+extension View {
+    /// The popover of a bar button on a tab's first screen. Its content takes
+    /// the window's environment, not the button's. Of a bar's looks it keeps
+    /// two: larger symbols and, on the Mac, buttons without a border. What only
+    /// the screen or its tab has, such as the screen's theme, `content` has to
+    /// set itself.
+    ///
+    /// SwiftUI hands an open popover its button's environment again with every
+    /// change. On a tab's first screen that comes from two hosts in turn
+    /// (`TabStack`): an update between the two builds the popover anew, and
+    /// what it had opened closes. As the app was left, a theme's page closed
+    /// that way on an iPad with iPadOS 18.6, and one with the demo game over it
+    /// on an iPad mini with 27.2. The window's environment comes from one host.
+    func windowPopover<Popover: View>(
+        isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> Popover
+    ) -> some View {
+        modifier(WindowPopover(isPresented: isPresented, popover: content))
+            .transformEnvironment(\.self) { $0.placeEnvironment = $0 }
+    }
+}
+
+private struct WindowPopover<Popover: View>: ViewModifier {
+    let isPresented: Binding<Bool>
+    @ViewBuilder let popover: () -> Popover
+    @Environment(\.placeEnvironment) private var placeEnvironment
+
+    func body(content: Content) -> some View {
+        // `windowPopover` sets it around this modifier.
+        let environment = placeEnvironment ?? EnvironmentValues()
+        content
+            // The button keeps its own.
+            .environment(\.self, environment)
+            .popover(isPresented: isPresented) {
+                // As in a bar, where the Mac draws buttons without a border.
+                popover().buttonStyle(.borderless)
+            }
+            // In a bar and its popovers SwiftUI draws symbols larger and, from
+            // iOS 26 on, text without a font of its own heavier. Only the
+            // symbols' size can be handed on.
+            .imageScale(environment.imageScale)
+            .environment(\.self, environment.windowEnvironment ?? environment)
+    }
+}
+
 /// A tab's own stack. Its router is the window's
 /// (`NavigationService.stack(for:)`), made with the window and kept for its
 /// life: SwiftUI may build this view again, as it does Messages' for a new
@@ -1497,6 +1630,29 @@ extension EnvironmentValues {
 /// window closes, the stack starts over: back to its root, or to the game or
 /// Game history its list showed, with their pages
 /// (`StackRouter.windowClosed()`).
+///
+/// A tab's first screen shows no sheet of its own: the window shows it, as it
+/// does Home's (`HomeSheets`). In a tab that UIKit hosts, the first screen of
+/// this `NavigationStack` gets each change of its environment twice, from the
+/// tab's host and then from the stack's own, and SwiftUI builds a sheet anew
+/// when its environment comes from another host than before. So a sheet on
+/// that screen lost its state and its pushed screens each time the app turned
+/// inactive, light and dark switched, the device was turned, or a Duo was
+/// folded or unfolded (iPadOS 18.6, 26.5 and 27.2, iOS 27.2). Hung around the
+/// stack, a sheet keeps what it holds, but a second sheet that it opens does
+/// not. That one lost its screens on iPhones with iOS 18.6 and 26.5 too, where
+/// SwiftUI hosts the tabs. Hung from the window, both keep theirs. A pushed
+/// screen's sheets keep theirs too, but a second sheet over one of those does
+/// not. Home's Appearance popover has to hang from its button, and takes the
+/// window's environment instead (`windowPopover(isPresented:content:)`). The
+/// conditional moves on a game's card keep their button's: they hold only
+/// their scroll place.
+///
+/// The exception is Settings, the only tab in the UIKit containers with
+/// sheets of its own. It is a tab where an iPhone with iOS 27 has the
+/// sidebar, on the open Duo and on a large iPhone on its side, and stays one
+/// until another tab is chosen. There its sheets still lose the screens
+/// pushed in them, but nothing that was entered.
 struct TabStack<Content: View>: View {
     private let navigation: StackRouter
     private let content: () -> Content
@@ -1691,11 +1847,7 @@ private struct StackHost<Content: View>: View {
             }
         case .challenge(let id):
             if let draft = navigation.drafts[id] {
-                CustomGameForm(onChallengeCreated: { navigation.remove(.challenge(id)) },
-                               draft: draft,
-                               onChooseOpponent: { navigation.openOpponentPicker(for: draft) })
-                    .navigationTitle("Challenge")
-                    .navigationBarTitleDisplayMode(.inline)
+                ChallengeRouteScreen(navigation: navigation, id: id, draft: draft)
             }
         case .opponentPicker(let id):
             if let selection = navigation.selections[id] {
@@ -1706,6 +1858,26 @@ private struct StackHost<Content: View>: View {
         case .activityItem(let itemID):
             ActivityItemCard(itemID: itemID)
         }
+    }
+}
+
+/// A challenge's form as a route's page. SwiftUI calls
+/// `StackHost.destination(for:)` each time it draws the pages again
+/// (`PushedPage`). The form takes closures, so made there it was a new one
+/// every time, with new links to its time and rules settings, and the app
+/// stopped for seconds as one of them opened. This holds only what stays the
+/// same.
+private struct ChallengeRouteScreen: View {
+    let navigation: StackRouter
+    let id: UUID
+    let draft: ChallengeDraft
+
+    var body: some View {
+        CustomGameForm(onChallengeCreated: { navigation.remove(.challenge(id)) },
+                       draft: draft,
+                       onChooseOpponent: { navigation.openOpponentPicker(for: draft) })
+            .navigationTitle("Challenge")
+            .navigationBarTitleDisplayMode(.inline)
     }
 }
 

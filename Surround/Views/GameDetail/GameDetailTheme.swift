@@ -3911,17 +3911,24 @@ extension View {
     /// Public games, Game history): its
     /// surfaces, board and appearance. `ownsWindow` lets a screen that is
     /// leaving keep its look without holding the window's appearance.
-    func surroundTheme(_ theme: SurroundTheme, ownsWindow: Bool = true) -> some View {
-        modifier(GameDetailThemeModifier(theme: theme, ownsWindow: ownsWindow))
+    /// With `setsAppearance` off the theme sets neither light nor dark, not for
+    /// the window either; its board and its ink stay. That is for the content
+    /// of a popover or a sheet that such a screen opens, which looks as its own
+    /// host does: on iOS and iPadOS 26.5 an open popover stays light when a
+    /// theme turns the window dark.
+    func surroundTheme(_ theme: SurroundTheme, ownsWindow: Bool = true, setsAppearance: Bool = true) -> some View {
+        modifier(GameDetailThemeModifier(theme: theme, ownsWindow: ownsWindow, setsAppearance: setsAppearance))
     }
 }
 
 private struct GameDetailThemeModifier: ViewModifier {
     let theme: SurroundTheme
     let ownsWindow: Bool
+    let setsAppearance: Bool
     @Environment(\.colorScheme) private var systemColorScheme
 
     func body(content: Content) -> some View {
+        let appearance = setsAppearance ? theme.colorScheme : nil
         // The window's override also reaches the status bar and the bars,
         // which belong to controllers outside this view; the environment
         // covers the first frame, before it applies. Neither changes the
@@ -3929,11 +3936,11 @@ private struct GameDetailThemeModifier: ViewModifier {
         content
             .environment(\.surroundTheme, theme)
             .environment(\.boardAppearance, theme.board(for: theme.colorScheme ?? systemColorScheme))
-            .environment(\.colorScheme, theme.colorScheme ?? systemColorScheme)
+            .environment(\.colorScheme, appearance ?? systemColorScheme)
             .foregroundColor(theme.usesLightSceneSurfaces ? theme.foreground : nil)
             .modifier(GameDetailLegacyTint(color: (theme.isFlowingInk || theme.usesCustomDetailTint) ? theme.foreground : .accentColor))
-            .toolbarColorScheme(theme.colorScheme, for: .navigationBar, .bottomBar)
-            .background(WindowInterfaceStyle(colorScheme: ownsWindow ? theme.colorScheme : nil))
+            .toolbarColorScheme(appearance, for: .navigationBar, .bottomBar)
+            .background(WindowInterfaceStyle(colorScheme: ownsWindow ? appearance : nil))
     }
 }
 

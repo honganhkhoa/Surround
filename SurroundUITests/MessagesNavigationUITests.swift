@@ -943,7 +943,7 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         }
         let draft = "Unsent through repeated background returns"
         enterDraft(draft, in: composer, app: app)
-        let sceneProbe = app.descendants(matching: .any).matching(identifier: "test.sceneActivation").firstMatch
+        let sceneProbe = sceneProbe(in: app)
         XCTAssertTrue(sceneProbe.exists(within: 10))
         let original = try sceneProbeValue(sceneProbe)
         let sessionID = try XCTUnwrap(original["sessionID"] as? String)
@@ -1016,58 +1016,6 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         }
         #endif
     }
-
-    #if !targetEnvironment(macCatalyst)
-    private func sceneProbeValue(_ probe: XCUIElement) throws -> [String: Any] {
-        let json = Data((probe.value as? String ?? "").utf8)
-        return try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any],
-                             "The scene probe must report JSON.")
-    }
-
-    /// Sends the app to the Home Screen and back, proven by its own scene
-    /// probe: one more background entry and an active scene again. On iPadOS
-    /// 18, RunningBoard can keep reporting the app as foreground after the
-    /// Home Screen is up, so XCUIApplication.state only paces the soft waits.
-    private func returnThroughHomeScreen(_ app: XCUIApplication, probe: XCUIElement,
-                                         step: String) throws -> [String: Any] {
-        let entries = try XCTUnwrap(sceneProbeValue(probe)["backgroundEntries"] as? Int,
-                                    "The scene probe must count background entries.")
-        XCUIDevice.shared.press(.home)
-        var observedBackground = app.wait(for: .runningBackground, timeout: 4)
-        if !observedBackground {
-            keepScreenshot("\(step): Home pressed, XCUIApplication.state \(app.state.rawValue)", in: app)
-            // Some Duo runtimes do not deliver the injected Home button.
-            XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
-            observedBackground = app.wait(for: .runningBackground, timeout: 6)
-        }
-        app.activate()
-        var returned = [String: Any]()
-        let reactivated = waitForCondition(timeout: 20) {
-            // Read without assertions: a recorded failure would end the test
-            // even when the next poll would succeed.
-            guard probe.exists, let text = probe.value as? String,
-                  let value = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else {
-                return false
-            }
-            returned = value
-            return value["backgroundEntries"] as? Int == entries + 1 && value["isActive"] as? Bool == true
-        }
-        if !reactivated, !observedBackground, returned["backgroundEntries"] as? Int == entries + 1 {
-            if #unavailable(iOS 26) {
-                keepScreenshot("\(step): no reactivation after an unobserved background", in: app)
-                throw XCTSkip("\(step): the scene entered the background, but XCTest never saw the app leave the"
-                    + " foreground and it did not become active again. This is the iPadOS 18 RunningBoard stall,"
-                    + " not a scene defect. Last probe: \(returned).")
-            }
-        }
-        XCTAssertTrue(reactivated, "\(step): the scene must enter the background once and become active again."
-            + " XCUIApplication.state \(app.state.rawValue), background observed: \(observedBackground),"
-            + " last probe: \(returned).")
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10),
-                      "\(step): XCUIApplication.state \(app.state.rawValue) after the scene became active.")
-        return returned
-    }
-    #endif
 
     func testPlayerSearchEmptyStateStaysAboveSoftwareKeyboard() throws {
         #if targetEnvironment(macCatalyst)

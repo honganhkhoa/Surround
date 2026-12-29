@@ -17,6 +17,14 @@ private struct OpenPlayerConversationKey: EnvironmentKey {
 extension EnvironmentValues {
     /// Actions belong to the nearest app navigation stack. Standalone content
     /// has no action, so it does not expose buttons that cannot navigate.
+    ///
+    /// They are for the parts of a screen, such as a game's cell or a chat. A
+    /// screen with a link or a flag that opens a page in the same stack asks
+    /// that stack itself (`StackRouter.openProfile`), as Home does. In a Debug
+    /// build a closure that a view reads from the environment is a new one at
+    /// every update, and on iOS 18 the app then stopped as the page opened
+    /// (`PushedPage`). A sheet with a stack of its own, such as a game's
+    /// Settings, is not affected.
     var openPlayerProfile: ((OGSUser) -> Void)? {
         get { self[OpenPlayerProfileKey.self] }
         set { self[OpenPlayerProfileKey.self] = newValue }

@@ -229,13 +229,24 @@ private func storedThemeBinding(_ themeID: Binding<String>) -> Binding<SurroundT
     SurroundTheme.storedBinding(themeID)
 }
 
+private extension String {
+    /// The theme with this stored ID.
+    var storedTheme: SurroundTheme {
+        get { SurroundTheme.current(storedID: self) }
+        set { self = newValue.rawValue }
+    }
+}
+
 extension SurroundTheme {
     /// The stored theme as the pickers' selection.
+    ///
+    /// By key path: SwiftUI takes a binding made of closures as changed with
+    /// every update around a view that reads it, and runs that view's body
+    /// again. The theme row then handed over its pushed pages anew each time,
+    /// which `PushedPage` can't make up for: on iOS 18 the app still froze.
+    /// (The flag of a push may be made of closures, as the row's own is.)
     static func storedBinding(_ themeID: Binding<String>) -> Binding<SurroundTheme> {
-        Binding(
-            get: { SurroundTheme.current(storedID: themeID.wrappedValue) },
-            set: { themeID.wrappedValue = $0.rawValue }
-        )
+        themeID.storedTheme
     }
 }
 

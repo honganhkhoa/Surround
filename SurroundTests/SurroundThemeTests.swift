@@ -3131,6 +3131,40 @@ final class SurroundThemeTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testWhatAThemedScreenOpensKeepsItsHostsAppearance() throws {
+        struct Appearance: View {
+            @Environment(\.colorScheme) private var colorScheme
+            var body: some View { (colorScheme == .dark ? Color.black : .white).frame(width: 4, height: 4) }
+        }
+        func pixels(_ content: some View) throws -> [UInt8] {
+            try nativeMaterialPixels(content.environment(\.colorScheme, .light)).pixels
+        }
+        let light = try pixels(Appearance()), dark = try pixels(Appearance().environment(\.colorScheme, .dark))
+        XCTAssertNotEqual(light, dark)
+        let darkThemes = SurroundTheme.allCases.filter { $0.colorScheme == .dark }
+        XCTAssertTrue(darkThemes.contains(.nebulaPearl))
+        for theme in darkThemes {
+            XCTAssertEqual(try pixels(Appearance().surroundTheme(theme, setsAppearance: false)), light,
+                           "A popover in a light host has light surfaces, whatever theme it is told: \(theme)")
+            XCTAssertEqual(try pixels(Appearance().surroundTheme(theme, ownsWindow: false)), dark,
+                           "A screen that is leaving keeps its theme's look: \(theme)")
+        }
+        // What Home opens is told Home's theme anew, and this reads how.
+        let home = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Surround/Views/HomeView.swift")
+        guard FileManager.default.isReadableFile(atPath: home.path) else {
+            throw XCTSkip("The source tree is not readable from this test run.")
+        }
+        var rest = try String(contentsOf: home, encoding: .utf8)[...], calls: [String] = []
+        while let call = rest.range(of: #"\.surroundTheme\((?:[^()]|\([^()]*\))*\)"#, options: .regularExpression) {
+            calls.append(String(rest[call]))
+            rest = rest[call.upperBound...]
+        }
+        XCTAssertEqual(calls.filter { !$0.contains("setsAppearance: false") }, [".surroundTheme(theme)"],
+                       "Only Home itself asks for its theme's light or dark look. What it opens looks as its own host does.")
+    }
+
     func testFlowingInkCyclesInOrderAndKeepsOnePickerEntry() {
         let cycle: [SurroundTheme] = [.flowingInk, .flowingInkJade, .flowingInkJadePlain, .flowingInkPlain]
         for (index, theme) in cycle.enumerated() {
