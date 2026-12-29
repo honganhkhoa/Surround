@@ -3116,8 +3116,13 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let analysis = gameAnalyzeControl(in: app)
         let chat = gameChatControl(in: app)
         let controls = [next, conditional, analysis, chat]
+        // Catalyst can report no hit point for the embedded next-turn
+        // button. Check the layout, then exercise each button by clicking it.
         let ready = pollUntil(timeout: 10) {
-            controls.allSatisfy { $0.exists && $0.isHittable && $0.frame.width >= 32 }
+            let bounds = window.frame
+            return controls.allSatisfy {
+                $0.exists && $0.isEnabled && $0.frame.width >= 32 && bounds.contains($0.frame)
+            }
         }
         keepWindowScreenshots("Direct launch with the next turn and conditional moves", in: app)
         guard ready else {
@@ -3134,6 +3139,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(analysis.isSelected)
         click(analysis, name: "Close Analysis without closing Chat")
         XCTAssertTrue(pollUntil(timeout: 5) { !analysis.isSelected && chat.isSelected })
+        click(conditional, name: "Show the conditional moves plan")
+        let plan = element(id.gameConditionalPopover, in: app)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !plan.exists })
+        click(next, name: "Next game that needs you")
+        element(id.gameDetail(Contract.screenshotNextGameID), in: app)
     }
 
     func testMacChatKeepsTheUnreadCountWhenOnlyItsIconFits() throws {
@@ -3319,10 +3330,13 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         click(themes, name: "Themes")
         let sheet = element(id.screenAllThemes, in: app)
         let first = element(id.themeOption("standard"), in: app).frame
-        let fourth = element(id.themeOption("nebulaPearl"), in: app).frame
         let fifth = element(id.themeOption("flowingInk"), in: app).frame
-        XCTAssertEqual(fourth.minY, first.minY, accuracy: 1, "The sheet fits four themes across.")
-        XCTAssertGreaterThan(fifth.minY, first.maxY - 1, "The next theme starts a new row.")
+        let tiles = sheet.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", id.themeOption("")))
+        let frames = tiles.allElementsBoundByIndex.map(\.frame).filter { !$0.isEmpty }
+        XCTAssertEqual(fifth.minY, first.minY, accuracy: 1, "All five free themes fit across the Mac sheet.")
+        XCTAssertEqual(frames.filter { abs($0.minY - first.minY) < 1 }.count, 5)
+        XCTAssertTrue(frames.contains { abs($0.minX - first.minX) < 1 && $0.minY >= first.maxY - 1 },
+                      "The next row starts beneath the first tile.")
         keepWindowScreenshots("Home – All Themes", in: app)
         click(element(id.themeSheetDone, in: app), name: "Done")
         XCTAssertTrue(pollUntil(timeout: 10) { !sheet.exists && themes.exists && !hasNews() },
