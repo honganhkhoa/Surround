@@ -2439,11 +2439,16 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
     /// The pointer itself is absent from XCUIScreenshot. Read the actual
     /// board under it so the check fails for an invisible ghost stone too.
-    private func cornerPixels(of board: XCUIElement) -> [UInt8]? {
+    private func cornerSample(of board: XCUIElement) -> (pixels: [UInt8], center: CGVector)? {
         guard let image = board.screenshot().image.cgImage else { return nil }
+        // This 19×19 fixture has no coordinates. Goban fits whole pixels
+        // per cell and centers the grid. On a 492 px board that leaves
+        // 17 px outside the grid, split between the two edges.
         let edge = min(image.width, image.height) / 19
-        guard edge >= 8, let sample = image.cropping(to: CGRect(x: 0, y: 0, width: edge, height: edge))
-            else { return nil }
+        let cell = CGRect(x: (image.width - 19 * edge) / 2, y: (image.height - 19 * edge) / 2,
+                          width: edge, height: edge)
+        guard edge >= 8, let sample = image.cropping(to: cell) else { return nil }
+        let center = CGVector(dx: cell.midX / CGFloat(image.width), dy: cell.midY / CGFloat(image.height))
         var pixels = [UInt8](repeating: 0, count: 16 * 16)
         let drew = pixels.withUnsafeMutableBytes { bytes -> Bool in
             guard let context = CGContext(data: bytes.baseAddress, width: 16, height: 16,
@@ -2453,7 +2458,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             context.draw(sample, in: CGRect(x: 0, y: 0, width: 16, height: 16))
             return true
         }
-        return drew ? pixels : nil
+        return drew ? (pixels, center) : nil
     }
 
     func testMacHoverShowsAndClearsTheGhostAtTheSamePointAfterResize() throws {
@@ -2468,12 +2473,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         for width in [1180, 980] {
             if width == 980 { resizeMacWindow(toContent: CGSize(width: 980, height: 620), in: app) }
             pass.hover()
-            let empty = try XCTUnwrap(cornerPixels(of: board))
+            let empty = try XCTUnwrap(cornerSample(of: board))
             func changed() -> Int? {
-                guard let sample = cornerPixels(of: board) else { return nil }
-                return zip(empty, sample).filter { abs(Int($0) - Int($1)) >= 12 }.count
+                guard let sample = cornerSample(of: board) else { return nil }
+                return zip(empty.pixels, sample.pixels).filter { abs(Int($0) - Int($1)) >= 12 }.count
             }
-            let corner = board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025))
+            let corner = board.coordinate(withNormalizedOffset: empty.center)
             corner.hover()
             XCTAssertTrue(pollUntil(timeout: 5) { (changed() ?? 0) >= 64 },
                           "A19 should show a ghost stone at \(width) pt")
