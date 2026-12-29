@@ -256,7 +256,7 @@ enum GameControlForm: Equatable {
     /// measured gets the chip, as it gets the full frames.
     init(_ placement: GameActiveGamesPlacement, isCatalyst: Bool, windowClass: GameControlWindowClass?) {
         self.init(placement.form, isCatalyst: isCatalyst)
-        if self == .topBar, placement == .topBarAfterModes, windowClass?.topBarFitsChip == false {
+        if self == .topBar, placement == .wideTopBar, windowClass?.topBarFitsChip == false {
             self = .narrowTopBar
         }
     }
@@ -1460,11 +1460,35 @@ struct GameControlPopover: Equatable {
     /// keeps its own while the popover goes.
     private(set) var listSessionID = UUID()
 
-    /// On a wide Duo the control sits above the bottom group. The native
-    /// rail uses a 52 pt pitch within the group, an 8 pt gap to the next
-    /// group and 64 pt for the theme button in its own circle.
-    static func wideRailOffset(buttons: Int, hasThemeButton: Bool) -> CGFloat {
-        52 * CGFloat(buttons) + 8 + (hasThemeButton ? 64 : 0)
+    /// What follows the control in its bar, from which a native item's
+    /// place is worked out.
+    struct Followers: Equatable {
+        /// The modes, Zen and Options, and Back where it is in their group.
+        var buttons: Int
+        /// The theme's button, which has its own circle between the control
+        /// and the others on the rail, and comes before the control elsewhere.
+        var hasThemeButton = false
+
+        /// On the Duo's rail the control sits above the bottom group. The
+        /// native rail uses a 52 pt pitch within the group, an 8 pt gap to
+        /// the next group and 64 pt for the theme button in its own circle.
+        ///
+        /// Turned sideways, the closed Duo is too short for every button
+        /// below Back. The system then moves the last ones into More, a
+        /// circle of its own at the bottom, and the control moves down.
+        func railOffset(inHeight height: CGFloat) -> CGFloat {
+            func offset(_ shown: Int, more: CGFloat) -> CGFloat {
+                52 * CGFloat(shown) + 8 + more + (hasThemeButton ? 64 : 0)
+            }
+            // Back's center is 107 pt from the top, and the next circle's at
+            // least 60 pt below it. The rail's last center is 48 pt from the
+            // bottom.
+            let room = height - 48 - 167
+            let all = offset(buttons, more: 0)
+            if all <= room { return all }
+            return (1..<max(buttons, 2)).reversed().lazy.map { offset($0, more: 60) }
+                .first { $0 <= room } ?? min(all, offset(1, more: 60))
+        }
     }
 
     /// Book tall keeps the list in the upper pane. A full-height list
@@ -1482,7 +1506,7 @@ struct GameControlPopover: Equatable {
     /// bar containing the item, keeping the anchor inside a resized game.
     static func anchor(at placement: GameActiveGamesPlacement, form: GameControlForm,
                        item: CGRect?, in bounds: CGRect, railOnLeadingEdge: Bool,
-                       rightToLeft: Bool, wideRailOffset: CGFloat = 0) -> CGRect {
+                       rightToLeft: Bool, followers: Followers) -> CGRect {
         if let item, !item.isEmpty {
             return ActivityRequest.anchor(item.offsetBy(dx: -bounds.minX, dy: -bounds.minY), inside: bounds.size)
         }
@@ -1490,23 +1514,24 @@ struct GameControlPopover: Equatable {
         let center: CGPoint
         let trailing = rightToLeft ? 48 : bounds.width - 48
         switch placement {
-        case .rail, .railSeparated:
+        case .compactRail, .wideRail:
             // The centers of the native items are 48 pt from the edge.
-            let offset = placement == .railSeparated ? wideRailOffset : 0
             center = CGPoint(x: railOnLeadingEdge ? bounds.width - trailing : trailing,
-                             y: bounds.height - 48 - offset)
+                             y: bounds.height - 48 - followers.railOffset(inHeight: bounds.height))
         case .bottomBar:
             center = CGPoint(x: bounds.width - trailing, y: bounds.height - 48)
-        case .topBarAfterModes where form == .narrowTopBar:
+        case .wideTopBar where form == .narrowTopBar:
             // In tall Book and Open the status bar shares the toolbar
-            // row. The group ends 144 pt from the edge. Zen and Options
+            // row. The group ends 144 pt from the edge. The other buttons
             // follow Activity at a measured 57.5 pt pitch.
             let groupEnd = 16 + GameControlWindowClass.statusBarShareOfTopBarRow
-            let inset = (groupEnd + 2.5 * 57.5).rounded()
+            let inset = (groupEnd + (CGFloat(followers.buttons) + 0.5) * 57.5).rounded()
             center = CGPoint(x: rightToLeft ? inset : bounds.width - inset, y: 48)
-        case .topBarAfterModes, .topBarBeforeModes:
-            // Leave room for the trailing utility buttons.
-            center = CGPoint(x: rightToLeft ? 120 : bounds.width - 120, y: 22)
+        case .wideTopBar, .compactTopBar:
+            // The Mac's toolbar: the last button's center is 27 pt from the
+            // edge, and the others are 44 pt apart.
+            let inset = 27 + 44 * CGFloat(followers.buttons)
+            center = CGPoint(x: rightToLeft ? inset : bounds.width - inset, y: 22)
         }
         let frame = CGRect(x: center.x - 22, y: center.y - 22, width: 44, height: 44)
         return ActivityRequest.anchor(frame, inside: bounds.size)

@@ -167,36 +167,57 @@ final class GameControlPopoverTests: XCTestCase {
         let game = CGRect(x: 320, y: 80, width: 400, height: 600)
         let chip = CGRect(x: 350, y: 600, width: 160, height: 44)
         let local = GameControlPopover.anchor(at: .bottomBar, form: .bottomBar, item: chip, in: game,
-                                              railOnLeadingEdge: false, rightToLeft: false)
+                                              railOnLeadingEdge: false, rightToLeft: false,
+                                              followers: .init(buttons: 4))
         XCTAssertEqual(local, CGRect(x: 30, y: 520, width: 160, height: 44))
     }
 
     func testNativePopoverTracksTheRailAndStaysInsideTheGame() {
-        let game = CGRect(x: 0, y: 0, width: 466, height: 678)
-        func anchor(_ placement: GameActiveGamesPlacement, leading: Bool = false, rtl: Bool = false) -> CGRect {
-            GameControlPopover.anchor(at: placement, form: .rail, item: nil, in: game,
-                                      railOnLeadingEdge: leading, rightToLeft: rtl)
+        // Closed, upright and on its side, with every button showing.
+        for size in [CGSize(width: 466, height: 678), CGSize(width: 678, height: 466)] {
+            let game = CGRect(origin: .zero, size: size)
+            func anchor(buttons: Int = 4, ink: Bool = false, leading: Bool = false, rtl: Bool = false) -> CGRect {
+                GameControlPopover.anchor(at: .compactRail, form: .rail, item: nil, in: game,
+                                          railOnLeadingEdge: leading, rightToLeft: rtl,
+                                          followers: .init(buttons: buttons, hasThemeButton: ink))
+            }
+            XCTAssertTrue(game.contains(anchor()))
+            XCTAssertTrue(game.contains(anchor(buttons: 5, ink: true)))
+            XCTAssertGreaterThan(anchor().midX, game.midX)
+            XCTAssertLessThan(anchor(leading: true).midX, game.midX)
+            XCTAssertEqual(anchor(leading: true), anchor(rtl: true))
         }
-        let closed = anchor(.rail)
-        XCTAssertTrue(game.contains(closed))
-        XCTAssertGreaterThan(closed.midX, game.midX)
-        XCTAssertGreaterThan(closed.midY, game.midY)
-        XCTAssertLessThan(anchor(.rail, leading: true).midX, game.midX)
-        XCTAssertEqual(anchor(.rail, leading: true), anchor(.rail, rtl: true))
     }
 
-    func testTallDuoPointsToActivityBeforeZenAndOptionsBesideTheClock() {
+    /// On its side, the closed Duo moves the last buttons into More, so
+    /// Activity stands lower than a full rail would put it.
+    func testClosedDuoOnItsSidePointsToActivityAboveMore() {
+        func centerY(_ size: CGSize, buttons: Int, ink: Bool = false) -> CGFloat {
+            GameControlPopover.anchor(at: .compactRail, form: .rail, item: nil, in: CGRect(origin: .zero, size: size),
+                                      railOnLeadingEdge: true, rightToLeft: false,
+                                      followers: .init(buttons: buttons, hasThemeButton: ink)).midY
+        }
+        // Centers measured in a game opened from Home, with Back above.
+        let side = CGSize(width: 678, height: 466), upright = CGSize(width: 466, height: 678)
+        XCTAssertEqual(centerY(side, buttons: 4), 202, accuracy: 10, "Every button fits")
+        XCTAssertEqual(centerY(side, buttons: 5), 188, accuracy: 10, "Zen and Options are in More")
+        XCTAssertEqual(centerY(side, buttons: 5, ink: true), 174, accuracy: 10, "Chat is in More too")
+        XCTAssertEqual(centerY(upright, buttons: 5, ink: true), 290, accuracy: 10, "Every button fits")
+    }
+
+    func testTallDuoPointsToActivityBeforeTheOtherButtonsBesideTheClock() {
         let game = CGRect(x: 0, y: 0, width: 669, height: 951)
         let window = GameControlWindowClass(windowSize: game.size, isRegularWidth: true, isPhone: true)
-        let form = GameControlForm(.topBarAfterModes, isCatalyst: false, windowClass: window)
-        func center(rtl: Bool) -> CGPoint {
-            let rect = GameControlPopover.anchor(at: .topBarAfterModes, form: form, item: nil, in: game,
-                                                 railOnLeadingEdge: false, rightToLeft: rtl)
+        let form = GameControlForm(.wideTopBar, isCatalyst: false, windowClass: window)
+        func center(buttons: Int = 4, rtl: Bool = false) -> CGPoint {
+            let rect = GameControlPopover.anchor(at: .wideTopBar, form: form, item: nil, in: game,
+                                                 railOnLeadingEdge: false, rightToLeft: rtl,
+                                                 followers: .init(buttons: buttons))
             return CGPoint(x: rect.midX, y: rect.midY)
         }
-        // Same measured center in tall Book and Open.
-        XCTAssertEqual(center(rtl: false), CGPoint(x: 381, y: 48))
-        XCTAssertEqual(center(rtl: true), CGPoint(x: 288, y: 48))
+        XCTAssertEqual(center(), CGPoint(x: 266, y: 48))
+        XCTAssertEqual(center(rtl: true), CGPoint(x: 403, y: 48))
+        XCTAssertEqual(center(buttons: 5), CGPoint(x: 209, y: 48), "Conditional moves moves it one place")
     }
 
     func testBookLeavesTheControlVisibleAboveThePopover() {
@@ -207,19 +228,20 @@ final class GameControlPopoverTests: XCTestCase {
         XCTAssertEqual(GameControlPopover.idealHeight(below: anchor, division: nil), 620)
     }
 
-    func testMacToolbarDoesNotReserveTheDuosClockSpace() {
+    func testMacToolbarPointsToActivityBeforeTheOtherButtons() {
         let game = CGRect(x: 0, y: 0, width: 900, height: 700)
-        let rect = GameControlPopover.anchor(at: .topBarAfterModes, form: .mac, item: nil, in: game,
-                                             railOnLeadingEdge: false, rightToLeft: false)
-        XCTAssertEqual(CGPoint(x: rect.midX, y: rect.midY), CGPoint(x: 780, y: 22))
+        let rect = GameControlPopover.anchor(at: .wideTopBar, form: .mac, item: nil, in: game,
+                                             railOnLeadingEdge: false, rightToLeft: false,
+                                             followers: .init(buttons: 4))
+        XCTAssertEqual(CGPoint(x: rect.midX, y: rect.midY), CGPoint(x: 697, y: 22))
     }
 
     func testOpenDuoPointsToTheControlAboveTheOtherButtons() {
         let game = CGRect(x: 0, y: 0, width: 951, height: 669)
         func anchor(buttons: Int, ink: Bool) -> CGRect {
-            let offset = GameControlPopover.wideRailOffset(buttons: buttons, hasThemeButton: ink)
-            return GameControlPopover.anchor(at: .railSeparated, form: .rail, item: nil, in: game,
-                                             railOnLeadingEdge: false, rightToLeft: false, wideRailOffset: offset)
+            GameControlPopover.anchor(at: .wideRail, form: .rail, item: nil, in: game,
+                                      railOnLeadingEdge: false, rightToLeft: false,
+                                      followers: .init(buttons: buttons, hasThemeButton: ink))
         }
         // Centers measured with the normal and Flowing Ink toolbars.
         XCTAssertTrue(anchor(buttons: 4, ink: false).contains(CGPoint(x: 903, y: 405)))
@@ -240,7 +262,7 @@ final class GameControlPopoverTests: XCTestCase {
         XCTAssertEqual(popover.sessionID, request.sessionID)
         XCTAssertEqual(popover.listSessionID, request.sessionID, "The list's session is the request's.")
         XCTAssertTrue(popover.isPresented(at: .bottomBar))
-        XCTAssertFalse(popover.isPresented(at: .topBarBeforeModes))
+        XCTAssertFalse(popover.isPresented(at: .compactTopBar))
     }
 
     /// A turn moves the slot to the top bar. Game Detail closes its
@@ -253,16 +275,16 @@ final class GameControlPopoverTests: XCTestCase {
         popover.close(navigation: navigation)
         XCTAssertNil(navigation.main.activity, "The request goes with the popover.")
         XCTAssertFalse(popover.isOpen)
-        XCTAssertFalse(popover.isPresented(at: .topBarBeforeModes), "The new item starts closed.")
+        XCTAssertFalse(popover.isPresented(at: .compactTopBar), "The new item starts closed.")
 
-        popover.open(at: .topBarBeforeModes, place: place, navigation: navigation)
-        XCTAssertTrue(popover.isPresented(at: .topBarBeforeModes), "It opens again from the new item.")
+        popover.open(at: .compactTopBar, place: place, navigation: navigation)
+        XCTAssertTrue(popover.isPresented(at: .compactTopBar), "It opens again from the new item.")
         let reopened = try XCTUnwrap(navigation.main.activity?.sessionID)
         popover.itemClosed(at: .bottomBar, navigation: navigation)
-        XCTAssertTrue(popover.isPresented(at: .topBarBeforeModes), "A late report from the old item closes nothing.")
+        XCTAssertTrue(popover.isPresented(at: .compactTopBar), "A late report from the old item closes nothing.")
         XCTAssertEqual(navigation.main.activity?.sessionID, reopened)
 
-        popover.itemClosed(at: .topBarBeforeModes, navigation: navigation)
+        popover.itemClosed(at: .compactTopBar, navigation: navigation)
         XCTAssertFalse(popover.isOpen, "A tap outside closes it.")
         XCTAssertNil(navigation.main.activity)
         XCTAssertEqual(popover.listSessionID, reopened, "The list keeps its session while the popover goes.")
@@ -291,7 +313,7 @@ final class GameControlPopoverTests: XCTestCase {
     func testOnlyItsOwnRequestIsCleared() {
         let navigation = NavigationService()
         var popover = GameControlPopover()
-        popover.open(at: .topBarAfterModes, place: place, navigation: navigation)
+        popover.open(at: .wideTopBar, place: place, navigation: navigation)
         // Another Game Detail's control, as the iPad Profile sheet's over a tab's game.
         let other = ActivityRequest(source: .gameControl, style: .popover, place: place)
         navigation.main.activity = other
@@ -300,7 +322,7 @@ final class GameControlPopoverTests: XCTestCase {
         popover.close(navigation: navigation)
         XCTAssertEqual(navigation.main.activity?.sessionID, other.sessionID, "The other's request stays.")
 
-        popover.open(at: .rail, place: place, navigation: navigation)
+        popover.open(at: .compactRail, place: place, navigation: navigation)
         popover.windowRequestChanged(to: popover.sessionID)
         XCTAssertTrue(popover.isOpen, "Its own request changes nothing.")
         // The window's navigation resets, or the list's own action closes it.

@@ -573,18 +573,18 @@ final class GameControlModelTests: XCTestCase {
     func testAWideWindowsTopBarWithoutRoomForTheChipShowsTheNativeItem() {
         let duoTall = WindowClass(windowSize: CGSize(width: 669, height: 951), isRegularWidth: true, isPhone: true)
         let iPadWindow = WindowClass(windowSize: CGSize(width: 671, height: 741), isRegularWidth: true, isPhone: false)
-        XCTAssertEqual(GameControlForm(.topBarAfterModes, isCatalyst: false, windowClass: duoTall), .narrowTopBar)
+        XCTAssertEqual(GameControlForm(.wideTopBar, isCatalyst: false, windowClass: duoTall), .narrowTopBar)
         XCTAssertTrue(GameControlForm.narrowTopBar.isNative)
-        XCTAssertEqual(GameControlForm(.topBarAfterModes, isCatalyst: false, windowClass: iPadWindow), .topBar)
-        XCTAssertEqual(GameControlForm(.topBarAfterModes, isCatalyst: false, windowClass: nil), .topBar,
+        XCTAssertEqual(GameControlForm(.wideTopBar, isCatalyst: false, windowClass: iPadWindow), .topBar)
+        XCTAssertEqual(GameControlForm(.wideTopBar, isCatalyst: false, windowClass: nil), .topBar,
                        "Before the root has measured its window, the chip, as the full frames")
-        XCTAssertEqual(GameControlForm(.topBarBeforeModes, isCatalyst: false, windowClass: duoTall), .topBar,
+        XCTAssertEqual(GameControlForm(.compactTopBar, isCatalyst: false, windowClass: duoTall), .topBar,
                        "Compact landscape's bar always has room")
         XCTAssertEqual(GameControlForm(.bottomBar, isCatalyst: false, windowClass: duoTall), .bottomBar)
-        XCTAssertEqual(GameControlForm(.rail, isCatalyst: false, windowClass: duoTall), .rail)
-        XCTAssertEqual(GameControlForm(.railSeparated, isCatalyst: false, windowClass: duoTall), .rail)
-        XCTAssertEqual(GameControlForm(.topBarAfterModes, isCatalyst: true, windowClass: duoTall), .mac)
-        XCTAssertEqual(GameControlForm(.topBarAfterModes, isCatalyst: true, windowClass: iPadWindow), .mac)
+        XCTAssertEqual(GameControlForm(.compactRail, isCatalyst: false, windowClass: duoTall), .rail)
+        XCTAssertEqual(GameControlForm(.wideRail, isCatalyst: false, windowClass: duoTall), .rail)
+        XCTAssertEqual(GameControlForm(.wideTopBar, isCatalyst: true, windowClass: duoTall), .mac)
+        XCTAssertEqual(GameControlForm(.wideTopBar, isCatalyst: true, windowClass: iPadWindow), .mac)
     }
 
     func testTheNativeItemsShowTheSystemsIconAndCount() {

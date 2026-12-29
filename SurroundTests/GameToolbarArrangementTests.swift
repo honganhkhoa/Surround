@@ -1,16 +1,17 @@
 import XCTest
 
-/// The toolbar split (notices build item 4) matches the inline branches it
-/// replaced: GameDetailView.swift:453-459, 1152 and 1503-1588 at de44c66.
+/// The choice of arrangement matches the inline branches it replaced
+/// (notices build item 4): GameDetailView.swift:453-459, 1152 and 1503-1588 at
+/// de44c66. The slot leads the modes in every arrangement.
 final class GameToolbarArrangementTests: XCTestCase {
     private struct Inputs {
-        var isVerticalToolbar, compact, landscape, isCatalyst, navigationBarHidden: Bool
+        var isVerticalToolbar, compact, landscape, isCatalyst: Bool
         var compactLandscape: Bool { compact && landscape }   // as GameDetailView derives it
     }
 
-    private let allInputs: [Inputs] = (0..<32).map { b in
+    private let allInputs: [Inputs] = (0..<16).map { b in
         Inputs(isVerticalToolbar: b & 1 != 0, compact: b & 2 != 0, landscape: b & 4 != 0,
-               isCatalyst: b & 8 != 0, navigationBarHidden: b & 16 != 0)
+               isCatalyst: b & 8 != 0)
     }
 
     private func arrangement(_ i: Inputs) -> GameToolbarArrangement {
@@ -43,23 +44,22 @@ final class GameToolbarArrangementTests: XCTestCase {
         }
     }
 
-    func testEachArrangementPlacesTheSlotWhereItsBranchDid() {
+    func testEachArrangementPlacesTheSlotBeforeTheModes() {
         for i in allInputs {
             let expected: GameActiveGamesPlacement
             switch originalArrangement(i) {
-            case .vertical:   // 1508 (Closed) precedes 1523 (navigationBarHidden)
-                expected = !i.compact && i.navigationBarHidden ? .railSeparated : .rail
+            // A place for Closed and one for the wide poses, so a fold closes the popover.
+            case .vertical: expected = i.compact ? .compactRail : .wideRail
             case .bottomBar: expected = .bottomBar
-            case .compactLandscape: expected = .topBarBeforeModes
-            case .wide: expected = .topBarAfterModes
+            case .compactLandscape: expected = .compactTopBar
+            case .wide: expected = .wideTopBar
             }
-            XCTAssertEqual(arrangement(i).activeGamesPlacement(
-                compact: i.compact, navigationBarHidden: i.navigationBarHidden), expected, "\(i)")
+            XCTAssertEqual(arrangement(i).activeGamesPlacement(compact: i.compact), expected, "\(i)")
         }
     }
 
     func testPlacementsMapToTheDrawnForms() {
-        XCTAssertEqual([GameActiveGamesPlacement.rail, .railSeparated, .bottomBar, .topBarBeforeModes,
-                        .topBarAfterModes].map(\.form), [.rail, .rail, .bottomBar, .topBar, .topBar])
+        XCTAssertEqual([GameActiveGamesPlacement.compactRail, .wideRail, .bottomBar, .compactTopBar,
+                        .wideTopBar].map(\.form), [.rail, .rail, .bottomBar, .topBar, .topBar])
     }
 }
