@@ -1193,8 +1193,13 @@ struct ThemeSceneBackdrop: View {
 /// Where the bars are vertical, as on the closed Duo, the system draws the
 /// large title and that line, in the theme's ink over a halo of the page
 /// color (`SurroundTheme.drawsSceneLargeTitle`).
+/// The scene's large title takes the same room as the system's, so a page
+/// whose title is large in Classic as well keeps its place when the theme
+/// changes. With less room, iOS 27 would leave the page that much too high
+/// once Classic is back, until someone pulls it down.
 struct ThemeSceneNavigationTitle: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// The root's line where this title draws it; nil elsewhere.
     @Environment(\.sceneTitleConnectionLine) private var connectionLine
     @Environment(\.isVerticalToolbar) private var isVerticalToolbar
@@ -1210,6 +1215,19 @@ struct ThemeSceneNavigationTitle: ViewModifier {
     private var displayMode: ToolbarTitleDisplayMode {
         if #available(iOS 26.0, *) { return theme.showsSceneArt ? .large : .automatic }
         return theme.showsSceneArt ? .inline : .automatic
+    }
+
+    /// The height of the system's own large title, as seen in iOS 26.5 and
+    /// 27.2, not an Apple contract: at least 36 points above its baseline and
+    /// 16 below it, and more where large letters need it. The text size is
+    /// read on the page: a bar holds its items' text at xxLarge, while the
+    /// system's title goes on growing. The system gives some titles a few
+    /// points more, as in Vietnamese and Thai; those are left out here.
+    private var systemLargeTitleHeight: CGFloat {
+        let font = UIFont.preferredFont(forTextStyle: .largeTitle, compatibleWith: UITraitCollection(
+            preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize)
+        ))
+        return max(36, font.ascender) + max(16, -font.descender)
     }
 
     private func legibleTitle(font: Font) -> some View {
@@ -1252,6 +1270,7 @@ struct ThemeSceneNavigationTitle: ViewModifier {
                             ToolbarItem(placement: .largeTitle) {
                                 VStack(alignment: .leading, spacing: 0) {
                                     legibleTitle(font: .largeTitle.bold())
+                                        .frame(minHeight: systemLargeTitleHeight, alignment: .bottomLeading)
                                     if let connectionLine {
                                         legibleLine(connectionLine)
                                     }
