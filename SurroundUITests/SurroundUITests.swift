@@ -2306,6 +2306,16 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertLessThanOrEqual(turn.frame.maxX, tools.frame.minX)
         keepWindowScreenshots("Next turn with opponent and time", in: app)
 
+        // Exercise the wide, clock-only and icon-only buttons on the
+        // ordinary Home stack, where the game can actually change.
+        func visitNextAndReturn() {
+            click(turn, name: "Next game that needs you")
+            element(id.gameDetail(Contract.homeStatesLowTimeGameID), in: app)
+            app.typeKey(.tab, modifierFlags: [.shift, .control])
+            element(live, in: app)
+        }
+        visitNextAndReturn()
+
         // At 1,038 pt the clock fits beside the shorter panel labels.
         // Adding the panel symbols too early used to displace the clock.
         for (width, buttonWidth) in [(1100, 105), (1038, 105), (900, 36)] {
@@ -2318,11 +2328,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 XCTAssertEqual(white.frame.midY, turn.frame.midY, accuracy: 6)
             }
             keepWindowScreenshots("Next turn at \(width)", in: app)
+            if width == 1038 || width == 900 { visitNextAndReturn() }
         }
-        click(turn, name: "Next game that needs you")
-        element(id.gameDetail(Contract.homeStatesLowTimeGameID), in: app)
-        app.typeKey(.tab, modifierFlags: [.shift, .control])
-        element(live, in: app)
     }
 
     func testMacWindowShortcutsPreserveTheSelectedTabsAndCycleThroughTurns() {
@@ -3117,7 +3124,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let chat = gameChatControl(in: app)
         let controls = [next, conditional, analysis, chat]
         // Catalyst can report no hit point for the embedded next-turn
-        // button. Check the layout, then exercise each button by clicking it.
+        // button. Check its layout and destination here. This screenshot
+        // scene pins the current game, so the Home journey tests switching.
         let ready = pollUntil(timeout: 10) {
             let bounds = window.frame
             return controls.allSatisfy {
@@ -3143,8 +3151,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let plan = element(id.gameConditionalPopover, in: app)
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(pollUntil(timeout: 5) { !plan.exists })
-        click(next, name: "Next game that needs you")
-        element(id.gameDetail(Contract.screenshotNextGameID), in: app)
+        XCTAssertTrue((next.value as? String)?.hasPrefix("IndigoCrane, ") == true)
     }
 
     func testMacChatKeepsTheUnreadCountWhenOnlyItsIconFits() throws {
