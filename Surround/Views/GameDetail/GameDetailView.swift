@@ -222,7 +222,7 @@ struct GameDetailView: View {
             zenForm: zenControlForm,
             zenCorner: barZenCorner?.form,
             isPopoverOpen: gameControlPopover.isOpen,
-            presentation: gameControlPresentation(at:),
+            presentation: gameControlPresentation(at: gameControlPlacement),
             popover: { AnyView(gameControlPopoverContent(for: game, cardChallengeID: $0)) },
             openPopover: openGameControlPopover,
             show: showGame(id:),
@@ -1648,8 +1648,10 @@ private struct GameToolbarLayout: ViewModifier {
     /// regaining focus (as after the toolbar's overflow menu closes) cannot
     /// present chat again.
     private func setChatVisible(_ visible: Bool) {
-        if !visible && chatIsPresented { endChatInput() }
-        withAnimation { interaction.setChatVisible(visible) }
+        gameControl.toolbarAction {
+            if !visible && chatIsPresented { endChatInput() }
+            withAnimation { interaction.setChatVisible(visible) }
+        }
     }
 
     private func endChatInput() {
@@ -1675,8 +1677,10 @@ private struct GameToolbarLayout: ViewModifier {
         Toggle(isOn: Binding(
             get: { analyzingIsPresented },
             set: { selected in
-                if selected && chatIsPresented { endChatInput() }
-                withAnimation { interaction.setAnalyzing(selected) }
+                gameControl.toolbarAction {
+                    if selected && chatIsPresented { endChatInput() }
+                    withAnimation { interaction.setAnalyzing(selected) }
+                }
             }
         )) {
             Label(game.analysisAvailable ? "Analyze mode" : "Playback mode",
@@ -1727,7 +1731,7 @@ private struct GameToolbarLayout: ViewModifier {
     @ViewBuilder private var utilityModeButton: some View {
         if compact && interaction.panel == .chat {
             Button {
-                withAnimation { showsCompactChatBoard.toggle() }
+                gameControl.toolbarAction { withAnimation { showsCompactChatBoard.toggle() } }
             } label: {
                 if showsCompactChatBoard {
                     Label("Hide main board", image: "custom.squareshape.split.3x3.slash")
@@ -1741,7 +1745,7 @@ private struct GameToolbarLayout: ViewModifier {
                 ? SurroundUITestContract.AccessibilityID.gameChatBoardHide
                 : SurroundUITestContract.AccessibilityID.gameChatBoardShow)
         } else if !analyzingIsPresented || !compact {
-            Button(action: enterZenMode) {
+            Button { gameControl.toolbarAction(enterZenMode) } label: {
                 Label("Zen mode", systemImage: "arrow.up.backward.and.arrow.down.forward")
                     .modifier(GameToolbarMinimumTouchTarget())
             }
@@ -1752,7 +1756,7 @@ private struct GameToolbarLayout: ViewModifier {
     }
 
     private var optionsButton: some View {
-        Button { showSettings = true } label: {
+        Button { gameControl.toolbarAction { showSettings = true } } label: {
             Label("Options", systemImage: "gearshape.2")
                 .modifier(GameToolbarMinimumTouchTarget())
         }
@@ -1764,7 +1768,7 @@ private struct GameToolbarLayout: ViewModifier {
         // Preserve the button's live accessibility value: synthesizing a
         // native bar item from its Label drops that value on recent iOS.
         return ZStack {
-            Button(action: cycleFlowingInk) {
+            Button { gameControl.toolbarAction(cycleFlowingInk) } label: {
                 Label("Flowing Ink", systemImage: "paintbrush.pointed")
                     .labelStyle(.iconOnly)
                     .modifier(GameToolbarMinimumTouchTarget())
@@ -1801,7 +1805,7 @@ private struct GameToolbarLayout: ViewModifier {
     }
 
     private var backButton: some View {
-        Button { dismiss() } label: {
+        Button { gameControl.toolbarAction { dismiss() } } label: {
             Label("Back", systemImage: "chevron.backward")
                 .modifier(GameToolbarMinimumTouchTarget())
         }
@@ -1810,6 +1814,12 @@ private struct GameToolbarLayout: ViewModifier {
 
     /// A header clock can consume the first tap to dismiss an attached keyboard.
     private var headerClockTapBeforeDetails: (() -> Bool)? {
+        if gameControl.isPopoverOpen {
+            return {
+                gameControl.presentation.wrappedValue = false
+                return true
+            }
+        }
         guard keyboardVisible else { return nil }
         return {
             // Clear retained focus intent before the
@@ -1906,7 +1916,7 @@ private struct GameToolbarLayout: ViewModifier {
     @ToolbarContentBuilder private var iPadSidebarItems: some ToolbarContent {
         if showsIPadSidebarButton, let iPadTabContext {
             ToolbarItem(placement: .topBarLeading) {
-                Button { iPadTabContext.toggleSidebar() } label: {
+                Button { gameControl.toolbarAction { iPadTabContext.toggleSidebar() } } label: {
                     Label("Toggle sidebar", systemImage: "sidebar.left")
                         .modifier(GameToolbarMinimumTouchTarget())
                 }
@@ -2103,7 +2113,8 @@ private struct GameToolbarLayout: ViewModifier {
             let model = GameControlItemModel(
                 slot: drawn ?? .base(plusN: 0), windowClass: gameControl.windowClass,
                 modeCount: showsConditionalMoves ? 3 : 2, sizeCategory: UIContentSizeCategory(dynamicTypeSize),
-                allowsPicker: allowsPicker, game: otherGame, challenger: challenger, show: gameControl.show,
+                allowsPicker: allowsPicker, game: otherGame, challenger: challenger,
+                show: { id in gameControl.toolbarAction { gameControl.show(id) } },
                 openPopover: gameControl.openPopover, isPopoverPresented: isOpen
             )
             view = AnyView(
@@ -2247,7 +2258,7 @@ private struct GameToolbarLayout: ViewModifier {
                 GameControlPopoverPresenter(
                     placement: control.slot.placement, form: control.form, anchors: gameControlAnchors,
                     wideRailOffset: control.slot.placement == .railSeparated ? wideRailOffset : 0,
-                    isPresented: gameControl.presentation(control.slot.placement),
+                    isPresented: gameControl.presentation,
                     popover: gameControl.popover(control.cardChallengeID)
                         .onAppear { nativeGameControlIdentity.popoverAppeared() }
                         .onDisappear { nativeGameControlIdentity.popoverDisappeared() }
@@ -2478,6 +2489,15 @@ private struct GameControlPopoverPresenter<Popover: View>: View {
             )
             let division = form == .narrowTopBar ? SingleGameView.activeDivision(in: proxy) : nil
             let height = GameControlPopover.idealHeight(below: rect, division: division)
+            // A delayed system dismissal can deliver the outside tap to the
+            // game as well. Catch it before the board can play a move, even
+            // when the user has enabled automatic submission.
+            if isPresented {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { isPresented = false }
+                    .accessibilityHidden(true)
+            }
             Color.clear
                 .frame(width: rect.width, height: rect.height)
                 .allowsHitTesting(false)
@@ -2553,7 +2573,7 @@ private struct GameControlHost {
     var zenCorner: GameControlZenCorner?
     var isPopoverOpen: Bool
     /// Game Detail's presentation binding for the current bar.
-    var presentation: (GameActiveGamesPlacement) -> Binding<Bool>
+    var presentation: Binding<Bool>
     /// The popover's content, which leads with the game-over card of the
     /// challenge passed in.
     var popover: (_ cardChallengeID: Int?) -> AnyView
@@ -2563,6 +2583,16 @@ private struct GameControlHost {
     /// This Game Detail's visible registration exists: it is on screen, not
     /// kept by a stack under another screen or in another tab.
     var isOnScreen: Bool
+
+    /// Native toolbar items sit outside the game's dismissal layer. A tap
+    /// reaching one while the list is open should only close that list.
+    func toolbarAction(_ action: () -> Void) {
+        if isPopoverOpen {
+            presentation.wrappedValue = false
+        } else {
+            action()
+        }
+    }
 }
 
 /// The control's state in one pass of the toolbar.
