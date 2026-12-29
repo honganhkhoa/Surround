@@ -10,6 +10,7 @@ import SwiftUI
 #if targetEnvironment(macCatalyst)
 enum CatalystDesktopWindowMetrics {
     static let defaultContentWidth: CGFloat = 1_200
+    static let defaultGameWidth: CGFloat = 900
     static let defaultContentHeight: CGFloat = 760
     // Catalyst sizes a new scene with a 32 pt title bar. Home's native
     // toolbar brings it to 52 pt after activation, keeping the outer frame.
@@ -44,8 +45,20 @@ struct SurroundApp: App {
         #endif
     }
     
+    private func mainWindows<Content: View>(
+        @ViewBuilder makeContent: @escaping () -> Content
+    ) -> WindowGroup<Content> {
+        #if targetEnvironment(macCatalyst)
+        // Without an explicit ID, Catalyst can give a fresh Home window
+        // the detached game's default width. Keep the two groups distinct.
+        WindowGroup(id: "main", makeContent: makeContent)
+        #else
+        WindowGroup(makeContent: makeContent)
+        #endif
+    }
+
     var body: some Scene {
-        WindowGroup {
+        mainWindows {
             #if DEBUG && MAIN_APP
             if SurroundUITestContract
                 .isClearingAppStoreScreenshotWidgetFixture
@@ -103,9 +116,10 @@ struct SurroundApp: App {
             }
         }
         #if targetEnvironment(macCatalyst)
-        // A second defaultSize here gives new Home windows the game's
-        // 900 pt width on Catalyst. Keep the detached window's ideal and
-        // minimum sizes on its own CatalystMainWindow instead.
+        .defaultSize(
+            width: CatalystDesktopWindowMetrics.defaultGameWidth,
+            height: CatalystDesktopWindowMetrics.defaultWindowHeight
+        )
         .windowResizability(.contentMinSize)
         #endif
         .commandsRemoved()
@@ -193,7 +207,8 @@ private struct CatalystMainWindow: ViewModifier {
     init(detached: Bool = false) {
         let minimum: CGFloat = detached ? 760 : CatalystDesktopWindowMetrics.minimumWidth
         _gameWindow = StateObject(wrappedValue: CatalystGameWindow(baseWidth: minimum))
-        idealWidth = detached ? 900 : CatalystDesktopWindowMetrics.defaultContentWidth
+        idealWidth = detached ? CatalystDesktopWindowMetrics.defaultGameWidth
+                              : CatalystDesktopWindowMetrics.defaultContentWidth
     }
 
     func body(content: Content) -> some View {
