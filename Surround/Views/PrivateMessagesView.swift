@@ -719,9 +719,9 @@ struct MessagesConversationView: View {
         .toolbar {
             #if targetEnvironment(macCatalyst)
             ToolbarItem(placement: .topBarLeading) {
-                MacToolbarControls {
+                conversationToolbarItem {
                     HStack(spacing: 10) {
-                        if macBar.headingWidth >= 164 {
+                        if macBar.showsAvatar {
                             MessageAvatar(user: peer, size: 30)
                                 .environment(\.surroundAllowsRemoteActivity, allowsRemoteActivity)
                         }
@@ -743,16 +743,15 @@ struct MessagesConversationView: View {
                 ToolbarItem(placement: .topBarTrailing) { icon }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                MacToolbarControls {
-                    HStack(spacing: 8) {
+                conversationToolbarItem {
+                    HStack(spacing: MacMessageToolbar.actionSpacing) {
                         challengeButton
                         profileButton
                     }
-                    .controlSize(.regular)
-                    .buttonStyle(.bordered)
-                    .fixedSize()
+                    .buttonStyle(.plain)
+                    .frame(width: macBar.actionWidth, height: MacMessageToolbar.actionSize)
                 }
-                .frame(width: macBar.actionWidth, height: 34, alignment: .trailing)
+                .frame(width: macBar.actionWidth, height: MacMessageToolbar.actionSize)
             }
             .sharedBackgroundVisibility(.hidden)
             #else
@@ -971,6 +970,20 @@ struct MessagesConversationView: View {
         .accessibilityIdentifier("messages.conversation.profile.\(peer.id)")
     }
 
+    #if targetEnvironment(macCatalyst)
+    // Without a layout boundary Catalyst extracts a lone peer name into a
+    // narrow button and turns Challenge and Profile into one menu. Keep the
+    // entire SwiftUI layout (including the individual accessibility labels)
+    // when the avatar or the Challenge title disappears during a resize.
+    private func conversationToolbarItem<Content: View>(
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+        MacToolbarControls {
+            ViewThatFits(in: .horizontal) { content() }
+        }
+    }
+    #endif
+
     private var challengeButton: some View {
         Button { navigation.openChallenge(for: peer) } label: {
             #if targetEnvironment(macCatalyst)
@@ -982,7 +995,9 @@ struct MessagesConversationView: View {
                     .font(.system(size: 16))
                     .frame(width: 18, height: 18)
             }
-            .frame(maxWidth: macBar.showsChallengeTitle ? 100 : 18)
+            .padding(.horizontal, 8)
+            .frame(width: macBar.challengeWidth, height: MacMessageToolbar.actionSize)
+            .contentShape(Capsule())
             #else
             Image("custom.squareshape.split.3x3.bubble.right")
                 .frame(minWidth: 44, minHeight: 44)
@@ -990,6 +1005,7 @@ struct MessagesConversationView: View {
             #endif
         }
         #if targetEnvironment(macCatalyst)
+        .modifier(FloatingControlSurface(shape: Capsule()))
         .help(Text("Challenge \(peer.username)"))
         #endif
         .accessibilityLabel(Text("Challenge \(peer.username)"))
@@ -1000,13 +1016,14 @@ struct MessagesConversationView: View {
             Image(systemName: "person.crop.circle")
                 #if targetEnvironment(macCatalyst)
                 .font(.system(size: 16))
-                .frame(width: 18, height: 18)
+                .frame(width: MacMessageToolbar.actionSize, height: MacMessageToolbar.actionSize)
                 #else
                 .frame(minWidth: 44, minHeight: 44)
                 #endif
                 .contentShape(Rectangle())
         }
         #if targetEnvironment(macCatalyst)
+        .modifier(FloatingControlSurface(shape: Circle()))
         .help(Text("View \(peer.username)’s profile"))
         #endif
         .accessibilityLabel(Text("View \(peer.username)’s profile"))
@@ -1108,6 +1125,11 @@ private struct MessagesConversationNavigation: ViewModifier {
 
     @ViewBuilder func body(content: Content) -> some View {
         if isPane { content }
-        else { content.navigationTitle(title).navigationBarTitleDisplayMode(.inline) }
+        else {
+            content.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+                #if targetEnvironment(macCatalyst)
+                .toolbar(removing: .title)
+                #endif
+        }
     }
 }

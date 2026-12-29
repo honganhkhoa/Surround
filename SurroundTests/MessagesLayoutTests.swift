@@ -25,11 +25,16 @@ final class MessagesLayoutTests: XCTestCase {
             XCTAssertLessThanOrEqual(bar.headingWidth + bar.actionWidth + nativeIcon + 52, detail)
             XCTAssertGreaterThanOrEqual(bar.headingWidth, bar.showsGameChip ? 320 : 120)
             if detail >= 530 { XCTAssertTrue(bar.showsGameChip) }
-            if detail < 400 { XCTAssertFalse(bar.showsChallengeTitle) }
+            XCTAssertEqual(bar.showsChallengeTitle, detail >= 422)
+            XCTAssertEqual(bar.showsAvatar, detail >= 340)
+            XCTAssertEqual(bar.challengeWidth, bar.showsChallengeTitle ? 116 : 34)
+            XCTAssertEqual(bar.actionWidth, bar.challengeWidth + 8 + 34)
         }
         let pushed = MacMessageToolbar(paneWidth: nil)
         XCTAssertFalse(pushed.showsGameChip)
         XCTAssertTrue(pushed.showsChallengeTitle)
+        XCTAssertTrue(pushed.showsAvatar)
+        XCTAssertEqual(pushed.actionWidth, 158)
     }
 
     func testMacSidebarAndInboxLeaveSpaceForTheConversation() {

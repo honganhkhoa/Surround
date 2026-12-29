@@ -181,7 +181,7 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
 
         // Pushed from the peer's profile, the conversation's control is the toolbar's icon.
         click(query(ID.profileMessageToolbarEntry(tenukiTomID), in: app), name: "tenuki_tom's profile")
-        element(ID.screenPlayerProfile, in: app)
+        element(ID.profileLoaded, in: app)
         click(app.buttons.matching(identifier: ID.profileMessage).firstMatch, name: "Message")
         element("messages.conversation", in: app)
         let icon = app.toolbars.buttons.matching(NSPredicate(
@@ -492,6 +492,8 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
                 let button = macToolbarItems(in: window).matching(identifier: action).firstMatch
                 XCTAssertTrue(button.exists(within: 6), action, line: line)
                 XCTAssertTrue(window.frame.contains(button.frame), action, line: line)
+                XCTAssertGreaterThanOrEqual(button.frame.width, 32, action, line: line)
+                XCTAssertGreaterThanOrEqual(button.frame.height, 32, action, line: line)
                 XCTAssertTrue(button.isHittable, action, line: line)
             }
         }
@@ -528,6 +530,11 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
         XCTAssertGreaterThanOrEqual(detail.frame.width, 300)
         XCTAssertFalse(inbox.frame.intersects(detail.frame))
         keepWindowScreenshots("Messages with toolbar and unsent reply at minimum width", in: app)
+
+        click(query("messages.challenge.\(tenukiTomID)", in: app), name: "Challenge the selected player")
+        element(ID.screenCustomGame, in: app)
+        let opponent = element(ID.customGameOpponent, in: app, matching: .button)
+        XCTAssertTrue(opponent.label.contains("tenuki_tom"), opponent.label)
     }
 
     /// An Activity state at Home on the Mac, in a window whose content is

@@ -49,25 +49,34 @@ enum MacFriendStrip {
 /// Keep the Mac toolbar aligned with the panes. Reserve space for Catalyst's
 /// gaps and the native game icon before deciding which labels will fit.
 struct MacMessageToolbar: Equatable {
+    private static let minimumWithAvatar: CGFloat = 164
+    static let actionSize: CGFloat = 34
+    static let actionSpacing: CGFloat = 8
+
     let headingWidth: CGFloat
+    let challengeWidth: CGFloat
     let actionWidth: CGFloat
     let showsChallengeTitle: Bool
     let showsGameChip: Bool
 
+    var showsAvatar: Bool { headingWidth >= Self.minimumWithAvatar }
+
     init(paneWidth: CGFloat?) {
-        guard let width = paneWidth else {
+        showsGameChip = (paneWidth ?? 0) >= 530
+        let clearance: CGFloat = showsGameChip ? 52 : 100
+        let profileWidth = Self.actionSpacing + Self.actionSize
+        let titleWidth: CGFloat = 116
+        // Adding the title must not make an already visible avatar disappear.
+        let minimum = Self.minimumWithAvatar + titleWidth + profileWidth + clearance
+        showsChallengeTitle = paneWidth.map { $0 >= minimum } ?? true
+        challengeWidth = showsChallengeTitle ? titleWidth : Self.actionSize
+        actionWidth = challengeWidth + profileWidth
+        if let width = paneWidth {
+            headingWidth = min(344, max(120, width - actionWidth - clearance))
+        } else {
             // A pushed conversation has no inbox beside it.
             headingWidth = 254
-            actionWidth = 158
-            showsChallengeTitle = true
-            showsGameChip = false
-            return
         }
-        showsChallengeTitle = width >= 408
-        actionWidth = showsChallengeTitle ? 158 : 76
-        showsGameChip = width >= 530
-        let clearance: CGFloat = showsGameChip ? 52 : 100
-        headingWidth = min(344, max(120, width - actionWidth - clearance))
     }
 }
 
