@@ -181,7 +181,7 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
 
         // Pushed from the peer's profile, the conversation's control is the toolbar's icon.
         click(query(ID.profileMessageToolbarEntry(tenukiTomID), in: app), name: "tenuki_tom's profile")
-        element(ID.profileLoaded, in: app)
+        assertLoadedProfile(named: "tenuki_tom", in: app)
         click(app.buttons.matching(identifier: ID.profileMessage).firstMatch, name: "Message")
         element("messages.conversation", in: app)
         let icon = app.toolbars.buttons.matching(NSPredicate(

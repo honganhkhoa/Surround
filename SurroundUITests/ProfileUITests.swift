@@ -1270,6 +1270,11 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             XCTAssertTrue(pollUntil(timeout: 6) { !app.buttons["settings.mac.done"].firstMatch.exists })
         }
         keepWindowScreenshots("Settings history and the original board", in: app)
+        // The window count alone would also pass if the second pick just
+        // dismissed the profile. Close must go to the reused history board.
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { history.count == 0 && original.count == 1 },
+                      "The second history pick should bring its game to the front.")
     }
 
     func testMacBackAndProfileGamePicksStayWithTheirGameWindow() throws {
