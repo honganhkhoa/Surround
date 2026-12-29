@@ -486,6 +486,16 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
         let app = launchMac(.several)
         openPaneConversation(tenukiTomID, in: app)
         let window = mainWindow(app)
+        func checkPeerActions(line: UInt = #line) {
+            let actions = ["messages.challenge.\(tenukiTomID)", ID.profileMessageToolbarEntry(tenukiTomID)]
+            for action in actions {
+                let button = macToolbarItems(in: window).matching(identifier: action).firstMatch
+                XCTAssertTrue(button.exists(within: 6), action, line: line)
+                XCTAssertTrue(window.frame.contains(button.frame), action, line: line)
+                XCTAssertTrue(button.isHittable, action, line: line)
+            }
+        }
+        checkPeerActions()
         let field = element(ID.privateMessageComposer, in: app, matching: .textField)
         click(field, name: "Reply field")
         let draft = "Unsent while searching"
@@ -506,13 +516,8 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(waitForValue(draft, in: field, timeout: stateSettleTimeout))
 
         resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
-        let actions = ["messages.challenge.\(tenukiTomID)", ID.profileMessageToolbarEntry(tenukiTomID)]
-        for action in actions {
-            let button = macToolbarItems(in: window).matching(identifier: action).firstMatch
-            XCTAssertTrue(button.exists(within: 6))
-            XCTAssertTrue(window.frame.contains(button.frame))
-            XCTAssertTrue(button.isHittable)
-        }
+        checkPeerActions()
+        XCTAssertTrue(waitForValue(draft, in: field, timeout: stateSettleTimeout))
         let detail = element("messages.detailPane", in: app)
         XCTAssertLessThanOrEqual(inbox.frame.width, 301)
         XCTAssertLessThanOrEqual(compose.frame.midX, inbox.frame.maxX)
