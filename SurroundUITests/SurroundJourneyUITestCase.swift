@@ -2132,8 +2132,17 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
                       "The selected player's identity must appear in the loaded profile.")
         let title = isOwnProfile ? "Profile" : username
         #if targetEnvironment(macCatalyst)
+        // Settings keeps its own window title. Catalyst exposes the sheet
+        // title as a heading above the profile, without a navigation bar.
+        let owner = app.windows.containing(.any, identifier: SurroundUITestContract.AccessibilityID.profileLoaded)
+            .firstMatch
+        let sheetTitle = owner.sheets.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@ OR title == %@ OR value == %@", title, title, title))
+            .firstMatch
         XCTAssertTrue(pollUntil(timeout: 10) {
-            self.mainWindow(app).title == title || app.navigationBars[title].firstMatch.exists
+            guard owner.exists else { return false }
+            if owner.title == title || owner.navigationBars[title].firstMatch.exists { return true }
+            return sheetTitle.exists && !sheetTitle.frame.isEmpty && sheetTitle.frame.maxY <= header.frame.minY
         }, "Expected the profile title \(title) in the window or its sheet.")
         #else
         XCTAssertTrue(app.navigationBars[title].exists(within: 10),
