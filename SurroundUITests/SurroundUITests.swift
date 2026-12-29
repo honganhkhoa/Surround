@@ -2095,6 +2095,25 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         return command
     }
 
+    private func assertChatKeepsArrowKeys(
+        _ input: XCUIElement, board: XCUIElement, position: String, in app: XCUIApplication,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertTrue(input.exists(within: 5), file: file, line: line)
+        // A spelling suggestion for a partial word can consume the first
+        // arrow. Digits let us check the insertion point with autocorrect on.
+        app.typeText("12")
+        XCTAssertTrue(pollUntil(timeout: 5) { input.value as? String == "12" }, file: file, line: line)
+        app.typeKey("l", modifierFlags: [.command])
+        XCTAssertFalse(app.textFields["game.coordinate.field"].firstMatch.exists, file: file, line: line)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        app.typeText("3")
+        let insertedAtCaret = pollUntil(timeout: 5) { input.value as? String == "132" }
+        XCTAssertEqual(board.value as? String, position, "Chat editing owns the arrow keys.", file: file, line: line)
+        XCTAssertTrue(insertedAtCaret, "Expected 132 after moving left in chat, got \(String(describing: input.value))",
+                      file: file, line: line)
+    }
+
     func testMacMovesAnalysisOnlyWhenNoPendingStoneOrDraftWouldBeLost() throws {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
@@ -2147,12 +2166,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         keepWindowScreenshots("Moved game and the original list", in: app)
         app.typeKey("l", modifierFlags: [.command, .option])
         let input = detached.textFields[id.gameChatInput].firstMatch
-        XCTAssertTrue(input.exists(within: 5))
-        app.typeText("ac")
-        app.typeKey(.leftArrow, modifierFlags: [])
-        app.typeText("b")
-        XCTAssertTrue(pollUntil(timeout: 5) { input.value as? String == "abc" })
-        XCTAssertEqual(moved.value as? String, live)
+        assertChatKeepsArrowKeys(input, board: moved, position: live, in: app)
         app.typeKey("a", modifierFlags: [.command])
         app.typeKey(.delete, modifierFlags: [])
         app.typeKey("w", modifierFlags: [.command])
@@ -2701,18 +2715,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let previous = try XCTUnwrap(board.value as? String)
         app.typeKey("l", modifierFlags: [.command, .option])
         let input = app.textFields[id.gameChatInput].firstMatch
-        XCTAssertTrue(input.exists(within: 5))
-        // A spelling suggestion for a partial word can consume the first
-        // arrow. Digits let us check the insertion point with autocorrect on.
-        app.typeText("12")
-        XCTAssertTrue(pollUntil(timeout: 5) { input.value as? String == "12" })
-        app.typeKey("l", modifierFlags: [.command])
-        XCTAssertFalse(app.textFields["game.coordinate.field"].firstMatch.exists)
-        app.typeKey(.leftArrow, modifierFlags: [])
-        app.typeText("3")
-        let insertedAtCaret = pollUntil(timeout: 5) { input.value as? String == "132" }
-        XCTAssertEqual(board.value as? String, previous, "Chat editing owns the arrow keys.")
-        XCTAssertTrue(insertedAtCaret, "Expected 132 after moving left in chat, got \(String(describing: input.value))")
+        assertChatKeepsArrowKeys(input, board: board, position: previous, in: app)
         app.typeKey("c", modifierFlags: [.command, .option])
         XCTAssertTrue(pollUntil(timeout: 5) { !input.exists })
         app.typeKey(.rightArrow, modifierFlags: [])
