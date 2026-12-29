@@ -2849,6 +2849,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
     }
 
+    /// The Window menu also offers Left and Bottom, and both panel
+    /// pickers offer Left. Only match a segment in the requested picker.
+    private func macPanelChoice(_ title: String, picker: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: picker)
+            .descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@ OR title == %@", title, title)).firstMatch
+    }
+
     func testMacGameLayoutMovesPanelsAndRemembersPositions() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
@@ -2879,8 +2887,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         keepWindowScreenshots("Game – Chat on the left", in: app)
         let layout = macToolbarItem("Game Layout", identifier: "game.layout", in: window)
         click(layout, name: "Choose panel positions")
-        let bottom = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == 'Bottom' OR title == 'Bottom'")).firstMatch
+        let bottom = macPanelChoice("Bottom", picker: "game.layout.analysis", in: app)
         click(bottom, name: "Put Analysis below the board")
         keepWindowScreenshots("Game – Panel choices", in: app)
         // Catalyst hides the board's accessibility subtree while the
@@ -3502,8 +3509,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let layout = macToolbarItem("Disposition de la partie", identifier: "game.layout", in: window)
         click(layout, name: "Choose panel positions")
         // "Left" as a game status translates as "Quitté", a different word.
-        let left = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == 'Gauche' OR title == 'Gauche'")).firstMatch
+        let left = macPanelChoice("Gauche", picker: "game.layout.chat", in: app)
         keepWindowScreenshots("Game layout – French", in: app)
         click(left, name: "Place the chat to the left of the board")
         app.typeKey(.escape, modifierFlags: [])
