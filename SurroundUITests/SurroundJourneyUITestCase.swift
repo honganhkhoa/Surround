@@ -95,12 +95,9 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         app.launchArguments.append(SurroundUITestContract.boardTextProbeLaunchArgument)
         #endif
         app.launchArguments += SurroundUITestContract.noticesHostProbeArguments(ProcessInfo.processInfo.environment)
-        // A journey's outage says "Reconnecting…" however long its launch
-        // and its steps take: `post(.passUnreachableDelay)` passes its 30 s
-        // (TESTING.md). The Mac's journeys can't post, and keep real time.
-        if launchHoldsConnectionOutage {
-            app.launchArguments.append(SurroundUITestContract.connectionOutageHeldLaunchArgument)
-        }
+        // XCTest can wait longer than the entire 30 s outage during
+        // launch. Keep Reconnecting visible until the journey advances it.
+        app.launchArguments.append(SurroundUITestContract.connectionOutageHeldLaunchArgument)
         #endif
         if animationDiagnosticsEnabled {
             #if SURROUND_ANIMATION_DIAGNOSTICS
@@ -130,16 +127,13 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     }
 
     #if DEBUG
-    /// Whether `launchApp` holds an outage's 30 s for
-    /// `post(.passUnreachableDelay)` to pass: on iOS. On the Mac an outage
-    /// keeps real time, so a journey that runs there too allows "Can’t reach
-    /// OGS" wherever its steps could have taken the 30 s, and waits them out
-    /// where it needs those words.
-    var launchHoldsConnectionOutage: Bool {
+    /// Advance the fixture's 30 s outage only after checking Reconnecting.
+    /// A retry starts its own held wait.
+    func passUnreachableDelay(in app: XCUIApplication) {
         #if targetEnvironment(macCatalyst)
-        return false
+        app.typeKey("u", modifierFlags: [.control, .option, .command])
         #else
-        return true
+        post(.passUnreachableDelay)
         #endif
     }
 
@@ -1647,6 +1641,9 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     }
 
     func keepScreenshot(_ name: String, in app: XCUIApplication) {
+        #if targetEnvironment(macCatalyst)
+        keepWindowScreenshots(name, in: app)
+        #else
         let attachment = XCTAttachment(
             screenshot: XCUIScreen.main.screenshot(),
             quality: .original
@@ -1654,6 +1651,7 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+        #endif
     }
 
     func popoverDismissalPoint(

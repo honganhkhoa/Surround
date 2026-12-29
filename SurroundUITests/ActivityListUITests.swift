@@ -318,13 +318,8 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         let usualID = "challenge-\(FixtureID.usualChallengeID)"
         let openID = "waiting-open-\(FixtureID.openChallengeID)"
         var app = launch(.several, open: .sheet, offline: true)
-        // The line reads Reconnecting… until the outage's 30 s pass, then
-        // Can’t reach OGS with Retry; the actions read Reconnecting…
-        // throughout. Where the launch holds the 30 s the journey passes them
-        // itself. The Mac keeps real time: its steps can take the 30 s, so
-        // from the conversation on either wording is right, and the journey
-        // waits out what is left of them.
-        let beforeThePass = launchHoldsConnectionOutage ? [reconnecting] : [reconnecting, cantReachOGS]
+        // The outage stays at Reconnecting… throughout the conversation.
+        // Advance the held wait after checking the disabled actions.
         XCTAssertTrue(waitForLabel(reconnecting, of: element(ID.activityStatus, in: app)),
                       "Offline, the list says Reconnecting…")
         keepScreenshot("Activity offline – Reconnecting…, actions off", in: app)
@@ -333,7 +328,7 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         let conversationRow = revealInList(query(ID.activityRow("conversation-915100"), in: app), in: app)
         tap(conversationRow, description: "Open tenuki_tom's conversation", in: app)
         let conversation = element("messages.conversation", in: app)
-        XCTAssertTrue(waitForLabel(in: beforeThePass, of: element(ID.activityConversationStatus, in: app)),
+        XCTAssertTrue(waitForLabel(reconnecting, of: element(ID.activityConversationStatus, in: app)),
                       "The conversation shows the list's offline line")
         let field = element(ID.privateMessageComposer, in: app, matching: .textField)
         let send = app.buttons["Send message"].firstMatch
@@ -346,8 +341,7 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         keepScreenshot("Activity offline – a conversation's composer off", in: app)
         backToList(leaving: conversation, in: app)
         let status = element(ID.activityStatus, in: app)
-        XCTAssertTrue(beforeThePass.contains(status.label),
-                      "Back in the list, its own line still shows: \(status.label)")
+        XCTAssertEqual(status.label, reconnecting, "Back in the list, its own line still shows")
 
         // Read where they are: a control scrolled out of view still says
         // whether it's on.
@@ -358,10 +352,8 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
             XCTAssertTrue(waitUntilDisabled(button), "Offline, \(name) is off")
             XCTAssertEqual(button.value as? String, reconnecting, "Offline, \(name) reads Reconnecting…")
         }
-        // The 30 s pass at once where the launch holds them, and on the Mac
-        // by the end of this wait.
-        if launchHoldsConnectionOutage { post(.passUnreachableDelay) }
-        XCTAssertTrue(waitForLabel(cantReachOGS, of: status, timeout: launchHoldsConnectionOutage ? nil : 40),
+        passUnreachableDelay(in: app)
+        XCTAssertTrue(waitForLabel(cantReachOGS, of: status),
                       "Past the outage's 30 s, the list says Can’t reach OGS")
         XCTAssertTrue(query(ID.activityStatusRetry, in: app).exists, "Can’t reach OGS offers Retry")
         let accept = element(ID.activityRow(usualID, .accept), in: app, matching: .button)
@@ -592,7 +584,7 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
             let viewport = list.frame.insetBy(dx: 0, dy: 60)
             let rowCenter = CGPoint(x: row.frame.midX, y: row.frame.midY)
             if row.isHittable && viewport.contains(rowCenter) { break }
-            drag(list, by: viewport.midY - rowCenter.y, in: app)
+            scrollList(list, by: viewport.midY - rowCenter.y, in: app)
         }
         XCTAssertTrue(waitUntilHittable(row, timeout: 10), "Expected \(row) in view", file: file, line: line)
         return row
@@ -607,27 +599,31 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         for _ in 0..<6 {
             let hidden = bar.frame.maxY - top.frame.minY
             if hidden <= 0 { return }
-            drag(list, by: hidden + 8, in: app)
+            scrollList(list, by: hidden + 8, in: app)
         }
     }
 
-    /// One drag that moves the list's content by about `distance` (down when
-    /// positive, at most 300 pt), then a hold so it stops there. It drags by
+    /// Move the list's content by about `distance` (down when positive,
+    /// at most 300 pt). A Mac scrolls with the wheel. On iOS, drag by
     /// the window's coordinates, in the list's leading margin beside the
     /// rows: in an iPadOS 27 popover XCTest finds no visible frame for the
     /// list's scroll view, under a zero-size container, so it can't swipe
     /// the element itself; a drag that starts on a row can open it (seen on
     /// iOS 18.6); and on the trailing side a drag can grab the scroll
     /// indicator, which scrolls the other way (seen in an iPadOS 18 sheet).
-    private func drag(_ list: XCUIElement, by distance: CGFloat, in app: XCUIApplication) {
+    private func scrollList(_ list: XCUIElement, by distance: CGFloat, in app: XCUIApplication) {
         let frame = list.frame
         let limit = min(frame.height * 0.4, 300)
+        #if targetEnvironment(macCatalyst)
+        center(of: list).scroll(byDeltaX: 0, deltaY: max(-limit, min(limit, distance)))
+        #else
         // The scroll view starts to follow about 10 pt into a drag.
         let travel = max(-limit, min(limit, distance + (distance < 0 ? -10 : 10)))
         let start = app.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: frame.minX + 8 - app.frame.minX, dy: frame.midY - app.frame.minY))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: travel)),
                     withVelocity: .slow, thenHoldForDuration: 0.1)
+        #endif
     }
 
     /// Frames for these identifiers from one snapshot, once two in a row agree.
@@ -674,12 +670,6 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         let expectation = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == true AND label == %@", label), object: element)
         return waitWithFinalCheck(for: [expectation], timeout: timeout ?? stateSettleTimeout) == .completed
-    }
-
-    private func waitForLabel(in labels: [String], of element: XCUIElement) -> Bool {
-        let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == true AND label IN %@", labels), object: element)
-        return waitWithFinalCheck(for: [expectation], timeout: stateSettleTimeout) == .completed
     }
 
     private func waitForAbsence(_ element: XCUIElement, timeout: TimeInterval) -> Bool {

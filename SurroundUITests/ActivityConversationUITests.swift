@@ -273,7 +273,8 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(waitForLabel("Reconnecting to OGS", of: status), "The Now section's first row says the status")
         XCTAssertFalse(line.exists, "Beside the Now section's row the composer's line hides")
         keepWindowScreenshots("Offline in the pane beside the Now section's row", in: app)
-        XCTAssertTrue(waitForLabel("Can’t reach OGS", of: status, timeout: 40), "30 s in, the Now row says Can’t reach OGS")
+        passUnreachableDelay(in: app)
+        XCTAssertTrue(waitForLabel("Can’t reach OGS", of: status), "30 s in, the Now row says Can’t reach OGS")
         XCTAssertTrue(query(ID.rootConnectionStatusRetry, in: app).exists(within: 10),
                       "The Now row offers Retry at Can’t reach OGS")
         XCTAssertFalse(pollUntil(timeout: 3) { line.exists },
@@ -297,7 +298,7 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
                               "Messages' title line says Reconnecting…: \(rootStatusReading(in: app))")
                 XCTAssertFalse(line.exists, "Beside the title line the composer's line hides")
                 keepScreenshot("Offline in the pane: Messages' title line, no composer line", in: app)
-                post(.passUnreachableDelay)
+                passUnreachableDelay(in: app)
                 XCTAssertTrue(pollUntil(timeout: 10) { self.rootStatusReading(in: app).line == .unreachable },
                               "Past the outage's 30 s, the title line says Can’t reach OGS")
                 assertComposerLine(saying: "Can’t reach OGS", in: app)

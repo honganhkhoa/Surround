@@ -178,7 +178,7 @@ enum SurroundUITestContract {
     /// OGS" (`HeldOutageClock`), so what a journey reads there never depends
     /// on how long its launch and its steps took;
     /// `ConnectionCommand.passUnreachableDelay` passes the wait at once. The
-    /// 2 s rules keep real time. The iOS journeys launch with it.
+    /// 2 s rules keep real time. The iOS and Mac journeys launch with it.
     static let connectionOutageHeldLaunchArgument = "--surround-connection-outage-held"
     /// DEBUG: for links to games that have to be fetched. The missing game's
     /// fails after a second. A finished game's comes half a second after

@@ -14,10 +14,9 @@
 //  follow the layout they find; its own two journeys ask the run for the
 //  poses they need. The Mac has no bar, so these journeys skip
 //  there; its own, signed and under Automation Mode, check its sidebar's
-//  Now section, its status and View > Activity. The waits are the app's: a
-//  status shows 2 s into an outage, a result stays 4 s, an unconfirmed
-//  withdrawal fails after 8 s, and Can’t reach OGS comes 30 s in. Each is
-//  polled for with the shortest bound that proves it.
+//  Now section, its status and View > Activity. A status shows 2 s into
+//  an outage, a result stays 4 s and an unconfirmed withdrawal fails after
+//  8 s. Journeys advance the held 30 s wait for Can’t reach OGS.
 //
 
 import XCTest
@@ -1132,7 +1131,8 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         assertWindowTitle("Home", in: app)
         keepWindowScreenshots("The Mac's status row: Reconnecting", in: app)
 
-        XCTAssertTrue(waitForLabel("Can’t reach OGS", of: status, timeout: 40), "30 s in, Can’t reach OGS")
+        passUnreachableDelay(in: app)
+        XCTAssertTrue(waitForLabel("Can’t reach OGS", of: status), "30 s in, Can’t reach OGS")
         let retry = query(ID.rootConnectionStatusRetry, in: app)
         XCTAssertTrue(retry.exists(within: 10), "Can’t reach OGS offers Retry")
         assertWindowTitle("Home", in: app)

@@ -230,6 +230,19 @@ private struct SuperchatDebugCommandMenu: Commands {
             Divider()
             Button {} label: { Text(verbatim: store.covers.isEmpty ? "Not covered" : "Covered") }
                 .disabled(true)
+            #if targetEnvironment(macCatalyst)
+            // A signed Mac runner can't post to the app's Darwin notify
+            // center. Use the same held clock through a local command.
+            if SurroundUITestContract.holdsConnectionOutage {
+                Divider()
+                Button {
+                    SuperchatDebugCommands.perform(.passUnreachableDelay)
+                } label: {
+                    Text(verbatim: "Advance Connection Timeout")
+                }
+                .keyboardShortcut("u", modifiers: [.control, .option, .command])
+            }
+            #endif
             if ProcessInfo.processInfo.arguments.contains(SurroundUITestContract.incomingGameChatLaunchArgument) {
                 Divider()
                 Button {
