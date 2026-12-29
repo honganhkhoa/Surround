@@ -12,10 +12,14 @@
 //    gap, which began that long after the watchdog started;
 //  - `MAIN-HANG <ms> ms at <s> s, ongoing`: once a second while a gap lasts.
 //
+//  `--surround-late-fingers <seconds>` and `--surround-late-lifts <seconds>`
+//  make such a gap on purpose whenever a finger comes down (`LateFingers`).
+//
 
 #if DEBUG && MAIN_APP
 import Foundation
 import os
+import UIKit
 
 enum MainThreadWatchdog {
     private static let beatMilliseconds = 100
@@ -78,6 +82,37 @@ enum MainThreadWatchdog {
         } else {
             log.notice("MAIN-HANG \(milliseconds, privacy: .public) ms at \(seconds, format: .fixed(precision: 1), privacy: .public) s")
         }
+    }
+}
+
+/// Keeps the app busy as a finger comes down: before it handles that, or
+/// right after, so that it handles a quick tap's lift late. A touch keeps its
+/// own times.
+enum LateFingers {
+    typealias Drivers = SurroundUITestContract.GameControlDrivers
+    private typealias SendEvent = @convention(c) (UIApplication, Selector, UIEvent) -> Void
+
+    /// Once, at launch, when the launch asks for it.
+    static func startIfRequested() {
+        let drivers = SurroundUITestContract.gameControlDrivers, name = #selector(UIApplication.sendEvent(_:))
+        guard drivers.fingerDelay != nil || drivers.liftDelay != nil,
+              let method = class_getInstanceMethod(UIApplication.self, name) else { return }
+        let sendEvent = unsafeBitCast(method_getImplementation(method), to: SendEvent.self)
+        let sendEventLate: @convention(block) (UIApplication, UIEvent) -> Void = { application, event in
+            let comesDown = event.allTouches?.contains { $0.phase == .began } == true
+            if comesDown, let delay = drivers.fingerDelay { Thread.sleep(forTimeInterval: delay) }
+            sendEvent(application, name, event)
+            if comesDown, let delay = drivers.liftDelay { Thread.sleep(forTimeInterval: delay) }
+        }
+        method_setImplementation(method, imp_implementationWithBlock(sendEventLate))
+    }
+
+    /// Stops the app if it handles a finger's coming down, or its lift, less
+    /// than the asked delay after the finger came down at `down`: a journey
+    /// would prove nothing then.
+    static func check(_ delay: KeyPath<Drivers, TimeInterval?>, since down: TimeInterval) {
+        guard let delay = SurroundUITestContract.gameControlDrivers[keyPath: delay] else { return }
+        assert(ProcessInfo.processInfo.systemUptime - down >= delay, "The app handled this finger sooner than the launch asked")
     }
 }
 #endif

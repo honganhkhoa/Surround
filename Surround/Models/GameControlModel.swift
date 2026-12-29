@@ -5,17 +5,18 @@
 //  The in-game control's rules that need no view: the value Game Detail's
 //  Active games slot shows, the window's width class, shape and top-bar
 //  room that the control's frames and forms follow, what each form draws
-//  and how its text fits a fixed frame, what a tap or a hold does, what
-//  VoiceOver says, how a Game Detail switches to another game, when the
-//  control's popover is open, which challenge the game-over card shows,
-//  where a game says that the connection is down, and where a
-//  conversation shows the live game that needs you. Each reads only state
-//  its screen has before it draws, so SurroundTests checks it without a
-//  socket or a view.
+//  and how its text fits a fixed frame, what a tap or a hold does and how
+//  long a finger pressed, what VoiceOver says, how a Game Detail switches
+//  to another game, when the control's popover is open, which challenge the
+//  game-over card shows, where a game says that the connection is down, and
+//  where a conversation shows the live game that needs you. Each reads only
+//  state its screen has before it draws, or a finger's touch, so
+//  SurroundTests checks it without a socket or a view.
 //
 
 import Foundation
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 // MARK: - The slot's value
 
@@ -942,94 +943,189 @@ struct GameControlInteraction: Equatable {
         offersOpenActivity = hold == .openPopover && tap != .openPopover
     }
 
-    /// A press in a custom form that ends `duration` after it began. A
-    /// release 0.5 s or more after the press began never switches: it opens
-    /// the popover as a hold would, unless a hold already fired, and then it
-    /// does nothing more. So a press whose hold didn't fire still never
-    /// switches games, as long as the button saw it begin.
+    /// A press in a custom form that ends `duration` after it began. From
+    /// 0.5 s on a release never switches games: it does what a hold does,
+    /// even where the hold didn't fire. After a hold that fired it does
+    /// nothing more.
     func release(after duration: TimeInterval, holdFired: Bool) -> GameControlAction {
         if holdFired { return .none }
         return duration >= Self.holdDuration ? hold : tap
     }
 }
 
-/// When the current press on a custom item began, and whether its hold
-/// fired: what `GameControlInteraction.release(after:holdFired:)` needs. A
-/// reference, so a press redraws nothing. Some presses end without the
-/// release: a hold that opened the popover can end off the item, and so can
-/// a short press dragged off it. Neither may reach a later release whose
-/// press the button style never saw, as when a press begins and ends within
-/// one update. So a hold's press is cleared when its popover closes, and a
-/// press shorter than a hold is cleared a main-queue turn after it stops
-/// showing as pressed, unless a release ended it first, as a tap's does. A
-/// longer press stays until its release, so that release never switches
-/// games.
+/// The press on a custom item, from its finger's coming down until a
+/// main-queue turn after it has gone, and whether its hold fired: what
+/// `GameControlInteraction.release(after:holdFired:)` needs. A reference, so
+/// a press redraws nothing.
+///
+/// Once the finger has left, its own touch says how long it was down. The
+/// app's clock can't: a busy app handles a finger late, and a hold would
+/// then pass for a tap, or a quick tap for a hold.
 final class GameControlPress {
-    /// A press older than this was never released on the item, as one
-    /// dragged away from it; it can't be the one a tap ends.
-    private static let longestPress: TimeInterval = 60
-    private var began: TimeInterval?
+    /// The finger's touch, and when it came down: a touch's own time moves
+    /// on with each of its events.
+    private var finger: (touch: UITouch, down: TimeInterval)?
     private var holdFired = false
-    /// Goes up whenever a press is cleared, so a clear meant for one press
-    /// never reaches the next.
-    private var generation = 0
-    private let now: () -> TimeInterval
+    private let nextFrame: (@escaping () -> Void) -> Void
     private let nextTurn: (@escaping () -> Void) -> Void
 
     /// - Parameters:
-    ///   - now: Monotonic seconds, replaceable for tests.
+    ///   - nextFrame: Runs its work in the next frame that begins, after the
+    ///     app has handled the frame's touches. Replaceable for tests.
     ///   - nextTurn: Runs its work a main-queue turn later, replaceable for
     ///     tests.
-    init(now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+    init(nextFrame: @escaping (@escaping () -> Void) -> Void = { GameControlNextFrame($0).start() },
          nextTurn: @escaping (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }) {
-        self.now = now
+        self.nextFrame = nextFrame
         self.nextTurn = nextTurn
     }
 
-    /// The button style shows the item pressed.
-    func begin() {
-        clear()
-        began = now()
+    /// A finger came down on the item. Another one beside it counts for
+    /// nothing. A pointer's clicks can share one touch, so the time at which
+    /// it came down is what tells one press from the next.
+    func begin(_ touch: UITouch) {
+        if let finger, finger.touch !== touch, isDown { return }
+        finger = (touch, touch.timestamp)
+        holdFired = false
+        #if DEBUG && MAIN_APP
+        LateFingers.check(\.fingerDelay, since: touch.timestamp)
+        #endif
     }
 
-    /// The hold fired; the release that ends it then does nothing more.
-    func hold() {
-        if began == nil { began = now() - GameControlInteraction.holdDuration }
-        holdFired = true
-    }
-
-    /// The button style no longer shows the item pressed. A press shorter
-    /// than a hold that no release ends within this main-queue turn was
-    /// dragged off the item, so it is cleared then.
-    func end() {
-        guard let began, !holdFired, now() - began < GameControlInteraction.holdDuration else { return }
-        let press = generation
-        nextTurn { [weak self] in
-            guard let self, self.generation == press, !self.holdFired else { return }
-            self.clear()
+    /// SwiftUI's long press fired. It goes by the app's clock, so in a busy
+    /// app it can fire for a quick tap whose lift the app hasn't handled yet.
+    /// The app handles touches frame by frame, so this waits for the next
+    /// frame. If the finger still rests then, the press is a hold: `action`
+    /// runs, and the release does nothing more. If it has left, the release
+    /// judges the press.
+    func hold(_ action: @escaping () -> Void) {
+        checkFinger()
+        // Without a finger there is no lift to wait for.
+        guard let held = finger?.down else {
+            holdFired = true
+            return action()
+        }
+        nextFrame { [weak self] in
+            guard let self, self.finger?.down == held, self.isDown else { return }
+            self.holdFired = true
+            action()
         }
     }
 
-    /// The item's popover closed. A hold that opened it has ended by now,
-    /// whether or not its release reached the item.
+    /// The finger went up, on the item or off it, or the system took its
+    /// touch away. The press ends a main-queue turn later: the button
+    /// releases in this one, before this call or after it.
+    func end(_ touch: UITouch) {
+        guard let ended = finger, ended.touch === touch else { return }
+        #if DEBUG && MAIN_APP
+        LateFingers.check(\.liftDelay, since: ended.down)
+        #endif
+        nextTurn { [weak self] in
+            guard let self, self.finger?.down == ended.down else { return }
+            self.finger = nil
+            self.holdFired = false
+        }
+    }
+
+    /// The item's popover closed. A hold ends with its finger, so this ends
+    /// only one whose finger the press never saw.
     func popoverClosed() {
-        if holdFired { clear() }
+        if finger == nil { holdFired = false }
     }
 
-    /// The press that a release ends: how long it lasted and whether its
-    /// hold fired. A release whose press was never seen counts as a tap.
+    /// The press that a release belongs to: how long its finger was down, and
+    /// whether its hold fired. Without a finger it counts as 0 s, so it is a
+    /// tap unless its hold fired.
     func release() -> (duration: TimeInterval, holdFired: Bool) {
-        defer { clear() }
-        let time = now()
-        guard let began, time - began < Self.longestPress else { return (0, false) }
-        return (time - began, holdFired)
+        checkFinger()
+        guard let finger else {
+            defer { holdFired = false }
+            return (0, holdFired)
+        }
+        return (finger.touch.timestamp - finger.down, holdFired)
     }
 
-    private func clear() {
-        began = nil
-        holdFired = false
-        generation += 1
+    /// Whether the finger still rests on the screen, as far as the app knows.
+    private var isDown: Bool {
+        guard let finger else { return false }
+        return [.began, .moved, .stationary].contains(finger.touch.phase)
     }
+
+    /// In a UI test on iOS every press on the item is a finger's or a
+    /// pointer's. Were the press no longer told of it, a hold that a busy app
+    /// handles late would be a tap again, and only a journey that keeps the
+    /// app busy would show it. The Mac is left out: no click was tried there.
+    private func checkFinger() {
+        #if DEBUG && MAIN_APP && !targetEnvironment(macCatalyst)
+        assert(finger != nil || !SurroundUITestContract.isEnabled, "The control's press has no finger")
+        #endif
+    }
+}
+
+/// Runs work once, in the next display frame that begins. On iOS UIKit has
+/// handled the frame's touches by then: display links come after them in each
+/// of its updates. A frame that began earlier doesn't count: after a
+/// standstill the first update can be an old one, which leaves newer touches
+/// waiting.
+private final class GameControlNextFrame {
+    private let work: () -> Void
+    private let asked = CACurrentMediaTime()
+
+    init(_ work: @escaping () -> Void) {
+        self.work = work
+    }
+
+    /// The run loop keeps the display link, and the link keeps this.
+    func start() {
+        CADisplayLink(target: self, selector: #selector(show)).add(to: .main, forMode: .common)
+    }
+
+    @objc private func show(_ link: CADisplayLink) {
+        guard link.timestamp >= asked else { return }
+        link.invalidate()
+        work()
+    }
+}
+
+/// Tells a press of its finger. It never recognizes anything, so the item's
+/// button and its hold, and the bar, keep the touch.
+final class GameControlFingerRecognizer: UIGestureRecognizer {
+    private let press: GameControlPress
+
+    init(press: GameControlPress) {
+        self.press = press
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesEnded = false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        touches.forEach(press.begin)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        end(touches, with: event)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        end(touches, with: event)
+    }
+
+    private func end(_ touches: Set<UITouch>, with event: UIEvent) {
+        touches.forEach(press.end)
+        let isLast = event.touches(for: self)?.subtracting(touches).isEmpty ?? true
+        if isLast { state = .failed }
+    }
+
+    /// It never recognizes, so it never stops another gesture.
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+    /// The item's hold recognizes while the finger is still down, and must
+    /// not end this recognizer before the finger lifts.
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
 }
 
 // MARK: - VoiceOver
