@@ -728,7 +728,15 @@ struct MessagesConversationView: View {
                         peerHeading
                         if let chip = control.item(at: .headingChip) {
                             Spacer(minLength: 0)
-                            chip.layoutPriority(1)
+                            // Catalyst can miss clicks beside the hourglass
+                            // even with a rectangular content shape. Fill the
+                            // gaps so the whole clock is clickable.
+                            chip
+                                .frame(height: 36)
+                                .padding(.horizontal, 4)
+                                .background(Color(uiColor: .secondarySystemFill),
+                                            in: RoundedRectangle(cornerRadius: 11))
+                                .layoutPriority(1)
                         }
                     }
                     .padding(.leading, isPane ? 12 : 0)

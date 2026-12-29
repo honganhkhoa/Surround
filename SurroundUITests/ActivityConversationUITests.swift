@@ -170,6 +170,9 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
         click(field, name: "The reply field")
         field.typeText(draft)
         XCTAssertTrue(waitForValue(draft, in: field, timeout: stateSettleTimeout), "The draft is typed")
+        // The center can fall between the hourglass and the digits.
+        // A click there must work just as it does on the avatar.
+        XCTAssertTrue(chip.isHittable)
         click(chip, name: "The pane's chip")
         element(ID.gameDetail(FixtureID.harborMistGameID), in: app)
         keepWindowScreenshots("HarborMist's game from the pane's chip", in: app)
@@ -178,6 +181,7 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
         openPaneConversation(tenukiTomID, in: app)
         XCTAssertTrue(waitForValue(draft, in: element(ID.privateMessageComposer, in: app, matching: .textField),
                                    timeout: stateSettleTimeout), "The draft is kept")
+        keepWindowScreenshots("Draft after returning to Messages", in: app)
 
         // Pushed from the peer's profile, the conversation's control is the toolbar's icon.
         click(query(ID.profileMessageToolbarEntry(tenukiTomID), in: app), name: "tenuki_tom's profile")
@@ -544,15 +548,12 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
     /// 1200 × 760, so Messages has two columns beside the sidebar.
     private func launchMac(_ state: State, offline: Bool = false, file: StaticString = #filePath,
                            line: UInt = #line) -> XCUIApplication {
-        var arguments = [SurroundUITestContract.activityStateLaunchArgument, state.rawValue,
-                         SurroundUITestContract.catalystWindowSizeLaunchArgument, "1200x760"]
+        var arguments = [SurroundUITestContract.activityStateLaunchArgument, state.rawValue]
         if offline {
             arguments += [SurroundUITestContract.activityConnectionLaunchArgument,
                           SurroundUITestContract.ActivityFixtureConnection.offline.rawValue]
         }
-        let app = launchApp(additionalLaunchArguments: arguments)
-        element(ID.screenHome, in: app, file: file, line: line)
-        return app
+        return launchMac(arguments, size: CGSize(width: 1200, height: 760), file: file, line: line)
     }
 
     /// Messages, from the sidebar, then the peer's conversation in its pane,
