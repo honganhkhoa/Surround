@@ -103,7 +103,9 @@ struct SurroundApp: App {
             }
         }
         #if targetEnvironment(macCatalyst)
-        .defaultSize(width: 900, height: CatalystDesktopWindowMetrics.defaultWindowHeight)
+        // A second defaultSize here gives new Home windows the game's
+        // 900 pt width on Catalyst. Keep the detached window's ideal and
+        // minimum sizes on its own CatalystMainWindow instead.
         .windowResizability(.contentMinSize)
         #endif
         .commandsRemoved()
