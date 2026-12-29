@@ -487,15 +487,18 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
         openPaneConversation(tenukiTomID, in: app)
         let window = mainWindow(app)
         func checkPeerActions(line: UInt = #line) {
-            let actions = ["messages.challenge.\(tenukiTomID)", ID.profileMessageToolbarEntry(tenukiTomID)]
-            for action in actions {
-                let button = macToolbarItems(in: window).matching(identifier: action).firstMatch
+            let items = macToolbarItems(in: window)
+            let challenge = items.matching(identifier: "messages.challenge.\(tenukiTomID)").firstMatch
+            let profile = items.matching(identifier: ID.profileMessageToolbarEntry(tenukiTomID)).firstMatch
+            for (action, button) in [("Challenge", challenge), ("Profile", profile)] {
                 XCTAssertTrue(button.exists(within: 6), action, line: line)
                 XCTAssertTrue(window.frame.contains(button.frame), action, line: line)
                 XCTAssertGreaterThanOrEqual(button.frame.width, 32, action, line: line)
                 XCTAssertGreaterThanOrEqual(button.frame.height, 32, action, line: line)
                 XCTAssertTrue(button.isHittable, action, line: line)
             }
+            XCTAssertFalse(challenge.frame.intersects(profile.frame),
+                           "Challenge and Profile must keep separate hit areas.", line: line)
         }
         checkPeerActions()
         let field = element(ID.privateMessageComposer, in: app, matching: .textField)

@@ -746,6 +746,9 @@ struct MessagesConversationView: View {
                 conversationToolbarItem {
                     HStack(spacing: MacMessageToolbar.actionSpacing) {
                         challengeButton
+                            // Catalyst can otherwise keep the previous
+                            // accessibility frame after the title changes.
+                            .id(macBar.showsChallengeTitle)
                         profileButton
                     }
                     .buttonStyle(.plain)
