@@ -949,7 +949,8 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         let current = SurroundUITestContract.fixtureGameID
         click(element(ID.homeGame(current), in: app, matching: .button), name: "Live game")
         element(ID.gameDetail(current), in: app)
-        let activity = element(ID.gameActiveGamesButton, in: app)
+        let activity = macToolbarItem("Active games", identifier: ID.gameActiveGamesButton, in: mainWindow(app))
+        XCTAssertTrue(activity.exists(within: 10), "The game’s Activity button is in the toolbar")
         for width in [1180, 900] {
             if width == 900 { resizeMacWindow(toContent: CGSize(width: width, height: 600), in: app) }
             let window = mainWindow(app).frame
