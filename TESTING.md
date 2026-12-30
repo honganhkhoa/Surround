@@ -1248,7 +1248,7 @@ and preservation of web settings when another entry changes.
 
 The layout journey checks that visiting All Themes clears the badge, switches to List, opens a game and returns to Home. One drag must take the window from `1200x760` to `900x600`. The Debug window positioner sets the launch size, then leaves live resizes to the user. The journey checks that the Home heading and actions stay in the window’s title bar after navigation, switching between List and Boards, and a second resize cycle. Its screenshots show both layouts in Dark Mode and the theme browser.
 
-The theme trial starts at `900x600`, selects Surround Studio and Classic by clicking their previews, then scrolls between the tiles to reach Frost & Pine. It tries the locked theme in a demo game, returns to Home and reopens the browser to check the saved selection. The remaining journeys exercise both halves of New Game, including a saved setup’s opponent picker and the Preferred Settings editor.
+The theme trial starts at `900x600`, selects Surround Studio and Classic by clicking their previews, then scrolls between the tiles to reach Frost & Pine. It tries the locked theme in a demo game, returns to Home and reopens the browser to check the saved selection. The New Game journey opens and closes the composer at 900 × 600, quits, then repeats the clicks at 1200 × 760. It also opens the Preferred Settings editor from the arrow in the title bar. The saved setup journey opens the opponent picker.
 
 For a focused check of Mac menus and Settings, use these selectors.
 

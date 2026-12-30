@@ -6,12 +6,26 @@
 #if targetEnvironment(macCatalyst)
 import SwiftUI
 
+/// During window restoration Catalyst can give a toolbar view a parent
+/// and a size without attaching it to a window. Track the actions weakly
+/// so the check never keeps an old toolbar alive.
+@MainActor
+final class MacToolbarAttachment {
+    weak var view: UIView?
+
+    var isDetached: Bool {
+        guard let view else { return false }
+        return view.superview != nil && !view.bounds.isEmpty && view.window == nil
+    }
+}
+
 /// Pass a single view through Catalyst's toolbar conversion. Otherwise
 /// it extracts just the first button and makes that the entire menu.
 /// A toolbar item moves between UIKit windows when a full-screen demo
 /// closes. Use a content view without a parent view controller so UIKit
 /// can reattach the item to the main window.
 struct MacToolbarControls<Content: View>: UIViewRepresentable {
+    var attachment: MacToolbarAttachment? = nil
     @ViewBuilder let content: () -> Content
 
     private var configuration: some UIContentConfiguration {
@@ -19,7 +33,9 @@ struct MacToolbarControls<Content: View>: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> UIView {
-        configuration.makeContentView()
+        let view = configuration.makeContentView()
+        attachment?.view = view
+        return view
     }
 
     func updateUIView(_ view: UIView, context: Context) {
@@ -56,6 +72,7 @@ struct MacToolbarHeading: ViewModifier {
 /// The two halves of New Game use Home's normal composer and saved game
 /// settings menu. Both stay available while the boards scroll underneath.
 struct MacHomeToolbar<PreferredSettings: View>: ToolbarContent {
+    let attachment: MacToolbarAttachment
     let moveCount: Int
     let theme: SurroundTheme
     @Binding var displayMode: GameCell.CellDisplayMode
@@ -125,7 +142,7 @@ struct MacHomeToolbar<PreferredSettings: View>: ToolbarContent {
         }
         .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .topBarTrailing) {
-            MacToolbarControls {
+            MacToolbarControls(attachment: attachment) {
                 MacHomeActions(count: newsCount, showThemes: showThemes, newGame: newGame,
                                preferredSettings: preferredSettings)
                     .environment(\.surroundTheme, theme)

@@ -3574,16 +3574,35 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     func testMacHomeNewGameAndPreferredSettings() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
-        let app = launchMac([
+        let arguments = [
             Contract.compatibilityScreenshotLaunchArgument,
             Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.home.rawValue,
-        ], size: CGSize(width: 1200, height: 760))
-        element(id.homeGame(Contract.screenshotNextGameID), in: app)
-        keepWindowScreenshots("Home – Correspondence and history", in: app)
-        tap(id.homeNewGame, in: app)
-        let quickMatch = element(id.quickMatchRecap, in: app)
-        click(macNewGameClose(in: app), name: "Close New Game")
-        XCTAssertTrue(pollUntil(timeout: 10) { !quickMatch.exists })
+        ]
+        func openAndCloseNewGame(in app: XCUIApplication, screenshot: String) {
+            element(id.homeGame(Contract.screenshotNextGameID), in: app)
+            let window = mainWindow(app)
+            // Keep a board's hover tooltip out of the screenshot after relaunch.
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.09, dy: 0.64)).hover()
+            let newGame = macHomeControl("New Game", identifier: id.homeNewGame, in: app)
+            XCTAssertTrue(window.frame.contains(newGame.frame))
+            keepWindowScreenshots(screenshot, in: app)
+
+            // Catalyst can report a hosted toolbar button as unhittable.
+            // Click the control and verify the composer itself at both widths.
+            click(newGame, name: "New Game")
+            let quickMatch = element(id.quickMatchRecap, in: app)
+            click(macNewGameClose(in: app), name: "Close New Game")
+            XCTAssertTrue(pollUntil(timeout: 10) { !quickMatch.exists })
+        }
+
+        // Restoring a narrow frame while the wider Home appeared could
+        // leave three empty toolbar slots above a fully populated board list.
+        let narrow = launchMac(arguments, size: CGSize(width: 900, height: 600))
+        openAndCloseNewGame(in: narrow, screenshot: "Home – Before relaunch at 900 × 600")
+        narrow.terminate()
+
+        let app = launchMac(arguments, size: CGSize(width: 1200, height: 760))
+        openAndCloseNewGame(in: app, screenshot: "Home – Correspondence and history")
         tap(id.homePreferredSettings, in: app)
         let edit = macPreferredSettingMenuItem(id.homePreferredSettingsEdit, title: "Edit Preferred Settings", in: app)
         edit.click()

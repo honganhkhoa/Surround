@@ -70,6 +70,8 @@ struct HomeView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.scenePhase) private var scenePhase
     @State private var didActivateToolbar = false
+    @State private var toolbarAttachment = MacToolbarAttachment()
+    private var shouldAttachToolbar: Bool { scenePhase == .active && isVisible && ogs.isLoggedIn }
     @AppStorage(SettingKey<String>.seenThemes.name, store: userDefaults)
     private var seenThemes = ""
     // The Settings window can change Home's layout while this view stays mounted.
@@ -1063,7 +1065,8 @@ struct HomeView: View {
                 // Catalyst detaches custom toolbar views during a push.
                 // Install them again when the Home root becomes visible.
                 if isVisible && didActivateToolbar {
-                    MacHomeToolbar(moveCount: gamesOnMyMove, theme: theme, displayMode: $displayMode,
+                    MacHomeToolbar(attachment: toolbarAttachment,
+                                   moveCount: gamesOnMyMove, theme: theme, displayMode: $displayMode,
                                    newsCount: ThemeNews.unseen(seenThemes).count,
                                    showThemes: { nav.showMacStore(.themes) },
                                    newGame: { nav.beginNewGame() }) {
@@ -1177,14 +1180,25 @@ struct HomeView: View {
         #if targetEnvironment(macCatalyst)
         .navigationTitle(ogs.isLoggedIn ? Text("Home") : Text("Welcome"))
         .toolbar(removing: ogs.isLoggedIn ? .title : nil)
-        // At launch Catalyst can leave the custom controls on a detached
-        // navigation bar. Install them after the first activation and
-        // keep them mounted when another window becomes key.
-        .task(id: scenePhase) {
-            guard scenePhase == .active, !didActivateToolbar else { return }
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-            didActivateToolbar = true
+        // Keep Home's items installed across focus changes. On a restored
+        // window Catalyst can leave all three on a detached navigation bar.
+        .task(id: shouldAttachToolbar) {
+            guard shouldAttachToolbar else { return }
+            if !didActivateToolbar {
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                didActivateToolbar = true
+            }
+            // Detached controls have their final size and a parent but no
+            // window. Allow the initial layout to finish before checking once.
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, toolbarAttachment.isDetached else { return }
+            // Finish removing the old items before supplying their replacements.
+            withAnimation(nil, completionCriteria: .removed) {
+                didActivateToolbar = false
+            } completion: {
+                didActivateToolbar = true
+            }
         }
         #else
         .modifier(ThemeSceneNavigationTitle(
