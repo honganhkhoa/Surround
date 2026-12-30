@@ -1630,6 +1630,9 @@ private struct GameToolbarLayout: ViewModifier {
     /// A remembered Chat panel opens once Game Detail has measured its width.
     let restoresChatPanel: Bool
 
+    /// The Conditional moves plan is open from the Duo's rail.
+    @State private var showsConditionalPlan = false
+
     private var topLeftPlayerColor: StoneColor {
         game.isUserPlaying ? (game.userStoneColor?.opponentColor() ?? .black) : .black
     }
@@ -1695,7 +1698,11 @@ private struct GameToolbarLayout: ViewModifier {
 
     @ViewBuilder private var modeButtons: some View {
         if showsConditionalMoves {
-            ConditionalMovesButton(game: game, context: .gameDetail, usesToolbarStyle: true) {
+            ConditionalMovesButton(
+                game: game, context: .gameDetail, usesToolbarStyle: true,
+                open: arrangement == .vertical
+                    ? { gameControl.toolbarAction { showsConditionalPlan = true } } : nil
+            ) {
                 selectedConditionalVariation = $0
             }
             .modifier(GameToolbarMinimumTouchTarget())
@@ -2270,6 +2277,19 @@ private struct GameToolbarLayout: ViewModifier {
                 )
                 .ignoresSafeArea(.container)
             }
+            .overlay {
+                if arrangement == .vertical, !zenMode, showsConditionalMoves {
+                    ConditionalPlanPresenter(
+                        game: game, placement: control.slot.placement, index: showsBackInRail ? 1 : 0,
+                        followers: gameControlFollowers, keyboardOverlap: keyboardOverlap,
+                        isBelowBack: leadsBarWithBack, isPresented: $showsConditionalPlan
+                    ) { selectedConditionalVariation = $0 }
+                    .ignoresSafeArea(.container)
+                    .onChange(of: compact) { showsConditionalPlan = false }
+                    .onChange(of: game.ID) { showsConditionalPlan = false }
+                    .onDisappear { showsConditionalPlan = false }
+                }
+            }
             .modifier(GameToolbarCompression())
             .modifier(GameControlUpdates(
                 value: control.value, nativeBadge: control.nativeBadge, deadlines: control.deadlines,
@@ -2515,6 +2535,53 @@ private struct GameControlPopoverPresenter<Popover: View>: View {
                 }
                 .position(x: rect.midX, y: rect.midY)
         }
+    }
+}
+
+/// The Conditional moves plan on the Duo's rail. Presented from the game,
+/// like Activity, so that it also opens while More holds its button.
+private struct ConditionalPlanPresenter: View {
+    @ObservedObject var game: Game
+    let placement: GameActiveGamesPlacement
+    let index: Int
+    let followers: GameControlPopover.Followers
+    let keyboardOverlap: CGFloat
+    let isBelowBack: Bool
+    @Binding var isPresented: Bool
+    let onSelect: (ConditionalMoveBranch) -> Void
+    @Environment(\.gameControlRailOnLeadingEdge) private var railOnLeadingEdge
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    var body: some View {
+        GeometryReader { proxy in
+            let rect = GameControlPopover.conditionalMovesAnchor(
+                at: placement, index: index, in: proxy.frame(in: .global).size,
+                railOnLeadingEdge: railOnLeadingEdge, rightToLeft: layoutDirection == .rightToLeft,
+                followers: followers, keyboardOverlap: keyboardOverlap, isBelowBack: isBelowBack
+            )
+            // Keeps the outside tap from the board, as Activity's does.
+            if isPresented {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { isPresented = false }
+                    .accessibilityHidden(true)
+            }
+            Color.clear
+                .frame(width: rect.width, height: rect.height)
+                .allowsHitTesting(false)
+                .popover(isPresented: $isPresented, attachmentAnchor: .rect(.bounds)) {
+                    ConditionalMovesPopoverGrid(
+                        branches: game.conditionalMoveBranches, context: .gameDetail,
+                        layout: horizontalSizeClass == .compact ? .compact : .regular
+                    ) { branch in
+                        isPresented = false
+                        onSelect(branch)
+                    }
+                }
+                .position(x: rect.midX, y: rect.midY)
+        }
+        .appReviewPresentationBlocked(isPresented)
     }
 }
 

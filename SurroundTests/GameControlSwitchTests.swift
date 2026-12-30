@@ -233,6 +233,24 @@ final class GameControlPopoverTests: XCTestCase {
         XCTAssertEqual(centerY(.compactRail, upright, keyboard: 0), 414, accuracy: 10, "No keyboard")
     }
 
+    /// Conditional moves' plan points at its button, or at More while that
+    /// holds the button.
+    func testConditionalMovesPlanPointsToItsButtonOrMore() {
+        func centerY(keyboard: CGFloat, ink: Bool = false, index: Int = 0) -> CGFloat {
+            GameControlPopover.conditionalMovesAnchor(
+                at: .wideRail, index: index, in: CGSize(width: 951, height: 669),
+                railOnLeadingEdge: false, rightToLeft: false,
+                followers: .init(buttons: 5, hasThemeButton: ink),
+                keyboardOverlap: keyboard, isBelowBack: keyboard > 0
+            ).midY
+        }
+        // Centers measured with the bar's buttons above the keyboard.
+        XCTAssertEqual(centerY(keyboard: 0), 413, accuracy: 10, "Every button fits")
+        XCTAssertEqual(centerY(keyboard: 264), 313, accuracy: 10, "The one button above More")
+        XCTAssertEqual(centerY(keyboard: 264, index: 1), 373, accuracy: 10, "The next button is in More")
+        XCTAssertEqual(centerY(keyboard: 264, ink: true), 373, accuracy: 10, "More holds every button of the group")
+    }
+
     func testTallDuoPointsToActivityBeforeTheOtherButtonsBesideTheClock() {
         let game = CGRect(x: 0, y: 0, width: 669, height: 951)
         let window = GameControlWindowClass(windowSize: game.size, isRegularWidth: true, isPhone: true)

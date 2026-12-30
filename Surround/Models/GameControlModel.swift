@@ -1482,12 +1482,28 @@ struct GameControlPopover: Equatable {
         ///   the center of the rail's last button.
         func railOffset(inRoom room: CGFloat) -> CGFloat {
             let theme: CGFloat = hasThemeButton ? 64 : 0
-            let all = 52 * CGFloat(buttons) + 8 + theme
-            if all <= room { return all }
-            let more: CGFloat = 60
-            let shortened = (1..<max(buttons, 1)).reversed().map { 52 * CGFloat($0) + 8 + more + theme }
-            return (shortened + [more + theme, more]).first { $0 <= room } ?? 0
+            let shown = shownButtons(inRoom: room)
+            if shown == buttons { return 52 * CGFloat(shown) + 8 + theme }
+            if shown > 0 { return 52 * CGFloat(shown) + 8 + Self.more + theme }
+            return [Self.more + theme, Self.more].first { $0 <= room } ?? 0
         }
+
+        /// The center of the bottom group's button at `index`, or of More,
+        /// which holds the buttons without room, above the rail's last center.
+        func railOffset(ofButton index: Int, inRoom room: CGFloat) -> CGFloat {
+            let shown = shownButtons(inRoom: room)
+            guard index < shown else { return 0 }
+            return 52 * CGFloat(shown - 1 - index) + (shown == buttons ? 0 : Self.more)
+        }
+
+        /// How many of the bottom group's buttons stay out of More.
+        private func shownButtons(inRoom room: CGFloat) -> Int {
+            let others: CGFloat = 8 + (hasThemeButton ? 64 : 0)
+            if 52 * CGFloat(buttons) + others <= room { return buttons }
+            return (1..<max(buttons, 1)).reversed().first { 52 * CGFloat($0) + others + Self.more <= room } ?? 0
+        }
+
+        private static let more: CGFloat = 60
     }
 
     /// The centers between which the control and the buttons below it stand
@@ -1557,6 +1573,20 @@ struct GameControlPopover: Equatable {
         }
         let frame = CGRect(x: center.x - 22, y: center.y - 22, width: 44, height: 44)
         return ActivityRequest.anchor(frame, inside: bounds.size)
+    }
+
+    /// The Conditional moves button on the Duo's rail, or More while that
+    /// holds the button.
+    ///
+    /// - Parameter index: The button's place in the rail's bottom group.
+    static func conditionalMovesAnchor(at placement: GameActiveGamesPlacement, index: Int, in size: CGSize,
+                                       railOnLeadingEdge: Bool, rightToLeft: Bool, followers: Followers,
+                                       keyboardOverlap: CGFloat, isBelowBack: Bool) -> CGRect {
+        let ends = railEnds(at: placement, in: size, keyboardOverlap: keyboardOverlap, isBelowBack: isBelowBack)
+        let trailing = rightToLeft ? 48 : size.width - 48
+        let center = CGPoint(x: railOnLeadingEdge ? size.width - trailing : trailing,
+                             y: ends.bottom - followers.railOffset(ofButton: index, inRoom: ends.bottom - ends.top))
+        return ActivityRequest.anchor(CGRect(x: center.x - 22, y: center.y - 22, width: 44, height: 44), inside: size)
     }
 
     var isOpen: Bool { placement != nil }
