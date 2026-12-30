@@ -931,15 +931,33 @@ final class GameControlModelTests: XCTestCase {
         XCTAssertEqual(chip.release(), .openPopover, "The second click was held for a second.")
         chip.nextTurn()
 
+        // Its next click can also land off the item, where the press hears
+        // nothing of it. In a busy app that click can come before the frame in
+        // which the last one's long press would hold. The button has released
+        // by then; a later release would still count the last one's time.
+        for isBeforeTheRelease in [false, true] {
+            let pointer = Finger(at: 1_009), holds = chip.holds
+            chip.press.begin(pointer)
+            chip.longPress()
+            pointer.leaves(at: 1_009.2)
+            chip.press.end(pointer)
+            if isBeforeTheRelease { pointer.comesDownAgain(at: 1_009.9) }
+            XCTAssertEqual(chip.release(), .show(gameID: 7), "The click on the chip was quick.")
+            if !isBeforeTheRelease { pointer.comesDownAgain(at: 1_009.9) }
+            chip.nextFrame()
+            XCTAssertEqual(chip.holds, holds, "The click elsewhere doesn't hold the chip.")
+            chip.nextTurn()
+        }
+
         // A second finger taps beside the one that holds.
-        let first = Finger(at: 1_010), second = Finger(at: 1_010.8)
+        let first = Finger(at: 1_010), second = Finger(at: 1_010.2)
         chip.press.begin(first)
         chip.press.begin(second)
-        second.leaves(at: 1_010.9)
+        second.leaves(at: 1_010.3)
         chip.press.end(second)
         chip.nextTurn()
-        first.leaves(at: 1_011)
-        XCTAssertEqual(chip.release(), .openPopover, "The first finger was down for a second.")
+        first.leaves(at: 1_010.6)
+        XCTAssertEqual(chip.release(), .openPopover, "The first finger was down for 0.6 seconds.")
     }
 
     /// The recognizer passes the finger on and leaves its touch to the
