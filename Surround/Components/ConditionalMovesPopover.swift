@@ -91,6 +91,9 @@ struct ConditionalMovesButton: View {
     var showsHomeLineTitle = true
     /// The envelope's color on a clock chip; the theme's conditional color otherwise.
     var homeIconColor: Color? = nil
+    /// Opens the plan elsewhere, for a button that a toolbar can move into
+    /// its More menu: a popover of its own then has nothing to point at.
+    var open: (() -> Void)? = nil
     var onSelect: ((ConditionalMoveBranch) -> Void)?
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -104,7 +107,7 @@ struct ConditionalMovesButton: View {
 
     var body: some View {
         Button {
-            isPresented = true
+            if let open { open() } else { isPresented = true }
         } label: {
             if usesHomeLineStyle {
                 HStack(spacing: 4) {
@@ -120,9 +123,13 @@ struct ConditionalMovesButton: View {
                 .font(.footnote)
                 .frame(minHeight: 24)
                 .contentShape(Rectangle())
+            } else if usesToolbarStyle {
+                // A toolbar leaves a button without a title out of its More menu.
+                Label("Conditional moves", systemImage: "envelope.and.arrow.trianglehead.branch")
+                    .labelStyle(.iconOnly)
             } else {
                 Image(systemName: "envelope.and.arrow.trianglehead.branch")
-                    .font(usesToolbarStyle ? nil : context == .gameDetail ? .system(size: 14)
+                    .font(context == .gameDetail ? .system(size: 14)
                           : usesClearGlass ? .system(size: min(iconSize, 24)) : nil)
             }
         }
