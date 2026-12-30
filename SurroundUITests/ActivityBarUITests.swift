@@ -950,11 +950,13 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         element(ID.gameDetail(current), in: app)
         let activity = macToolbarItem("Active games", identifier: ID.gameActiveGamesButton, in: mainWindow(app))
         XCTAssertTrue(activity.exists(within: 10), "The game’s Activity button is in the toolbar")
-        for width in [1180, 900] {
+        let next = element("game.mac.nextTurn", in: app)
+        for (width, inset) in [(1180, 531), (900, 291)] {
             if width == 900 { resizeMacWindow(toContent: CGSize(width: width, height: 600), in: app) }
             let window = mainWindow(app).frame
             let button = activity.frame
-            XCTAssertEqual(window.maxX - button.midX, 159, accuracy: 4)
+            XCTAssertEqual(window.maxX - button.midX, CGFloat(inset), accuracy: 4)
+            XCTAssertLessThanOrEqual(button.maxX, next.frame.minX)
             XCTAssertEqual(button.midY - window.minY, 26, accuracy: 4)
             let list = openPopover(byClicking: activity, name: "Game Activity at \(width)", in: app)
             XCTAssertTrue((list.minX...list.maxX).contains(button.midX))

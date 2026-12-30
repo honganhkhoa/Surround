@@ -32,6 +32,7 @@ struct SurroundApp: App {
     init() {
         #if DEBUG && MAIN_APP
         MainThreadWatchdog.startIfRequested()
+        LateFingers.startIfRequested()
         KeyboardIdleProbe.startIfRequested()
         XCTestAnimationCount.correctInUITests()
         #if !SURROUND_ANIMATION_DIAGNOSTICS

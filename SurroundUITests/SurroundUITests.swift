@@ -28,12 +28,13 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
     private func openGameFailureAlert(
         in app: XCUIApplication,
+        timeout: TimeInterval = 10,
         file: StaticString = #filePath,
         line: UInt = #line
     ) -> XCUIElement {
         let alert = app.alerts["Unable to open game"].firstMatch
         let retry = alert.buttons["Retry"].firstMatch
-        let appeared = retry.exists(within: 10)
+        let appeared = retry.exists(within: timeout)
         if !appeared {
             let hierarchy = XCTAttachment(string: app.debugDescription)
             hierarchy.name =
@@ -2342,7 +2343,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             if width == 900 {
                 let white = macToolbarItems(in: mainWindow(app)).matching(identifier: "game.clock.white").firstMatch
                 XCTAssertTrue(white.exists(within: 5))
-                XCTAssertLessThanOrEqual(white.frame.maxX, turn.frame.minX)
+                let activity = macToolbarItem("Active games", identifier: id.gameActiveGamesButton, in: mainWindow(app))
+                XCTAssertTrue(activity.exists(within: 5))
+                XCTAssertLessThanOrEqual(white.frame.maxX, activity.frame.minX)
+                XCTAssertLessThanOrEqual(activity.frame.maxX, turn.frame.minX)
                 XCTAssertEqual(white.frame.midY, turn.frame.midY, accuracy: 6)
             }
             keepWindowScreenshots("Next turn at \(width)", in: app)
@@ -4948,7 +4952,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertFalse(gameToolbarToggleIsOn(gameChatControl(in: app)))
     }
 
-    func testRegularIPadToolbarPlacesActiveGamesBetweenAnalyzeAndZen() throws {
+    func testRegularIPadToolbarPlacesActiveGamesBeforeAnalyzeAndZen() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("This toolbar order applies to native iPad.")
         #else
@@ -4998,12 +5002,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         add(order)
         keepScreenshot("Wide iPad toolbar order", in: app)
         XCTAssertLessThan(
-            analyzeButton.frame.midX, activeGamesButton.frame.midX,
-            "Active Games must follow Analyze in the regular iPad toolbar."
+            activeGamesButton.frame.midX, analyzeButton.frame.midX,
+            "Active Games must precede Analyze in the regular iPad toolbar."
         )
         XCTAssertLessThan(
-            activeGamesButton.frame.midX, zenButton.frame.midX,
-            "Active Games must precede Zen in the regular iPad toolbar."
+            analyzeButton.frame.midX, zenButton.frame.midX,
+            "Analyze must precede Zen in the regular iPad toolbar."
         )
         #endif
     }
@@ -5079,12 +5083,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                     order.lifetime = .keepAlways
                     add(order)
                     XCTAssertLessThan(
-                        analyzeButton.frame.midX, topButton.frame.midX,
-                        "Active Games must follow Analyze in the regular iPad toolbar."
+                        topButton.frame.midX, analyzeButton.frame.midX,
+                        "Active Games must precede Analyze in the regular iPad toolbar."
                     )
                     XCTAssertLessThan(
-                        topButton.frame.midX, zenButton.frame.midX,
-                        "Active Games must precede Zen in the regular iPad toolbar."
+                        analyzeButton.frame.midX, zenButton.frame.midX,
+                        "Analyze must precede Zen in the regular iPad toolbar."
                     )
                 }
             }
@@ -6613,6 +6617,43 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 SurroundUITestContract.AccessibilityID.gameChatBoardShow
             ].exists
         )
+        #endif
+    }
+
+    /// Small layouts keep Zen beside Options in Analyze, as wide ones do.
+    func testCompactAnalyzeEntersZenAndRestoresTheAnalysis() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("The compact Analyze layout requires an iOS device.")
+        #else
+        let app = launchApp(
+            additionalLaunchArguments: [
+                SurroundUITestContract.compatibilityScreenshotLaunchArgument,
+                SurroundUITestContract.compatibilitySceneLaunchArgument,
+                SurroundUITestContract.CompatibilityScene.activeGameBoard
+                    .rawValue,
+                SurroundUITestContract.compactGameLayoutLaunchArgument,
+            ],
+            orientation: .portrait
+        )
+        let board = element(SurroundUITestContract.AccessibilityID.gameBoard, in: app)
+        let livePosition = board.value as? String
+        setGameAnalyzing(true, in: app)
+        tap(SurroundUITestContract.AccessibilityID.gameAnalyzePrevious,
+            in: app, matching: .button)
+        let analysisPosition = board.value as? String
+        XCTAssertNotEqual(analysisPosition, livePosition)
+
+        let zen = element(SurroundUITestContract.AccessibilityID.gameZenEnter, in: app, matching: .button)
+        let options = element(SurroundUITestContract.AccessibilityID.gameOptions, in: app, matching: .button)
+        XCTAssertTrue(waitUntilHittable(zen, timeout: 10), "Analyze keeps Zen in the toolbar")
+        XCTAssertTrue(waitUntilHittable(options, timeout: 10), "Analyze keeps Options in the toolbar")
+        keepScreenshot("Compact Analyze keeps Zen", in: app)
+        activateZenControl(SurroundUITestContract.AccessibilityID.gameZenEnter, in: app)
+        element(SurroundUITestContract.AccessibilityID.gameZenExit, in: app)
+        XCTAssertEqual(board.value as? String, livePosition, "Zen shows the live game.")
+        activateZenControl(SurroundUITestContract.AccessibilityID.gameZenExit, in: app)
+        element(SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar, in: app)
+        XCTAssertEqual(board.value as? String, analysisPosition, "Leaving Zen restores the analysis.")
         #endif
     }
 
@@ -9050,7 +9091,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
         openGameHistory()
         openLink(to: SurroundUITestContract.widgetRoutingMissingGameID)
-        let failure = openGameFailureAlert(in: app)
+        // On a busy iOS 26 simulator, Home showed “Opening game…” while
+        // History closed. Retry appeared nearly a minute into this wait.
+        let failure = openGameFailureAlert(in: app, timeout: 75)
         XCTAssertFalse(history.exists, "Home's list shows while the link's game is fetched.")
         tap(failure.buttons["Cancel"].firstMatch, description: "Cancel", in: app)
         element(id.screenHome, in: app)
@@ -9080,7 +9123,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #else
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "The iPad tab sidebar only.")
         let id = SurroundUITestContract.AccessibilityID.self
-        let app = launchApp()
+        let app = launchApp(additionalLaunchArguments: [SurroundUITestContract.sceneActivationLaunchArgument])
         element(id.screenHome, in: app)
         let settingsRow = app.cells.matching(identifier: id.navigationSettings).firstMatch
         XCTAssertTrue(waitUntilHittable(settingsRow, timeout: 10), "Landscape opens with the sidebar shown")
@@ -9104,17 +9147,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         // Let the sidebar finish its change.
         Thread.sleep(forTimeInterval: 1)
 
-        XCUIDevice.shared.press(.home)
-        // On iPadOS 18 XCTest can go on reporting the app in the foreground
-        // under the Home Screen, so its state only paces this.
-        if !app.wait(for: .runningBackground, timeout: 4) {
-            XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
-            _ = app.wait(for: .runningBackground, timeout: 6)
-        }
         // As the app leaves, iPadOS 18 lays it out in other sizes for the app
         // switcher's pictures and opens the sidebar. That is over by then.
-        Thread.sleep(forTimeInterval: 3)
-        app.activate()
+        try returnThroughHomeScreen(app, probe: sceneProbe(in: app), step: "A game's bar", after: 3)
         element(id.gameBoard, in: app)
         XCTAssertTrue(
             pollUntil(timeout: 10, condition: barHasItsPlace),
@@ -9160,6 +9195,61 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         element(id.gameDetail(gameID), in: app)
         tapBackFromGame(to: "Active games", in: app)
         element(id.screenHome, in: app)
+        #endif
+    }
+
+    /// New game keeps what was chosen in it, and the page opened over its
+    /// form, while the app is away. On iPads, and on iPhones with iOS 27,
+    /// SwiftUI made the sheet's content anew as the app left and came back,
+    /// while the sheet hung on Home's list (`HomeSheets`).
+    func testNewGameKeepsItsFormWhileTheAppIsAway() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("iOS only: it leaves the app through the Home Screen.")
+        #else
+        let id = SurroundUITestContract.AccessibilityID.self
+        let app = launchApp(
+            additionalLaunchArguments: [SurroundUITestContract.sceneActivationLaunchArgument],
+            orientation: UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .landscapeLeft
+        )
+        try skipOnTheDuosOpenScreen(app, "XCTest calls New game's rules not hittable on the Duo's open screen, though they take a tap.")
+        tap(id.homeNewGame, in: app, matching: .button)
+        let custom = app.segmentedControls[id.newGameOptionPicker].buttons["Custom"]
+        XCTAssertTrue(custom.exists(within: 10))
+        // Not `tap`: on iOS 27 the bar's area reaches over the picker, and
+        // XCTest calls its segments not hittable, though they take a tap.
+        activate(custom)
+        XCTAssertTrue(pollUntil(timeout: 10) { custom.isSelected }, "Custom is chosen")
+        let form = element(id.screenCustomGame, in: app, matching: .scrollView)
+        let rule = form.buttons.matching(NSPredicate(
+            format: "label == %@ OR label BEGINSWITH %@", "AGA", "AGA "
+        )).firstMatch
+        let advancedRules = app.buttons["Advanced rules settings"].firstMatch
+        let rulesBar = app.navigationBars["Advanced rules settings"].firstMatch
+        func openRules() {
+            XCTAssertTrue(advancedRules.exists(within: 10))
+            scrollIntoTappableArea(advancedRules, in: app)
+            tap(advancedRules, description: "Open New game's advanced rules", in: app)
+            XCTAssertTrue(rulesBar.exists(within: 10))
+        }
+        func goBack() {
+            // The Duo has it outside the bar.
+            visibleBack(NSPredicate(
+                format: "identifier == %@ OR label == %@ OR label == %@", "BackButton", "New game", "Back"
+            ), in: app, description: "Back to New game's form")?.tap()
+            XCTAssertTrue(pollUntil(timeout: 10) { !rulesBar.exists }, "Back closes the rules")
+        }
+        // The form starts with Japanese rules.
+        openRules()
+        tap(app.buttons["AGA"].firstMatch, description: "Choose AGA rules", in: app)
+        goBack()
+        XCTAssertTrue(rule.exists(within: 10), "New game's form has the chosen rules")
+        openRules()
+
+        try returnThroughHomeScreen(app, probe: sceneProbe(in: app), step: "New game's rules", after: 3)
+        XCTAssertTrue(rulesBar.exists(within: 10), "The page opened in New game is still there")
+        keepScreenshot("New game's advanced rules after the app was away", in: app)
+        goBack()
+        XCTAssertTrue(rule.exists(within: 10), "New game's form still has the chosen rules")
         #endif
     }
 }

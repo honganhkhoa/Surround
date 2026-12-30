@@ -15,6 +15,7 @@ enum SurroundUITestContract {
     static let connectionStatusProbeLaunchArgument = "--surround-connection-status-probe"
     static let keyboardIdleProbeLaunchArgument = "--surround-keyboard-idle-probe"
     static let denyMacNotifications = "--surround-ui-deny-mac-notifications"
+    static let messagesSearchProbeLaunchArgument = "--surround-messages-search-probe"
     static let animationDiagnosticsLaunchArgument =
         "--surround-animation-diagnostics"
     static let screenshotLaunchArgument = "--surround-app-store-screenshots"
@@ -1416,8 +1417,10 @@ enum SurroundUITestContract {
         }
         #endif
 
+        static let gameDetailPrefix = "game.detail."
+
         static func gameDetail(_ id: Int) -> String {
-            "game.detail.\(id)"
+            "\(gameDetailPrefix)\(id)"
         }
 
         #if MAIN_APP
@@ -1607,6 +1610,11 @@ extension SurroundUITestContract {
         return caller == method + "()"
     }
 
+    static func probesMessagesSearch(in arguments: [String]) -> Bool {
+        arguments.contains(launchArgument) && arguments.contains(messagesContentLaunchArgument)
+            && arguments.contains(messagesSearchProbeLaunchArgument)
+    }
+
     /// Opens the Activity list once at launch, over the offline root:
     /// `--surround-activity-open sheet`, or `game-popover`, which opens game
     /// 26268404 and then its in-game control's popover. It needs an
@@ -1774,6 +1782,16 @@ extension SurroundUITestContract {
     /// in any Debug run.
     static let mainThreadWatchdogLaunchArgument = "--surround-main-thread-watchdog"
 
+    /// `--surround-late-fingers <seconds>`: the app stands still for that
+    /// long before it handles a finger's coming down, as a busy app can
+    /// (`LateFingers`, MainThreadWatchdog.swift).
+    static let lateFingersLaunchArgument = "--surround-late-fingers"
+
+    /// `--surround-late-lifts <seconds>`: the app stands still for that long
+    /// once it has handled a finger's coming down, so it handles a quick
+    /// tap's lift late.
+    static let lateLiftsLaunchArgument = "--surround-late-lifts"
+
     /// Adds the capture fixture's conditional-moves game to the live-banner
     /// fixture: a correspondence game on the opponent's move with three
     /// conditional branches, so its bar shows three modes beside the control.
@@ -1836,6 +1854,8 @@ extension SurroundUITestContract {
         var freezeControl: OwnGameFreezeControl?
         var addsConditionalMovesGame = false
         var runsMainThreadWatchdog = false
+        var fingerDelay: TimeInterval?
+        var liftDelay: TimeInterval?
 
         enum ParseError: Error, Equatable, CustomStringConvertible {
             case missingValue(flag: String)
@@ -1853,16 +1873,21 @@ extension SurroundUITestContract {
         }
 
         fileprivate static func usage(of flag: String) -> String {
-            flag == forum224ControlLaunchArgument
-                ? "<low>,<high> in points, such as 70,122, from 0 and with low below high"
-                : GameControlCycle.allCases.map(\.rawValue).joined(separator: " or ")
+            switch flag {
+            case forum224ControlLaunchArgument:
+                "<low>,<high> in points, such as 70,122, from 0 and with low below high"
+            case lateFingersLaunchArgument, lateLiftsLaunchArgument:
+                "seconds above 0, such as 0.7"
+            default:
+                GameControlCycle.allCases.map(\.rawValue).joined(separator: " or ")
+            }
         }
 
         /// No driver without its flags. A flag with a missing or malformed
         /// value, or without the launch it needs, throws: the live-banner
         /// fixture for the cycle and the conditional-moves game, a UI-testing
-        /// launch for those and for the freeze control. The first occurrence
-        /// of a flag wins.
+        /// launch for those, the freeze control, late fingers and late lifts.
+        /// The first occurrence of a flag wins.
         static func parse(_ arguments: [String]) throws -> GameControlDrivers {
             typealias C = SurroundUITestContract
             func value(after flag: String) throws -> String? {
@@ -1902,6 +1927,17 @@ extension SurroundUITestContract {
                     throw ParseError.needs(flag: C.forum224ControlLaunchArgument, launch: C.launchArgument)
                 }
                 drivers.freezeControl = OwnGameFreezeControl(low: low, high: high)
+            }
+            let delays: [(flag: String, delay: WritableKeyPath<GameControlDrivers, TimeInterval?>)] = [
+                (C.lateFingersLaunchArgument, \.fingerDelay), (C.lateLiftsLaunchArgument, \.liftDelay),
+            ]
+            for (flag, delay) in delays {
+                guard let raw = try value(after: flag) else { continue }
+                guard let seconds = TimeInterval(raw), seconds.isFinite, seconds > 0 else {
+                    throw ParseError.invalidValue(flag: flag, value: raw)
+                }
+                guard testing else { throw ParseError.needs(flag: flag, launch: C.launchArgument) }
+                drivers[keyPath: delay] = seconds
             }
             return drivers
         }

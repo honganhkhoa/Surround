@@ -81,6 +81,7 @@ struct GameDetailView: View {
     /// Closed alike), so remember whether this pose uses it outside Zen: Duo
     /// Closed landscape's Zen keeps the single column (canvas v146).
     @State private var verticalToolbarOutsideZen = false
+    @State private var festivalPlayViewport: FestivalDeckViewport?
     @State private var hasActiveVerticalDisplayDivision = false
     @State var zenMode = false
     @State var interaction = GameDetailInteraction.forGame()
@@ -135,8 +136,7 @@ struct GameDetailView: View {
     /// Where this layout puts the control. It follows the arrangement and
     /// the pose alone, never the control.
     private var gameControlPlacement: GameActiveGamesPlacement {
-        toolbarArrangement.activeGamesPlacement(compact: compactLayout,
-                                                navigationBarHidden: hidesNavigationBarInDuoWide)
+        toolbarArrangement.activeGamesPlacement(compact: compactLayout)
     }
 
     /// Shows `game` as this route switches games: in place on Home's route,
@@ -235,7 +235,7 @@ struct GameDetailView: View {
             zenForm: zenControlForm,
             zenCorner: barZenCorner?.form,
             isPopoverOpen: gameControlPopover.isOpen,
-            presentation: gameControlPresentation(at:),
+            presentation: gameControlPresentation(at: gameControlPlacement),
             popover: { AnyView(gameControlPopoverContent(for: game, cardChallengeID: $0)) },
             openPopover: openGameControlPopover,
             show: showGame(id:),
@@ -316,6 +316,14 @@ struct GameDetailView: View {
         guard effectiveAttachedKeyboardVisible,
               let keyboardScreenFrame, let windowGeometry else { return 0 }
         return windowGeometry.keyboardOverlap(keyboardScreenFrame)
+    }
+
+    /// How much of the window's bottom the keyboard covers, which the Duo's
+    /// rail ends above.
+    private var windowKeyboardOverlap: CGFloat {
+        guard effectiveAttachedKeyboardVisible,
+              let keyboardScreenFrame, let windowGeometry else { return 0 }
+        return max(0, windowGeometry.windowFrame.maxY - keyboardScreenFrame.minY)
     }
 
     /// Until Game Detail's own geometry arrives, a main-queue turn after its
@@ -611,14 +619,25 @@ struct GameDetailView: View {
         return width >= 60 ? width : nil
     }
 
+    /// While a keyboard shortens the vertical bar, Back is the bar's first
+    /// button, above the in-game control, and the system makes room for it.
+    private func duoBackIsInBar(in geometry: GeometryProxy) -> Bool {
+        hidesNavigationBarInDuoWide && windowKeyboardOverlap > 0 && trailingVerticalBarWidth(in: geometry) != nil
+    }
+
     /// Hiding the navigation bar also removes the system Back from the top of
     /// the vertical bar; toolbar items can only take its lower group. The game
     /// draws Back where the system put it: on the bar's centre line, 48 pt in
     /// from the window edge, centred at y 144 below the vertical status bar.
     /// The overlay is trailing-aligned, but an offset is physical: it moves
     /// toward the trailing edge, which is on the left in right-to-left layouts.
+    ///
+    /// The system doesn't know of this Back. Above a keyboard, where the bar's
+    /// buttons need all of its height, it would put them over Back, so Back
+    /// is one of the bar's own buttons then: see `duoBackIsInBar(in:)`.
     @ViewBuilder private func duoBackButton(in geometry: GeometryProxy) -> some View {
-        if hidesNavigationBarInDuoWide, let barWidth = trailingVerticalBarWidth(in: geometry) {
+        if hidesNavigationBarInDuoWide, !duoBackIsInBar(in: geometry),
+           let barWidth = trailingVerticalBarWidth(in: geometry) {
             Button { dismiss() } label: {
                 Label("Back", systemImage: "chevron.backward")
                     .labelStyle(.iconOnly)
@@ -835,20 +854,45 @@ struct GameDetailView: View {
         }
     }
     
+    private var zenAnimation: Animation? {
+        guard !reduceMotion else { return nil }
+        return SurroundTheme.current(storedID: gameThemeID) == .festivalDeck
+            ? .easeInOut(duration: 0.44) : .default
+    }
+
     func enterZenMode() {
         closeGameControlPopover()
-        withAnimation(reduceMotion ? nil : .default) {
+        if festivalPlayViewport == nil, SurroundTheme.current(storedID: gameThemeID) == .festivalDeck, hasDisplayDivision,
+           !compactLayout, let windowGeometry {
+            festivalPlayViewport = FestivalDeckViewport(
+                size: windowGeometry.contentFrame.size,
+                top: windowGeometry.contentFrame.minY - windowGeometry.windowFrame.minY,
+                verticalToolbar: isVerticalToolbar)
+        }
+        withAnimation(zenAnimation) {
             zenMode = true
         }
     }
     
     func exitZenMode() {
-        withAnimation(reduceMotion ? nil : .default) {
+        withAnimation(zenAnimation) {
             zenMode = false
+        } completion: {
+            if !zenMode { festivalPlayViewport = nil }
         }
     }
     
-    private func gameBody(compact: Bool, geometry: GeometryProxy) -> some View {
+    private func festivalViewport(in geometry: GeometryProxy) -> FestivalDeckViewport? {
+        guard !compactLayout, hasDisplayDivision, let windowGeometry,
+              SingleGameView.activeDivision(in: geometry) == nil else { return nil }
+        let play = festivalPlayViewport ?? FestivalDeckViewport(
+            size: geometry.size,
+            top: geometry.frame(in: .global).minY - windowGeometry.globalWindowOrigin.y,
+            verticalToolbar: isVerticalToolbar)
+        return zenMode ? play.expanded(width: windowGeometry.windowSize.width) : play
+    }
+
+    private func gameBody(compact: Bool, geometry: GeometryProxy, festival: FestivalDeckViewport?) -> some View {
         let availableWidth = geometry.size.width
             + geometry.safeAreaInsets.leading
             + geometry.safeAreaInsets.trailing
@@ -859,6 +903,9 @@ struct GameDetailView: View {
             ?? (availableWidth > unoccludedHeight)
         let connection = windowConnection
 
+        let top = festival?.top ?? windowGeometry.map { $0.contentFrame.minY - $0.windowFrame.minY }
+        let band = festival != nil && openLandscape
+            ? max(0, max(24, windowGeometry?.windowSafeAreaTop ?? 0) - (top ?? 0)) : chromeBandTop
         return VStack(alignment: .leading, spacing: compact ? nil : 0) {
             // Keep this view in one structural slot as the size class changes,
             // so folding preserves analysis and pending board moves.
@@ -869,8 +916,9 @@ struct GameDetailView: View {
                     goToNextGame: nav.gameWindow == nil ? goToNextGame : nil,
                     horizontal: horizontal,
                     zenMode: $zenMode,
-                    zenBoardCenterY: windowGeometry.map { $0.windowFrame.midY - $0.contentFrame.minY },
-                    chromeBandTop: chromeBandTop,
+                    zenBoardCenterY: windowGeometry.map { $0.windowSize.height / 2 - (top ?? 0) },
+                    chromeBandTop: band,
+                    festivalViewport: festival,
                     // Only compact landscape (Duo Closed landscape) keeps the
                     // remembered toolbar pose in Zen. Book and Open wide also
                     // use the vertical toolbar outside Zen, but their Zen has
@@ -1011,6 +1059,7 @@ struct GameDetailView: View {
         .onChange(of: isVerticalToolbar, initial: true) { _, vertical in
             if !zenMode { verticalToolbarOutsideZen = vertical }
         }
+        .onChange(of: windowGeometry?.windowSize) { festivalPlayViewport = nil }
         .onGeometryChange(for: Bool.self) { hasDisplayDivision(in: $0) } action: { hasDivision in
             hasDisplayDivision = hasDivision
         }
@@ -1088,12 +1137,14 @@ struct GameDetailView: View {
         #endif
         
         let theme = SurroundTheme.current(storedID: gameThemeID)
-        let result = gameBody(compact: compactLayout, geometry: geometry)
+        let festival = theme == .festivalDeck ? festivalViewport(in: geometry) : nil
+        let result = gameBody(compact: compactLayout, geometry: geometry, festival: festival)
         .environment(\.christmasKeepsakesLightContext,
                      ChristmasKeepsakesLightContext(size: geometry.size, safeAreaInsets: geometry.safeAreaInsets))
         .environment(\.excludesBoardsFromSceneShadows, theme == .frostPine || theme == .sakuraStream)
         .environment(\.keepsCompactBoardsUnlit, theme == .reefLight || theme == .summitMist)
-        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+        .frame(width: festival == nil ? geometry.size.width : nil,
+               height: festival == nil ? geometry.size.height : nil, alignment: .topLeading)
         .coordinateSpace(name: ChristmasKeepsakesLightContext.coordinateSpace)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(
@@ -1105,23 +1156,33 @@ struct GameDetailView: View {
         }
         .backgroundPreferenceValue(GameDetailForegroundAnchorsKey.self) { anchors in
             Group {
-                if theme == .koiPond {
+                if theme.usesSceneControlReservations {
                     GeometryReader { scene in
-                        let layout = anchors.pondLayout
-                        let game = layout.map { scene[$0.bounds] }
+                        let layout = anchors.sceneLayout
                         let panels = layout.map {
-                            KoiPondGameLayout.panelFrames($0.panels, in: scene[$0.bounds], direction: layoutDirection)
+                            GameDetailSceneLayout.panelFrames($0.panels, in: scene[$0.bounds], direction: layoutDirection)
                         } ?? []
-                        let corners = anchors.pondControlReservations.map { scene[$0] }
-                        KoiPondScene(scheme: colorScheme, boards: scene.boardShadowRegions(anchors.boards),
-                                     gameArea: game, controlReservations: panels + corners,
-                                     windowInScene: windowGeometry?.bounds(relativeTo: scene.frame(in: .global)) ?? .zero,
-                                     layout: KoiPondSwimLayout(panel: interaction.panel,
-                                                               divided: SingleGameView.activeDivision(in: geometry) != nil,
-                                                               hidesChatBoard: interaction.isChatVisible && !showsCompactChatBoard),
-                                     boardIsHidden: layout?.showsBoard == false,
-                                     swimSession: SurroundUITestContract.freezesKoiPond ? nil : koiPondVisit,
-                                     gameID: currentGame.ID)
+                        let corners = anchors.controlReservations.map { scene[$0] }
+                        if theme == .festivalDeck {
+                            // The toolbar can relinquish its inset a pass before the
+                            // host expands. Cover the window throughout that pass.
+                            let size = festival == nil ? nil : windowGeometry?.windowSize
+                            FestivalDeckScene(boards: scene.boardShadowRegions(anchors.boards),
+                                              controls: panels + corners,
+                                              keepsCrossings: zenMode || festivalPlayViewport != nil)
+                                .frame(width: size?.width, height: size?.height)
+                        } else {
+                            let game = layout.map { scene[$0.bounds] }
+                            KoiPondScene(scheme: colorScheme, boards: scene.boardShadowRegions(anchors.boards),
+                                         gameArea: game, controlReservations: panels + corners,
+                                         windowInScene: windowGeometry?.bounds(relativeTo: scene.frame(in: .global)) ?? .zero,
+                                         layout: KoiPondSwimLayout(panel: interaction.panel,
+                                                                   divided: SingleGameView.activeDivision(in: geometry) != nil,
+                                                                   hidesChatBoard: interaction.isChatVisible && !showsCompactChatBoard),
+                                         boardIsHidden: layout?.showsBoard == false,
+                                         swimSession: SurroundUITestContract.freezesKoiPond ? nil : koiPondVisit,
+                                         gameID: currentGame.ID)
+                        }
                     }
                 } else if theme.usesBoardAlignedBackdrop {
                     GeometryReader { scene in
@@ -1132,6 +1193,9 @@ struct GameDetailView: View {
                 }
             }
             .overlay {
+                if theme == .festivalDeck && !hidesZenChrome {
+                    FestivalDeckToolbarShade()
+                }
                 GameDetailSceneFoliage(hasTopEdgeClocks: hasActiveVerticalDisplayDivision(in: geometry))
             }
             .overlay {
@@ -1148,6 +1212,7 @@ struct GameDetailView: View {
             }
             .ignoresSafeArea(.container)
         }
+        .ignoresSafeArea(.container, edges: festival == nil ? [] : [.top, .trailing])
         .overlay(alignment: .topTrailing) { zenExitOverlay(in: geometry) }
         .overlay(alignment: .topLeading) { duoSidebarButton }
         .overlay(alignment: .topTrailing) { duoBackButton(in: geometry) }
@@ -1209,6 +1274,7 @@ struct GameDetailView: View {
                 showSettings = false
                 closeGameControlPopover()
                 if GameDetailDisplayReset.restoresDisplayDefaults(from: oldGame, to: newGame) {
+                    festivalPlayViewport = nil
                     zenMode = false
                     interaction.resetPanels()
                     showsCompactChatBoard = true
@@ -1223,6 +1289,7 @@ struct GameDetailView: View {
             chatSessions.discardOtherAccounts(keeping: newAccountID)
             clearKeyboardVisibility()
             selectedConditionalVariation = nil
+            festivalPlayViewport = nil
             zenMode = false
             interaction.resetPanels()
             showsCompactChatBoard = true
@@ -1273,10 +1340,12 @@ struct GameDetailView: View {
                 exitsZenFromContent: hidesZenChrome,
                 navigationBarHidden: hidesNavigationBarInDuoWide,
                 drawsBackInContent: hidesNavigationBarInDuoWide && trailingVerticalBarWidth(in: geometry) != nil,
+                leadsBarWithBack: duoBackIsInBar(in: geometry),
                 showsOpponentInHeader: showsOpponentInHeader,
                 showsClocksInHeader: showsClocksInHeader,
                 showsCurrentPlayerClockInHeader: showsCurrentPlayerClockInHeader,
                 keyboardVisible: effectiveAttachedKeyboardVisible || chatSession.wantsInputFocus,
+                keyboardOverlap: windowKeyboardOverlap,
                 softwareKeyboardVisible: effectiveAttachedKeyboardVisible,
                 gameControl: gameControlHost(for: currentGame),
                 cycleFlowingInk: cycleFlowingInkTheme,
@@ -1546,6 +1615,12 @@ private struct GameToolbarLayout: ViewModifier {
         return ogs.activeGames[next]
     }
 
+    private func macModeLayout(hasNext: Bool) -> MacGameModeLayout {
+        MacGameModeLayout(windowWidth: windowWidth, conditional: showsConditionalMoves,
+                          flowingInk: SurroundTheme.current(storedID: gameThemeID).isFlowingInk,
+                          hasNext: hasNext, playback: !game.analysisAvailable)
+    }
+
     @AppStorage(MacGameArrangement.preferencesKey, store: userDefaults)
     private var macArrangement = MacGameArrangement.chatRight
     @State private var showsGameLayout = false
@@ -1593,11 +1668,17 @@ private struct GameToolbarLayout: ViewModifier {
     let zenMode: Bool
     let exitsZenFromContent: Bool
     let navigationBarHidden: Bool
+    /// The game's content has Back in the bar's place for it, unless
+    /// `leadsBarWithBack`.
     let drawsBackInContent: Bool
+    /// Back is the vertical bar's first button, above the control.
+    let leadsBarWithBack: Bool
     let showsOpponentInHeader: Bool
     let showsClocksInHeader: Bool
     let showsCurrentPlayerClockInHeader: Bool
     let keyboardVisible: Bool
+    /// How much of the window's bottom the keyboard covers.
+    let keyboardOverlap: CGFloat
     /// An on-screen keyboard; a hardware keyboard leaves nothing to dismiss.
     let softwareKeyboardVisible: Bool
     /// What the in-game control needs from its Game Detail. Every
@@ -1609,6 +1690,9 @@ private struct GameToolbarLayout: ViewModifier {
     let exitZenMode: () -> Void
     /// A remembered Chat panel opens once Game Detail has measured its width.
     let restoresChatPanel: Bool
+
+    /// The Conditional moves plan is open from the Duo's rail.
+    @State private var showsConditionalPlan = false
 
     private var topLeftPlayerColor: StoneColor {
         game.isUserPlaying ? (game.userStoneColor?.opponentColor() ?? .black) : .black
@@ -1654,13 +1738,17 @@ private struct GameToolbarLayout: ViewModifier {
     /// regaining focus (as after the toolbar's overflow menu closes) cannot
     /// present chat again.
     private func setChatVisible(_ visible: Bool) {
-        if !visible && chatIsPresented { endChatInput() }
-        changePanel { interaction.setChatVisible(visible) }
+        gameControl.toolbarAction {
+            if !visible && chatIsPresented { endChatInput() }
+            changePanel { interaction.setChatVisible(visible) }
+        }
     }
 
     private func setAnalyzing(_ selected: Bool) {
-        if selected && chatIsPresented { endChatInput() }
-        changePanel { interaction.setAnalyzing(selected) }
+        gameControl.toolbarAction {
+            if selected && chatIsPresented { endChatInput() }
+            changePanel { interaction.setAnalyzing(selected) }
+        }
     }
 
     private var toolbarActions: GameToolbarActions? {
@@ -1689,7 +1777,7 @@ private struct GameToolbarLayout: ViewModifier {
     }
 
     private var layoutButton: some View {
-        Button { showsGameLayout.toggle() } label: {
+        Button { gameControl.toolbarAction { showsGameLayout.toggle() } } label: {
             Label("Game Layout", systemImage: "rectangle.split.3x1")
         }
         .help("Game Layout")
@@ -1725,7 +1813,11 @@ private struct GameToolbarLayout: ViewModifier {
 
     @ViewBuilder private var modeButtons: some View {
         if showsConditionalMoves {
-            ConditionalMovesButton(game: game, context: .gameDetail, usesToolbarStyle: true) {
+            ConditionalMovesButton(
+                game: game, context: .gameDetail, usesToolbarStyle: true,
+                open: arrangement == .vertical
+                    ? { gameControl.toolbarAction { showsConditionalPlan = true } } : nil
+            ) {
                 selectedConditionalVariation = $0
             }
             .modifier(GameToolbarMinimumTouchTarget())
@@ -1769,17 +1861,12 @@ private struct GameToolbarLayout: ViewModifier {
         }
     }
 
-    private var pinnedUtilityPlacement: ToolbarItemPlacement {
-        #if os(iOS) && !targetEnvironment(macCatalyst) && canImport(SwiftUI, _version: 8.0.85)
-        if #available(iOS 27.1, *) { return .topBarPinnedTrailing }
-        #endif
-        return .topBarTrailing
-    }
-
     @ViewBuilder private var utilityModeButton: some View {
         if compact && interaction.panel == .chat {
             Button {
-                withAnimation(reduceMotion ? nil : .default) { showsCompactChatBoard.toggle() }
+                gameControl.toolbarAction {
+                    withAnimation(reduceMotion ? nil : .default) { showsCompactChatBoard.toggle() }
+                }
             } label: {
                 if showsCompactChatBoard {
                     Label("Hide main board", image: "custom.squareshape.split.3x3.slash")
@@ -1792,8 +1879,8 @@ private struct GameToolbarLayout: ViewModifier {
             .accessibilityIdentifier(showsCompactChatBoard
                 ? SurroundUITestContract.AccessibilityID.gameChatBoardHide
                 : SurroundUITestContract.AccessibilityID.gameChatBoardShow)
-        } else if !analyzingIsPresented || !compact {
-            Button(action: enterZenMode) {
+        } else {
+            Button { gameControl.toolbarAction(enterZenMode) } label: {
                 Label("Zen mode", systemImage: "arrow.up.backward.and.arrow.down.forward")
                     .modifier(GameToolbarMinimumTouchTarget())
             }
@@ -1805,7 +1892,7 @@ private struct GameToolbarLayout: ViewModifier {
     }
 
     private var optionsButton: some View {
-        Button { showSettings = true } label: {
+        Button { gameControl.toolbarAction { showSettings = true } } label: {
             Label("Options", systemImage: "gearshape.2")
                 .modifier(GameToolbarMinimumTouchTarget())
         }
@@ -1818,7 +1905,7 @@ private struct GameToolbarLayout: ViewModifier {
         // Preserve the button's live accessibility value: synthesizing a
         // native bar item from its Label drops that value on recent iOS.
         return ZStack {
-            Button(action: cycleFlowingInk) {
+            Button { gameControl.toolbarAction(cycleFlowingInk) } label: {
                 Label("Flowing Ink", systemImage: "paintbrush.pointed")
                     .labelStyle(.iconOnly)
                     .modifier(GameToolbarMinimumTouchTarget())
@@ -1858,7 +1945,7 @@ private struct GameToolbarLayout: ViewModifier {
     }
 
     private var backButton: some View {
-        Button { dismiss() } label: {
+        Button { gameControl.toolbarAction { dismiss() } } label: {
             Label("Back", systemImage: "chevron.backward")
                 .modifier(GameToolbarMinimumTouchTarget())
         }
@@ -1867,6 +1954,12 @@ private struct GameToolbarLayout: ViewModifier {
 
     /// A header clock can consume the first tap to dismiss an attached keyboard.
     private var headerClockTapBeforeDetails: (() -> Bool)? {
+        if gameControl.isPopoverOpen {
+            return {
+                gameControl.presentation.wrappedValue = false
+                return true
+            }
+        }
         guard keyboardVisible else { return nil }
         return {
             // Clear retained focus intent before the
@@ -1963,7 +2056,7 @@ private struct GameToolbarLayout: ViewModifier {
     @ToolbarContentBuilder private var iPadSidebarItems: some ToolbarContent {
         if showsIPadSidebarButton, let iPadTabContext {
             ToolbarItem(placement: .topBarLeading) {
-                Button { iPadTabContext.toggleSidebar() } label: {
+                Button { gameControl.toolbarAction { iPadTabContext.toggleSidebar() } } label: {
                     Label("Toggle sidebar", systemImage: "sidebar.left")
                         .modifier(GameToolbarMinimumTouchTarget())
                 }
@@ -2054,57 +2147,48 @@ private struct GameToolbarLayout: ViewModifier {
         }
     }
 
-    /// Keep the anchor above the same items as verticalControlItems.
-    private var wideRailOffset: CGFloat {
-        // Analyze, Chat, Zen and Options, plus Conditional moves and Back
-        // when those appear in this group.
-        GameControlPopover.wideRailOffset(
-            buttons: 4 + (showsConditionalMoves ? 1 : 0) + (drawsBackInContent ? 0 : 1),
-            hasThemeButton: SurroundTheme.current(storedID: gameThemeID).isFlowingInk
-        )
+    /// Back in the rail's lower group, where neither a navigation bar nor
+    /// the game's content has it.
+    private var showsBackInRail: Bool {
+        arrangement == .vertical && !compact && navigationBarHidden && !drawsBackInContent
     }
 
-    /// Duo's vertical toolbar: the control in its own group at the bottom in
-    /// Closed, and in its own circle above the controls in the wide poses.
+    /// The items after the control, as the arrangements' builders emit them.
+    private var gameControlFollowers: GameControlPopover.Followers {
+        #if targetEnvironment(macCatalyst)
+        // The hosted group, then Game Layout, Zen and Options.
+        let layout = macModeLayout(hasNext: nextTurn != nil)
+        return .init(buttons: 3, modeGroupWidth: layout.width + MacGameModeLayout.spacing)
+        #else
+        // Analyze, Chat, Zen and Options, plus Conditional moves and Back
+        // when those appear.
+        GameControlPopover.Followers(
+            buttons: 4 + (showsConditionalMoves ? 1 : 0) + (showsBackInRail ? 1 : 0),
+            hasThemeButton: SurroundTheme.current(storedID: gameThemeID).isFlowingInk
+        )
+        #endif
+    }
+
+    /// Duo's vertical toolbar, the same in every pose: the control in its own
+    /// circle above the others, which end at the bottom of the bar, so folding
+    /// keeps their order and nothing below the control moves when it shows or
+    /// hides. The wide poses hide the navigation bar, whose band held only the
+    /// system sidebar toggle; there the game draws Back at the top of the bar.
     @ToolbarContentBuilder private func verticalControlItems(_ slot: GameActiveGamesSlot) -> some ToolbarContent {
-        if compact {
-            flowingInkItems(placement: .topBarTrailing)
-            // Closed keeps utilities beside upper navigation
-            // and modes in their own lower native group.
-            if interaction.panel == .chat || !analyzingIsPresented {
-                ToolbarItem(placement: pinnedUtilityPlacement) {
-                    utilityModeButton
-                }
+        if leadsBarWithBack {
+            GameVerticalToolbarGroup(placement: .bottomBar) { backButton }
+            #if os(iOS) && !targetEnvironment(macCatalyst) && canImport(SwiftUI, _version: 8.0.85)
+            if #available(iOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .bottomBar)
             }
-            GameVerticalToolbarGroup(placement: .topBarTrailing) {
-                optionsButton
-            }
-            GameVerticalToolbarGroup(placement: .topBarTrailing) {
-                modeButtons
-            }
-        } else if navigationBarHidden {
-            // Duo wide hides the navigation bar, whose band held
-            // only the system sidebar toggle. The controls move
-            // to the vertical bar's lower group, which stays;
-            // the game draws Back at the top of the bar itself.
-            // The control comes first, above them, so nothing
-            // below it moves when it shows or hides.
-            GameActiveGamesSlotItems(slot: slot)
-            flowingInkItems(placement: .bottomBar)
-            GameVerticalToolbarGroup(placement: .bottomBar) {
-                if !drawsBackInContent { backButton }
-                modeButtons
-                utilityButtons
-            }
-        } else {
-            flowingInkItems(placement: .topBarTrailing)
-            GameVerticalToolbarGroup(placement: .topBarTrailing) {
-                modeButtons
-                utilityButtons
-            }
+            #endif
         }
-        if slot.placement != .railSeparated {
-            GameActiveGamesSlotItems(slot: slot)
+        GameActiveGamesSlotItems(slot: slot)
+        flowingInkItems(placement: .bottomBar)
+        GameVerticalToolbarGroup(placement: .bottomBar) {
+            if showsBackInRail { backButton }
+            modeButtons
+            utilityButtons
         }
     }
 
@@ -2177,7 +2261,7 @@ private struct GameToolbarLayout: ViewModifier {
     /// follows the placement and the window's class, and the frame follows
     /// the form, the state and the class.
     private func gameControlBarState() -> GameControlBarState {
-        let placement = arrangement.activeGamesPlacement(compact: compact, navigationBarHidden: navigationBarHidden)
+        let placement = arrangement.activeGamesPlacement(compact: compact)
         let input = gameControlInput()
         let allowsPicker = gameControl.switchRule.allowsPicker
         let value = nav.gameWindow == nil
@@ -2208,7 +2292,8 @@ private struct GameToolbarLayout: ViewModifier {
             let model = GameControlItemModel(
                 slot: drawn ?? .base(plusN: 0), windowClass: gameControl.windowClass,
                 modeCount: showsConditionalMoves ? 3 : 2, sizeCategory: UIContentSizeCategory(dynamicTypeSize),
-                allowsPicker: allowsPicker, game: otherGame, challenger: challenger, show: gameControl.show,
+                allowsPicker: allowsPicker, game: otherGame, challenger: challenger,
+                show: { id in gameControl.toolbarAction { gameControl.show(id) } },
                 openPopover: gameControl.openPopover, isPopoverPresented: isOpen
             )
             view = AnyView(
@@ -2315,13 +2400,13 @@ private struct GameToolbarLayout: ViewModifier {
         }
     }
 
-    /// Wide windows and the Mac: modes, the control and utilities at the top.
+    /// Wide windows and the Mac: the control, then the modes and the
+    /// utilities, at the top.
     @ToolbarContentBuilder private func wideControlItems(_ slot: GameActiveGamesSlot) -> some ToolbarContent {
+        GameActiveGamesSlotItems(slot: slot)
         #if targetEnvironment(macCatalyst)
         let turn = nextTurn
-        let layout = MacGameModeLayout(windowWidth: windowWidth, conditional: showsConditionalMoves,
-                                       flowingInk: SurroundTheme.current(storedID: gameThemeID).isFlowingInk,
-                                       hasNext: turn != nil, playback: !game.analysisAvailable)
+        let layout = macModeLayout(hasNext: turn != nil)
         ToolbarItem(placement: .topBarTrailing) {
             // Native toolbar conversion strips the label insets and substitutes
             // the system tint. Keep the three buttons in one hosted item.
@@ -2344,7 +2429,6 @@ private struct GameToolbarLayout: ViewModifier {
             modeButtons
         }
         #endif
-        GameActiveGamesSlotItems(slot: slot)
         ToolbarItemGroup(placement: .topBarTrailing) {
             utilityButtons
         }
@@ -2385,13 +2469,28 @@ private struct GameToolbarLayout: ViewModifier {
             .overlay {
                 GameControlPopoverPresenter(
                     placement: control.slot.placement, form: control.form, anchors: gameControlAnchors,
-                    wideRailOffset: control.slot.placement == .railSeparated ? wideRailOffset : 0,
-                    isPresented: gameControl.presentation(control.slot.placement),
+                    followers: gameControlFollowers, keyboardOverlap: keyboardOverlap,
+                    isBelowBack: leadsBarWithBack,
+                    isPresented: gameControl.presentation,
                     popover: gameControl.popover(control.cardChallengeID)
                         .onAppear { nativeGameControlIdentity.popoverAppeared() }
                         .onDisappear { nativeGameControlIdentity.popoverDisappeared() }
                 )
                 .ignoresSafeArea(.container)
+            }
+            .overlay {
+                if arrangement == .vertical, !zenMode, showsConditionalMoves {
+                    ConditionalPlanPresenter(
+                        game: game, placement: control.slot.placement, index: showsBackInRail ? 1 : 0,
+                        isControlShown: control.slot.isShown,
+                        followers: gameControlFollowers, keyboardOverlap: keyboardOverlap,
+                        isBelowBack: leadsBarWithBack, isPresented: $showsConditionalPlan
+                    ) { selectedConditionalVariation = $0 }
+                    .ignoresSafeArea(.container)
+                    .onChange(of: compact) { showsConditionalPlan = false }
+                    .onChange(of: game.ID) { showsConditionalPlan = false }
+                    .onDisappear { showsConditionalPlan = false }
+                }
             }
             .modifier(GameToolbarCompression())
             .modifier(GameControlUpdates(
@@ -2581,7 +2680,9 @@ private struct GameControlPopoverPresenter<Popover: View>: View {
     let placement: GameActiveGamesPlacement
     let form: GameControlForm
     let anchors: GameControlAnchors
-    let wideRailOffset: CGFloat
+    let followers: GameControlPopover.Followers
+    let keyboardOverlap: CGFloat
+    let isBelowBack: Bool
     @Environment(\.gameControlRailOnLeadingEdge) private var railOnLeadingEdge
     @Environment(\.layoutDirection) private var layoutDirection
     @Binding var isPresented: Bool
@@ -2593,10 +2694,19 @@ private struct GameControlPopoverPresenter<Popover: View>: View {
                 at: placement, form: form, item: form.isNative ? nil : anchors.frames[placement],
                 in: proxy.frame(in: .global),
                 railOnLeadingEdge: railOnLeadingEdge, rightToLeft: layoutDirection == .rightToLeft,
-                wideRailOffset: wideRailOffset
+                followers: followers, keyboardOverlap: keyboardOverlap, isBelowBack: isBelowBack
             )
             let division = form == .narrowTopBar ? SingleGameView.activeDivision(in: proxy) : nil
             let height = GameControlPopover.idealHeight(below: rect, division: division)
+            // A delayed system dismissal can deliver the outside tap to the
+            // game as well. Catch it before the board can play a move, even
+            // when the user has enabled automatic submission.
+            if isPresented {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { isPresented = false }
+                    .accessibilityHidden(true)
+            }
             Color.clear
                 .frame(width: rect.width, height: rect.height)
                 .allowsHitTesting(false)
@@ -2607,6 +2717,54 @@ private struct GameControlPopoverPresenter<Popover: View>: View {
                 }
                 .position(x: rect.midX, y: rect.midY)
         }
+    }
+}
+
+/// The Conditional moves plan on the Duo's rail. Presented from the game,
+/// like Activity, so that it also opens while More holds its button.
+private struct ConditionalPlanPresenter: View {
+    @ObservedObject var game: Game
+    let placement: GameActiveGamesPlacement
+    let index: Int
+    let isControlShown: Bool
+    let followers: GameControlPopover.Followers
+    let keyboardOverlap: CGFloat
+    let isBelowBack: Bool
+    @Binding var isPresented: Bool
+    let onSelect: (ConditionalMoveBranch) -> Void
+    @Environment(\.gameControlRailOnLeadingEdge) private var railOnLeadingEdge
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    var body: some View {
+        GeometryReader { proxy in
+            let rect = GameControlPopover.conditionalMovesAnchor(
+                at: placement, index: index, isControlShown: isControlShown, in: proxy.frame(in: .global).size,
+                railOnLeadingEdge: railOnLeadingEdge, rightToLeft: layoutDirection == .rightToLeft,
+                followers: followers, keyboardOverlap: keyboardOverlap, isBelowBack: isBelowBack
+            )
+            // Keeps the outside tap from the board, as Activity's does.
+            if isPresented {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { isPresented = false }
+                    .accessibilityHidden(true)
+            }
+            Color.clear
+                .frame(width: rect.width, height: rect.height)
+                .allowsHitTesting(false)
+                .popover(isPresented: $isPresented, attachmentAnchor: .rect(.bounds)) {
+                    ConditionalMovesPopoverGrid(
+                        branches: game.conditionalMoveBranches, context: .gameDetail,
+                        layout: horizontalSizeClass == .compact ? .compact : .regular
+                    ) { branch in
+                        isPresented = false
+                        onSelect(branch)
+                    }
+                }
+                .position(x: rect.midX, y: rect.midY)
+        }
+        .appReviewPresentationBlocked(isPresented)
     }
 }
 
@@ -2672,7 +2830,7 @@ private struct GameControlHost {
     var zenCorner: GameControlZenCorner?
     var isPopoverOpen: Bool
     /// Game Detail's presentation binding for the current bar.
-    var presentation: (GameActiveGamesPlacement) -> Binding<Bool>
+    var presentation: Binding<Bool>
     /// The popover's content, which leads with the game-over card of the
     /// challenge passed in.
     var popover: (_ cardChallengeID: Int?) -> AnyView
@@ -2682,6 +2840,16 @@ private struct GameControlHost {
     /// This Game Detail's visible registration exists: it is on screen, not
     /// kept by a stack under another screen or in another tab.
     var isOnScreen: Bool
+
+    /// Native toolbar items sit outside the game's dismissal layer. A tap
+    /// reaching one while the list is open should only close that list.
+    func toolbarAction(_ action: () -> Void) {
+        if isPopoverOpen {
+            presentation.wrappedValue = false
+        } else {
+            action()
+        }
+    }
 }
 
 /// The control's state in one pass of the toolbar.
@@ -2915,11 +3083,11 @@ private struct GameActiveGamesSlotItems: ToolbarContent {
         if slot.isShown && slot.placement.form == .rail {
             GameVerticalToolbarGroup(placement: .bottomBar) { slot.view }
         }
-        // Duo's wide poses put Active games in its own circle above the
+        // The Duo's rail puts Active games in its own circle above the
         // controls, then this spacer, which stays without the slot: the
         // controls keep their place at the bottom of the rail either way.
         #if os(iOS) && !targetEnvironment(macCatalyst) && canImport(SwiftUI, _version: 8.0.85)
-        if slot.placement == .railSeparated {
+        if slot.placement.form == .rail {
             if #available(iOS 26.0, *) {
                 ToolbarSpacer(.flexible, placement: .bottomBar)
             }
@@ -2928,10 +3096,10 @@ private struct GameActiveGamesSlotItems: ToolbarContent {
         if slot.isShown && slot.placement == .bottomBar {
             ToolbarItem(placement: .bottomBar) { slot.view }
         }
-        if slot.isShown && slot.placement == .topBarBeforeModes {
+        if slot.isShown && slot.placement == .compactTopBar {
             ToolbarItem(placement: .topBarTrailing) { slot.view }
         }
-        if slot.isShown && slot.placement == .topBarAfterModes {
+        if slot.isShown && slot.placement == .wideTopBar {
             GameVerticalToolbarGroup(placement: .topBarTrailing) { slot.view }
         }
     }

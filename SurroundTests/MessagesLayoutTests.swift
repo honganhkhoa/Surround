@@ -50,6 +50,19 @@ final class MessagesLayoutTests: XCTestCase {
         XCTAssertEqual(one.gap, 0)
     }
 
+    #if DEBUG
+    func testSearchProbeRequiresBothOfflineMessagesAndExplicitOptIn() {
+        typealias Contract = SurroundUITestContract
+        let offline = [Contract.launchArgument, Contract.messagesContentLaunchArgument]
+        let probe = Contract.messagesSearchProbeLaunchArgument
+        XCTAssertTrue(Contract.probesMessagesSearch(in: offline + [probe]))
+        XCTAssertFalse(Contract.probesMessagesSearch(in: offline))
+        XCTAssertFalse(Contract.probesMessagesSearch(in: offline + [Contract.keyboardIdleProbeLaunchArgument]))
+        XCTAssertFalse(Contract.probesMessagesSearch(in: [Contract.launchArgument, probe]))
+        XCTAssertFalse(Contract.probesMessagesSearch(in: [Contract.messagesContentLaunchArgument, probe]))
+    }
+    #endif
+
     func testWidthBelowMessagesBreakpointUsesOnePane() {
         let layout = MessagesColumnLayout(size: CGSize(width: 659, height: 900))
 

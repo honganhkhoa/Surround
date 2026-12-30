@@ -1,30 +1,5 @@
 import SwiftUI
 
-/// Observe the panel layout once, plus the two content-sized corner controls.
-/// Their layout slots can be much wider than the chips actually drawn there.
-struct KoiPondGameLayout {
-    let bounds: Anchor<CGRect>
-    let panels: [CGRect]
-    let showsBoard: Bool
-
-    /// SwiftUI places slots from the leading edge. Canvas and the measured
-    /// board and control anchors use physical coordinates.
-    static func panelFrames(_ panels: [CGRect], in game: CGRect, direction: LayoutDirection) -> [CGRect] {
-        panels.map { panel in
-            let x = direction == .rightToLeft ? game.maxX - panel.maxX : game.minX + panel.minX
-            return CGRect(origin: CGPoint(x: x, y: game.minY + panel.minY), size: panel.size)
-        }
-    }
-}
-
-extension View {
-    func koiPondControlReservation(_ visible: Bool) -> some View {
-        transformAnchorPreference(key: GameDetailForegroundAnchorsKey.self, value: .bounds) { anchors, bounds in
-            if visible { anchors.pondControlReservations.append(bounds) }
-        }
-    }
-}
-
 /// The water and shoreline stay fixed to the window. The glass can move to
 /// either pane of a Duo or give up space to chat, so the fish beneath it use
 /// the board's measured face rather than a device-specific crop.
@@ -81,8 +56,8 @@ struct KoiPondScene: View {
                                                     detailed: detailed, avoiding: (reservations + otherBoards).map { $0.applying(toWindow) },
                                                     layout: layout, elapsed: swimSession.elapsed,
                                                     reduceMotion: reduceMotion, regularWidth: regularWidth)
-                    KoiPondMovingFish(scheme: scheme, session: swimSession, routes: routes,
-                                      windowOrigin: window.origin, reduceMotion: reduceMotion)
+                    KoiPondMotion(scheme: scheme, session: swimSession, routes: routes,
+                                  windowOrigin: window.origin, reduceMotion: reduceMotion)
                     // The irregular edges and gaps between the rocks occlude fish at the shoreline.
                     Canvas { context, _ in
                         KoiPondArtwork(context: context, scheme: scheme).drawBank(shore)
@@ -166,6 +141,9 @@ final class KoiPondSwimSession: ObservableObject {
         // A still pond has no future animation frames for a new fish to swim
         // in or a retiring one to leave. Update its population on the resize.
         let composeStillSchool = reduceMotion && (!sameGame || habitat?.regularWidth != regularWidth)
+        // Only a new game can start moving fish mid-passage. Later additions
+        // swim in from the edge, even if the clock is still at zero.
+        let residents = !sameGame && !reduceMotion ? openingResidents(in: fitted, regularWidth: regularWidth) : []
         planned = school.drawingOrder.compactMap { id in
             let prior = previous.first { $0.id == id }
             guard var route = fitted.first(where: { $0.id == id }) else {
@@ -173,7 +151,7 @@ final class KoiPondSwimSession: ObservableObject {
             }
             if let prior {
                 route.continueFrom(prior, at: elapsed)
-            } else if composeStillSchool {
+            } else if composeStillSchool || residents.contains(id) {
                 route.startInOpenWater(at: elapsed)
             } else {
                 route.enterFromEdge(at: elapsed)
@@ -182,6 +160,31 @@ final class KoiPondSwimSession: ObservableObject {
         }
         habitat = sameGame || !planned.isEmpty ? next : nil
         return planned
+    }
+
+    /// Aim for one koi beneath the glass and one or two at the surface.
+    /// In tight water let a fish arrive later instead of stacking two bodies.
+    private func openingResidents(in fitted: [KoiPondSwimRoute], regularWidth: Bool) -> Set<KoiPondSwimRoute.ID> {
+        // Compare the small groups that fit together. Taking the highest-scoring
+        // fish first can crowd out the only clear view of a different portrait.
+        var groups: [(fish: [KoiPondSwimRoute], score: CGFloat)] = [([], 0)]
+        for route in fitted {
+            let bounds = route.bounds(at: 0)
+            guard route.visibleWater.contains(bounds) else { continue }
+            let limit = route.submerged || !regularWidth ? 1 : 2
+            let gold = route.id == .submergedGold || route.id == .surfaceGold
+            for (fish, score) in groups {
+                guard fish.filter({ $0.submerged == route.submerged }).count < limit,
+                      !fish.contains(where: { $0.bounds(at: 0).intersects(bounds) }) else { continue }
+                // A new marking is worth less than 10% of a fully visible body.
+                // Gold gets a slight edge over the two red-and-white patterns.
+                let repeated = fish.contains { $0.assetName == route.assetName }
+                let variety: CGFloat = repeated ? 0 : (gold ? 0.23 : 0.22)
+                groups.append((fish + [route], score + route.openingScore + variety))
+            }
+        }
+        let residents = groups.max { $0.score < $1.score }?.fish ?? []
+        return Set(residents.map(\.id))
     }
 }
 
@@ -200,23 +203,37 @@ struct KoiPondSwimClock {
     }
 }
 
-private struct KoiPondMovingFish: View {
+private struct KoiPondMotion: View {
     let scheme: ColorScheme
     let session: KoiPondSwimSession
     let routes: [KoiPondSwimRoute]
     let windowOrigin: CGPoint
     let reduceMotion: Bool
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let swimming = !reduceMotion && scenePhase == .active && !routes.isEmpty
+        let showsRipples = !reduceTransparency && contrast != .increased
         TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !swimming)) { _ in
             let elapsed = session.elapsed
-            Canvas { context, _ in
-                context.translateBy(x: windowOrigin.x, y: windowOrigin.y)
-                if scheme == .dark { context.addFilter(.colorMultiply(Color(themeHex: 0x91A7B0))) }
+            Canvas { context, size in
+                var fish = context
+                fish.translateBy(x: windowOrigin.x, y: windowOrigin.y)
+                if scheme == .dark { fish.addFilter(.colorMultiply(Color(themeHex: 0x91A7B0))) }
+                if showsRipples && !reduceMotion {
+                    for route in routes {
+                        KoiPondSwimmer.drawTailRipples(in: fish, route: route, at: elapsed)
+                    }
+                }
                 for route in routes {
-                    KoiPondSwimmer.draw(in: context, route: route, at: elapsed)
+                    KoiPondSwimmer.draw(in: fish, route: route, at: elapsed)
+                }
+                // Reflections follow the pond's crop, over the koi and under the bank.
+                if showsRipples {
+                    KoiPondArtwork(context: context, scheme: scheme)
+                        .ripples(in: CGRect(origin: .zero, size: size), at: elapsed)
                 }
             }
         }
@@ -277,11 +294,41 @@ private struct KoiPondArtwork {
         context.resolve(Image(decorative: name, bundle: KoiPond.bundle))
     }
 
+    private func waterFrame(in rect: CGRect) -> CGRect {
+        let side = max(rect.width, rect.height)
+        return CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side)
+    }
+
     func water(in rect: CGRect) {
         context.fill(Path(rect), with: .color(Color(themeHex: 0x2F6873)))
-        let side = max(rect.width, rect.height)
-        context.draw(resolve("KoiPondWater"), in: CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2,
-                                                         width: side, height: side))
+        context.draw(resolve("KoiPondWater"), in: waterFrame(in: rect))
+    }
+
+    /// One continuous field of reflected light, sampled in 24 phases. Only the
+    /// two adjacent masks change per frame. The pond bed stays on its own canvas.
+    private static let reflections: [Image] = {
+        guard let atlas = UIImage(named: "KoiPondRipples", in: KoiPond.bundle, compatibleWith: nil)?.cgImage
+        else { return [] }
+        let side = atlas.width / 6
+        return (0..<24).compactMap { index in
+            let cell = CGRect(x: index % 6 * side, y: index / 6 * side, width: side, height: side)
+            return atlas.cropping(to: cell).map { Image(decorative: $0, scale: 1) }
+        }
+    }()
+
+    func ripples(in rect: CGRect, at elapsed: TimeInterval) {
+        guard elapsed > 0, !Self.reflections.isEmpty else { return }
+        let frames = Self.reflections
+        let phase = elapsed.truncatingRemainder(dividingBy: 16) / 16 * Double(frames.count)
+        let first = Int(phase)
+        let mix = phase - Double(first)
+        let strength = 0.10 * min(1, elapsed / 2)
+        let frame = waterFrame(in: rect)
+        var light = context
+        light.opacity = strength * (1 - mix)
+        light.draw(frames[first], in: frame)
+        light.opacity = strength * mix
+        light.draw(frames[(first + 1) % frames.count], in: frame)
     }
 
     func drawBank(_ shore: KoiPondShore) {

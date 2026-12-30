@@ -24,6 +24,7 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
     case goldenCrumb
     case summitMist
     case dahliaNursery
+    case festivalDeck
 
     var id: Self { self }
 
@@ -135,6 +136,7 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
         case .whittledWoodland: String(localized: "Whittled Woodland", comment: "Theme name: a miniature woodland carved by hand, with a maple board and walnut and birch stones.")
         case .goldenCrumb: String(localized: "Golden Crumb", comment: "Theme name for a golden shortbread board with cocoa and vanilla cookie stones on a flour-dusted walnut workbench.")
         case .summitMist: String(localized: "Summit Mist", comment: "Theme name: a bluestone board on a mossy mountain summit above mist, with dark basalt and cloud-white quartzite stones.")
+        case .festivalDeck: String(localized: "Festival Deck", comment: "Theme name for a wooden stage over a lantern festival canal, with a brass grid and glowing ivory and mulberry silk lanterns.")
         case .dahliaNursery: String(localized: "Dahlia Nursery", comment: "Theme name: pressed pale soil with recessed grid seams, dark espresso and ivory dahlia blooms, and apricot and coral flowers on warm gravel.")
         case .koiPond: String(localized: "Koi Pond", comment: "Theme name: a Japanese koi pond with a clear glass board and charcoal and cream pebble stones.")
         case .reefLight: String(localized: "Reef Light", comment: "Sunlight filters onto a sandy reef where the players use dark abalone and pale mother-of-pearl stones.")
@@ -142,7 +144,7 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
         case .frostPine: String(localized: "Frost & Pine", comment: "Theme name: frost crystals and pine branches. Preserve the winter frost and pine imagery in a short title.")
         case .feltMeadow: String(localized: "Felt Meadow", comment: "Theme name: a meadow crafted from soft wool felt. Felt is the textile material, not the past tense of feel. Use a short, natural title.")
         case .nightGarden: String(localized: "Night Garden", comment: "Theme name: a quiet garden at night with lanterns and glass stones. Use a short, natural title.")
-        case .paperBlossoms: String(localized: "Paper Blossoms", comment: "Theme name: delicate layered paper blossoms, lanterns and a miniature village for Lunar New Year. Use a short, natural title preserving the paper-and-blossom imagery.")
+        case .paperBlossoms: String(localized: "Paper Blossoms", comment: "Theme name inspired by a festive Chinese paper-cut garden with folded plum blossoms and lanterns. Use a short, poetic title conveying blossoms blooming on paper. Avoid wording that primarily names a plant such as bougainvillea or suggests funeral offerings. Keep the title independent of any specific holiday.")
         case .christmasKeepsakes: String(localized: "Christmas Keepsakes", comment: "Theme name: cherished Christmas ornaments, enamel pieces and keepsakes. Preserve Christmas and the treasured-object mood in a short, natural title.")
         }
     }
@@ -152,13 +154,13 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
     /// writes it from the app's own rendering.
     var previewImageName: String { "ThemePreview-\(pickerTheme.rawValue)" }
 
-    /// Scene lighting follows the system; Nebula keeps its midnight palette.
+    /// The two night scenes keep their own lighting in either appearance.
     var colorScheme: ColorScheme? {
         switch self {
         case .flowingInk, .flowingInkJade, .flowingInkJadePlain, .flowingInkPlain:
             nil
         case .standard, .rakedGarden, .surroundStudio, .frostPine, .feltMeadow, .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery: nil
-        case .nebulaPearl: .dark
+        case .nebulaPearl, .festivalDeck: .dark
         }
     }
 
@@ -428,6 +430,7 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
         switch self {
         case .summitMist: return SummitMist.board(for: .light)
         case .dahliaNursery: return DahliaNursery.board(for: .light)
+        case .festivalDeck: return FestivalDeck.board
         case .whittledWoodland: return WhittledWoodland.board(for: .light)
         case .koiPond: return KoiPondBoard.appearance(for: .light)
         case .goldenCrumb: return GoldenCrumb.board(for: .light)
@@ -757,9 +760,8 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
                 gridLineScale: 0.82,
                 stoneImages: PaperBlossomsAssets.stones,
                 stoneLightDirection: .upperLeft,
-                // The firmer two-layer profile lifts ivory folds off rice
-                // paper; it adds only cast/contact shadows, never gloss.
-                imageStoneShadow: .raisedGlass,
+                // Both shadow passes follow the cuts between paper petals.
+                imageStoneShadow: .raisedBloom,
                 imageStoneShading: .clamshellShoulder,
                 hasIvoryPaperBacking: true,
                 gridColor: Color(themeHex: 0x9E2F25),
@@ -1948,6 +1950,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.page
         case .goldenCrumb: GoldenCrumb.page
         case .summitMist: SummitMist.page
+        case .festivalDeck: FestivalDeck.page
         case .dahliaNursery: DahliaNursery.page
         }
     }
@@ -1971,6 +1974,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.panel
         case .goldenCrumb: GoldenCrumb.panel
         case .summitMist: SummitMist.panel
+        case .festivalDeck: FestivalDeck.plum
         case .dahliaNursery: DahliaNursery.panel
         }
     }
@@ -1993,6 +1997,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.foreground
         case .goldenCrumb: GoldenCrumb.foreground
         case .summitMist: SummitMist.foreground
+        case .festivalDeck: FestivalDeck.ivory
         case .dahliaNursery: DahliaNursery.foreground
         }
     }
@@ -2027,6 +2032,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.detailSecondary
         case .goldenCrumb: GoldenCrumb.detailSecondary
         case .summitMist: SummitMist.detailSecondary
+        case .festivalDeck: FestivalDeck.rose
         case .dahliaNursery: DahliaNursery.detailSecondary
         #if targetEnvironment(macCatalyst)
         default: Self.macSecondaryLabel
@@ -2060,6 +2066,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.panelBorder.opacity(0.28)
         case .goldenCrumb: GoldenCrumb.panelBorder.opacity(0.28)
         case .summitMist: SummitMist.panelBorder.opacity(0.28)
+        case .festivalDeck: FestivalDeck.ivory.opacity(0.28)
         case .dahliaNursery: DahliaNursery.panelBorder.opacity(0.28)
         }
     }
@@ -2073,7 +2080,10 @@ extension SurroundTheme {
     var usesSceneBoardSurface: Bool { self == .reefLight || self == .koiPond || self == .summitMist }
 
     /// These scenes position artwork relative to the playable board.
-    var usesBoardAlignedBackdrop: Bool { self == .sakuraStream || self == .dahliaNursery || usesSceneBoardSurface }
+    var usesBoardAlignedBackdrop: Bool { self == .sakuraStream || self == .dahliaNursery || self == .festivalDeck || usesSceneBoardSurface }
+
+    /// These scenes position artwork around the controls as well as the board.
+    var usesSceneControlReservations: Bool { self == .koiPond || self == .festivalDeck }
 
     /// Whether the scene includes decorative artwork behind its surfaces.
     var showsSceneArt: Bool { hasScene && self != .flowingInkJadePlain && self != .flowingInkPlain }
@@ -2091,7 +2101,7 @@ extension SurroundTheme {
     /// Native glass is available to the scene's controls. Frost clocks/chips
     /// use pine plates and Christmas uses painted ornaments; their main actions
     /// keep glass.
-    var usesGlassControls: Bool { self != .standard && self != .feltMeadow && self != .paperBlossoms && self != .whittledWoodland && !isFlowingInk }
+    var usesGlassControls: Bool { self != .standard && self != .feltMeadow && self != .paperBlossoms && self != .whittledWoodland && self != .festivalDeck && !isFlowingInk }
 
     /// The standard clock uses clear glass. These scene themes can also tint
     /// the native glass on clocks and player identities.
@@ -2124,7 +2134,7 @@ extension SurroundTheme {
 
     /// The natural scenes use their own foregrounds, translucent pigment
     /// on older systems, and opaque controls under Increase Contrast.
-    var usesLightSceneSurfaces: Bool { isFlowingInk || self == .rakedGarden || self == .surroundStudio || self == .frostPine || self == .feltMeadow || self == .nightGarden || self == .christmasKeepsakes || self == .paperBlossoms || self == .sakuraStream || self == .whittledWoodland || self == .reefLight || self == .koiPond || self == .goldenCrumb || self == .summitMist || self == .dahliaNursery }
+    var usesLightSceneSurfaces: Bool { isFlowingInk || self == .rakedGarden || self == .surroundStudio || self == .frostPine || self == .feltMeadow || self == .nightGarden || self == .christmasKeepsakes || self == .paperBlossoms || self == .sakuraStream || self == .whittledWoodland || self == .reefLight || self == .koiPond || self == .goldenCrumb || self == .summitMist || self == .dahliaNursery || self == .festivalDeck }
 
     /// Tinted Liquid Glass for a player's clock, in the stone's color.
     /// Light stones use a strong tint to preserve their material color over
@@ -2152,7 +2162,7 @@ extension SurroundTheme {
             color == .black ? ChristmasKeepsakesColors.blackGlass.opacity(0.82) : ChristmasKeepsakesColors.whiteGlass.opacity(0.84)
         case .paperBlossoms:
             color == .black ? PaperBlossomsColors.blackGlass.opacity(0.82) : PaperBlossomsColors.whiteGlass.opacity(0.84)
-        case .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery:
+        case .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery, .festivalDeck:
             clockSolidSurface(color).opacity(color == .black ? 0.92 : 0.95)
         case .whittledWoodland:
             clockSolidSurface(color)
@@ -2184,7 +2194,7 @@ extension SurroundTheme {
             color == .black ? ChristmasKeepsakesColors.blackGlass.opacity(0.86) : ChristmasKeepsakesColors.whiteIdentityGlass.opacity(0.90)
         case .paperBlossoms:
             color == .black ? PaperBlossomsColors.blackGlass.opacity(0.86) : PaperBlossomsColors.whiteIdentityGlass.opacity(0.90)
-        case .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery:
+        case .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery, .festivalDeck:
             clockSolidSurface(color).opacity(color == .black ? 0.92 : 0.95)
         case .whittledWoodland:
             clockSolidSurface(color)
@@ -2212,6 +2222,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.action
         case .goldenCrumb: GoldenCrumb.action
         case .summitMist: SummitMist.action
+        case .festivalDeck: FestivalDeck.plum
         case .dahliaNursery: DahliaNursery.action
         }
     }
@@ -2225,7 +2236,7 @@ extension SurroundTheme {
         case .nightGarden: actionTint?.opacity(0.86)
         case .sakuraStream: actionTint?.opacity(0.86)
         case .christmasKeepsakes: actionTint?.opacity(0.86)
-        case .paperBlossoms, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery: actionTint?.opacity(0.86)
+        case .paperBlossoms, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery, .festivalDeck: actionTint?.opacity(0.86)
         case .rakedGarden: actionTint?.opacity(0.88)
         default: actionTint
         }
@@ -2247,6 +2258,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.selection
         case .goldenCrumb: GoldenCrumb.selection
         case .summitMist: SummitMist.selection
+        case .festivalDeck: FestivalDeck.brass
         case .dahliaNursery: DahliaNursery.selection
         default: Color(uiColor: .systemIndigo)
         }
@@ -2298,6 +2310,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.chatBubble
         case .goldenCrumb: GoldenCrumb.chatBubble
         case .summitMist: SummitMist.chatBubble
+        case .festivalDeck: FestivalDeck.chatBubble
         case .dahliaNursery: DahliaNursery.chatBubble
         }
     }
@@ -2327,6 +2340,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.selection
         case .goldenCrumb: GoldenCrumb.selection
         case .summitMist: SummitMist.selection
+        case .festivalDeck: FestivalDeck.brass
         case .dahliaNursery: DahliaNursery.selection
         }
     }
@@ -2352,6 +2366,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.conditional
         case .goldenCrumb: GoldenCrumb.conditional
         case .summitMist: SummitMist.conditional
+        case .festivalDeck: FestivalDeck.conditional
         case .dahliaNursery: DahliaNursery.conditional
         }
     }
@@ -2377,6 +2392,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.keyline
         case .goldenCrumb: GoldenCrumb.keyline
         case .summitMist: SummitMist.keyline
+        case .festivalDeck: FestivalDeck.plum
         case .dahliaNursery: DahliaNursery.keyline
         }
     }
@@ -2401,6 +2417,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.panelBorder.opacity(0.24)
         case .goldenCrumb: GoldenCrumb.panelBorder.opacity(0.24)
         case .summitMist: SummitMist.panelBorder.opacity(0.24)
+        case .festivalDeck: FestivalDeck.ivory.opacity(0.24)
         case .dahliaNursery: DahliaNursery.panelBorder.opacity(0.24)
         }
     }
@@ -2425,6 +2442,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.selection
         case .goldenCrumb: GoldenCrumb.selection
         case .summitMist: SummitMist.selection
+        case .festivalDeck: FestivalDeck.brass
         case .dahliaNursery: DahliaNursery.selection
         }
     }
@@ -2437,7 +2455,7 @@ extension SurroundTheme {
             nil
         case .standard: nil
         case .nebulaPearl: Color(themeHex: 0xB7A4FF).opacity(0.85)
-        case .rakedGarden, .surroundStudio, .frostPine, .feltMeadow, .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery: nil
+        case .rakedGarden, .surroundStudio, .frostPine, .feltMeadow, .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery, .festivalDeck: nil
         }
     }
 
@@ -2461,6 +2479,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.conditional
         case .goldenCrumb: GoldenCrumb.conditional
         case .summitMist: SummitMist.conditional
+        case .festivalDeck: FestivalDeck.conditional
         case .dahliaNursery: DahliaNursery.conditional
         }
     }
@@ -2485,6 +2504,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.idle
         case .goldenCrumb: GoldenCrumb.idle
         case .summitMist: SummitMist.idle
+        case .festivalDeck: FestivalDeck.idle
         case .dahliaNursery: DahliaNursery.idle
         }
     }
@@ -2593,7 +2613,7 @@ extension SurroundTheme {
             }
             return [.init(color: PaperBlossomsColors.whiteSurfaceTop, location: 0),
                     .init(color: PaperBlossomsColors.whiteSurfaceBottom, location: 1)]
-        case .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery:
+        case .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery, .festivalDeck:
             let surfaces = identityChipColors(color)
             return [.init(color: surfaces[0], location: 0), .init(color: surfaces[1], location: 1)]
         }
@@ -2630,6 +2650,7 @@ extension SurroundTheme {
         case .koiPond: color == .black ? KoiPond.deepGlass : KoiPond.paleGlass
         case .goldenCrumb: color == .black ? GoldenCrumb.cocoa : GoldenCrumb.vanilla
         case .summitMist: color == .black ? SummitMist.basalt : SummitMist.quartzite
+        case .festivalDeck: color == .black ? FestivalDeck.plum : FestivalDeck.ivory
         case .dahliaNursery: color == .black ? DahliaNursery.espresso : DahliaNursery.ivory
         }
     }
@@ -2653,6 +2674,7 @@ extension SurroundTheme {
         case .koiPond: color == .black ? KoiPond.blackForeground : KoiPond.whiteForeground
         case .goldenCrumb: color == .black ? GoldenCrumb.blackForeground : GoldenCrumb.whiteForeground
         case .summitMist: color == .black ? SummitMist.blackForeground : SummitMist.whiteForeground
+        case .festivalDeck: color == .black ? FestivalDeck.ivory : FestivalDeck.plum
         case .dahliaNursery: color == .black ? DahliaNursery.blackForeground : DahliaNursery.whiteForeground
         }
     }
@@ -2684,13 +2706,14 @@ extension SurroundTheme {
         case .koiPond: color == .black ? KoiPond.blackAccent : KoiPond.whiteAccent
         case .goldenCrumb: color == .black ? GoldenCrumb.blackAccent : GoldenCrumb.whiteAccent
         case .summitMist: color == .black ? SummitMist.blackAccent : SummitMist.whiteAccent
+        case .festivalDeck: color == .black ? Color(themeHex: 0xFFE8D9) : Color(themeHex: 0x351D30)
         case .dahliaNursery: color == .black ? DahliaNursery.blackAccent : DahliaNursery.whiteAccent
         }
     }
 
     private var usesWarmClockStatusColors: Bool {
         switch self {
-        case .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery: true
+        case .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery, .festivalDeck: true
         default: false
         }
     }
@@ -2849,6 +2872,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.turnOutline
         case .goldenCrumb: GoldenCrumb.turnOutline
         case .summitMist: SummitMist.turnOutline
+        case .festivalDeck: FestivalDeck.brass
         case .dahliaNursery: DahliaNursery.turnOutline
         }
     }
@@ -2873,6 +2897,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.turnGlow
         case .goldenCrumb: GoldenCrumb.turnGlow
         case .summitMist: SummitMist.turnGlow
+        case .festivalDeck: FestivalDeck.brass
         case .dahliaNursery: DahliaNursery.turnGlow
         }
     }
@@ -2912,6 +2937,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.action
         case .goldenCrumb: GoldenCrumb.action
         case .summitMist: SummitMist.action
+        case .festivalDeck: FestivalDeck.plum
         case .dahliaNursery: DahliaNursery.action
         }
     }
@@ -2968,6 +2994,7 @@ extension SurroundTheme {
             color == .black
                 ? [SummitMist.blackSurfaceTop, SummitMist.blackSurfaceBottom]
                 : [SummitMist.whiteSurfaceTop, SummitMist.whiteSurfaceBottom]
+        case .festivalDeck: [clockSolidSurface(color), clockSolidSurface(color)]
         case .dahliaNursery:
             color == .black
                 ? [DahliaNursery.blackSurfaceTop, DahliaNursery.blackSurfaceBottom]
@@ -3025,7 +3052,7 @@ extension SurroundTheme {
             color == .black
                 ? PaperBlossomsColors.blackBorder.opacity(0.3)
                 : PaperBlossomsColors.whiteBorder.opacity(0.35)
-        case .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery:
+        case .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery, .festivalDeck:
             identityForeground(color).opacity(0.28)
         case .whittledWoodland:
             color == .black
@@ -3053,6 +3080,7 @@ extension SurroundTheme {
         case .koiPond: color == .black ? KoiPond.blackForeground : KoiPond.whiteForeground
         case .goldenCrumb: color == .black ? GoldenCrumb.blackForeground : GoldenCrumb.whiteForeground
         case .summitMist: color == .black ? SummitMist.blackForeground : SummitMist.whiteForeground
+        case .festivalDeck: color == .black ? FestivalDeck.ivory : FestivalDeck.plum
         case .dahliaNursery: color == .black ? DahliaNursery.blackForeground : DahliaNursery.whiteForeground
         }
     }
@@ -3089,6 +3117,7 @@ extension SurroundTheme {
             color == .black ? GoldenCrumb.blackSecondary : GoldenCrumb.whiteSecondary
         case .summitMist:
             color == .black ? SummitMist.blackSecondary : SummitMist.whiteSecondary
+        case .festivalDeck: clockAccent(color)
         case .dahliaNursery:
             color == .black ? DahliaNursery.blackSecondary : DahliaNursery.whiteSecondary
         case .koiPond:
@@ -3233,6 +3262,7 @@ extension SurroundTheme {
         if player.isBot == true || player.uiClass?.contains("bot") == true {
             return identitySecondary(color)
         }
+        if self == .festivalDeck { return identityForeground(color) }
         return darkSurface ? SurroundStudioColors.darkOrdinary : SurroundStudioColors.lightOrdinary
     }
 
@@ -3265,6 +3295,7 @@ extension SurroundTheme {
         case .koiPond: KoiPond.selection
         case .goldenCrumb: GoldenCrumb.selection
         case .summitMist: SummitMist.selection
+        case .festivalDeck: FestivalDeck.brass
         case .dahliaNursery: DahliaNursery.selection
         default: actionTint ?? .accentColor
         }
@@ -3331,9 +3362,16 @@ private final class PaperBlossomsAssets {
     static let board = UIImage(named: "PaperBlossomsBoard", in: bundle, compatibleWith: nil)
         .map { BoardTexture(image: $0, mapping: .board, tint: Color(themeHex: 0xDBCAB5)) }
     static let stones: StoneImages? = {
-        guard let black = UIImage(named: "PaperBlossomsBlackStone", in: bundle, compatibleWith: nil),
-              let white = UIImage(named: "PaperBlossomsWhiteStone", in: bundle, compatibleWith: nil) else { return nil }
-        return StoneImages(black: [black], white: [white], blackFaceGain: 1.3)
+        // Keep the original first for standalone stones. Board intersections
+        // select a stable paper grain from the same three cuts in both appearances.
+        let pairs = ["", "1", "2"].compactMap { suffix -> (UIImage, UIImage)? in
+            guard let black = UIImage(named: "PaperBlossomsBlackStone" + suffix, in: bundle, compatibleWith: nil),
+                  let white = UIImage(named: "PaperBlossomsWhiteStone" + suffix, in: bundle, compatibleWith: nil)
+            else { return nil }
+            return (black, white)
+        }
+        guard !pairs.isEmpty else { return nil }
+        return StoneImages(black: pairs.map { $0.0 }, white: pairs.map { $0.1 }, outline: .softPlum, blackFaceGain: 1.3)
     }()
     static let turnedCorner = UIImage(named: "PaperBlossomsTurnedCorner", in: bundle, compatibleWith: nil)
     static let portrait = UIImage(named: "PaperBlossomsScenePortrait", in: bundle, compatibleWith: nil)
@@ -3377,7 +3415,7 @@ private enum PaperBlossomsColors {
     static let blackAccent = adaptive(0xF2C5A0, 0xEFC6A2)
     static let whiteAccent = adaptive(0x8D3026, 0x752B22)
     static let stripOchre = adaptive(0xFFCA61, 0xEAB656)
-    static let stripCoral = adaptive(0xFBC8A8, 0xF4AD99)
+    static let stripCoral = adaptive(0xFFC894, 0xFFAC7E)
     static let turnOutline = adaptive(0xAD392B, 0xEAB98D)
     static let turnGlow = adaptive(0xC75A3D, 0xDAA174)
     static let blackBorder = adaptive(0xCBB99B, 0xBFA78A)
@@ -3500,7 +3538,7 @@ struct PaperBlossomsControlSurface: View {
     }
 }
 
-/// A flat plum-blossom print on the running player's paper, behind the clock lettering.
+/// A single impression of the playing stone on the running player's paper.
 struct PaperBlossomsClockPrint<Face: InsettableShape>: View {
     enum Placement {
         case card(countdownTrailing: Bool)
@@ -3521,55 +3559,56 @@ struct PaperBlossomsClockPrint<Face: InsettableShape>: View {
             return color == .black ? Color(themeHex: 0x7B444F) : PaperBlossomsColors.stripOchre
         }
         if isWarning {
-            return Color(themeHex: color == .black ? 0x783E34 : 0xEBB093)
+            return Color(themeHex: color == .black ? 0x853925 : 0xFFA078)
         }
-        return Color(themeHex: color == .black ? 0x8B525D : 0xD69A50)
+        return Color(themeHex: color == .black ? 0x985768 : 0xCE8A3A)
     }
 
     var body: some View {
         Canvas { context, size in
-            let width = size.width, height = size.height
-            let pigment = GraphicsContext.Shading.color(ink)
-            func stamp(x: CGFloat, y: CGFloat, radius: CGFloat, angle: Double) {
-                var press = context
-                press.translateBy(x: x * width, y: y * height)
-                press.scaleBy(x: radius, y: radius)
-                press.rotate(by: .degrees(angle))
-                press.fill(paperBlossomsFlower, with: pigment)
-            }
+            let center: CGPoint, diameter: CGFloat
+            let pigment: GraphicsContext.Shading
             switch placement {
             case .card(let countdownTrailing):
-                let radius = min(width * 0.27, height * 0.53)
-                stamp(x: countdownTrailing ? 0.24 : 0.75, y: 0.75, radius: radius, angle: -8)
-                stamp(x: countdownTrailing ? 0.035 : 0.09, y: countdownTrailing ? 0.22 : 0,
-                      radius: radius * 0.57, angle: 15)
+                center = CGPoint(x: size.width * (countdownTrailing ? 0.255 : 0.745), y: size.height * 0.475)
+                diameter = min(size.width * 0.43, size.height * 0.88)
+                // Leave the capture count on quieter paper.
+                pigment = .linearGradient(Gradient(colors: [ink.opacity(0.8), ink.opacity(0.16)]),
+                                          startPoint: CGPoint(x: 0, y: size.height * 0.58),
+                                          endPoint: CGPoint(x: 0, y: size.height * 0.84))
             case .strip:
-                // On a 28 pt Home chip, crop one large bloom between the name and the time.
-                let radius = min(width * 0.19, height * 1.24)
-                stamp(x: 0.44, y: 0.83, radius: radius, angle: 6)
-                stamp(x: 0.23, y: -0.12, radius: radius * 0.47, angle: -14)
+                center = CGPoint(x: size.width * 0.44, y: size.height * 0.55)
+                diameter = min(size.width * 0.4, size.height * 1.55)
+                pigment = .color(ink)
             }
+
+            let rect = CGRect(x: center.x - diameter / 2, y: center.y - diameter / 2,
+                              width: diameter, height: diameter)
+            let cut = StoneOutline.softPlum.path(in: rect)
+            context.clip(to: cut)
+            // The five creases meet at the stone's junction. Ink lifts the
+            // charcoal and darkens the ivory, so reverse density to keep the
+            // upper-left petal lit on both papers, even on mirrored cards.
+            func crease(_ index: Int) -> CGPoint {
+                let angle = CGFloat(2 * index - 1) * .pi / 5
+                return CGPoint(x: center.x + diameter * sin(angle), y: center.y - diameter * cos(angle))
+            }
+            for (index, light) in [0.17, -0.06, -0.18, 0.04, 0.24].enumerated() {
+                var facet = Path()
+                facet.move(to: center)
+                facet.addLine(to: crease(index))
+                facet.addLine(to: crease(index + 1))
+                facet.closeSubpath()
+                context.opacity = 0.7 + (color == .black ? light : -light)
+                context.fill(facet, with: pigment)
+            }
+            context.opacity = 0.22
+            context.stroke(cut, with: pigment, lineWidth: 1.5)
         }
         .clipShape(shape)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
-}
-
-/// The five rounded lobes form one silhouette. Both impressions use the same printing block.
-private let paperBlossomsFlower = Path { path in
-    let valleyX = 0.42 * sin(CGFloat.pi / 5)
-    let valleyY = -0.42 * cos(CGFloat.pi / 5)
-    for petal in 0..<5 {
-        let rotation = CGAffineTransform(rotationAngle: CGFloat(petal) * 2 * .pi / 5)
-        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: x, y: y).applying(rotation)
-        }
-        if petal == 0 { path.move(to: point(-valleyX, valleyY)) }
-        path.addCurve(to: point(0, -1), control1: point(-0.55, -0.75), control2: point(-0.30, -1))
-        path.addCurve(to: point(valleyX, valleyY), control1: point(0.32, -1), control2: point(0.51, -0.72))
-    }
-    path.closeSubpath()
 }
 
 /// The vermilion action can sit over the same pigment in the garden.
@@ -4029,17 +4068,24 @@ extension View {
     /// Public games, Game history): its
     /// surfaces, board and appearance. `ownsWindow` lets a screen that is
     /// leaving keep its look without holding the window's appearance.
-    func surroundTheme(_ theme: SurroundTheme, ownsWindow: Bool = true) -> some View {
-        modifier(GameDetailThemeModifier(theme: theme, ownsWindow: ownsWindow))
+    /// With `setsAppearance` off the theme sets neither light nor dark, not for
+    /// the window either; its board and its ink stay. That is for the content
+    /// of a popover or a sheet that such a screen opens, which looks as its own
+    /// host does: on iOS and iPadOS 26.5 an open popover stays light when a
+    /// theme turns the window dark.
+    func surroundTheme(_ theme: SurroundTheme, ownsWindow: Bool = true, setsAppearance: Bool = true) -> some View {
+        modifier(GameDetailThemeModifier(theme: theme, ownsWindow: ownsWindow, setsAppearance: setsAppearance))
     }
 }
 
 private struct GameDetailThemeModifier: ViewModifier {
     let theme: SurroundTheme
     let ownsWindow: Bool
+    let setsAppearance: Bool
     @Environment(\.colorScheme) private var systemColorScheme
 
     func body(content: Content) -> some View {
+        let appearance = setsAppearance ? theme.colorScheme : nil
         // The window's override also reaches the status bar and the bars,
         // which belong to controllers outside this view; the environment
         // covers the first frame, before it applies. Neither changes the
@@ -4047,11 +4093,11 @@ private struct GameDetailThemeModifier: ViewModifier {
         content
             .environment(\.surroundTheme, theme)
             .environment(\.boardAppearance, theme.board(for: theme.colorScheme ?? systemColorScheme))
-            .environment(\.colorScheme, theme.colorScheme ?? systemColorScheme)
+            .environment(\.colorScheme, appearance ?? systemColorScheme)
             .foregroundColor(theme.usesLightSceneSurfaces ? theme.foreground : nil)
             .modifier(GameDetailLegacyTint(color: (theme.isFlowingInk || theme.usesCustomDetailTint) ? theme.foreground : .accentColor))
-            .toolbarColorScheme(theme.colorScheme, for: .navigationBar, .bottomBar)
-            .background(WindowInterfaceStyle(colorScheme: ownsWindow ? theme.colorScheme : nil))
+            .toolbarColorScheme(appearance, for: .navigationBar, .bottomBar)
+            .background(WindowInterfaceStyle(colorScheme: ownsWindow ? appearance : nil))
     }
 }
 
@@ -4068,7 +4114,7 @@ extension SurroundTheme {
     /// Themes with their own readable ink for unselected toolbar symbols and detail text.
     var usesCustomDetailTint: Bool {
         switch self {
-        case .feltMeadow, .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery: true
+        case .feltMeadow, .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery, .festivalDeck: true
         default: false
         }
     }
@@ -4830,11 +4876,11 @@ struct ThemeStatusBarContrast: View {
         // Older scenes already back their unglazed navigation controls.
         if #unavailable(iOS 26.0), !theme.isFlowingInk { return 0 }
         // Nebula's bright planet sits behind the white battery glyphs.
-        if colorScheme == .dark { return theme == .nebulaPearl ? 0.55 : 0 }
+        if colorScheme == .dark { return theme == .nebulaPearl || theme == .festivalDeck ? 0.55 : 0 }
         return switch theme {
         case .nightGarden: 0.8
         case .flowingInk, .flowingInkJade: 0.85
-        case .rakedGarden, .frostPine, .surroundStudio, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .dahliaNursery: 0.55
+        case .rakedGarden, .frostPine, .surroundStudio, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .dahliaNursery, .festivalDeck: 0.55
         default: 0
         }
     }
@@ -4845,8 +4891,8 @@ struct ThemeStatusBarContrast: View {
         #else
         if !hidden, theme.showsSceneArt, opacity > 0 {
             StatusBarContrastSurface(color: UIColor(theme.pageBackground), opacity: opacity,
-                                     gradesCornerTray: theme == .koiPond || theme == .goldenCrumb || theme == .dahliaNursery,
-                                     keepsLinenClear: theme == .goldenCrumb)
+                                     gradesCornerTray: theme == .koiPond || theme == .goldenCrumb || theme == .dahliaNursery || theme == .festivalDeck,
+                                     wash: theme == .paperBlossoms ? .paper : theme == .goldenCrumb ? .linen : .standard)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -4855,10 +4901,11 @@ struct ThemeStatusBarContrast: View {
 }
 
 private struct StatusBarContrastSurface: UIViewRepresentable {
+    enum Wash { case standard, linen, paper }
     let color: UIColor
     let opacity: CGFloat
     let gradesCornerTray: Bool
-    let keepsLinenClear: Bool
+    let wash: Wash
 
     func makeUIView(context: Context) -> StatusBarContrastView {
         StatusBarContrastView()
@@ -4867,22 +4914,24 @@ private struct StatusBarContrastSurface: UIViewRepresentable {
     func updateUIView(_ view: StatusBarContrastView, context: Context) {
         view.color = color.withAlphaComponent(opacity)
         view.gradesCornerTray = gradesCornerTray
-        view.keepsLinenClear = keepsLinenClear
+        view.wash = wash
         view.setNeedsLayout()
     }
 
     final class StatusBarContrastView: UIView {
         var color: UIColor = .clear
         var gradesCornerTray = false
-        var keepsLinenClear = false
+        var wash = Wash.standard
         private let gradient = CAGradientLayer()
         private let trayLight = CAGradientLayer()
-        private let phoneStatusMask = CAGradientLayer()
+        private let statusMask = CAGradientLayer()
 
         override init(frame: CGRect) {
             super.init(frame: frame)
             isUserInteractionEnabled = false
             layer.addSublayer(gradient)
+            statusMask.startPoint = CGPoint(x: 0, y: 0.5)
+            statusMask.endPoint = CGPoint(x: 1, y: 0.5)
             trayLight.type = .radial
             trayLight.startPoint = CGPoint(x: 0.5, y: 0.5)
             trayLight.endPoint = CGPoint(x: 1, y: 1)
@@ -4954,28 +5003,48 @@ private struct StatusBarContrastSurface: UIViewRepresentable {
                   abs(windowFrame.minY - window.bounds.minY) < 1 else { return }
             let frame = convert(windowFrame, from: window)
             gradient.isHidden = false
-            gradient.frame = CGRect(x: 0, y: frame.minY, width: bounds.width,
-                                    height: frame.height + 18)
-            gradient.colors = [color.cgColor, color.cgColor, color.withAlphaComponent(0).cgColor]
-            // Keep even the shorter iPad status glyphs on stable pigment,
-            // then feather only the lower edge of their margin.
-            gradient.locations = [0, NSNumber(value: Double(max(0, frame.height - 3) / (frame.height + 18))), 1]
-            // Portrait phones with a sensor housing put the time to its left and
-            // indicators to its right. Leave the stitched hem in its own light.
-            if keepsLinenClear, window.traitCollection.userInterfaceIdiom == .phone,
-               window.bounds.height > window.bounds.width, windowFrame.height > 40 {
-                phoneStatusMask.frame = gradient.bounds
-                phoneStatusMask.startPoint = CGPoint(x: 0, y: 0.5)
-                phoneStatusMask.endPoint = CGPoint(x: 1, y: 0.5)
-                let time = UIColor.black.cgColor
-                let icons = UIColor.black.withAlphaComponent(0.4).cgColor
-                let clear = UIColor.clear.cgColor
-                phoneStatusMask.colors = [clear, time, time, clear, clear, icons, icons]
-                phoneStatusMask.locations = [0.10, 0.145, 0.245, 0.38, 0.64, 0.77, 1]
-                gradient.mask = phoneStatusMask
+            let height = frame.height + (wash == .paper ? 36 : 18)
+            gradient.frame = CGRect(x: 0, y: frame.minY, width: bounds.width, height: height)
+            if wash == .paper {
+                // Keep peak contrast behind the glyphs and ease back into the
+                // branch and lantern before the bottom of a tall phone bar.
+                let baseline = frame.height - min(11, frame.height * 0.2)
+                let top: CGFloat = frame.height > 40 ? 0.74 : 1
+                gradient.colors = [top, 1, 0.96, 0.4, 0.08, 0].map {
+                    color.withAlphaComponent(color.cgColor.alpha * $0).cgColor
+                }
+                gradient.locations = [0, frame.height * 0.5, baseline, frame.height + 5, height - 14, height]
+                    .map { NSNumber(value: Double($0 / height)) }
             } else {
-                gradient.mask = nil
+                gradient.colors = [color.cgColor, color.cgColor, color.withAlphaComponent(0).cgColor]
+                // Keep even the shorter iPad status glyphs on stable pigment,
+                // then feather only the lower edge of their margin.
+                gradient.locations = [0, NSNumber(value: Double(max(0, frame.height - 3) / height)), 1]
             }
+            // Leave the garden visible between status groups. The iPad has a
+            // longer date and app name at the leading edge, even in portrait.
+            let idiom = window.traitCollection.userInterfaceIdiom
+            let tallPhone = idiom == .phone && window.bounds.height > window.bounds.width && frame.height > 40
+            let full = UIColor.black.cgColor
+            let faint = UIColor.black.withAlphaComponent(0.4).cgColor
+            let clear = UIColor.clear.cgColor
+            switch wash {
+            case .paper where idiom == .pad && frame.width >= 700:
+                statusMask.colors = [full, full, clear, clear, full, full]
+                statusMask.locations = [0, 290 / frame.width, 0.49, 0.6, 1 - 180 / frame.width, 1]
+                    .map { NSNumber(value: Double($0)) }
+            case .paper where tallPhone:
+                statusMask.colors = [full, full, faint, faint, full, full]
+                statusMask.locations = [0, 0.26, 0.46, 0.54, 0.7, 1]
+            case .linen where tallPhone:
+                statusMask.colors = [clear, full, full, clear, clear, faint, faint]
+                statusMask.locations = [0.10, 0.145, 0.245, 0.38, 0.64, 0.77, 1]
+            default:
+                gradient.mask = nil
+                return
+            }
+            statusMask.frame = gradient.bounds
+            gradient.mask = statusMask
         }
     }
 }
@@ -5024,6 +5093,8 @@ struct GameDetailBackdrop: View {
             SummitMistScene(scheme: colorScheme, boards: sceneBoards)
         case .dahliaNursery:
             DahliaNurseryScene(scheme: colorScheme, boards: sceneBoards)
+        case .festivalDeck:
+            FestivalDeckScene(boards: sceneBoards)
         }
     }
 }
@@ -5273,7 +5344,7 @@ struct WhittledWoodlandControlSurface: View {
     }
 }
 
-/// One overhead photograph fills the viewport without stretching its flowers
+/// One overhead photograph fills the viewport without stretching its stones
 /// or water. The shoreline stays near the top in portrait and the leading
 /// edge in landscape; panel, board and keyboard state never enter the crop.
 struct SakuraStreamSceneLayout: Equatable {
@@ -5281,7 +5352,7 @@ struct SakuraStreamSceneLayout: Equatable {
         case portrait, landscape
 
         var sourceSize: CGSize {
-            self == .portrait ? CGSize(width: 1024, height: 1536) : CGSize(width: 1536, height: 1024)
+            self == .portrait ? CGSize(width: 2064, height: 3096) : CGSize(width: 3096, height: 2064)
         }
 
         var assetName: String {
@@ -5290,7 +5361,7 @@ struct SakuraStreamSceneLayout: Equatable {
 
         // Anchor a shoreline landmark to the same viewport fraction.
         // Aspect-fill then crops excess water rather than enlarging its band
-        // in squarer windows. Center the other axis to retain blossom clusters.
+        // in squarer windows. Center the crop along the bank.
         var cropAnchor: CGPoint {
             self == .portrait ? CGPoint(x: 0.5, y: 0.21) : CGPoint(x: 0.18, y: 0.5)
         }
@@ -5359,8 +5430,8 @@ private struct SakuraStreamSceneContent: View, Equatable {
                 Image(uiImage: image)
                     .resizable()
                     .frame(width: layout.imageFrame.width, height: layout.imageFrame.height)
-                    .saturation(scheme == .dark ? 0.65 : 1)
-                    .colorMultiply(scheme == .dark ? Color(themeHex: 0x786B79) : .white)
+                    .saturation(scheme == .dark ? 0.65 : 0.85)
+                    .colorMultiply(scheme == .dark ? Color(themeHex: 0x786B79) : Color(white: 0.94))
                     .position(x: layout.imageFrame.midX, y: layout.imageFrame.midY)
             }
             // Keep the matched sakura canopies in the shared scene backdrop so
@@ -6050,7 +6121,9 @@ struct SakuraStreamCanopyLayout: Equatable {
         leftCanopy = place(.topLeft, scale: 1.18, outsideX: 0.20 - 0.06 * wide, outsideY: 0.12 + 0.095 * wide)
         canopy = place(.topRight, scale: 1, outsideX: 0.16 - 0.02 * wide, outsideY: 0.09 + 0.14 * wide)
         bottomLeftCanopy = place(.bottomLeft, scale: 1, outsideX: 0.06 + 0.02 * wide, outsideY: 0.05 + 0.03 * wide)
-        bottomRightCanopy = place(.bottomRight, scale: 1.30, outsideX: 0.12 + 0.02 * wide, outsideY: 0.115 + 0.035 * wide)
+        // Tuck the soft foreground bough farther down its stem to leave a
+        // gap between the blossoms above the bottom controls.
+        bottomRightCanopy = place(.bottomRight, scale: 1.30, outsideX: 0.16 + 0.02 * wide, outsideY: 0.155 + 0.035 * wide)
 
         groundBlurRadius = min(16, max(7, shortSide * 0.026))
         blurRadius = min(10, max(5, shortSide * 0.017))
@@ -6502,6 +6575,31 @@ struct GameDetailSceneFoliage: View {
     }
 }
 
+/// Observe the panel layout once, plus the two content-sized corner controls.
+/// Their layout slots can be much wider than the chips actually drawn there.
+struct GameDetailSceneLayout {
+    let bounds: Anchor<CGRect>
+    let panels: [CGRect]
+    let showsBoard: Bool
+
+    /// SwiftUI places slots from the leading edge. Canvas and the measured
+    /// board and control anchors use physical coordinates.
+    static func panelFrames(_ panels: [CGRect], in game: CGRect, direction: LayoutDirection) -> [CGRect] {
+        panels.map { panel in
+            let x = direction == .rightToLeft ? game.maxX - panel.maxX : game.minX + panel.minX
+            return CGRect(origin: CGPoint(x: x, y: game.minY + panel.minY), size: panel.size)
+        }
+    }
+}
+
+extension View {
+    func sceneControlReservation(_ visible: Bool) -> some View {
+        transformAnchorPreference(key: GameDetailForegroundAnchorsKey.self, value: .bounds) { anchors, bounds in
+            if visible { anchors.controlReservations.append(bounds) }
+        }
+    }
+}
+
 /// Resolve all surfaces in the foreground's coordinate space as the game resizes.
 struct GameDetailForegroundAnchors {
     struct Shell {
@@ -6511,8 +6609,8 @@ struct GameDetailForegroundAnchors {
 
     var boards: [BoardSceneShadowAnchor] = []
     var shells: [Shell] = []
-    var pondLayout: KoiPondGameLayout?
-    var pondControlReservations: [Anchor<CGRect>] = []
+    var sceneLayout: GameDetailSceneLayout?
+    var controlReservations: [Anchor<CGRect>] = []
 }
 
 struct GameDetailForegroundAnchorsKey: PreferenceKey {
@@ -6522,8 +6620,8 @@ struct GameDetailForegroundAnchorsKey: PreferenceKey {
         let next = nextValue()
         value.boards.append(contentsOf: next.boards)
         value.shells.append(contentsOf: next.shells)
-        if let layout = next.pondLayout { value.pondLayout = layout }
-        value.pondControlReservations.append(contentsOf: next.pondControlReservations)
+        if let layout = next.sceneLayout { value.sceneLayout = layout }
+        value.controlReservations.append(contentsOf: next.controlReservations)
     }
 }
 

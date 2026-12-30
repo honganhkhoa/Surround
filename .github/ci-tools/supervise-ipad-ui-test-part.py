@@ -28,7 +28,9 @@ appeared during the run; for a query timeout or a lost connection, XCTest
 never reported the app failing to go idle during that test; for a lost
 connection, such a crash report names the process it lost; for a cancelled
 touch, the simulator's own log shows it between that test's start and its
-end. Before the rerun, the simulator must read Booted and `simctl bootstatus`
+end. A separate iPadOS 18 recovery covers only an initial run of launch
+timeouts confirmed by testmanagerd after the failed apps were terminated.
+Before the rerun, the simulator must read Booted and `simctl bootstatus`
 must report its boot finished; a simulator that xcodebuild left shut down is
 booted the same way before its log is read, when a rerun could still follow.
 The step passes when each rerun test passed. A test that a simulator crash
@@ -211,6 +213,25 @@ CORE_SIMULATOR_LOG = "~/Library/Logs/CoreSimulator/CoreSimulator.log"
 REPORT_NAME = re.compile(r"(.+?)-\d{4}-\d\d-\d\d-\d{6}(?:[-.]\d+)?\.ips")
 DEADLINE_EXIT_CODE = 124
 MAX_RERUN_TESTS = 3
+# On iPadOS 18.6 the first eight launches of one step and the first four
+# of two others timed out waiting for XCTest's process assertion. The
+# simulator reported all the stale requests together after teardown.
+MAX_LAUNCH_RERUN_TESTS = 8
+LAUNCH_FAILURE = re.compile(
+    r"Failed to get background assertion for target app with pid ([1-9]\d*): "
+    r"Timed out while acquiring background assertion\.")
+LAUNCH_LOG_PREDICATE = (
+    'process == "testmanagerd" AND (eventMessage BEGINSWITH "Got request for process assertion for pid " '
+    'OR eventMessage BEGINSWITH "Target app was terminated" '
+    'OR eventMessage BEGINSWITH "Error acquiring assertion:" '
+    'OR eventMessage BEGINSWITH "Got reply for process assertion request for pid ")')
+LAUNCH_EVENTS = {
+    "request": re.compile(r"Got request for process assertion for pid (\d+)\."),
+    "terminated": re.compile(r"Target app was terminated; removing process assertion for target app with pid (\d+)\b"),
+    "missing": re.compile(r"Error acquiring assertion: .*RBSAssertionErrorDomain Code=2 "
+                          r'.*Specified target process (\d+) does not exist'),
+    "reply": re.compile(r"Got reply for process assertion request for pid (\d+), success: (YES|NO)\b"),
+}
 REPORT_COPY_LIMIT = 32 * 1024 * 1024
 REPORT_READ_LIMIT = 4 * 1024 * 1024
 # CI's CoreSimulator.log grows about 0.6 MB a minute, almost all of it one
@@ -353,6 +374,141 @@ def lost_connection_pids(summary):
     return lost
 
 
+def has_launch_failure(summary):
+    return any((f.get("failureText") or "").startswith("Failed to get background assertion for target app")
+               for f in summary.get("testFailures") or [])
+
+
+def launch_pids(summary):
+    """One positive PID per failed selector. The result bundle can list them out of launch order."""
+    failures = summary.get("testFailures") or []
+    if (summary.get("result") != "Failed" or not summary.get("passedTests")
+            or not 1 <= len(failures) <= MAX_LAUNCH_RERUN_TESTS or summary.get("failedTests") != len(failures)):
+        return None
+    pids = {}
+    for failure in failures:
+        name = selector_of(failure)
+        match = LAUNCH_FAILURE.fullmatch(failure.get("failureText") or "")
+        if (not name or failure.get("targetName") != "SurroundUITests" or not match
+                or name in pids or match[1] in pids.values()):
+            return None
+        pids[name] = match[1]
+    return pids
+
+
+def recovery_pid(lines, pids):
+    """Verify the first actual launches, skipping tests that never open the app.
+
+    Each failed launch ends at the assertion, before automation setup.
+    XCTest prints the next successful launch's PID when it tears down.
+    """
+    launch = "Launch " + TESTED_BUNDLES[0]
+    terminate = "Terminate " + TESTED_BUNDLES[0] + ":"
+    pending = set(pids)
+    current = None
+    activities = []
+    recovery = None
+    completed = False
+    for line in lines:
+        if recovery:
+            if ": error:" in line:
+                return None
+            if line.startswith("Test Suite 'Selected tests' failed at "):
+                completed = True
+            if completed and line.strip() == "** TEST EXECUTE FAILED **":
+                return recovery
+            continue
+        started = STARTED_TEST_CASE.search(line)
+        if started:
+            if current:
+                return None
+            current = "/".join(started.group(1, 2, 3))
+            activities = []
+        elif ": error:" in line:
+            error = TEST_ERROR.fullmatch(line.rstrip())
+            if not error or current not in pending or "/".join(error.group(1, 2, 3)) != current:
+                return None
+            match = LAUNCH_FAILURE.fullmatch(error[4])
+            if not match or match[1] != pids[current]:
+                return None
+            activities.append("timeout")
+        elif ENDED_TEST_CASE.search(line):
+            ended = TEST_CASE_RESULT.search(line)
+            if not ended or "/".join(ended.group(1, 2, 3)) != current:
+                return None
+            if current in pending:
+                if ended[4] != "failed" or activities != [launch, "timeout", "Tear Down", terminate + pids[current]]:
+                    return None
+                pending.remove(current)
+            elif activities:
+                if (pending or current in pids or ended[4] != "passed" or len(activities) != 4
+                        or activities[:3] != [launch, "Setting up automation session", "Tear Down"]):
+                    return None
+                pid = activities[3].removeprefix(terminate)
+                if not re.fullmatch(r"[1-9]\d*", pid) or pid in pids.values():
+                    return None
+                recovery = pid
+            current = None
+        else:
+            activity = ACTIVITY.match(line)
+            if activity and activity[1] == launch:
+                if not current or activities:
+                    return None
+                activities.append(launch)
+            elif activity and activities and (current in pending or activity[1].startswith(terminate)
+                                             or activity[1] in ("Setting up automation session", "Tear Down")):
+                activities.append(activity[1])
+    return None
+
+
+def launch_recovered(lines, pids, recovery):
+    """Require delayed target-missing errors from the same daemon, then a successful Surround assertion."""
+    events = {pid: [] for pid in (*pids.values(), recovery)}
+    daemon = None
+    count = 0
+    finished = False
+    for line in lines:
+        if finished:
+            return False
+        if not line.startswith("{"):
+            continue  # log's filter notice or simctl's getpwuid_r note
+        entry = json.loads(line)
+        if "finished" in entry:
+            if entry != {"count": count, "finished": 1}:
+                return False
+            finished = True
+            continue
+        count += 1
+        message = entry["eventMessage"]
+        for kind, pattern in LAUNCH_EVENTS.items():
+            match = pattern.match(message)
+            if not match or match[1] not in events:
+                continue
+            process = entry.get("processID")
+            if (not process or (daemon and daemon != process)
+                    or not entry.get("processImagePath", "").endswith("/testmanagerd")
+                    or (kind == "reply" and match[2] != "YES")):
+                return False
+            daemon = process
+            events[match[1]].append((kind, log_timestamp(entry["timestamp"])))
+    if not finished:
+        return False
+    latest_exit = latest_error = 0
+    for pid in pids.values():
+        records = events[pid]
+        if [kind for kind, _ in records] != ["request", "terminated", "missing"]:
+            return False
+        start, gone, error = (when for _, when in records)
+        if gone - start < 10 or error <= gone:
+            return False
+        latest_exit = max(latest_exit, gone)
+        latest_error = max(latest_error, error)
+    # The next request can already be waiting when the backlog clears.
+    records = events[recovery]
+    return ([kind for kind, _ in records] in (["request", "reply"], ["request", "reply", "terminated"])
+            and latest_exit <= records[0][1] <= records[1][1] and records[1][1] >= latest_error)
+
+
 def tests_needing_touch_evidence(summary, tap_timeouts=None):
     """The failed tests whose failure text alone does not identify a cause."""
     return sorted({selector_of(failure) for failure in summary.get("testFailures") or []
@@ -366,8 +522,15 @@ def rerun_candidates(summary, cancelled=(), unread=None, tap_timeouts=None, dism
     touch. A late release can explain only a single matching assertion.
     Otherwise return (None, reason). `unread` says why the simulator's
     log was not read: a failure whose text names no cause then ends the reason
-    with it, since the log could not say whether a touch was cancelled."""
+    with it, since the log could not say whether a touch was cancelled.
+    Launch assertion timeouts qualify separately, only as a group. The
+    decision also requires the console and testmanagerd evidence."""
     failures = summary.get("testFailures") or []
+    if has_launch_failure(summary):
+        pids = launch_pids(summary)
+        if not pids:
+            return None, "expected only distinct launch assertion timeouts for up to eight tests"
+        return {test: {"launchAssertion"} for test in pids}, None
     if not failures:
         return None, "the result bundle records no test failure"
     if dismissals:
@@ -406,6 +569,10 @@ def rerun_seconds(tests, durations, min_rerun):
     is cut short, so a rerun with a crash or an unknown duration needs at least
     `min_rerun`.
     """
+    # Failing at launch measures none of the test body. The same four
+    # tests took 351 s in a passing run. Reserve 100 s per test on average.
+    if any("launchAssertion" in causes for causes in tests.values()):
+        return max(min_rerun, RERUN_OVERHEAD_SECONDS + 100 * len(tests))
     timed_out = [test for test, causes in tests.items() if "crash" not in causes]
     needed = RERUN_OVERHEAD_SECONDS + sum(durations.get(test, 0) for test in timed_out) if timed_out else 0
     if len(timed_out) < len(tests) or any(test not in durations for test in timed_out):
@@ -815,6 +982,10 @@ def rerun_decision(attempt, summary, summary_error, reports, recovered, remainin
     reason = crash_report_reason(tests, summary, reports, attempt)
     if reason:
         return None, reason
+    if any("launchAssertion" in causes for causes in tests.values()):
+        evidence = attempt.get("launchAssertions") or {}
+        if not evidence.get("confirmed") or evidence.get("pids") != launch_pids(summary):
+            return None, evidence.get("reason") or "no confirmed launch assertion recovery"
     if (any("crash" in causes for causes in tests.values()) and not recovered
             and not any(report["process"] == SIMULATOR_CRASH_PROCESS for report in reports)):
         return None, "no SimRenderServer crash report or rendering-service recovery appeared"
@@ -873,7 +1044,10 @@ OWN_GAME_CHECKPOINT = re.compile(
     r"^\[OwnGameFreezeRegression\] cycle=(?P<cycle>\d+/\d+) phase=(?P<phase>\S+) "
     r"orientation=(?P<orientation>\d+) state=(?P<state>\w+)\b")
 QUERY_RETRY = re.compile(r" \(retry \d+\)$")
-QUIET_SECONDS = {"appIdleWait": 20, "touchConfirmation": 4, "ownGameQuery": 10}
+ORIENTATION_START = "Setting device orientation to "
+ORIENTATION_NOTES = ("Device orientation changed to ", "Interface orientation changed to ")
+INTERRUPTION_CHECK = "Check for interrupting elements affecting "
+QUIET_SECONDS = {"appIdleWait": 20, "touchConfirmation": 4, "ownGameQuery": 10, "springBoardFocus": 30}
 APP_STALLS = ("appIdleWait", "ownGameQuery")
 # In the popover's failures (December 4 and 5, 2026) SpringBoard went silent
 # for 2.5 to 3.7 s at a drag's first move, its event queue overflowed, and
@@ -894,7 +1068,7 @@ DROP_WATCH_STREAM_SECONDS = 60
 DROP_BURST_SECONDS = 10
 DROP_WATCH_FAILURE_LIMIT = 5
 STACK_CAPTURE_LIMITS = {"appIdleWait": 3, "touchConfirmation": 6, "droppedEvents": 3, "ownGameQuery": 3,
-                        "keyboardIdleWait": 1}
+                        "keyboardIdleWait": 1, "springBoardFocus": 2}
 # In run 429 three earlier queries could have used the whole budget before
 # Game Detail stalled. Leave room for either it or the second game's button.
 PRIORITY_QUERY_IDS = ('"game.detail.26268398"', '"game.activeGames.entry.26268399"')
@@ -903,7 +1077,8 @@ OTHER_QUERY_LIMIT = 2
 # events on to backboardd: in the preflight's failure of PR run 47371086726
 # (December 5, 2026) it logged the event 7.3 s after XCTest began it.
 CAPTURE_ROLES = {"appIdleWait": ("app",), "touchConfirmation": ("backboardd", "SpringBoard", "testmanagerd"),
-                 "droppedEvents": ("SpringBoard", "app"), "ownGameQuery": ("app",)}
+                 "droppedEvents": ("SpringBoard", "app"), "ownGameQuery": ("app",),
+                 "springBoardFocus": ("SpringBoard",)}
 # Each round samples for SAMPLE_SECONDS, and the rounds start
 # SAMPLE_PERIOD_SECONDS apart, each on its own time: a round never waits for
 # the one before it to read its symbols. They count from the first, which
@@ -920,7 +1095,8 @@ CAPTURE_ROLES = {"appIdleWait": ("app",), "touchConfirmation": ("backboardd", "S
 # first hosted run both iOS 26.5 idle-wait captures that sampled began their
 # first round 3.3 to 4.2 s after their wait had ended, after job lists of 4.4
 # and 9.6 s.
-CAPTURE_ROUNDS = {"appIdleWait": 3, "touchConfirmation": 3, "droppedEvents": 1, "ownGameQuery": 1}
+CAPTURE_ROUNDS = {"appIdleWait": 3, "touchConfirmation": 3, "droppedEvents": 1, "ownGameQuery": 1,
+                  "springBoardFocus": 1}
 SAMPLE_PERIOD_SECONDS = 5
 SAMPLE_SECONDS = 2
 # `sample` suspends the process at each of its samples, 10 ms apart, takes
@@ -1085,6 +1261,12 @@ ANIMATION_COUNT_LINES = (("launches", "Correcting XCTest's count of running anim
 # have been enough.
 STEP_LOG_PREDICATE = "({}) OR ({}) OR ({}) OR ({})".format(
     PACE_PREDICATE, MINUTE_TICK_PREDICATE, TOUCH_LOG_PREDICATE, ANIMATION_COUNT_PREDICATE)
+# A player search can stay in "Searching…" while every XCTest query
+# completes promptly. Include these events without requiring an idle wait.
+MESSAGES_SEARCH_PREDICATE = (
+    'process == "Surround" AND ('
+    '(subsystem == "com.honganhkhoa.Surround" AND category == "KeyboardInvestigation") OR '
+    '(subsystem == "com.apple.SwiftUI" AND eventMessage CONTAINS "SearchIdentity"))')
 TOUCHES_LISTED = 20
 # SpringBoard's own lines, read once a step has failed, for each failed test
 # in which a touch went down, to find SpringBoard's longest silence inside
@@ -1572,6 +1754,18 @@ def is_priority_query(activity):
 
 
 def simulator_app_process(simulator, pid=None):
+    app = re.compile(r"/.*/CoreSimulator/Devices/" + re.escape(simulator.upper())
+                     + r"/data/Containers/Bundle/Application/" + UUID_PATTERN + r"/Surround\.app/Surround")
+    return process_identity(app, pid)
+
+
+def springboard_process(pid):
+    # Only look up a PID named by this simulator's launchctl. All booted
+    # devices on a given runtime use the same SpringBoard binary.
+    return process_identity(re.compile(r"/.*/System/Library/CoreServices/SpringBoard\.app/SpringBoard"), pid)
+
+
+def process_identity(executable, pid):
     """Return the private process identity, a public outcome and elapsed seconds.
 
     Simulator apps are host processes. Read executable names, never arguments,
@@ -1592,12 +1786,12 @@ def simulator_app_process(simulator, pid=None):
         return result("timeout")
     except (OSError, subprocess.SubprocessError):
         return result("error")
-    app = re.compile(r"/.*/CoreSimulator/Devices/" + re.escape(simulator.upper())
-                     + r"/data/Containers/Bundle/Application/" + UUID_PATTERN + r"/Surround\.app/Surround")
     found = None
     for line in listing.stdout.splitlines():
         fields = line.split(None, 6)
-        if len(fields) != 7 or not fields[0].isdigit() or not app.fullmatch(fields[-1]):
+        if len(fields) != 7 or not fields[0].isdigit() or not executable.fullmatch(fields[-1]):
+            continue
+        if pid is not None and int(fields[0]) != pid:
             continue
         if found is not None or int(fields[0]) <= 0:
             return result("ambiguous")
@@ -1609,8 +1803,10 @@ class StackCaptures:
     """Samples the processes a stalled activity waits on, off the console
     thread. Only the first keyboard capture can overlap a regular capture."""
 
-    def __init__(self, simulator, output, stop, period=SAMPLE_PERIOD_SECONDS):
+    def __init__(self, simulator, output, stop, period=SAMPLE_PERIOD_SECONDS, watch_springboard_focus=False):
         self.simulator, self.output, self.stop, self.period = simulator, output, stop, period
+        self.watch_springboard_focus = watch_springboard_focus
+        self.springboard = None
         # One ordinary capture, the first keyboard capture and its notice.
         # The notice and process discovery must never wait for each other.
         self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=3)
@@ -1734,11 +1930,23 @@ class StackCaptures:
         info.update(source="launchctl", reason="unverified" if candidate else "no candidate")
         return self.jobs(directory, record)
 
+    def focus_jobs(self, directory, record, still):
+        # On these loaded simulators a new launchctl can take the rest of
+        # the wait. Recheck the probe's PID, start time and executable first.
+        candidate = self.springboard
+        if candidate and still():
+            current, outcome, seconds = springboard_process(candidate[0])
+            record["verificationSeconds"] = seconds
+            record["verification"] = "matched" if current == candidate else "mismatch" if current else outcome
+            if current == candidate:
+                return {"SpringBoard": candidate[0]}
+        return self.jobs(directory, record) if still() else {}
+
     def release_query_slot(self, record):
         # Keep the discovery record, but no sample used these slots.
         with self.lock:
-            self.counts["ownGameQuery"] -= 1
-            if not is_priority_query(record["activity"]):
+            self.counts[record["kind"]] -= 1
+            if record["kind"] == "ownGameQuery" and not is_priority_query(record["activity"]):
                 self.other_queries -= 1
 
     def capture(self, kind, directory, record, still, requested, keyboard=False, query_app=None):
@@ -1752,6 +1960,8 @@ class StackCaptures:
             if kind == "ownGameQuery" and query_app is not None:
                 record["discoveryDelaySeconds"] = round(time.monotonic() - requested, 3)
                 pids = self.query_jobs(directory, record, query_app, still)
+            elif kind == "springBoardFocus":
+                pids = self.focus_jobs(directory, record, still)
             else:
                 pids = self.jobs(directory, record)
             record["pids"] = pids
@@ -1759,7 +1969,7 @@ class StackCaptures:
             if not roles:
                 if "launchctl" in record:
                     record["error"] = missing_jobs(record["launchctl"], CAPTURE_ROLES[kind])
-                if kind == "ownGameQuery":
+                if kind in ("ownGameQuery", "springBoardFocus"):
                     record["rounds"] = []
                     if not still():
                         record["activityEndedBeforeRound"] = 1
@@ -1777,7 +1987,7 @@ class StackCaptures:
                     if number > 1 and self.stop.wait(max(0, started + (number - 1) * self.period - time.monotonic())):
                         break
                     # A wait or query can end during process discovery. Check even the first round.
-                    if kind in APP_STALLS and not still():
+                    if (kind in APP_STALLS or kind == "springBoardFocus") and not still():
                         record["activityEndedBeforeRound"] = number
                         break
                     taken = {"atUTC": utc_stamp()}
@@ -1786,8 +1996,13 @@ class StackCaptures:
                     elif kind == "touchConfirmation":
                         taken["activityStillLatest"] = still()
                     record["rounds"].append(taken)
+                    # Background symbol reads timed out in all three affected
+                    # jobs. Take one second on SpringBoard alone. The daemon's
+                    # log already records its request and the eventual reply.
+                    options = ({"seconds": 1, "background": False} if kind == "springBoardFocus"
+                               else {"background": not keyboard})
                     submitted.append((taken, {role: pool.submit(self.sample, pids[role], directory / "{}-{}.txt".format(
-                        role, number), background=not keyboard) for role in roles}))
+                        role, number), **options) for role in roles}))
                 for taken, futures in submitted:
                     samples = {role: future.result() for role, future in futures.items()}
                     if kind in APP_STALLS:
@@ -1797,7 +2012,7 @@ class StackCaptures:
         except Exception as error:  # A capture never ends the step.
             record["error"] = "{}: {}".format(type(error).__name__, error)
         finally:
-            if kind == "ownGameQuery" and not record.get("rounds"):
+            if kind in ("ownGameQuery", "springBoardFocus") and not record.get("rounds"):
                 self.release_query_slot(record)
             if notice is not None:
                 record["keyboardSnapshot"] = notice.result()
@@ -1822,6 +2037,8 @@ class StackCaptures:
             directory = self.output / "stacks" / "probe"
             directory.mkdir(parents=True)
             pids = record["pids"] = self.jobs(directory, record, PROBE_LAUNCHCTL_LIMIT_SECONDS)
+            if self.watch_springboard_focus and "SpringBoard" in pids:
+                self.springboard, record["springBoardIdentity"], _ = springboard_process(pids["SpringBoard"])
             if PROBE_ROLE not in pids:
                 stopped = (record["launchctl"].get("error") or "").startswith("stopped")
                 record.update(outcome="stopped" if stopped else "noProcess",
@@ -1892,8 +2109,9 @@ class StallWatch:
     "start", "end" (epoch seconds), "endedWith" (the line that ended it)}."""
 
     def __init__(self, request, scale=1, idle_waits=None, watch_own_game_queries=False, watch_keyboard_idle=None,
-                 prepare_query_app=None):
+                 prepare_query_app=None, watch_springboard_focus=False):
         self.request = request
+        self.watch_springboard_focus = watch_springboard_focus
         self.watch_own_game_queries = watch_own_game_queries
         self.prepare_query_app = prepare_query_app
         self.watch_keyboard_idle = watch_keyboard_idle
@@ -1925,6 +2143,12 @@ class StallWatch:
                 self.test_started = wall_time(now)
         elif activity:
             description = activity.group(1)
+            # Changing orientation reports progress even while XCTest is
+            # still asking SpringBoard which apps have focus (run 514).
+            if (self.activity and self.activity["kind"] == "springBoardFocus"
+                    and self.activity["description"].startswith(ORIENTATION_START)
+                    and description.startswith(ORIENTATION_NOTES)):
+                return
             # XCTest can retry while the app is still evaluating the first request.
             # Keep the original timer and pending capture only for that exact query.
             if (self.activity and self.activity["kind"] == "ownGameQuery"
@@ -1933,6 +2157,8 @@ class StallWatch:
                 return
             self.close(now, description[:200])
             kind = {APP_IDLE_WAIT: "appIdleWait", SYNTHESIZE_EVENT: "touchConfirmation"}.get(description)
+            if self.watch_springboard_focus and description.startswith((ORIENTATION_START, INTERRUPTION_CHECK)):
+                kind = "springBoardFocus"
             self.activity = {"description": description, "since": now, "kind": kind, "asked": False}
             # A slow launch can use up the snapshot before Messages opens.
             if self.test and self.test == self.watch_keyboard_idle and PLAYER_SEARCH_FIELD in description:
@@ -1946,6 +2172,8 @@ class StallWatch:
                     if self.prepare_query_app and self.query_app is None:
                         self.query_app = self.prepare_query_app()
                     self.activity.update(kind="ownGameQuery", checkpoint=self.checkpoint)
+        elif (self.activity or {}).get("kind") == "springBoardFocus" and ": error: -[" in text:
+            self.close(now, text)
         elif self.watch_own_game_queries and self.test == OWN_GAME_TEST:
             checkpoint = OWN_GAME_CHECKPOINT.match(text)
             if (checkpoint or ": error: -[" in text) and (self.activity or {}).get("kind") == "ownGameQuery":
@@ -2523,8 +2751,12 @@ def read_step_log(simulator, since, windows, output, limit, stopped):
     at its limit records its size and its last whole entry, which shows how far
     it got."""
     seconds, begun = time.time() - since, utc_stamp()
+    predicate = STEP_LOG_PREDICATE
+    if any("/MessagesNavigationUITests/" in window["test"] and window["outcome"] == "failed"
+           for window in windows):
+        predicate += " OR (" + MESSAGES_SEARCH_PREDICATE + ")"
     command = ["xcrun", "simctl", "spawn", simulator, "log", "show", "--start", "@{}".format(int(since)),
-               "--signpost", "--style", "ndjson", "--predicate", STEP_LOG_PREDICATE]
+               "--signpost", "--style", "ndjson", "--predicate", predicate]
     query = collect(command, output, limit, stopped)
     query.update(startedAtUTC=begun, limitSeconds=round(limit, 1), logSeconds=round(seconds, 1))
     record = {"query": query}
@@ -2948,16 +3180,20 @@ def bounded_tool(command, output, timeout):
     return record
 
 
-def listed_state(listing, simulator):
-    """The device's state in what `simctl list devices --json` printed, or None when it is not there."""
+def listed_device(listing, simulator):
+    """Runtime identifier and device record from the simulator inventory."""
     try:
-        for devices in (json.loads(listing).get("devices") or {}).values():
+        for runtime, devices in (json.loads(listing).get("devices") or {}).items():
             for device in devices:
                 if str(device.get("udid", "")).upper() == simulator.upper():
-                    return device.get("state")
+                    return runtime, device
     except (ValueError, AttributeError, TypeError):
         pass
-    return None
+    return "", {}
+
+
+def listed_state(listing, simulator):
+    return listed_device(listing, simulator)[1].get("state")
 
 
 def simulator_state(simulator):
@@ -3088,6 +3324,8 @@ def crash_summary(reports):
 
 
 def cause_summary(causes, reports):
+    if "launchAssertion" in causes:
+        return "XCTest timed out acquiring the app's launch assertion"
     ended = "lostConnection" in causes or any(xctest_ended_app(report) for report in reports)
     parts = ([crash_summary(reports)] if "crash" in causes else []) + (
         ["a UI query timed out"] if "queryTimeout" in causes else []) + (
@@ -3106,6 +3344,8 @@ def cause_title(causes):
         return "Simulator crash"
     if "queryTimeout" in causes:
         return "UI query timeout"
+    if "launchAssertion" in causes:
+        return "Launch assertion timeout"
     return "App ended by XCTest" if "lostConnection" in causes else "Cancelled touch"
 
 
@@ -3116,6 +3356,8 @@ def cause_phrase(causes):
         return "a simulator crash"
     if "queryTimeout" in causes:
         return "a UI query timeout"
+    if "launchAssertion" in causes:
+        return "a launch assertion timeout"
     return "XCTest's own code ended the app" if "lostConnection" in causes else "a touch the simulator cancelled"
 
 
@@ -3135,6 +3377,8 @@ def touch_evidence(supervisor, args, summary, attempt, output, status, rerun_wit
     status["cancelledTouches"] = None
     if summary is None or attempt["externalSignal"] or attempt["stoppedAtDeadline"]:
         return {}, None
+    if has_launch_failure(summary):
+        return {}, None  # A touch cannot explain a failure before automation setup.
     tap_timeouts = attempt.get("tapQueryTimeouts")
     starts = {test: attempt["failedTestStarts"][test] for test in tests_needing_touch_evidence(summary, tap_timeouts)
               if test in attempt["failedTestStarts"]}
@@ -3182,6 +3426,53 @@ def touch_evidence(supervisor, args, summary, attempt, output, status, rerun_wit
         record["notRead"] = failure
     status["cancelledTouches"] = record
     return cancelled, UNREAD_TOUCH_LOG + failure if failure else None
+
+
+def launch_evidence(supervisor, args, attempt, pids, output, status):
+    """Only query the simulator when a complete initial burst could be retried."""
+    record = {"pids": pids, "confirmed": False}
+    attempt["launchAssertions"] = record
+    if (attempt["exitCode"] != 65 or attempt["externalSignal"] or attempt["stoppedAtDeadline"]
+            or any(attempt["consoleMarkers"].values()) or any(t["outcome"] is None for t in attempt["tests"])
+            or sorted(t["test"] for t in attempt["tests"] if t["outcome"] == "failed") != sorted(pids)
+            or set(attempt["failedTestStarts"]) != set(pids) or set(attempt["failedTestSeconds"]) != set(pids)
+            or set(pids).intersection(attempt["appNotIdle"])
+            or any(is_tested_process(r) for r in status["crashReports"])):
+        record["reason"] = "the failed launches do not account for a complete, crash-free attempt"
+        return
+    try:
+        runtime, device = listed_device((output / "simctl-devices.json").read_bytes(), args.simulator)
+        if (status["simulatorDevices"].get("exitCode") != 0 or device.get("state") != "Booted"
+                or not runtime.startswith("com.apple.CoreSimulator.SimRuntime.iOS-18-")
+                or not device.get("deviceTypeIdentifier", "").startswith("com.apple.CoreSimulator.SimDeviceType.iPad-")):
+            record["reason"] = "launch recovery requires a booted iPadOS 18 simulator"
+            return
+        with (output / "console.log").open(errors="replace") as lines:
+            recovery = recovery_pid(lines, pids)
+        if not recovery:
+            record["reason"] = "the console does not confirm initial launch failures followed by a passing launch"
+            return
+        record["recoveryPID"] = recovery
+        needed = rerun_seconds({test: {"launchAssertion"} for test in pids}, {}, args.min_rerun_seconds)
+        limit = min(60, supervisor.remaining() - needed)
+        if limit <= 0 or supervisor.external_signals:
+            record["reason"] = "no time left to verify the launch assertions and rerun the tests"
+            return
+        path = output / "simulator-launch-log.ndjson"
+        since = int(min(attempt["failedTestStarts"].values())) - 2
+        read = bounded_tool(["xcrun", "simctl", "spawn", args.simulator, "log", "show",
+                             "--start", "@{}".format(since), "--style", "ndjson",
+                             "--predicate", LAUNCH_LOG_PREDICATE], path, limit)
+        record.update(read)
+        if read.get("exitCode") != 0:
+            record["reason"] = "could not read testmanagerd's launch assertions"
+            return
+        with path.open() as lines:
+            record["confirmed"] = launch_recovered(lines, pids, recovery)
+        if not record["confirmed"]:
+            record["reason"] = "testmanagerd did not confirm the delayed assertions and recovery"
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        record["reason"] = "could not verify the launch assertions: " + str(error)
 
 
 def collect_crash_evidence(args, report_dirs, since, output, prefix, status):
@@ -3235,6 +3526,8 @@ def collect_failure(supervisor, args, bundle, attempt, report_dirs, since, statu
         ["xcrun", "simctl", "list", "devices", "--json"], output / "simctl-devices.json", 15)
     status["crashReports"] = reports
     status["coreSimulatorRecovery"] = recovered
+    if summary and (pids := launch_pids(summary)):
+        launch_evidence(supervisor, args, attempt, pids, output, status)
 
     def rerun_with(cancelled, unread=None, dismissals=None):
         """The decision when the log names a touch in each `cancelled` test, and the seconds left."""
@@ -3354,14 +3647,16 @@ def run(args):
     # host tool also stops by itself after the step's longest possible run.
     host = HostSampler(output, args.deadline_seconds + args.interrupt_grace_seconds
                        + args.terminate_grace_seconds + 600)
-    captures = StackCaptures(args.simulator, output, threading.Event(), SAMPLE_PERIOD_SECONDS * args.stall_scale)
+    captures = StackCaptures(args.simulator, output, threading.Event(), SAMPLE_PERIOD_SECONDS * args.stall_scale,
+                             watch_springboard_focus=args.watch_springboard_focus)
     drops = DropWatch(args.simulator, output, captures.request,
                       lambda: getattr(supervisor.watch, "test", None)) if args.watch_dropped_events else None
     idle_waits = []  # The stall watch's, kept should the watch fail.
     try:
         host.start()
         supervisor.watch = StallWatch(captures.request, args.stall_scale, idle_waits, args.watch_own_game_queries,
-                                      args.watch_keyboard_idle, captures.prepare_query_app)
+                                      args.watch_keyboard_idle, captures.prepare_query_app,
+                                      watch_springboard_focus=args.watch_springboard_focus)
         status["stackProbe"] = stack_probe(captures)
         if drops is not None:
             drops.start()
@@ -3440,7 +3735,11 @@ def run(args):
         ended = {entry["test"]: entry["outcome"] for entry in rerun["tests"]}
         skipped = [test for test in tests if tests[test] == {"crash"} and ended.get(test) == "skipped"]
         passed = (rerun_summary or {}).get("passedTests") or 0
+        # An unrelated passing test must not stand in for a missing launch selector.
+        launches_passed = ("launchAssertion" not in causes or
+                           (passed == len(tests) and all(ended.get(test) == "passed" for test in tests)))
         if (rerun["exitCode"] == 0 and not rerun["stoppedAtDeadline"] and not supervisor.external_signals
+                and launches_passed
                 and rerun_summary is not None and rerun_summary.get("failedTests") == 0
                 and all(ended.get(test) == "passed" for test in tests if "lateRelease" in tests[test])
                 and passed + len(skipped) >= len(tests)):
@@ -3538,8 +3837,11 @@ def main():
                         help="Seconds the simulator's log may take to say which touches it cancelled")
     parser.add_argument("--stall-scale", type=float, default=1,
                         help="Scales the quiet times after which stacks are sampled (20 s for the app's idle "
-                             "wait, 4 s for a synthesized event, 10 s for an own-game query) and the time "
+                             "wait, 4 s for a synthesized event, 10 s for an own-game query, "
+                             "30 s for orientation or interruption checks) and the time "
                              "between their rounds")
+    parser.add_argument("--watch-springboard-focus", action="store_true",
+                        help="Sample SpringBoard during slow orientation changes and interruption checks")
     parser.add_argument("--watch-own-game-queries", action="store_true",
                         help="Sample the app during slow existence checks and Find queries in the iPad own-game test")
     parser.add_argument("--watch-keyboard-idle", metavar="TARGET/CLASS/METHOD",

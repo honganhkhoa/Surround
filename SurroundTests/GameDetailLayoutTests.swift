@@ -986,6 +986,43 @@ final class GameDetailLayoutTests: XCTestCase {
         XCTAssertFalse(plan(size, compact: true, usesVerticalToolbar: true).horizontalActionsInColumn)
     }
 
+    func testFestivalDeckFollowsThePlayingFaceInEachDuoLayout() {
+        // The scene includes the vertical toolbar's space. The layout plan
+        // receives the remaining area until Zen reclaims the whole screen.
+        let poses: [(size: CGSize, viewport: CGSize, compact: Bool, fold: CGRect?)] = [
+            (CGSize(width: 382, height: 644), CGSize(width: 466, height: 678), true, nil),
+            (CGSize(width: 594, height: 466), CGSize(width: 678, height: 466), true, nil),
+            (CGSize(width: 887, height: 621), CGSize(width: 951, height: 669), false,
+             CGRect(x: 445, y: 0, width: 12, height: 621)),
+            (CGSize(width: 669, height: 893), CGSize(width: 669, height: 951), false,
+             CGRect(x: 0, y: 436, width: 669, height: 40)),
+            // Open tall with its navigation bar and home indicator leaves
+            // room for the 575 pt board observed in Play.
+            (CGSize(width: 669, height: 835), CGSize(width: 669, height: 951), false, nil),
+            (CGSize(width: 867, height: 611), CGSize(width: 951, height: 669), false, nil)
+        ]
+        for (size, viewport, compact, fold) in poses {
+            for mode in ["play", "chat", "analyze", "zen"] {
+                let zen = mode == "zen"
+                let layout = plan(zen && fold == nil ? viewport : size, compact: compact, zen: zen,
+                                  analyze: mode == "analyze", chat: mode == "chat",
+                                  composerHeight: mode == "chat" ? 50 : 0,
+                                  division: fold, usesVerticalToolbar: size.width < viewport.width)
+                let face = layout[.board]
+                let detailed = usesDetailedStoneRendering(at: face.width / 19)
+                let scene = FestivalDeckSceneLayout(size: viewport, boards: [
+                    BoardSceneShadowRegion(bounds: face, isDetailed: detailed)
+                ])
+                XCTAssertEqual(scene.face, face, "\(mode), \(size)")
+                if let fold { XCTAssertFalse(face.intersects(fold), "\(mode), \(size)") }
+                // Open portrait Zen leaves 24 pt for the rails on each
+                // side. Only Closed portrait reaches both screen edges.
+                let fullWidth = zen && compact && viewport.height > viewport.width
+                XCTAssertEqual(scene.spansWidth, fullWidth, "\(mode), \(size)")
+            }
+        }
+    }
+
     func testBookBoardAvoidsVerticalAndHorizontalDivision() {
         for (size, division) in [
             (CGSize(width: 1100, height: 730), CGRect(x: 540, y: 0, width: 20, height: 730)),

@@ -112,7 +112,15 @@ private struct GameControlGlass<Surface: Shape>: ViewModifier {
 
     @ViewBuilder
     private func face(_ content: Content) -> some View {
-        if theme.isFlowingInk || theme == .paperBlossoms || theme == .whittledWoodland {
+        if theme == .festivalDeck {
+            let side: StoneColor = prominent ? .black : .white
+            content
+                .background(prominent ? prominentFill : theme.clockSolidSurface(side), in: shape)
+                .overlay {
+                    shape.stroke(theme.identityChipBorder(side), lineWidth: contrast == .increased ? 2 : 1)
+                        .allowsHitTesting(false)
+                }
+        } else if theme.isFlowingInk || theme == .paperBlossoms || theme == .whittledWoodland {
             // Matte controls keep their pigment independent of scenery.
             content
                 .background(prominent ? prominentFill : theme.panel, in: shape)
@@ -165,6 +173,7 @@ private struct GameMainActionStyle: ButtonStyle {
     // The button's own state: Pass, Submit move and Accept while actions are
     // blocked or the socket is down. The sending spinner is not a button.
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.surroundTheme) private var theme
 
     func makeBody(configuration: Configuration) -> some View {
         // One view structure for the row and the column: a branch here gave
@@ -183,7 +192,7 @@ private struct GameMainActionStyle: ButtonStyle {
             .fixedSize(horizontal: false, vertical: horizontal)
             .frame(maxWidth: .infinity, maxHeight: horizontal ? nil : .infinity)
             .frame(minHeight: horizontal ? minimumHeight : nil)
-            .foregroundStyle(.white)
+            .foregroundStyle(theme == .festivalDeck && isEnabled ? theme.identityForeground(.black) : .white)
             .contentShape(Capsule())
             .modifier(GameControlGlass(shape: Capsule(), prominent: true, disabled: !isEnabled))
             .opacity(configuration.isPressed ? 0.7 : 1)
@@ -410,6 +419,7 @@ struct GameControlRow: View {
     }
 
     private var moreForeground: Color {
+        if theme == .festivalDeck { return theme.identityForeground(.white) }
         if theme.isFlowingInk || theme == .paperBlossoms || theme == .whittledWoodland { return theme.homeActionForeground }
         guard theme == .nightGarden || theme == .christmasKeepsakes || theme == .sakuraStream || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb || theme == .summitMist || theme == .dahliaNursery else {
             return theme == .feltMeadow ? theme.foreground : .accentColor

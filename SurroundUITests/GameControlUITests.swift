@@ -828,16 +828,16 @@ final class GameControlUITests: SurroundJourneyUITestCase {
     }
 
     /// At accessibility sizes the bar gives a custom item the Large Content
-    /// Viewer, whose touch and hold shows an enlarged copy and turns the
-    /// release into a tap, which on the chip switches games. The control
-    /// takes the viewer off: a hold opens the popover and the game stays,
-    /// in the bottom bar and the landscape top bar on a phone, and in the
-    /// wide top bar on an iPad.
+    /// Viewer, whose touch and hold shows an enlarged copy, so the popover
+    /// opens only as the finger lifts on the item. The control takes the
+    /// viewer off: a hold opens the popover while the finger still rests, and
+    /// the game stays, in the bottom bar and the landscape top bar on a
+    /// phone, and in the wide top bar on an iPad.
     func testAtTheLargestTextSizeAHoldOpensThePopover() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("The Mac's native item takes no hold.")
         #else
-        let app = launchLiveBanner(largestText)
+        let app = launchLiveBanner(largestText, language: "en")
         defer { XCUIDevice.shared.orientation = preferredOrientation }
         openTheGameFromHome(in: app)
         assertTheControlIsTheChip(in: app)
@@ -846,6 +846,46 @@ final class GameControlUITests: SurroundJourneyUITestCase {
             turn(to: .landscapeLeft, in: app)
             assertAHoldOpensThePopover(in: "the landscape top bar", game: bannerGame, app: app)
         }
+        tap(ID.gameOptions, in: app, matching: .button)
+        element(ID.screenGameOptions, in: app)
+        #endif
+    }
+
+    /// A busy app handles a finger late, here 0.7 s after it came down. A
+    /// one-second hold still opens the popover and never switches games: the
+    /// finger's own touch says how long it was down. By the app's clock the
+    /// hold would be a tap: it would switch games, and
+    /// `openGameControlPopover` would fail.
+    func testAHoldThatTheAppSeesLateOpensThePopover() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("The Mac's native item takes no hold.")
+        #else
+        let app = launchLiveBanner([SurroundUITestContract.lateFingersLaunchArgument, "0.7"])
+        openTheGameFromHome(in: app)
+        assertTheControlIsTheChip(in: app)
+        openGameControlPopover(in: app, retryMissedHold: false)
+        assertStillShowingTheGame(bannerGame, in: app)
+        #endif
+    }
+
+    /// The app is busy for 0.7 s once a finger has come down, so it handles
+    /// a quick tap's lift late. By the app's clock the finger was then down
+    /// long enough for a hold. The tap still switches games and opens no
+    /// popover, here with a finger that shifts a little, as a person's does:
+    /// the app can hear of that move first, and of the lift a little later.
+    func testATapWhoseLiftTheAppSeesLateSwitches() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("The Mac's native item takes no hold.")
+        #else
+        let app = launchLiveBanner([SurroundUITestContract.lateLiftsLaunchArgument, "0.7"])
+        openTheGameFromHome(in: app)
+        assertTheControlIsTheChip(in: app)
+        let middle = theControl(in: app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 2, dy: 0)),
+                     withVelocity: .fast, thenHoldForDuration: 0)
+        element(ID.gameDetail(liveGameID), in: app)
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: ID.gameActiveGamesPopover).firstMatch
+                           .exists(within: 3), "A quick tap opens no popover, however late the app handles its lift")
         #endif
     }
 
@@ -1097,11 +1137,11 @@ final class GameControlUITests: SurroundJourneyUITestCase {
     // MARK: Launching
 
     /// The live-banner fixture at Home.
-    private func launchLiveBanner(_ extra: [String] = [], file: StaticString = #filePath,
+    private func launchLiveBanner(_ extra: [String] = [], language: String? = nil, file: StaticString = #filePath,
                                   line: UInt = #line) -> XCUIApplication {
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.liveGameBannerNavigationLaunchArgument,
-        ] + extra, orientation: preferredOrientation)
+        ] + extra, orientation: preferredOrientation, language: language)
         element(ID.screenHome, in: app, file: file, line: line)
         return app
     }
@@ -1381,6 +1421,17 @@ final class GameControlUITests: SurroundJourneyUITestCase {
     /// can't open it.
     private func assertAHoldOpensThePopover(in form: String, game: (shown: Int, chip: Int), app: XCUIApplication,
                                             file: StaticString = #filePath, line: UInt = #line) {
+        func dismissAndCheckGame() {
+            dismissPopover(in: app, file: file, line: line)
+            assertStillShowingTheGame(game, in: app, file: file, line: line)
+            // The dismissal point can be over Options or a legal intersection.
+            // A tentative move replaces Pass without changing the board value.
+            XCTAssertFalse(query(ID.screenGameOptions, in: app).exists,
+                           "Dismissing the popover opened Settings", file: file, line: line)
+            XCTAssertTrue(app.buttons["Pass"].firstMatch.exists,
+                          "Dismissing the popover must leave the game ready to play", file: file, line: line)
+        }
+
         let popover = app.descendants(matching: .any).matching(identifier: ID.gameActiveGamesPopover).firstMatch
         let control = theControl(in: app, file: file, line: line)
         let offset = CGVector(dx: 0.5, dy: 0.5)
@@ -1391,7 +1442,7 @@ final class GameControlUITests: SurroundJourneyUITestCase {
                       file: file, line: line)
         assertStillShowingTheGame(game, in: app, file: file, line: line)
         keepScreenshot("Largest text, \(form), the popover after a hold", in: app)
-        dismissPopover(in: app, file: file, line: line)
+        dismissAndCheckGame()
 
         let away = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         theControl(in: app, file: file, line: line).coordinate(withNormalizedOffset: offset)
@@ -1400,7 +1451,7 @@ final class GameControlUITests: SurroundJourneyUITestCase {
                       "In \(form) the hold itself opens the popover, with no Large Content Viewer",
                       file: file, line: line)
         assertStillShowingTheGame(game, in: app, file: file, line: line)
-        dismissPopover(in: app, file: file, line: line)
+        dismissAndCheckGame()
     }
 
     /// The chip beside the three modes in one bar, in the frame its form and

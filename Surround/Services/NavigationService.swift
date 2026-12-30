@@ -302,8 +302,8 @@ enum AccountSheet: String, Identifiable {
     var id: String { rawValue }
 }
 
-/// Home's sheets. Home's game and Game history are routes on Home's stack,
-/// with the pages they show (`NavigationService.stack(for:)`).
+/// Home's sheets (`HomeSheets`). Home's game and Game history are routes on
+/// Home's stack, with the pages they show (`NavigationService.stack(for:)`).
 struct HomeViewParameters {
     /// A delayed challenge reply belongs to the presentation that sent
     /// it. A later sheet, even of the same kind, may hold a new draft.
@@ -332,6 +332,9 @@ struct HomeViewParameters {
         if presentation == preferredSettingsPresentation { preferredSettingsPresentation = nil }
     }
 
+    var showingSupporterTiers = false
+    /// Whether Preferred Settings opens on a new setting.
+    var preferredSettingsStartsWithNewSetting = false
     var showingSettings = false
 }
 
@@ -361,7 +364,7 @@ class NavigationService: ObservableObject {
         #if targetEnvironment(macCatalyst)
         canPresentMacSheet
         #else
-        main.activity == nil && main.accountSheet == nil
+        main.activity == nil && main.accountSheet == nil && !home.showingSupporterTiers
             && !home.showingNewGameView && !home.showingPreferredSettings && !home.showingSettings
         #endif
     }
@@ -453,9 +456,10 @@ class NavigationService: ObservableObject {
     @Published var gameDetailNotificationContexts: [UUID: GameDetailNotificationContext] = [:]
     #if MAIN_APP || TESTING
     /// This window's demo game, while it is open. It lives here, above the
-    /// screens that open it: they are rebuilt when the window's layout
-    /// changes (the Duo folded, unfolded or turned), and the demo stays open
-    /// with its board. A constant, so it never publishes through this service.
+    /// screens that open it: one of them can be built anew when the window's
+    /// layout changes (the Duo folded, unfolded or turned), and the demo stays
+    /// open with its board. A constant, so it never publishes through this
+    /// service.
     let demoGames = DemoGameCoordinator()
     /// This window's screens that hide Activity's bar: Game Detail and
     /// conversations, pushed or in Messages' side pane. A constant, so its
@@ -519,7 +523,7 @@ class NavigationService: ObservableObject {
 
     var canPresentMacSheet: Bool {
         macStore == nil && main.activity == nil && main.accountSheet == nil
-            && !home.showingNewGameView && !home.showingPreferredSettings && !home.showingSettings
+            && !home.showingSupporterTiers && !home.showingNewGameView && !home.showingPreferredSettings && !home.showingSettings
     }
 
     func showMacStore(_ page: MacStorePage) {
@@ -869,6 +873,8 @@ class NavigationService: ObservableObject {
         heldInternalNavigation = nil
         clearing = nil
         for stack in stacks { stack.windowClosed() }
+        // Preferred Settings comes back on its list, not on an empty form.
+        if home.preferredSettingsStartsWithNewSetting { home.preferredSettingsStartsWithNewSetting = false }
     }
 
     /// The user picked a game on a tab. The pick is the latest thing they
@@ -1054,7 +1060,8 @@ class NavigationService: ObservableObject {
         guard origin.sequence >= earliestChallengeToOpen,
               home.newGamePresentation == nil || home.newGamePresentation == origin.newGame,
               main.activity == nil || main.activity?.id == origin.activity,
-              !home.showingPreferredSettings, !home.showingSettings, main.accountSheet == nil,
+              !home.showingSupporterTiers, !home.showingPreferredSettings, !home.showingSettings,
+              main.accountSheet == nil,
               MainActor.assumeIsolated({ demoGames.presentation == nil }) else { return false }
         #if targetEnvironment(macCatalyst)
         guard macStore == nil else { return false }
@@ -1218,6 +1225,7 @@ class NavigationService: ObservableObject {
         main.activity = nil
         closeDemoGame()
         main.accountSheet = nil
+        home.showingSupporterTiers = false
         home.showingNewGameView = false
         home.showingPreferredSettings = false
         home.showingSettings = false

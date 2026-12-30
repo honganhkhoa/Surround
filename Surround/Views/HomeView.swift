@@ -52,7 +52,6 @@ struct HomeView: View {
     #endif
     @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     @Environment(\.surroundAllowsLocalPersistence) private var allowsLocalPersistence
-    @Environment(\.openPlayerProfile) private var openPlayerProfile
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject var nav: NavigationService
     /// With Whole app, Home wears the theme Game Detail shows.
@@ -61,9 +60,6 @@ struct HomeView: View {
     @AppStorage(SettingKey<Bool>.themeAppliesToWholeApp.name, store: userDefaults)
     private var themeAppliesToWholeApp = true
     @State private var showingAppearance = false
-    #if !targetEnvironment(macCatalyst)
-    @State private var showingSupporterTiers = false
-    #endif
 
     @State var displayMode: GameCell.CellDisplayMode
     #if targetEnvironment(macCatalyst)
@@ -97,7 +93,6 @@ struct HomeView: View {
     @EnvironmentObject private var stackRouter: StackRouter
     /// Saved setups being sent from the star menu, one request each.
     @State private var preferredSettingRequests: [OGSChallengeTemplate: AnyCancellable] = [:]
-    @State private var preferredSettingsStartsWithNewSetting = false
     @State private var preferredSettingProblem: GameSetupProblem?
     
     init(previewGames: [Game] = []) {
@@ -636,7 +631,7 @@ struct HomeView: View {
             #if targetEnvironment(macCatalyst)
             nav.showMacStore(.support)
             #else
-            showingSupporterTiers = true
+            nav.home.showingSupporterTiers = true
             #endif
         }
         .frame(maxWidth: usesBands ? HomeLayout.newGameMaximumWidth : .infinity, alignment: .leading)
@@ -870,8 +865,9 @@ struct HomeView: View {
         }
         .accessibilityValue(displayMode == .compact ? Text("Compact") : Text("Large"))
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.homeAppearance)
-        .popover(isPresented: $showingAppearance) {
+        .windowPopover(isPresented: $showingAppearance) {
             HomeAppearanceOptions(displayMode: $displayMode)
+                .surroundTheme(theme, setsAppearance: false)
                 .presentationCompactAdaptation(.popover)
         }
     }
@@ -958,7 +954,7 @@ struct HomeView: View {
     }
 
     private func openPreferredSettings(creatingNewSetting: Bool) {
-        preferredSettingsStartsWithNewSetting = creatingNewSetting
+        nav.home.preferredSettingsStartsWithNewSetting = creatingNewSetting
         nav.home.showingPreferredSettings = true
     }
 
@@ -1005,7 +1001,7 @@ struct HomeView: View {
                 if NavigationService.usesIPadAccountSheets {
                     nav.main.accountSheet = .profile
                 } else if let user = ogs.user {
-                    openPlayerProfile?(user)
+                    stackRouter.openProfile(user)
                 }
             }
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.accountMenuProfile)
@@ -1144,12 +1140,6 @@ struct HomeView: View {
             // An automatic logout must not leave Appearance to reopen later.
             showingAppearance = false
         }
-        #if !targetEnvironment(macCatalyst)
-        .sheet(isPresented: $showingSupporterTiers) {
-            SupporterSheet(isPresented: $showingSupporterTiers, store: .active)
-                .takesNavigation(of: nav)
-        }
-        #endif
         .onChange(of: ogs.user?.id) { _, _ in
             resetRecentFinishedGames()
         }
@@ -1209,46 +1199,6 @@ struct HomeView: View {
         .surroundTheme(theme)
         .focusedSceneValue(\.homeLayout,
                            WindowCommandHost.isSupported && isVisible && ogs.isLoggedIn ? $displayMode : nil)
-        .modifier(NewGamePresenter(inWindow: false))
-        .sheet(isPresented: $nav.home.showingPreferredSettings) {
-            AppNavigationStack {
-                PreferredSettingsView(startsCreatingNewSetting: preferredSettingsStartsWithNewSetting)
-                    .navigationTitle("Preferred Settings")
-                    #if targetEnvironment(macCatalyst)
-                    .navigationBarTitleDisplayMode(.inline)
-                    #else
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button(action: { nav.home.showingPreferredSettings = false }) {
-                                Text("Cancel")
-                            }
-                        }
-                    }
-                    #endif
-                    .environmentObject(ogs)
-                    .environmentObject(nav)
-            }
-            .takesNavigation(of: nav)
-            #if targetEnvironment(macCatalyst)
-            .macSheetSize(width: 640, height: 560)
-            #endif
-        }
-        .sheet(isPresented: $nav.home.showingSettings) {
-            AppNavigationStack {
-                SettingsView()
-                    .navigationTitle("Settings")
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done", systemImage: "checkmark") {
-                                nav.home.showingSettings = false
-                            }
-                        }
-                    }
-                    .environmentObject(ogs)
-                    .environmentObject(nav)
-            }
-            .takesNavigation(of: nav)
-        }
         // A Task, not a task(id:). A task(id:) doesn't run while Home's own
         // game covers Home, so an open from that game, such as Activity's,
         // would wait for Back. And as Home appears in a tab switch, its body
@@ -1296,12 +1246,16 @@ struct HomeView: View {
     }
 }
 
-/// The keyboard opens New Game from any tab on Mac and iPad. Keep the
-/// same sheet on Home on iPhone, including its existing presentation style.
-struct NewGamePresenter: ViewModifier {
-    let inWindow: Bool
-    @EnvironmentObject private var nav: NavigationService
+/// Home's own sheets, which the window shows (`MainView`) and not Home's list:
+/// there they lost what they held (`TabStack`).
+struct HomeSheets: ViewModifier {
     @EnvironmentObject private var ogs: OGSService
+    @EnvironmentObject private var sgs: SurroundService
+    @EnvironmentObject private var nav: NavigationService
+    @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
+    private var gameThemeID = SurroundTheme.standard.rawValue
+    @AppStorage(SettingKey<Bool>.themeAppliesToWholeApp.name, store: userDefaults)
+    private var themeAppliesToWholeApp = true
 
     private var initialNewGameOption: NewGameView.NewGameOption {
         switch SurroundUITestContract.compatibilityScene {
@@ -1319,49 +1273,94 @@ struct NewGamePresenter: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        if inWindow == WindowCommandHost.isSupported {
-            content
-                .sheet(isPresented: $nav.home.showingNewGameView) {
-                    AppNavigationStack {
-                        NewGameView(newGameOption: initialNewGameOption)
-                            .navigationTitle("New game")
-                            .navigationBarTitleDisplayMode(.inline)
-                            #if DEBUG && MAIN_APP
-                            .modifier(CompatibilityScreenshotReadinessModifier(
-                                scene: SurroundUITestContract.compatibilityScene
-                                    .flatMap { $0.isNewGame ? $0 : nil }
-                            ))
-                            #endif
-                            #if targetEnvironment(macCatalyst)
-                            .toolbar(.hidden, for: .navigationBar)
-                            #else
-                            .toolbar {
-                                ToolbarItem(placement: .cancellationAction) {
-                                    Button(action: { nav.home.showingNewGameView = false }) {
-                                        Label("Close", systemImage: "xmark")
-                                    }
-                                    .labelStyle(.iconOnly)
-                                    .accessibilityIdentifier(
-                                        SurroundUITestContract.AccessibilityID.newGameClose
-                                    )
+        content
+            .sheet(isPresented: $nav.home.showingSupporterTiers) {
+                // It wears Home's theme, as the card that opens it.
+                SupporterSheet(isPresented: $nav.home.showingSupporterTiers, store: .active)
+                    .surroundTheme(
+                        SurroundTheme.current(storedID: gameThemeID, appliesToWholeApp: themeAppliesToWholeApp),
+                        setsAppearance: false
+                    )
+                    .takesNavigation(of: nav)
+            }
+            .sheet(isPresented: $nav.home.showingNewGameView) {
+                AppNavigationStack {
+                    NewGameView(newGameOption: initialNewGameOption)
+                        .navigationTitle("New game")
+                        .navigationBarTitleDisplayMode(.inline)
+                        #if DEBUG && MAIN_APP
+                        .modifier(CompatibilityScreenshotReadinessModifier(
+                            scene: SurroundUITestContract.compatibilityScene
+                                .flatMap { $0.isNewGame ? $0 : nil }
+                        ))
+                        #endif
+                        #if targetEnvironment(macCatalyst)
+                        .toolbar(.hidden, for: .navigationBar)
+                        #else
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button(action: { nav.home.showingNewGameView = false }) {
+                                    Label("Close", systemImage: "xmark")
+                                }
+                                .labelStyle(.iconOnly)
+                                .accessibilityIdentifier(
+                                    SurroundUITestContract.AccessibilityID.newGameClose
+                                )
+                            }
+                        }
+                        #endif
+                        .environmentObject(ogs)
+                        .environmentObject(nav)
+                }
+                .takesNavigation(of: nav)
+                #if targetEnvironment(macCatalyst)
+                // Reserve room for three translated clock columns
+                // and the activity legend at the minimum window size.
+                .macSheetSize(width: 704, height: 576)
+                #else
+                .presentationSizing(.page)
+                #endif
+            }
+            .sheet(isPresented: $nav.home.showingPreferredSettings) {
+                AppNavigationStack {
+                    PreferredSettingsView(startsCreatingNewSetting: nav.home.preferredSettingsStartsWithNewSetting)
+                        .navigationTitle("Preferred Settings")
+                        #if targetEnvironment(macCatalyst)
+                        .navigationBarTitleDisplayMode(.inline)
+                        #else
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button(action: { nav.home.showingPreferredSettings = false }) {
+                                    Text("Cancel")
                                 }
                             }
-                            #endif
-                            .environmentObject(ogs)
-                            .environmentObject(nav)
-                    }
-                    .takesNavigation(of: nav)
-                    #if targetEnvironment(macCatalyst)
-                    // Reserve room for three translated clock columns
-                    // and the activity legend at the minimum window size.
-                    .macSheetSize(width: 704, height: 576)
-                    #else
-                    .presentationSizing(.page)
-                    #endif
+                        }
+                        #endif
+                        .environmentObject(ogs)
+                        .environmentObject(nav)
                 }
-        } else {
-            content
-        }
+                .takesNavigation(of: nav)
+                #if targetEnvironment(macCatalyst)
+                .macSheetSize(width: 640, height: 560)
+                #endif
+            }
+            .sheet(isPresented: $nav.home.showingSettings) {
+                AppNavigationStack {
+                    SettingsView()
+                        .navigationTitle("Settings")
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done", systemImage: "checkmark") {
+                                    nav.home.showingSettings = false
+                                }
+                            }
+                        }
+                        .environmentObject(ogs)
+                        .environmentObject(sgs)
+                        .environmentObject(nav)
+                }
+                .takesNavigation(of: nav)
+            }
     }
 }
 
@@ -1402,8 +1401,13 @@ struct ThemeSceneBackdrop: View {
 /// Where the bars are vertical, as on the closed Duo, the system draws the
 /// large title and that line, in the theme's ink over a halo of the page
 /// color (`SurroundTheme.drawsSceneLargeTitle`).
+/// The scene's large title takes the same room as the system's, so a page
+/// whose title is large in Classic as well keeps its place when the theme
+/// changes. With less room, iOS 27 would leave the page that much too high
+/// once Classic is back, until someone pulls it down.
 struct ThemeSceneNavigationTitle: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// The root's line where this title draws it; nil elsewhere.
     @Environment(\.sceneTitleConnectionLine) private var connectionLine
     @Environment(\.isVerticalToolbar) private var isVerticalToolbar
@@ -1419,6 +1423,19 @@ struct ThemeSceneNavigationTitle: ViewModifier {
     private var displayMode: ToolbarTitleDisplayMode {
         if #available(iOS 26.0, *) { return theme.showsSceneArt ? .large : .automatic }
         return theme.showsSceneArt ? .inline : .automatic
+    }
+
+    /// The height of the system's own large title, as seen in iOS 26.5 and
+    /// 27.2, not an Apple contract: at least 36 points above its baseline and
+    /// 16 below it, and more where large letters need it. The text size is
+    /// read on the page: a bar holds its items' text at xxLarge, while the
+    /// system's title goes on growing. The system gives some titles a few
+    /// points more, as in Vietnamese and Thai; those are left out here.
+    private var systemLargeTitleHeight: CGFloat {
+        let font = UIFont.preferredFont(forTextStyle: .largeTitle, compatibleWith: UITraitCollection(
+            preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize)
+        ))
+        return max(36, font.ascender) + max(16, -font.descender)
     }
 
     private func legibleTitle(font: Font) -> some View {
@@ -1461,6 +1478,7 @@ struct ThemeSceneNavigationTitle: ViewModifier {
                             ToolbarItem(placement: .largeTitle) {
                                 VStack(alignment: .leading, spacing: 0) {
                                     legibleTitle(font: .largeTitle.bold())
+                                        .frame(minHeight: systemLargeTitleHeight, alignment: .bottomLeading)
                                     if let connectionLine {
                                         legibleLine(connectionLine)
                                     }
@@ -1796,6 +1814,7 @@ private struct PreferredSettingsLabelStyle: LabelStyle {
         )
             .modifier(RootViewSwitchingMenu())
     }
+    .modifier(HomeSheets())
     .environmentObject(
         OGSService.previewInstance(
             user: OGSUser(username: "kata-bot", id: 592684),
@@ -1807,6 +1826,7 @@ private struct PreferredSettingsLabelStyle: LabelStyle {
             automatchEntries: [OGSAutomatchEntry.sampleEntry]
         )
     )
+    .environmentObject(SurroundService.previewInstance())
     .environmentObject(NavigationService())
     .environment(\.surroundAllowsRemoteActivity, false)
     .environment(\.surroundAllowsLocalPersistence, false)

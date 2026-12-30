@@ -49,6 +49,7 @@ struct SingleGameView: View {
     var zenBoardCenterY: CGFloat? = nil
     /// Duo wide poses: the top of the band that holds our own chrome.
     var chromeBandTop: CGFloat? = nil
+    var festivalViewport: FestivalDeckViewport? = nil
     /// The pose uses the vertical toolbar, also in Zen where it is turned off.
     var verticalToolbarPose = false
     /// The window's connection status, for what the game says while it is
@@ -447,7 +448,7 @@ struct SingleGameView: View {
         }
         // Only the primary board anchors board-aligned garden or summit art. A detailed
         // variation thumbnail in chat must not reposition the scene when it hides.
-        .transformEnvironment(\.excludesBoardsFromSceneShadows) { $0 = $0 || theme == .summitMist || theme == .dahliaNursery }
+        .transformEnvironment(\.excludesBoardsFromSceneShadows) { $0 = $0 || theme == .summitMist || theme == .dahliaNursery || theme == .festivalDeck }
     }
 
     // An editor for a local variation never occupies the live game's
@@ -1096,7 +1097,7 @@ struct SingleGameView: View {
                     .layoutPriority(stacksCorner ? 0 : 1)
             }
         }
-        .koiPondControlReservation(theme == .koiPond && !plan[.actions].isEmpty)
+        .sceneControlReservation(theme.usesSceneControlReservations && !plan[.actions].isEmpty)
         .frame(maxWidth: stacksCorner ? nil : .infinity, maxHeight: stacksCorner ? .infinity : nil,
                alignment: stacksCorner ? .bottom : .trailing)
     }
@@ -1263,8 +1264,8 @@ struct SingleGameView: View {
                                           horizontalPadding: GameDetailClockPair.horizontalContentPadding(
                                             theme: theme, leading: fullCards ? 10 : 8, compact: !fullCards))
         }
-        return GameDetailLayoutPlan(
-            size: geometry.size, compact: compact, zen: zenMode,
+        var plan = GameDetailLayoutPlan(
+            size: festivalViewport?.size ?? geometry.size, compact: compact, zen: zenMode,
             analyze: showsAnalysisPanel, chat: showsChatPanel,
             hidesBoard: !showsCompactChatBoard.wrappedValue,
             keyboard: attachedKeyboardVisible,
@@ -1273,7 +1274,7 @@ struct SingleGameView: View {
             actionSize: actionMetrics.horizontalSize, actionMetrics: actionMetrics,
             composerHeight: chatComposerHeight, keyboardOverlap: keyboardOverlap,
             division: Self.activeDivision(in: geometry), panelDivision: Self.availablePanelDivision(in: geometry),
-            usesVerticalToolbar: isVerticalToolbar || verticalToolbarPose,
+            usesVerticalToolbar: festivalViewport?.verticalToolbar ?? (isVerticalToolbar || verticalToolbarPose),
             zenBoardCenterY: zenBoardCenterY,
             identityRowHeight: GameDetailPlayerIdentity.rowHeight(dynamicTypeSize: dynamicTypeSize),
             identityTwoLineRowHeight: GameDetailPlayerIdentity.twoLineRowHeight(dynamicTypeSize: dynamicTypeSize),
@@ -1298,6 +1299,10 @@ struct SingleGameView: View {
             chromeBandTop: chromeBandTop, boardDepth: boardDepthPlacement,
             alignsPlayerChipsToGrid: theme == .reefLight,
             usesMacLayout: usesMacLayout, macArrangement: macArrangement)
+        if let top = festivalViewport?.top, top != 0 {
+            plan.frames = plan.frames.mapValues { $0.isEmpty ? .zero : $0.offsetBy(dx: 0, dy: top) }
+        }
+        return plan
     }
 
     /// How the board draws inside its slot. Every board this screen shows has the game's size.
@@ -1373,7 +1378,7 @@ struct SingleGameView: View {
                                              columnSecondLine: columnChipSecondLine(plan),
                                              wrapsName: plan.wrapsColumnNames,
                                              showsCaptures: Self.isCatalyst && plan.clocksInHeader)
-                        .koiPondControlReservation(theme == .koiPond && !plan[.opponent].isEmpty)
+                        .sceneControlReservation(theme.usesSceneControlReservations && !plan[.opponent].isEmpty)
                         .layoutPriority(1)
                 }
                     .frame(maxWidth: .infinity, maxHeight: .infinity,
@@ -1391,7 +1396,10 @@ struct SingleGameView: View {
                     analysisTools(plan: plan)
                         .modifier(SummitMistAtmosphereExclusion())
                 }
-                GameDetailInformationCard(game: game)
+                // On Book the scroll view fills the pane, but a short card
+                // leaves room for the walkway below its painted background.
+                GameDetailInformationCard(game: game,
+                                          reservesVisibleCard: theme == .festivalDeck && !plan[.information].isEmpty)
                     .gameDetailSlot(.information, plan: plan)
                 GameDetailPanelSlot(slot: .chat, plan: plan, isShown: showsChatPanel,
                                     transition: chatTransition, leavesAtOnce: zenMode) {
@@ -1410,11 +1418,11 @@ struct SingleGameView: View {
                 }
             }
             .transformAnchorPreference(key: GameDetailForegroundAnchorsKey.self, value: .bounds) { anchors, bounds in
-                guard theme == .koiPond else { return }
+                guard theme.usesSceneControlReservations else { return }
                 let panels = [plan[.clocks], plan[.status], plan[.analysis], plan[.analysisControls],
-                              plan[.information], plan[.chat], plan[.composer]]
-                anchors.pondLayout = KoiPondGameLayout(bounds: bounds, panels: panels.filter { !$0.isEmpty },
-                                                       showsBoard: !plan[.board].isEmpty)
+                              theme == .koiPond ? plan[.information] : .zero, plan[.chat], plan[.composer]]
+                anchors.sceneLayout = GameDetailSceneLayout(bounds: bounds, panels: panels.filter { !$0.isEmpty },
+                                                            showsBoard: !plan[.board].isEmpty)
             }
             .preference(key: GameDetailClocksInHeaderPreferenceKey.self, value: plan.clocksInHeader)
             .preference(key: GameDetailCurrentPlayerClockInHeaderPreferenceKey.self,

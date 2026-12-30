@@ -1137,6 +1137,66 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
             return (window.width > window.height) == orientation.isLandscape && window == previous
         }, "Expected the window to turn and settle: \(windowFrame(in: app))", file: file, line: line)
     }
+
+    /// The scene as the app reports it, launched with
+    /// `sceneActivationLaunchArgument`: which session it is, whether it is
+    /// active, and how often it went to the background.
+    func sceneProbe(in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "test.sceneActivation").firstMatch
+    }
+
+    func sceneProbeValue(_ probe: XCUIElement) throws -> [String: Any] {
+        let json = Data((probe.value as? String ?? "").utf8)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any],
+                             "The scene probe must report JSON.")
+    }
+
+    /// Sends the app to the Home Screen and back after `seconds`, proven by
+    /// its own scene probe: one more background entry and an active scene
+    /// again. On iOS 18, RunningBoard can keep reporting the app as
+    /// foreground after the Home Screen is up, so XCUIApplication.state only
+    /// paces the soft waits, and a stall there skips the test.
+    @discardableResult
+    func returnThroughHomeScreen(_ app: XCUIApplication, probe: XCUIElement, step: String,
+                                 after seconds: TimeInterval = 0) throws -> [String: Any] {
+        let entries = try XCTUnwrap(sceneProbeValue(probe)["backgroundEntries"] as? Int,
+                                    "The scene probe must count background entries.")
+        XCUIDevice.shared.press(.home)
+        var observedBackground = app.wait(for: .runningBackground, timeout: 4)
+        if !observedBackground {
+            keepScreenshot("\(step): Home pressed, XCUIApplication.state \(app.state.rawValue)", in: app)
+            // Some Duo runtimes do not deliver the injected Home button.
+            XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
+            observedBackground = app.wait(for: .runningBackground, timeout: 6)
+        }
+        Thread.sleep(forTimeInterval: seconds)
+        app.activate()
+        var returned = [String: Any]()
+        let reactivated = pollUntil(timeout: 20) {
+            // Read without assertions: a recorded failure would end the test
+            // even when the next poll would succeed.
+            guard let text = listedSnapshot(of: probe)?.value as? String,
+                  let value = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else {
+                return false
+            }
+            returned = value
+            return value["backgroundEntries"] as? Int == entries + 1 && value["isActive"] as? Bool == true
+        }
+        if !reactivated, !observedBackground, returned["backgroundEntries"] as? Int == entries + 1 {
+            if #unavailable(iOS 26) {
+                keepScreenshot("\(step): no reactivation after an unobserved background", in: app)
+                throw XCTSkip("\(step): the scene entered the background, but XCTest never saw the app leave the"
+                    + " foreground and it did not become active again. This is the iOS 18 RunningBoard stall,"
+                    + " not a scene defect. Last probe: \(returned).")
+            }
+        }
+        XCTAssertTrue(reactivated, "\(step): the scene must enter the background once and become active again."
+            + " XCUIApplication.state \(app.state.rawValue), background observed: \(observedBackground),"
+            + " last probe: \(returned).")
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10),
+                      "\(step): XCUIApplication.state \(app.state.rawValue) after the scene became active.")
+        return returned
+    }
     #endif
 
     /// The iPhone Duo: it lists its outer and its inner screen in every
@@ -1149,6 +1209,21 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         false
         #else
         UIDevice.current.userInterfaceIdiom == .phone && XCUIScreen.screens.count > 1
+        #endif
+    }
+
+    /// The Duo's open screen, wide or tall (951 × 669 or 669 × 951 pt), is a
+    /// phone at regular width: Settings is in its sidebar, and Home has no
+    /// avatar menu. Device Hub sets the pose, so the window tells, once Home
+    /// shows.
+    func skipOnTheDuosOpenScreen(
+        _ app: XCUIApplication,
+        _ reason: String = "Settings opens from the sidebar on the Duo's open screen, which has no avatar menu."
+    ) throws {
+        #if !targetEnvironment(macCatalyst)
+        element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
+        let window = windowFrame(in: app)
+        try XCTSkipIf(isDuo && min(window.width, window.height) >= 600, reason)
         #endif
     }
 
@@ -1510,7 +1585,8 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     /// item, or the item in the bar's More menu. On the Duo's rail the
     /// native item takes no hold, and the hold's release acts as its tap. A
     /// missed hold is retried once and recorded unless the journey checks
-    /// that the first hold works.
+    /// that the first hold works. One that switched games is no missed hold:
+    /// it fails the journey.
     @discardableResult
     func openGameControlPopover(in app: XCUIApplication, popover expectedPopover: XCUIElement? = nil,
                                 retryMissedHold: Bool = true,
@@ -1539,11 +1615,15 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
             XCTAssertTrue(pollUntil(timeout: 10) {
                 control.exists && !control.frame.isEmpty && windowFrame(in: app).contains(control.frame)
             }, "Expected the in-game control on screen", file: file, line: line)
+            let game = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH %@", id.gameDetailPrefix)).firstMatch
+            let shown = retryMissedHold ? game.identifier : ""
             holdGameControl(control)
             if retryMissedHold {
                 // A successful lookup already confirms the hold. A fresh
                 // accessibility query can time out on the same open picker.
                 if popover.exists(within: 5) { return popover }
+                XCTAssertEqual(game.identifier, shown, "A hold never switches games", file: file, line: line)
                 let retry = XCTAttachment(string: "The first hold opened no popover; held again.\n"
                                           + control.debugDescription)
                 retry.name = "Game control hold retried"

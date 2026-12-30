@@ -59,7 +59,8 @@ final class SupportSurroundUITests: SurroundJourneyUITestCase {
 
     /// Scrolls the screen up until the element can be tapped.
     private func scrolledTo(_ element: XCUIElement, in app: XCUIApplication) -> XCUIElement {
-        for _ in 0..<8 where !element.isHittable {
+        for _ in 0..<8 {
+            if waitUntilHittable(element, timeout: 1) { break }
             app.swipeUp()
         }
         return element
@@ -238,5 +239,37 @@ final class SupportSurroundUITests: SurroundJourneyUITestCase {
         XCTAssertGreaterThan(firstTier.frame.minX, includes.frame.minX + 200,
                              "The tiers sit in the second column, beside what they include.")
         keepScreenshot("iPad – Support Surround", in: app)
+    }
+
+    /// Settings, a sheet over Home, opens Support Surround as a second sheet.
+    /// All themes, opened in that one, is still there after the app was away.
+    /// While Home's list held its own sheets, SwiftUI made the second one's
+    /// content anew each time the app left or came back, or light and dark
+    /// switched, on iPhones with iOS 18, 26 and 27 (`HomeSheets`). Leaving is
+    /// what shows it on GitHub too: a new simulator ignores a request for dark
+    /// until it has been restarted.
+    func testASheetOverSettingsKeepsItsPageWhileTheAppIsAway() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("Settings opens from the sidebar on Mac.")
+        #else
+        try skipUnlessCompactPhone()
+        let app = launchSelling("free", [SurroundUITestContract.sceneActivationLaunchArgument])
+        try skipOnTheDuosOpenScreen(app)
+        tap(ID.accountMenu, in: app, matching: .button)
+        tap(requiredMenuButton(ID.accountMenuSettings, title: "Settings", in: app),
+            description: "Open Settings", in: app)
+        element(ID.screenSettings, in: app)
+        let learnMore = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "Learn more...")).firstMatch
+        XCTAssertTrue(learnMore.exists(within: 10))
+        tap(scrolledTo(learnMore, in: app), description: "Learn more about notifications", in: app)
+        element(ID.screenSupporter, in: app)
+        tap(scrolledTo(element(ID.supporterAllThemes, in: app, matching: .button), in: app),
+            description: "Open All themes", in: app)
+        let allThemes = element(ID.screenAllThemes, in: app)
+
+        try returnThroughHomeScreen(app, probe: sceneProbe(in: app), step: "All themes over Settings", after: 3)
+        XCTAssertTrue(allThemes.exists(within: 10), "The page opened in the second sheet is still there")
+        keepScreenshot("All themes over Settings after the app was away", in: app)
+        #endif
     }
 }

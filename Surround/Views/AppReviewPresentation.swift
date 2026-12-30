@@ -254,6 +254,7 @@ private func appReviewContext(
     let blocked = presentationBlocked
         || nav.pendingGameOpen != nil
         || nav.isClearingTheWindow
+        || nav.home.showingSupporterTiers
         || nav.home.showingNewGameView
         || nav.home.showingPreferredSettings
         || nav.home.showingSettings

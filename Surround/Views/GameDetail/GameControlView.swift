@@ -53,7 +53,8 @@ struct GameControlItemModel {
     /// Game Detail's Active games slot, or Zen's or a conversation's, whose
     /// tap shows the game and nothing else.
     var role = GameControlItemRole.activeGames
-    /// A hold that opened Activity ends when Game Detail closes it.
+    /// Whether the control's popover is open. Its closing ends a hold whose
+    /// finger the press never saw; any other ends with its finger.
     var isPopoverPresented = false
 }
 
@@ -132,9 +133,9 @@ private struct GameControlIconButton: View {
 
 /// A custom item's button, and the Zen circle's: a tap does the state's tap
 /// and a touch and hold opens the popover, or does nothing where a tap only
-/// shows the game, as in Zen and in a conversation. Its press
-/// timing keeps a release 0.5 s or more after the press began from ever
-/// switching games, even where the hold didn't fire.
+/// shows the game, as in Zen and in a conversation. Its press goes by the
+/// finger's own touch: one that lasted 0.5 s or more never switches games,
+/// however late the app handles it and even where the hold didn't fire.
 private struct GameControlButton<Label: View>: View {
     let face: GameControlFace
     let model: GameControlItemModel
@@ -149,11 +150,11 @@ private struct GameControlButton<Label: View>: View {
         } label: {
             label()
         }
-        .buttonStyle(GameControlPressStyle(onPress: press.begin, onEnd: press.end))
+        .buttonStyle(GameControlPressStyle())
         .simultaneousGesture(LongPressGesture(minimumDuration: GameControlInteraction.holdDuration).onEnded { _ in
-            press.hold()
-            perform(face.interaction.hold)
+            press.hold { perform(face.interaction.hold) }
         })
+        .gesture(GameControlFingerReader(press: press))
         .onChange(of: model.isPopoverPresented) { _, isPresented in
             if !isPresented { press.popoverClosed() }
         }
@@ -187,19 +188,20 @@ extension GameControlButton where Label == GameControlFaceView {
     }
 }
 
-/// Reports each press as it begins and as it stops showing, and dims the
-/// item while it is pressed.
+/// Dims the item while it is pressed.
 private struct GameControlPressStyle: ButtonStyle {
-    let onPress: () -> Void
-    let onEnd: () -> Void
-
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.6 : 1)
-            .onChange(of: configuration.isPressed) { wasPressed, isPressed in
-                if isPressed && !wasPressed { onPress() }
-                if wasPressed && !isPressed { onEnd() }
-            }
+    }
+}
+
+/// Lets the press see the finger on the item.
+private struct GameControlFingerReader: UIGestureRecognizerRepresentable {
+    let press: GameControlPress
+
+    func makeUIGestureRecognizer(context: Context) -> GameControlFingerRecognizer {
+        GameControlFingerRecognizer(press: press)
     }
 }
 
@@ -845,17 +847,16 @@ extension GameControlDeadlines.Plan {
 /// Takes the Large Content Viewer off the bar's host of a custom item while
 /// the item is in a window. At accessibility text sizes the bar gives that
 /// host a viewer interaction, which takes a touch and hold for its own
-/// enlarged copy of the item and turns the release into a tap, which on the
-/// chip is a switch. The control's popover is its large view instead. When
-/// it enters a window, and whenever the text size changes, the guard looks
-/// from its own view up to the enclosing bar and removes every viewer
-/// interaction on the way. It stops before the bar's own views, which serve
-/// the bar's other items, also after Back. When it leaves the window it
-/// adds each back, so a host the bar reuses for another item keeps its
-/// viewer, unless another custom item's guard is inside that host by then,
-/// which gives it back in turn. If the bar ever gives one back first, a
-/// hold switches games again: the viewer takes the touch before the button
-/// sees a press, and its release reaches the chip as a tap.
+/// enlarged copy of the item, so the popover opens only as the finger lifts.
+/// The control's popover is its large view instead. When it enters a window,
+/// and whenever the text size changes, the guard looks from its own view up
+/// to the enclosing bar and removes every viewer interaction on the way. It
+/// stops before the bar's own views, which serve the bar's other items, also
+/// after Back. When it leaves the window it adds each back, so a host the
+/// bar reuses for another item keeps its viewer, unless another custom
+/// item's guard is inside that host by then, which gives it back in turn. If
+/// the bar ever gives one back first, a hold shows the enlarged copy again,
+/// and the popover opens as the finger lifts on the item.
 private struct GameControlLargeContentViewerGuard: UIViewRepresentable {
     func makeUIView(context: Context) -> GuardView { GuardView() }
 

@@ -5,17 +5,18 @@
 //  The in-game control's rules that need no view: the value Game Detail's
 //  Active games slot shows, the window's width class, shape and top-bar
 //  room that the control's frames and forms follow, what each form draws
-//  and how its text fits a fixed frame, what a tap or a hold does, what
-//  VoiceOver says, how a Game Detail switches to another game, when the
-//  control's popover is open, which challenge the game-over card shows,
-//  where a game says that the connection is down, and where a
-//  conversation shows the live game that needs you. Each reads only state
-//  its screen has before it draws, so SurroundTests checks it without a
-//  socket or a view.
+//  and how its text fits a fixed frame, what a tap or a hold does and how
+//  long a finger pressed, what VoiceOver says, how a Game Detail switches
+//  to another game, when the control's popover is open, which challenge the
+//  game-over card shows, where a game says that the connection is down, and
+//  where a conversation shows the live game that needs you. Each reads only
+//  state its screen has before it draws, or a finger's touch, so
+//  SurroundTests checks it without a socket or a view.
 //
 
 import Foundation
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 // MARK: - The slot's value
 
@@ -256,7 +257,7 @@ enum GameControlForm: Equatable {
     /// measured gets the chip, as it gets the full frames.
     init(_ placement: GameActiveGamesPlacement, isCatalyst: Bool, windowClass: GameControlWindowClass?) {
         self.init(placement.form, isCatalyst: isCatalyst)
-        if self == .topBar, placement == .topBarAfterModes, windowClass?.topBarFitsChip == false {
+        if self == .topBar, placement == .wideTopBar, windowClass?.topBarFitsChip == false {
             self = .narrowTopBar
         }
     }
@@ -945,94 +946,192 @@ struct GameControlInteraction: Equatable {
         offersOpenActivity = hold == .openPopover && tap != .openPopover
     }
 
-    /// A press in a custom form that ends `duration` after it began. A
-    /// release 0.5 s or more after the press began never switches: it opens
-    /// the popover as a hold would, unless a hold already fired, and then it
-    /// does nothing more. So a press whose hold didn't fire still never
-    /// switches games, as long as the button saw it begin.
+    /// A press in a custom form that ends `duration` after it began. From
+    /// 0.5 s on a release never switches games: it does what a hold does,
+    /// even where the hold didn't fire. After a hold that fired it does
+    /// nothing more.
     func release(after duration: TimeInterval, holdFired: Bool) -> GameControlAction {
         if holdFired { return .none }
         return duration >= Self.holdDuration ? hold : tap
     }
 }
 
-/// When the current press on a custom item began, and whether its hold
-/// fired: what `GameControlInteraction.release(after:holdFired:)` needs. A
-/// reference, so a press redraws nothing. Some presses end without the
-/// release: a hold that opened the popover can end off the item, and so can
-/// a short press dragged off it. Neither may reach a later release whose
-/// press the button style never saw, as when a press begins and ends within
-/// one update. So a hold's press is cleared when its popover closes, and a
-/// press shorter than a hold is cleared a main-queue turn after it stops
-/// showing as pressed, unless a release ended it first, as a tap's does. A
-/// longer press stays until its release, so that release never switches
-/// games.
+/// The press on a custom item, from its finger's coming down until a
+/// main-queue turn after it has gone, and whether its hold fired: what
+/// `GameControlInteraction.release(after:holdFired:)` needs. A reference, so
+/// a press redraws nothing.
+///
+/// The finger's own touch says when it came down and when it left. The
+/// app's clock can't: a busy app handles a finger late, and a hold would
+/// then pass for a tap, or a quick tap for a hold.
 final class GameControlPress {
-    /// A press older than this was never released on the item, as one
-    /// dragged away from it; it can't be the one a tap ends.
-    private static let longestPress: TimeInterval = 60
-    private var began: TimeInterval?
+    /// The finger's touch, when it came down, and when it left (nil until
+    /// the press hears of it). A touch's time moves on with its events, and
+    /// UIKit can reuse the touch for a pointer's next click, even off the item.
+    private var finger: (touch: UITouch, down: TimeInterval, up: TimeInterval?)?
     private var holdFired = false
-    /// Goes up whenever a press is cleared, so a clear meant for one press
-    /// never reaches the next.
-    private var generation = 0
-    private let now: () -> TimeInterval
+    private let nextFrame: (@escaping () -> Void) -> Void
     private let nextTurn: (@escaping () -> Void) -> Void
 
     /// - Parameters:
-    ///   - now: Monotonic seconds, replaceable for tests.
+    ///   - nextFrame: Runs its work in the next frame that begins, after the
+    ///     app has handled the frame's touches. Replaceable for tests.
     ///   - nextTurn: Runs its work a main-queue turn later, replaceable for
     ///     tests.
-    init(now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+    init(nextFrame: @escaping (@escaping () -> Void) -> Void = { GameControlNextFrame($0).start() },
          nextTurn: @escaping (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }) {
-        self.now = now
+        self.nextFrame = nextFrame
         self.nextTurn = nextTurn
     }
 
-    /// The button style shows the item pressed.
-    func begin() {
-        clear()
-        began = now()
+    /// A finger came down on the item. Another one beside it counts for
+    /// nothing. A pointer's clicks can share one touch, so the time at which
+    /// it came down is what tells one press from the next.
+    func begin(_ touch: UITouch) {
+        if let finger, finger.touch !== touch, isDown { return }
+        finger = (touch, touch.timestamp, nil)
+        holdFired = false
+        #if DEBUG && MAIN_APP
+        LateFingers.check(\.fingerDelay, since: touch.timestamp)
+        #endif
     }
 
-    /// The hold fired; the release that ends it then does nothing more.
-    func hold() {
-        if began == nil { began = now() - GameControlInteraction.holdDuration }
-        holdFired = true
-    }
-
-    /// The button style no longer shows the item pressed. A press shorter
-    /// than a hold that no release ends within this main-queue turn was
-    /// dragged off the item, so it is cleared then.
-    func end() {
-        guard let began, !holdFired, now() - began < GameControlInteraction.holdDuration else { return }
-        let press = generation
-        nextTurn { [weak self] in
-            guard let self, self.generation == press, !self.holdFired else { return }
-            self.clear()
+    /// SwiftUI's long press fired. It goes by the app's clock, so in a busy
+    /// app it can fire for a quick tap whose lift the app hasn't handled yet.
+    /// The app handles touches frame by frame, so this waits for the next
+    /// frame. If the finger still rests then, the press is a hold: `action`
+    /// runs, and the release does nothing more. If it has left, the release
+    /// judges the press.
+    func hold(_ action: @escaping () -> Void) {
+        checkFinger()
+        // Without a finger there is no lift to wait for.
+        guard let held = finger?.down else {
+            holdFired = true
+            return action()
+        }
+        nextFrame { [weak self] in
+            guard let self, self.finger?.down == held, self.isDown else { return }
+            self.holdFired = true
+            action()
         }
     }
 
-    /// The item's popover closed. A hold that opened it has ended by now,
-    /// whether or not its release reached the item.
+    /// The finger went up, on the item or off it, or the system took its
+    /// touch away. The press ends a main-queue turn later: the button
+    /// releases in this one, before this call or after it.
+    func end(_ touch: UITouch) {
+        guard let ended = finger, ended.touch === touch else { return }
+        #if DEBUG && MAIN_APP
+        LateFingers.check(\.liftDelay, since: ended.down)
+        #endif
+        // From now on the touch can be a pointer's next click.
+        finger?.up = touch.timestamp
+        nextTurn { [weak self] in
+            guard let self, self.finger?.down == ended.down else { return }
+            self.finger = nil
+            self.holdFired = false
+        }
+    }
+
+    /// The item's popover closed. A hold ends with its finger, so this ends
+    /// only one whose finger the press never saw.
     func popoverClosed() {
-        if holdFired { clear() }
+        if finger == nil { holdFired = false }
     }
 
-    /// The press that a release ends: how long it lasted and whether its
-    /// hold fired. A release whose press was never seen counts as a tap.
+    /// The press that a release belongs to: how long its finger was down, and
+    /// whether its hold fired. Without a finger it counts as 0 s, so it is a
+    /// tap unless its hold fired.
     func release() -> (duration: TimeInterval, holdFired: Bool) {
-        defer { clear() }
-        let time = now()
-        guard let began, time - began < Self.longestPress else { return (0, false) }
-        return (time - began, holdFired)
+        checkFinger()
+        guard let finger else {
+            defer { holdFired = false }
+            return (0, holdFired)
+        }
+        return ((finger.up ?? finger.touch.timestamp) - finger.down, holdFired)
     }
 
-    private func clear() {
-        began = nil
-        holdFired = false
-        generation += 1
+    /// Whether the finger still rests on the screen, as far as the app knows.
+    private var isDown: Bool {
+        guard let finger, finger.up == nil else { return false }
+        return [.began, .moved, .stationary].contains(finger.touch.phase)
     }
+
+    /// In a UI test on iOS every press on the item is a finger's or a
+    /// pointer's. Were the press no longer told of it, a hold that a busy app
+    /// handles late would be a tap again, and only a journey that keeps the
+    /// app busy would show it. The Mac is left out: no click was tried there.
+    private func checkFinger() {
+        #if DEBUG && MAIN_APP && !targetEnvironment(macCatalyst)
+        assert(finger != nil || !SurroundUITestContract.isEnabled, "The control's press has no finger")
+        #endif
+    }
+}
+
+/// Runs work once, in the next display frame that begins. On iOS UIKit has
+/// handled the frame's touches by then: display links come after them in each
+/// of its updates. A frame that began earlier doesn't count: after a
+/// standstill the first update can be an old one, which leaves newer touches
+/// waiting.
+private final class GameControlNextFrame {
+    private let work: () -> Void
+    private let asked = CACurrentMediaTime()
+
+    init(_ work: @escaping () -> Void) {
+        self.work = work
+    }
+
+    /// The run loop keeps the display link, and the link keeps this.
+    func start() {
+        CADisplayLink(target: self, selector: #selector(show)).add(to: .main, forMode: .common)
+    }
+
+    @objc private func show(_ link: CADisplayLink) {
+        guard link.timestamp >= asked else { return }
+        link.invalidate()
+        work()
+    }
+}
+
+/// Tells a press of its finger. It never recognizes anything, so the item's
+/// button and its hold, and the bar, keep the touch.
+final class GameControlFingerRecognizer: UIGestureRecognizer {
+    private let press: GameControlPress
+
+    init(press: GameControlPress) {
+        self.press = press
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesEnded = false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        touches.forEach(press.begin)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        end(touches, with: event)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        end(touches, with: event)
+    }
+
+    private func end(_ touches: Set<UITouch>, with event: UIEvent) {
+        touches.forEach(press.end)
+        let isLast = event.touches(for: self)?.subtracting(touches).isEmpty ?? true
+        if isLast { state = .failed }
+    }
+
+    /// It never recognizes, so it never stops another gesture.
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+    /// The item's hold recognizes while the finger is still down, and must
+    /// not end this recognizer before the finger lifts.
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
 }
 
 // MARK: - VoiceOver
@@ -1463,11 +1562,72 @@ struct GameControlPopover: Equatable {
     /// keeps its own while the popover goes.
     private(set) var listSessionID = UUID()
 
-    /// On a wide Duo the control sits above the bottom group. The native
-    /// rail uses a 52 pt pitch within the group, an 8 pt gap to the next
-    /// group and 64 pt for the theme button in its own circle.
-    static func wideRailOffset(buttons: Int, hasThemeButton: Bool) -> CGFloat {
-        52 * CGFloat(buttons) + 8 + (hasThemeButton ? 64 : 0)
+    /// What follows the control in its bar, from which a native item's
+    /// place is worked out.
+    struct Followers: Equatable {
+        /// Native buttons after Activity, excluding any hosted group.
+        var buttons: Int
+        /// The Mac's variable-width mode buttons and their gap to the next item.
+        var modeGroupWidth: CGFloat = 0
+        /// The theme's button, which has its own circle between the control
+        /// and the others on the rail, and comes before the control elsewhere.
+        var hasThemeButton = false
+
+        /// On the Duo's rail the control sits above the bottom group. The
+        /// native rail uses a 52 pt pitch within the group, an 8 pt gap to
+        /// the next group and 64 pt for the theme button in its own circle.
+        ///
+        /// Without room for every button, the system moves the last ones into
+        /// More, a circle of its own at the bottom, and the control moves
+        /// down. A keyboard can leave room for the control and More alone, or
+        /// for More alone, which then holds the control too.
+        ///
+        /// - Parameter room: From the highest center the control can have to
+        ///   the center of the rail's last button.
+        func railOffset(inRoom room: CGFloat) -> CGFloat {
+            let theme: CGFloat = hasThemeButton ? 64 : 0
+            let shown = shownButtons(inRoom: room)
+            if shown == buttons { return 52 * CGFloat(shown) + 8 + theme }
+            if shown > 0 { return 52 * CGFloat(shown) + 8 + Self.more + theme }
+            return [Self.more + theme, Self.more].first { $0 <= room } ?? 0
+        }
+
+        /// The center of the bottom group's button at `index`, or of More,
+        /// which holds the buttons without room, above the rail's last center.
+        func railOffset(ofButton index: Int, inRoom room: CGFloat) -> CGFloat {
+            let shown = shownButtons(inRoom: room)
+            guard index < shown else { return 0 }
+            return 52 * CGFloat(shown - 1 - index) + (shown == buttons ? 0 : Self.more)
+        }
+
+        /// How many of the bottom group's buttons stay out of More.
+        private func shownButtons(inRoom room: CGFloat) -> Int {
+            let others: CGFloat = 8 + (hasThemeButton ? 64 : 0)
+            if 52 * CGFloat(buttons) + others <= room { return buttons }
+            return (1..<max(buttons, 1)).reversed().first { 52 * CGFloat($0) + others + Self.more <= room } ?? 0
+        }
+
+        private static let more: CGFloat = 60
+    }
+
+    /// The centers between which the control and the buttons below it stand
+    /// on the Duo's rail. A keyboard lifts the rail's end above itself.
+    ///
+    /// - Parameter isBelowBack: In the wide poses, Back is the rail's first
+    ///   button.
+    static func railEnds(at placement: GameActiveGamesPlacement, in size: CGSize,
+                         keyboardOverlap: CGFloat, isBelowBack: Bool) -> (top: CGFloat, bottom: CGFloat) {
+        let top: CGFloat = if placement == .wideRail {
+            // Below the clock, and 60 pt further below Back. The system
+            // leaves no room for a Back that the game draws itself.
+            isBelowBack ? 212 : 152
+        } else {
+            // 60 pt below Back, which is under the camera, and upright under
+            // the clock too.
+            size.height > size.width ? 258 : 167
+        }
+        let bottom = keyboardOverlap > 0 ? min(size.height - 48, size.height - keyboardOverlap - 32) : size.height - 48
+        return (top, bottom)
     }
 
     /// Book tall keeps the list in the upper pane. A full-height list
@@ -1485,7 +1645,8 @@ struct GameControlPopover: Equatable {
     /// bar containing the item, keeping the anchor inside a resized game.
     static func anchor(at placement: GameActiveGamesPlacement, form: GameControlForm,
                        item: CGRect?, in bounds: CGRect, railOnLeadingEdge: Bool,
-                       rightToLeft: Bool, wideRailOffset: CGFloat = 0) -> CGRect {
+                       rightToLeft: Bool, followers: Followers,
+                       keyboardOverlap: CGFloat = 0, isBelowBack: Bool = false) -> CGRect {
         if let item, !item.isEmpty {
             return ActivityRequest.anchor(item.offsetBy(dx: -bounds.minX, dy: -bounds.minY), inside: bounds.size)
         }
@@ -1493,33 +1654,47 @@ struct GameControlPopover: Equatable {
         let center: CGPoint
         let trailing = rightToLeft ? 48 : bounds.width - 48
         switch placement {
-        case .rail, .railSeparated:
+        case .compactRail, .wideRail:
             // The centers of the native items are 48 pt from the edge.
-            let offset = placement == .railSeparated ? wideRailOffset : 0
+            let ends = railEnds(at: placement, in: bounds.size, keyboardOverlap: keyboardOverlap,
+                                isBelowBack: isBelowBack)
             center = CGPoint(x: railOnLeadingEdge ? bounds.width - trailing : trailing,
-                             y: bounds.height - 48 - offset)
+                             y: ends.bottom - followers.railOffset(inRoom: ends.bottom - ends.top))
         case .bottomBar:
             center = CGPoint(x: bounds.width - trailing, y: bounds.height - 48)
-        case .topBarAfterModes where form == .narrowTopBar:
+        case .wideTopBar where form == .narrowTopBar:
             // In tall Book and Open the status bar shares the toolbar
-            // row. The group ends 144 pt from the edge. Zen and Options
+            // row. The group ends 144 pt from the edge. The other buttons
             // follow Activity at a measured 57.5 pt pitch.
             let groupEnd = 16 + GameControlWindowClass.statusBarShareOfTopBarRow
-            let inset = (groupEnd + 2.5 * 57.5).rounded()
+            let inset = (groupEnd + (CGFloat(followers.buttons) + 0.5) * 57.5).rounded()
             center = CGPoint(x: rightToLeft ? inset : bounds.width - inset, y: 48)
-        case .topBarAfterModes where form == .mac, .topBarBeforeModes where form == .mac:
-            // Game Layout, Zen and Options follow Activity on the Mac.
-            // In the 52 pt toolbar their centers are 44 pt apart, with
-            // Options 27 pt from the trailing edge. The modes and theme
-            // control precede Activity, so they do not change this inset.
-            let inset: CGFloat = 27 + 3 * 44
-            center = CGPoint(x: rightToLeft ? inset : bounds.width - inset, y: 26)
-        case .topBarAfterModes, .topBarBeforeModes:
-            // Leave room for the trailing utility buttons.
-            center = CGPoint(x: rightToLeft ? 120 : bounds.width - 120, y: 22)
+        case .wideTopBar, .compactTopBar:
+            // On Mac the native buttons have 44 pt pitch. The hosted mode
+            // group between Activity and Game Layout sizes to fit the window.
+            let inset = 27 + 44 * CGFloat(followers.buttons) + followers.modeGroupWidth
+            center = CGPoint(x: rightToLeft ? inset : bounds.width - inset, y: form == .mac ? 26 : 22)
         }
         let frame = CGRect(x: center.x - 22, y: center.y - 22, width: 44, height: 44)
         return ActivityRequest.anchor(frame, inside: bounds.size)
+    }
+
+    /// The Conditional moves button on the Duo's rail, or More while that
+    /// holds the button.
+    ///
+    /// - Parameters:
+    ///   - index: The button's place in the rail's bottom group.
+    ///   - isControlShown: The control is on the rail. Without it, the others
+    ///     get its room, so more of them stay out of More.
+    static func conditionalMovesAnchor(at placement: GameActiveGamesPlacement, index: Int, isControlShown: Bool, in size: CGSize,
+                                       railOnLeadingEdge: Bool, rightToLeft: Bool, followers: Followers,
+                                       keyboardOverlap: CGFloat, isBelowBack: Bool) -> CGRect {
+        let ends = railEnds(at: placement, in: size, keyboardOverlap: keyboardOverlap, isBelowBack: isBelowBack)
+        let room = ends.bottom - ends.top + (isControlShown ? 0 : 60)
+        let trailing = rightToLeft ? 48 : size.width - 48
+        let center = CGPoint(x: railOnLeadingEdge ? size.width - trailing : trailing,
+                             y: ends.bottom - followers.railOffset(ofButton: index, inRoom: room))
+        return ActivityRequest.anchor(CGRect(x: center.x - 22, y: center.y - 22, width: 44, height: 44), inside: size)
     }
 
     var isOpen: Bool { placement != nil }

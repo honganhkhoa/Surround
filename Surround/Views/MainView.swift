@@ -174,9 +174,10 @@ struct MainView: View {
             .environment(\.gameControlWindowClass, environment.gameControlWindowClass)
     }
 
-    private func hostedTabContent(_ root: RootView) -> AnyView {
+    private func hostedTabContent(_ root: RootView, in window: EnvironmentValues?) -> AnyView {
         AnyView(windowEnvironment(root.navigationView(in: nav)
             .id(root == .privateMessages || root == .profile ? ogs.user?.id : nil))
+            .environment(\.windowEnvironment, window)
             .modifier(AppReviewHostedPresentation(root: root))
             .environment(\.appReviewCoordinator, environment.appReviewCoordinator)
             .environment(\.appReviewPresentationRelay, environment.appReviewPresentationRelay))
@@ -192,7 +193,7 @@ struct MainView: View {
     }
 
     @ViewBuilder
-    private var tabNavigation: some View {
+    private func tabNavigation(in window: EnvironmentValues?) -> some View {
         #if os(iOS) && !targetEnvironment(macCatalyst)
         if NavigationService.usesIPadAccountSheets {
             IPadTabContainer(
@@ -200,7 +201,7 @@ struct MainView: View {
                 isLoggedIn: ogs.isLoggedIn,
                 messagesBadgeCount: messagesBadgeCount,
                 onAccountSheet: { nav.main.accountSheet = $0 },
-                content: hostedTabContent,
+                content: { hostedTabContent($0, in: window) },
                 activityPlaces: nav.activityPlaces,
                 activityBar: nav.activityBar,
                 accessoryContent: hostedAccessoryContent,
@@ -215,7 +216,7 @@ struct MainView: View {
                     selection: nav.tabSelection,
                     isLoggedIn: ogs.isLoggedIn,
                     messagesBadgeCount: messagesBadgeCount,
-                    content: hostedTabContent,
+                    content: { hostedTabContent($0, in: window) },
                     activityPlaces: nav.activityPlaces,
                     activityBar: nav.activityBar,
                     accessoryContent: hostedAccessoryContent
@@ -334,9 +335,12 @@ struct MainView: View {
     }
 
     var body: some View {
-        tabNavigation
+        // Home's sheets stand inside Activity's. Of one host's sheets, SwiftUI
+        // lets an inner one take the place of an outer one that is open, while
+        // an outer one waits. So Activity's sheet can't take New game's place.
+        WindowEnvironmentHost { tabNavigation(in: $0) }
         .modifier(nav.windowCommandHost)
-        .modifier(NewGamePresenter(inWindow: true))
+        .modifier(HomeSheets())
         .modifier(ActivitySheetPresenter())
         // The popover's anchor, above everything it may be opened from.
         .overlay { ActivityPopoverPresenter() }
@@ -455,6 +459,7 @@ private struct IPadAccountSheet: View {
 
 #if DEBUG
 #Preview("Main navigation — Signed in") {
+    let nav = NavigationService()
     MainView(allowsRemoteActivity: false)
         .environmentObject(
             OGSService.previewInstance(
@@ -465,7 +470,8 @@ private struct IPadAccountSheet: View {
                 ]
             )
         )
-        .environmentObject(NavigationService())
+        .environmentObject(nav)
+        .environment(\.demoGames, nav.demoGames)
         .environmentObject(SurroundService.previewInstance())
         .environment(\.surroundAllowsLocalPersistence, false)
 }

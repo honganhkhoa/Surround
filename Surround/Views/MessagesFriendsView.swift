@@ -412,6 +412,18 @@ struct MessagesPlayerSearchResults: View {
     }
 
     private func search(identity: SearchIdentity) async {
+        #if DEBUG && MAIN_APP
+        let task = KeyboardIdleProbe.nextSearchTask()
+        func trace(_ event: String, received: Int? = nil) {
+            guard let task else { return }
+            let count = received.map { " received=\($0)" } ?? ""
+            KeyboardIdleProbe.recordSearch(
+                "task=\(task) \(event) length=\(identity.query.count) current=\(identity == searchIdentity) "
+                + "cancelled=\(Task.isCancelled) phase=\(phase) results=\(results.count)\(count)")
+        }
+        trace("start")
+        defer { trace("end") }
+        #endif
         guard !Task.isCancelled, identity == searchIdentity else { return }
         // Native Back may restart the task while its successful results remain.
         if loadedIdentity == identity, case .loaded = phase { return }
@@ -426,13 +438,21 @@ struct MessagesPlayerSearchResults: View {
         results = []
         phase = .loading
         do {
+            #if DEBUG && MAIN_APP
+            trace("debounce")
+            #endif
             try await Task.sleep(for: .milliseconds(250))
             try Task.checkCancellation()
             #if DEBUG && MAIN_APP
+            trace("debounced")
             try await awaitMessagesSearchUITestRelease()
             try Task.checkCancellation()
+            trace("lookup")
             #endif
             for try await players in ogs.searchByUsername(keyword: keyword).values {
+                #if DEBUG && MAIN_APP
+                trace("response", received: players.count)
+                #endif
                 try Task.checkCancellation()
                 guard identity == searchIdentity else { return }
                 results = players.filter { $0.id != ogs.user?.id && $0.id > 0 }
@@ -456,8 +476,15 @@ struct MessagesPlayerSearchResults: View {
 
     var body: some View {
         let identity = searchIdentity
+        #if DEBUG && MAIN_APP
+        // Log the value passed to .task even if SwiftUI never starts that task.
+        let _ = KeyboardIdleProbe.recordSearch("render length=\(identity.query.count)")
+        #endif
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                #if DEBUG && MAIN_APP
+                let _ = KeyboardIdleProbe.recordSearch("display phase=\(phase)")
+                #endif
                 switch phase {
                 case .idle:
                     ContentUnavailableView {
@@ -498,7 +525,7 @@ struct MessagesPlayerSearchResults: View {
         .background(MessagesStyle.canvas)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.screenMessages)
-        .task(id: identity) {
+        .messagesPlayerSearchTask(id: identity) {
             await search(identity: identity)
         }
     }

@@ -42079,6 +42079,89 @@
         }
       }
     },
+    "Festival Deck" : {
+      "comment" : "Theme name for a wooden stage over a lantern festival canal, with a brass grid and glowing ivory and mulberry silk lanterns.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Festbühne"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tablado de fiesta"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scène en fête"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Panggung Festival"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "祭りの舞台"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "축제 무대"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pentas Pesta"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Palco do Festival"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Palco do Festival"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เวทีงานเทศกาล"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sân khấu lễ hội"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "灯会水台"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "燈會水臺"
+          }
+        }
+      }
+    },
     "Final score" : {
       "localizations" : {
         "de" : {
@@ -65030,7 +65113,7 @@
       }
     },
     "Paper Blossoms" : {
-      "comment" : "Theme name: delicate layered paper blossoms, lanterns and a miniature village for Lunar New Year. Use a short, natural title preserving the paper-and-blossom imagery.",
+      "comment" : "Theme name inspired by a festive Chinese paper-cut garden with folded plum blossoms and lanterns. Use a short, poetic title conveying blossoms blooming on paper. Avoid wording that primarily names a plant such as bougainvillea or suggests funeral offerings. Keep the title independent of any specific holiday.",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -65053,25 +65136,25 @@
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bunga kertas"
+            "value" : "Mekar di atas kertas"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "紙の花"
+            "value" : "紙に咲く花"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "종이꽃"
+            "value" : "종이 위에 핀 꽃"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bunga kertas"
+            "value" : "Mekar di atas kertas"
           }
         },
         "pt-BR" : {
@@ -65095,7 +65178,7 @@
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hoa giấy"
+            "value" : "Hoa nở trên giấy"
           }
         },
         "zh-Hans" : {

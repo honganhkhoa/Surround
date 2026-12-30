@@ -27,17 +27,20 @@ private struct SwimRandom {
 /// Each interval is in body lengths, from the head at -0.5 to the tail at +0.5.
 private struct SwimOutline {
     let asset: String
+    /// Registration of the straight spine in the neutral swimming portrait.
+    let spine: CGFloat
     let sections: [CGRect]
 
-    static let kohaku = SwimOutline("KoiPondKohaku",
+    static let kohaku = SwimOutline("KoiPondKohaku", spine: 0.102,
                                    widths: [0.00...0.21, -0.16...0.33, -0.01...0.19, 0.01...0.18])
-    static let sanke = SwimOutline("KoiPondSanke",
+    static let sanke = SwimOutline("KoiPondSanke", spine: 0.055,
                                   widths: [-0.08...0.19, -0.21...0.36, -0.09...0.19, -0.06...0.15])
-    static let gold = SwimOutline("KoiPondGold",
+    static let gold = SwimOutline("KoiPondGold", spine: 0.055,
                                  widths: [-0.06...0.17, -0.25...0.28, -0.04...0.18, -0.02...0.14])
 
-    private init(_ asset: String, widths: [ClosedRange<CGFloat>]) {
+    private init(_ asset: String, spine: CGFloat, widths: [ClosedRange<CGFloat>]) {
         self.asset = asset
+        self.spine = spine
         let rows: [CGFloat] = [-0.51, -0.35, 0.18, 0.36, 0.51]
         sections = widths.enumerated().map { i, x in
             CGRect(x: x.lowerBound, y: rows[i], width: x.upperBound - x.lowerBound, height: rows[i + 1] - rows[i])
@@ -102,7 +105,7 @@ private struct SwimGait {
         beatCount = beat
     }
 
-    func at(_ elapsed: TimeInterval) -> Sample {
+    private func position(at elapsed: TimeInterval) -> (bout: Bout, local: Double, cycle: Double) {
         let shifted = elapsed + offset, cycle = floor(shifted / duration)
         let local = shifted - cycle * duration
         var low = 0, high = bouts.count - 1
@@ -110,7 +113,27 @@ private struct SwimGait {
             let middle = (low + high) / 2
             if local < bouts[middle].end { high = middle } else { low = middle + 1 }
         }
-        let bout = bouts[low], active = local < bout.strokeEnd
+        return (bouts[low], local, cycle)
+    }
+
+    /// The fin reverses near each half beat. The shortest glide is two
+    /// seconds, so all surviving ripples come from the current bout.
+    func forEachTailSweep(at elapsed: TimeInterval, within lifetime: TimeInterval, _ visit: (TimeInterval) -> Void) {
+        let (bout, local, _) = position(at: elapsed)
+        var start = bout.start
+        for period in bout.strokeDurations {
+            for end in [start + period / 2, start + period] {
+                let age = local - end
+                if age < 0 { return }
+                if age < lifetime && age <= elapsed { visit(age) }
+            }
+            start += period
+        }
+    }
+
+    func at(_ elapsed: TimeInterval) -> Sample {
+        let (bout, local, cycle) = position(at: elapsed)
+        let active = local < bout.strokeEnd
         let start = active ? bout.start : bout.strokeEnd
         let span = (active ? bout.strokeEnd : bout.end) - start
         let u = (local - start) / span
@@ -309,6 +332,7 @@ struct KoiPondSwimRoute: Identifiable {
     }
 
     var id: ID { swimmer.id }
+    var spine: CGFloat { swimmer.outline.spine }
 
     let assetName: String
     let submerged: Bool
@@ -323,6 +347,8 @@ struct KoiPondSwimRoute: Identifiable {
     var duration: TimeInterval { destination.duration }
     private let swimmer: Swimmer
     private let startingLap: CGFloat
+    /// Prefer a clear view and a diagonal heading at the start of a visit.
+    let openingScore: CGFloat
     private var destination: SwimLeg
     private var departure: (leg: SwimLeg, ends: TimeInterval)?
     private var approach: (leg: SwimLeg, ends: TimeInterval)?
@@ -339,10 +365,10 @@ struct KoiPondSwimRoute: Identifiable {
         let course = SwimCourse(knots)
         let total = course.distances.last!
 
-        // Choose a visible composition for a still school and a passage for
-        // live entrants to approach from beyond the window.
+        // Choose a visible pose on the actual curve. A resident starts here,
+        // while an arriving fish follows the same passage in from the edge.
         let potentialFlex: ClosedRange<CGFloat> = -0.29...0.29
-        var bestScore = -CGFloat.infinity, bestLap = swimmer.phase
+        var bestScore = -CGFloat.infinity, bestLap = swimmer.phase, bestOpening: CGFloat = 0
         for distance in course.distances {
             let sample = course.at(distance: distance)
             guard guide.contains(sample.point) else { continue }
@@ -357,11 +383,19 @@ struct KoiPondSwimRoute: Identifiable {
             let lap = distance / total
             let delta = abs(swimmer.phase - lap)
             let outsideOpening = startingWater.map { !$0.contains(sample.point) } ?? false
-            let score = fraction * 2.5 - hypot(sample.point.x - target.x, sample.point.y - target.y) / max(1, length)
-                - 0.5 * min(delta, 1 - delta) - (outsideOpening ? 2 : 0)
-            if score > bestScore { bestScore = score; bestLap = lap }
+            // Favor a diagonal glide where there's room, without sacrificing
+            // an unobstructed view for a particular heading.
+            let opening = fraction * 2.5 + 0.45 * abs(sin(2 * sample.heading)) - (outsideOpening ? 2 : 0)
+            let score = opening - hypot(sample.point.x - target.x, sample.point.y - target.y) / max(1, length)
+                - 0.5 * min(delta, 1 - delta)
+            if score > bestScore {
+                bestScore = score
+                bestLap = lap
+                bestOpening = opening
+            }
         }
         startingLap = bestLap
+        openingScore = bestOpening
         destination = SwimLeg(course: course, length: length, speed: length * swimmer.pace,
                               initialLap: bestLap, initialTime: swimmer.gait.at(0).travelTime)
     }
@@ -453,6 +487,18 @@ struct KoiPondSwimRoute: Identifiable {
                                beat: gait.beat, tailAmplitude: gait.amplitude, bend: steering * gait.amplitude)
     }
 
+    static let rippleLifetime: TimeInterval = 1.25
+
+    /// Sample the pose at the push, so the ripple stays in that patch of
+    /// water even when the koi turns. No per-frame trail or second clock.
+    func forEachTailRipple(at elapsed: TimeInterval, _ visit: (KoiPondSwimPose, Double) -> Void) {
+        guard !submerged, elapsed > 0, isPresent(at: elapsed) else { return }
+        swimmer.gait.forEachTailSweep(at: elapsed, within: Self.rippleLifetime) { age in
+            let push = pose(at: elapsed - age)
+            if push.tailAmplitude > 0.6 { visit(push, age / Self.rippleLifetime) }
+        }
+    }
+
     func bounds(at seconds: TimeInterval) -> CGRect {
         guard isPresent(at: seconds) else { return .null }
         let pose = pose(at: seconds)
@@ -501,7 +547,7 @@ struct KoiPondSwimSchool {
         let roster = swimmers.prefix(regularWidth ? swimmers.count : 5)
         func startingObstacles(for swimmer: Swimmer) -> [CGRect] {
             guard swimmer.id.spreadsStartingPosition else { return startObstacles }
-            // Prefer a separate patch for a still fish. Its path can later cross
+            // Prefer a separate patch at the start. Its path can later cross
             // another koi, and foreground controls remain physical cover.
             return startObstacles + routes.map { $0.bounds(at: 0).insetBy(dx: -3, dy: -3) }
         }
@@ -619,7 +665,7 @@ struct KoiPondSwimSchool {
             return (next == .left || next == .top ? 0.42 : 0.14) + 0.44 * sample
         }
 
-        /// Keep the approach aligned with its opening, even when the board is inset.
+        /// Measure clearance from the physical edge, even when the board is inset.
         func beyond(_ window: CGRect, alignedWith point: CGPoint, by distance: CGFloat) -> CGPoint {
             switch self {
             case .left: CGPoint(x: window.minX - distance, y: point.y)
@@ -636,6 +682,31 @@ struct KoiPondSwimSchool {
             case .top: CGPoint(x: point.x, y: point.y + reach)
             case .bottom: CGPoint(x: point.x, y: point.y - reach)
             }
+        }
+
+        /// Shift the knots on opposite sides of an opening along the bank.
+        /// The spline's tangent then carries the nose naturally across the rim.
+        func crossing(at point: CGPoint, toward other: CGPoint, in water: CGRect,
+                      window: CGRect, length: CGFloat, random: inout SwimRandom) -> (outside: CGPoint, inside: CGPoint) {
+            let sideways = self == .left || self == .right
+            let span = sideways ? abs(other.x - point.x) : abs(other.y - point.y)
+            let drift = sideways ? other.y - point.y : other.x - point.x
+            let reach = span * (0.22 + 0.19 * random.unit())
+            // Lean toward the other end of the passage by roughly 9–45°.
+            let slope = (drift < 0 ? -1.0 : 1.0) * (0.15 + 0.85 * random.unit())
+            let outside = beyond(window, alignedWith: point, by: 0.85 * length)
+            let inside = inward(from: point, by: reach)
+            let run = hypot(outside.x - point.x, outside.y - point.y)
+            // An inset passage can have a long approach. Keep the crossing
+            // on its selected bank and the inner knot in the available water.
+            func slide(_ p: CGPoint, by offset: CGFloat, within area: CGRect) -> CGPoint {
+                switch self {
+                case .left, .right: CGPoint(x: p.x, y: min(area.maxY, max(area.minY, p.y + offset)))
+                case .top, .bottom: CGPoint(x: min(area.maxX, max(area.minX, p.x + offset)), y: p.y)
+                }
+            }
+            return (slide(outside, by: -run * slope, within: window),
+                    slide(inside, by: reach * slope, within: water))
         }
     }
 
@@ -675,12 +746,10 @@ struct KoiPondSwimSchool {
             let exit = to.point(on: toWater, fraction: to.crossingFraction(toward: from, sample: random.unit()))
             let dx = exit.x - entry.x, dy = exit.y - entry.y
             let distance = max(1, hypot(dx, dy))
-            func reach(from edge: Edge) -> CGFloat {
-                let span = edge == .left || edge == .right ? abs(dx) : abs(dy)
-                return span * (0.22 + 0.19 * random.unit())
-            }
-            let approach = from.inward(from: entry, by: reach(from: from))
-            let departure = to.inward(from: exit, by: reach(from: to))
+            let (incoming, approach) = from.crossing(at: entry, toward: exit, in: fromWater,
+                                                     window: window, length: length, random: &random)
+            let (outgoing, departure) = to.crossing(at: exit, toward: entry, in: toWater,
+                                                   window: window, length: length, random: &random)
             let water = fromWater.union(toWater)
             let width = from.opposite == to ? min(water.width, water.height) : min(abs(dx), abs(dy)) * 0.50
             let innerChord = hypot(departure.x - approach.x, departure.y - approach.y)
@@ -691,9 +760,8 @@ struct KoiPondSwimSchool {
                 x: min(water.maxX, max(water.minX, approach.x + (departure.x - approach.x) * t - dy / distance * cross)),
                 y: min(water.maxY, max(water.minY, approach.y + (departure.y - approach.y) * t + dx / distance * cross))
             )
-            knots += [from.beyond(window, alignedWith: entry, by: 0.85 * length), entry, approach,
-                      bend, departure, exit, to.beyond(window, alignedWith: exit, by: 0.85 * length),
-                      to.beyond(window, alignedWith: exit, by: 1.54 * length)]
+            knots += [incoming, entry, approach, bend, departure, exit, outgoing,
+                      to.beyond(window, alignedWith: outgoing, by: 1.54 * length)]
         }
         return knots
     }

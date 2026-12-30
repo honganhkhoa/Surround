@@ -148,7 +148,8 @@ struct AnalyzeTreeSlice: View {
                                     if (theme == .feltMeadow || theme == .paperBlossoms
                                         || theme == .whittledWoodland || theme == .goldenCrumb),
                                        colorScheme == .dark, lastMoveColor == .black {
-                                        Circle().strokeBorder(appearance.white.flat.opacity(0.55), lineWidth: 0.75)
+                                        (appearance.stoneImages?.outline ?? .circle)
+                                            .strokeBorder(appearance.white.flat.opacity(0.55), lineWidth: 0.75)
                                             .allowsHitTesting(false)
                                     }
                                 }

@@ -457,6 +457,7 @@ final class SurroundThemeTests: XCTestCase {
                "ReefLightBlackStone", "ReefLightWhiteStone",
                "KoiPondBlackStone", "KoiPondWhiteStone",
                "GoldenCrumbBlackStone", "GoldenCrumbWhiteStone",
+               "FestivalDeckBlackStone", "FestivalDeckWhiteStone",
                "ChristmasKeepsakesRubyStone", "ChristmasKeepsakesIvoryStone"]
         let side = 128
         for name in names {
@@ -494,9 +495,9 @@ final class SurroundThemeTests: XCTestCase {
     func testKoiPondPanelFramesFollowTheLeadingEdgeOfTheGame() {
         let game = CGRect(x: 40, y: 16, width: 200, height: 120)
         let panel = CGRect(x: 20, y: 8, width: 50, height: 60)
-        XCTAssertEqual(KoiPondGameLayout.panelFrames([panel], in: game, direction: .leftToRight),
+        XCTAssertEqual(GameDetailSceneLayout.panelFrames([panel], in: game, direction: .leftToRight),
                        [CGRect(x: 60, y: 24, width: 50, height: 60)])
-        XCTAssertEqual(KoiPondGameLayout.panelFrames([panel], in: game, direction: .rightToLeft),
+        XCTAssertEqual(GameDetailSceneLayout.panelFrames([panel], in: game, direction: .rightToLeft),
                        [CGRect(x: 170, y: 24, width: 50, height: 60)])
     }
 
@@ -528,8 +529,8 @@ final class SurroundThemeTests: XCTestCase {
         let plan = GameDetailLayoutPlan(size: water.size, compact: compact, zen: zen, analyze: false,
                                         chat: false, hidesBoard: false, keyboard: false, accessibility: false, foldsClock: false)
         let board = plan[.board].offsetBy(dx: water.minX, dy: water.minY)
-        let panels = KoiPondGameLayout.panelFrames([plan[.clocks], plan[.status]].filter { !$0.isEmpty },
-                                                  in: water, direction: .leftToRight)
+        let panels = GameDetailSceneLayout.panelFrames([plan[.clocks], plan[.status]].filter { !$0.isEmpty },
+                                                      in: water, direction: .leftToRight)
         return (water, board, panels)
     }
 
@@ -590,7 +591,51 @@ final class SurroundThemeTests: XCTestCase {
     }
 
     @MainActor
-    func testKoiPondOpensWithSwimmingArrivalsOrAPopulatedReducedMotionScene() throws {
+    func testKoiPondRipplesLoopSoftlyBehindTheBank() throws {
+        // Without a board measurement this session paints only water and shore.
+        func pixels(at time: TimeInterval, scheme: ColorScheme) throws -> [UInt8] {
+            let session = KoiPondSwimSession(seed: 31)
+            session.setRunning(true, at: 0)
+            session.setRunning(false, at: time)
+            let scene = KoiPondScene(scheme: scheme, boards: [], swimSession: session)
+                .frame(width: 320, height: 480)
+            return try nativeMaterialPixels(scene, scale: 1).pixels
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            let before = try pixels(at: 15.95, scheme: scheme)
+            let crest = try pixels(at: 16, scheme: scheme)
+            let later = try pixels(at: 19, scheme: scheme)
+            XCTAssertTrue(try pixels(at: 32, scheme: scheme) == crest)
+            var peak = 0, step = 0, changed = 0
+            for i in crest.indices {
+                let delta = abs(Int(crest[i]) - Int(later[i]))
+                peak = max(peak, delta)
+                step = max(step, abs(Int(crest[i]) - Int(before[i])))
+                if delta > 2 { changed += 1 }
+            }
+            XCTAssertGreaterThan(changed, crest.count / 100, "The surface light should travel even with no koi")
+            XCTAssertLessThanOrEqual(peak, 27, "Reflections should stay close to the pond color")
+            XCTAssertLessThanOrEqual(step, 5, "One animation tick across the loop must not flash")
+            // Sample opaque rock on both shores. The night colorMultiply filter
+            // rounds a few RGB samples by one level. Daylight and alpha stay exact.
+            var rounded = 0, bankPeak = 0
+            for corner in [4, 480 - 28] {
+                for row in corner..<(corner + 24) {
+                    let start = (row * 320 + 4) * 4
+                    for i in start..<(start + 24 * 4) where crest[i] != later[i] {
+                        XCTAssertNotEqual(i % 4, 3, "The bank must remain opaque")
+                        bankPeak = max(bankPeak, abs(Int(crest[i]) - Int(later[i])))
+                        rounded += 1
+                    }
+                }
+            }
+            XCTAssertLessThanOrEqual(bankPeak, 1)
+            XCTAssertLessThanOrEqual(rounded, scheme == .dark ? 8 : 0, "Reflections must stay below both banks")
+        }
+    }
+
+    @MainActor
+    func testKoiPondOpensWithMovingResidentsOrAFullReducedMotionSchool() throws {
         let window = CGRect(x: 0, y: 0, width: 440, height: 760)
         let face = BoardSceneShadowRegion(bounds: CGRect(x: 10, y: 170, width: 420, height: 420), isDetailed: true)
         func pixels(_ session: KoiPondSwimSession, measured: Bool, reduceMotion: Bool) throws -> [UInt8] {
@@ -602,21 +647,58 @@ final class SurroundThemeTests: XCTestCase {
         }
         let session = KoiPondSwimSession(seed: 31)
         let empty = try pixels(session, measured: false, reduceMotion: false)
-        let arrival = try pixels(session, measured: true, reduceMotion: false)
-        XCTAssertTrue(empty == arrival, "Receiving the first board measurement must not paint a koi in open water")
+        let opening = try pixels(session, measured: true, reduceMotion: false)
         func changedPixels(_ sample: [UInt8]) -> Int {
             stride(from: 0, to: empty.count, by: 4).filter { i in
                 (0..<3).contains { abs(Int(sample[i + $0]) - Int(empty[i + $0])) > 8 }
             }.count
         }
-        let time = try XCTUnwrap((1...180).map(Double.init).first { time in
-            session.planned.contains { window.insetBy(dx: 45, dy: 70).contains($0.pose(at: time).center) }
-        })
+        XCTAssertGreaterThan(changedPixels(opening), 100, "The first measured frame already contains swimming koi")
         session.setRunning(true, at: 0)
-        session.setRunning(false, at: time)
-        XCTAssertGreaterThan(try changedPixels(pixels(session, measured: true, reduceMotion: false)), 100)
+        session.setRunning(false, at: 2)
+        let moving = try pixels(session, measured: true, reduceMotion: false)
+        XCTAssertFalse(opening == moving, "The opening pose must continue along its course")
         let still = try pixels(KoiPondSwimSession(seed: 31), measured: true, reduceMotion: true)
-        XCTAssertGreaterThan(changedPixels(still), 100, "A fresh Reduce Motion pond must already contain visible fish")
+        XCTAssertGreaterThan(changedPixels(still), changedPixels(opening), "Reduce Motion places the full school immediately")
+    }
+
+    func testKoiPondOpensAtBothDepthsWithVariedApproachAngles() throws {
+        for regular in [false, true] {
+            let window = regular ? CGRect(x: 0, y: 0, width: 1180, height: 820)
+                                 : CGRect(x: 0, y: 0, width: 440, height: 956)
+            let board = regular ? CGRect(x: 495, y: 115, width: 590, height: 590)
+                                : CGRect(x: 0, y: 285, width: 440, height: 440)
+            var slantedArrivals = 0, arrivals = 0
+            var underwaterPortraits = Set<String>()
+            for seed: UInt64 in [0, 1, 2, 31, 54, 129] {
+                let routes = KoiPondSwimSession(seed: seed).routes(for: nil, window: window, water: window,
+                    board: board, detailed: true, avoiding: [], elapsed: 0, regularWidth: regular)
+                let residents = routes.filter { window.contains($0.bounds(at: 0)) }
+                XCTAssertEqual(residents.filter(\.submerged).count, 1)
+                XCTAssertEqual(residents.filter { !$0.submerged }.count, regular ? 2 : 1)
+                XCTAssertEqual(Set(residents.map(\.assetName)).count, residents.count,
+                               "With room for different markings, mix the opening school")
+                underwaterPortraits.insert(try XCTUnwrap(residents.first(where: \.submerged)).assetName)
+                // At least 15 degrees away from either screen axis.
+                func diagonal(_ pose: KoiPondSwimPose) -> Bool {
+                    min(abs(sin(pose.heading)), abs(cos(pose.heading))) > sin(Double.pi / 12)
+                }
+                XCTAssertTrue(residents.contains { diagonal($0.pose(at: 0)) })
+                for (index, resident) in residents.enumerated() {
+                    XCTAssertFalse(residents.prefix(index).contains { $0.bounds(at: 0).intersects(resident.bounds(at: 0)) })
+                }
+                for route in routes where !window.contains(route.bounds(at: 0)) {
+                    XCTAssertFalse(window.intersects(route.bounds(at: 0)))
+                    let crossing = try XCTUnwrap(stride(from: 0.0, through: route.duration, by: 0.2).first {
+                        window.contains(route.pose(at: $0).center)
+                    })
+                    arrivals += 1
+                    if diagonal(route.pose(at: crossing)) { slantedArrivals += 1 }
+                }
+            }
+            XCTAssertGreaterThan(underwaterPortraits.count, 1, "The same koi should not always start under glass")
+            XCTAssertGreaterThan(slantedArrivals, arrivals / 3, "The school should glide in along varied bearings")
+        }
     }
 
     func testKoiPondWaitsForTheFirstBoardAndSurvivesMissingZenAnchors() throws {
@@ -632,7 +714,8 @@ final class SurroundThemeTests: XCTestCase {
         let measured = routes(KoiPondSwimSession(seed: 31), game: 1, board: play.board, at: 2)
         let absent = routes(session, game: 1, board: nil, at: 6)
         XCTAssertEqual(initial.count, 5)
-        try assertKoiEnterFromTheEdge(initial, in: window, at: 2)
+        XCTAssertTrue(initial.contains { window.contains($0.pose(at: 2).center) })
+        try assertKoiEnterFromTheEdge(initial.filter { !window.intersects($0.bounds(at: 2)) }, in: window, at: 2)
         XCTAssertEqual(initial.map { $0.pose(at: 2) }, measured.map { $0.pose(at: 2) })
         XCTAssertEqual(initial.map(\.length), measured.map(\.length))
         XCTAssertEqual(absent.map(\.id), initial.map(\.id))
@@ -644,7 +727,8 @@ final class SurroundThemeTests: XCTestCase {
         let next = routes(session, game: 2, board: play.board, at: 9)
         let independent = routes(KoiPondSwimSession(seed: 31), game: 2, board: play.board, at: 9)
         XCTAssertEqual(next.count, 5)
-        try assertKoiEnterFromTheEdge(next, in: window, at: 9)
+        XCTAssertTrue(next.contains { window.contains($0.pose(at: 9).center) })
+        try assertKoiEnterFromTheEdge(next.filter { !window.intersects($0.bounds(at: 9)) }, in: window, at: 9)
         XCTAssertEqual(next.map { $0.pose(at: 9) }, independent.map { $0.pose(at: 9) })
         XCTAssertNotEqual(next.map { $0.pose(at: 9) }, initial.map { $0.pose(at: 9) })
     }
@@ -1114,8 +1198,7 @@ final class SurroundThemeTests: XCTestCase {
         XCTAssertGreaterThan(visibleRailTravel, 24, "A koi should move through the exposed rail beside the covered game")
     }
 
-    /// Sample the actual pond first with no fish in the target and then as a
-    /// planned route crosses it. Layout reservations are identical in both frames.
+    /// Compare a passing koi against the same instant of reflected light.
     @MainActor
     private func koiPondCrossing<Cover: View>(in probe: CGRect, reservations: [CGRect],
                                              viewport: CGRect? = nil,
@@ -1127,22 +1210,21 @@ final class SurroundThemeTests: XCTestCase {
         let regularWidth = size.width >= 1000
         let board = BoardSceneShadowRegion(bounds: boardBounds, isDetailed: true, cellSize: boardBounds.width / 20)
         let school = KoiPondSwimSession(seed: seed)
-        let pond = ZStack(alignment: .topLeading) {
-            KoiPondScene(scheme: scheme, boards: [board] + [secondary].compactMap { $0 },
-                         gameArea: viewport ?? CGRect(x: 0, y: 116, width: 440, height: 768),
-                         controlReservations: reservations, swimSession: school)
-            cover()
+        func render(_ session: KoiPondSwimSession, withFish: Bool) throws -> UIImage {
+            let pond = ZStack(alignment: .topLeading) {
+                KoiPondScene(scheme: scheme, boards: withFish ? [board] + [secondary].compactMap { $0 } : [],
+                             gameArea: viewport ?? CGRect(x: 0, y: 116, width: 440, height: 768),
+                             controlReservations: reservations, swimSession: session)
+                cover()
+            }
+            .environment(\.colorScheme, scheme)
+            .environment(\.horizontalSizeClass, regularWidth ? .regular : .compact)
+            .frame(width: size.width, height: size.height)
+            return try XCTUnwrap(ImageRenderer(content: pond).uiImage)
         }
-        .environment(\.colorScheme, scheme)
-        .environment(\.horizontalSizeClass, regularWidth ? .regular : .compact)
-        .frame(width: size.width, height: size.height)
-        func render() throws -> UIImage { try XCTUnwrap(ImageRenderer(content: pond).uiImage) }
-        _ = try render()
+        _ = try render(school, withFish: true)
         XCTAssertEqual(school.planned.count, regularWidth ? 7 : 5)
         let times = stride(from: 0.0, through: 1800.0, by: 0.5)
-        let clearTime = try XCTUnwrap(times.first { time in
-            !school.planned.contains { $0.isPresent(at: time) && $0.bounds(at: time).intersects(probe) }
-        })
         func nearest(_ time: Double) -> CGFloat {
             school.planned.compactMap { route -> CGFloat? in
                 guard route.isPresent(at: time), route.bounds(at: time).intersects(probe) else { return nil }
@@ -1150,17 +1232,15 @@ final class SurroundThemeTests: XCTestCase {
                 return hypot(center.x - probe.midX, center.y - probe.midY)
             }.min() ?? .infinity
         }
-        let crossing = times.lazy.filter { $0 > clearTime }.map { (time: $0, distance: nearest($0)) }
+        let crossing = times.lazy.map { (time: $0, distance: nearest($0)) }
             .filter { $0.distance.isFinite }.min { $0.distance < $1.distance }
         let crossingTime = try XCTUnwrap(crossing?.time, "The passing frame must contain a koi at the sampled gap")
-        func advance(by seconds: Double) {
-            school.setRunning(true, at: 0)
-            school.setRunning(false, at: seconds)
+        let empty = KoiPondSwimSession(seed: seed)
+        for session in [empty, school] {
+            session.setRunning(true, at: 0)
+            session.setRunning(false, at: crossingTime)
         }
-        advance(by: clearTime)
-        let clear = try render()
-        advance(by: crossingTime - clearTime)
-        return (clear, try render())
+        return try (render(empty, withFish: false), render(school, withFish: true))
     }
 
     private func koiPondClockFaces(in clocks: CGRect, stacked: Bool, direction: LayoutDirection = .leftToRight) -> some View {
@@ -1249,7 +1329,7 @@ final class SurroundThemeTests: XCTestCase {
                                             chat: false, hidesBoard: false, keyboard: false, accessibility: false,
                                             foldsClock: false)
             func physical(_ slot: GameDetailLayoutPlan.Slot) -> CGRect {
-                KoiPondGameLayout.panelFrames([plan[slot]], in: viewport, direction: .rightToLeft)[0]
+                GameDetailSceneLayout.panelFrames([plan[slot]], in: viewport, direction: .rightToLeft)[0]
             }
             let clocks = physical(.clocks), tree = physical(.analysis)
             let panels = [clocks, tree, physical(.analysisControls)].filter { !$0.isEmpty }
@@ -1261,7 +1341,7 @@ final class SurroundThemeTests: XCTestCase {
                                    : gap.offsetBy(dx: 0, dy: 10)
             func sample(foreground: Bool) throws -> (clear: UIImage, fish: UIImage) {
                 try koiPondCrossing(in: gap, reservations: panels, viewport: viewport, boardBounds: physical(.board),
-                                    scheme: .dark, seed: analyze ? 84 : 13) {
+                                    scheme: .dark, seed: analyze ? 84 : 12) {
                     if foreground {
                         koiPondClockFaces(in: clocks, stacked: plan.stackedClocks, direction: .rightToLeft)
                         if analyze {
@@ -1309,6 +1389,50 @@ final class SurroundThemeTests: XCTestCase {
             if reduceTransparency { XCTAssertEqual(changed, 0, "The native Reduce Transparency face occludes the passing fish") }
             else { XCTAssertGreaterThan(changed, 80, "A secondary glass board must let the passing fish show through") }
         }
+    }
+
+    @MainActor
+    func testKoiPondTailRipplesStayAtSurfacePushesAndFadeOnGlides() throws {
+        let pond = CGRect(x: 0, y: 0, width: 440, height: 956)
+        let routes = KoiPondSwimSchool(seed: 31).routes(in: pond, gameArea: pond,
+            board: CGRect(x: 0, y: 285, width: 440, height: 440), detailed: true, avoiding: [])
+        let surface = try XCTUnwrap(routes.first { !$0.submerged })
+        let deep = try XCTUnwrap(routes.first(where: \.submerged))
+        let times = stride(from: 0.0, through: 180.0, by: 0.05)
+        var push: (time: Double, pose: KoiPondSwimPose)?
+        var quiet = 0.0
+        for time in times {
+            deep.forEachTailRipple(at: time) { _, _ in XCTFail("A submerged tail disturbed the surface") }
+            quiet = surface.pose(at: time).tailAmplitude == 0 ? quiet + 0.05 : 0
+            surface.forEachTailRipple(at: time) { pose, age in
+                XCTAssertGreaterThan(pose.tailAmplitude, 0.6)
+                XCTAssertLessThan(quiet, KoiPondSwimRoute.rippleLifetime)
+                if push == nil, age < 0.05, pond.insetBy(dx: 85, dy: 85).contains(pose.center) {
+                    push = (time - age * KoiPondSwimRoute.rippleLifetime, pose)
+                }
+            }
+        }
+        let stroke = try XCTUnwrap(push)
+        var found = false
+        surface.forEachTailRipple(at: stroke.time + 0.4) { pose, age in
+            guard abs(age * KoiPondSwimRoute.rippleLifetime - 0.4) < 0.001 else { return }
+            found = true
+            XCTAssertEqual(pose.center.x, stroke.pose.center.x, accuracy: 0.001)
+            XCTAssertEqual(pose.center.y, stroke.pose.center.y, accuracy: 0.001)
+        }
+        XCTAssertTrue(found, "A crest should spread from the original push while the fish moves on")
+        // Face the fish to the right and render just the water it displaced.
+        let wake = Canvas { context, _ in
+            context.translateBy(x: 100, y: 100)
+            context.rotate(by: .radians(-stroke.pose.heading))
+            context.translateBy(x: -stroke.pose.center.x, y: -stroke.pose.center.y)
+            KoiPondSwimmer.drawTailRipples(in: context, route: surface, at: stroke.time + 0.4)
+        }.frame(width: 200, height: 200)
+        let frame = try nativeMaterialPixels(wake, scale: 2)
+        let ink = stride(from: 3, to: frame.pixels.count, by: 4).filter { frame.pixels[$0] > 3 }
+        XCTAssertGreaterThan(ink.count, 20)
+        XCTAssertTrue(ink.allSatisfy { ($0 / 4) % frame.width < frame.width / 2 })
+        XCTAssertLessThan(ink.map { frame.pixels[$0] }.max() ?? 0, 64, "The wake should be translucent")
     }
 
     @MainActor
@@ -1450,6 +1574,33 @@ final class SurroundThemeTests: XCTestCase {
                 XCTAssertFalse(painted.isNull, "The native renderer must paint \(route.assetName)")
                 XCTAssertTrue(expected.insetBy(dx: -1, dy: -1).contains(painted),
                               "\(route.assetName) extends beyond its reserved body and tail at \(time) seconds")
+            }
+        }
+    }
+
+    @MainActor
+    func testKoiPondPolishedRimFollowsPhysicalLightAndLeavesTheGridClear() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            let board = KoiPondBoard.appearance(for: scheme)
+            let glass = KoiPondGlassFace(tint: try XCTUnwrap(board.waterGlass),
+                opaqueColor: board.surfaceColor(detailed: false), surfaceIsInScene: true,
+                cellSize: 20, cornerRadius: 0, reduceTransparency: false)
+                .frame(width: 180, height: 180)
+                .environment(\.colorScheme, scheme)
+            let pane = try nativeMaterialPixels(glass, scale: 3)
+            let rtl = try nativeMaterialPixels(glass.environment(\.layoutDirection, .rightToLeft), scale: 3)
+            XCTAssertTrue(pane.pixels == rtl.pixels, "The light comes from the lilies in both directions")
+            func pixel(_ x: Int, _ y: Int) -> ArraySlice<UInt8> {
+                let start = (y * pane.width + x) * 4
+                return pane.pixels[start..<(start + 4)]
+            }
+            func green(_ x: Int, _ y: Int) -> Int { Int(pane.pixels[(y * pane.width + x) * 4 + 1]) }
+            XCTAssertGreaterThan(green(80, 1), green(460, 538) + 70)
+            XCTAssertGreaterThan(green(270, 532), green(270, 535), "Light returns inside the lower lip")
+            let center = pixel(270, 270)
+            for i in 12..<528 {
+                XCTAssertTrue(pixel(i, 270) == center && pixel(270, i) == center,
+                              "The bevel must end before the first grid line")
             }
         }
     }
@@ -3207,6 +3358,40 @@ final class SurroundThemeTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testWhatAThemedScreenOpensKeepsItsHostsAppearance() throws {
+        struct Appearance: View {
+            @Environment(\.colorScheme) private var colorScheme
+            var body: some View { (colorScheme == .dark ? Color.black : .white).frame(width: 4, height: 4) }
+        }
+        func pixels(_ content: some View) throws -> [UInt8] {
+            try nativeMaterialPixels(content.environment(\.colorScheme, .light)).pixels
+        }
+        let light = try pixels(Appearance()), dark = try pixels(Appearance().environment(\.colorScheme, .dark))
+        XCTAssertNotEqual(light, dark)
+        let darkThemes = SurroundTheme.allCases.filter { $0.colorScheme == .dark }
+        XCTAssertTrue(darkThemes.contains(.nebulaPearl))
+        for theme in darkThemes {
+            XCTAssertEqual(try pixels(Appearance().surroundTheme(theme, setsAppearance: false)), light,
+                           "A popover in a light host has light surfaces, whatever theme it is told: \(theme)")
+            XCTAssertEqual(try pixels(Appearance().surroundTheme(theme, ownsWindow: false)), dark,
+                           "A screen that is leaving keeps its theme's look: \(theme)")
+        }
+        // What Home opens is told Home's theme anew, and this reads how.
+        let home = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Surround/Views/HomeView.swift")
+        guard FileManager.default.isReadableFile(atPath: home.path) else {
+            throw XCTSkip("The source tree is not readable from this test run.")
+        }
+        var rest = try String(contentsOf: home, encoding: .utf8)[...], calls: [String] = []
+        while let call = rest.range(of: #"\.surroundTheme\((?:[^()]|\([^()]*\))*\)"#, options: .regularExpression) {
+            calls.append(String(rest[call]))
+            rest = rest[call.upperBound...]
+        }
+        XCTAssertEqual(calls.filter { !$0.contains("setsAppearance: false") }, [".surroundTheme(theme)"],
+                       "Only Home itself asks for its theme's light or dark look. What it opens looks as its own host does.")
+    }
+
     func testFlowingInkCyclesInOrderAndKeepsOnePickerEntry() {
         let cycle: [SurroundTheme] = [.flowingInk, .flowingInkJade, .flowingInkJadePlain, .flowingInkPlain]
         for (index, theme) in cycle.enumerated() {
@@ -3950,6 +4135,8 @@ final class SurroundThemeTests: XCTestCase {
             XCTAssertLessThanOrEqual(board.gridLineScale, 1, "The vermilion grid stays fine")
             XCTAssertNil(board.boardDepth, "Paper does not introduce a thick slab or move the playing surface")
             XCTAssertNil(board.boardReflection, "The paper playing surface stays matte")
+            XCTAssertEqual(board.imageStoneShadow, .raisedBloom, "Both shadows follow the petal edges")
+            XCTAssertEqual(board.stoneImages?.outline, .softPlum)
             XCTAssertGreaterThanOrEqual(contrast(theme.detailSecondaryForeground, theme.panel, style: style), 4.5,
                                        "The empty Chat composer's placeholder remains readable on paper")
             XCTAssertGreaterThan(contrast(board.black.flat, board.white.flat, style: style), 7)
@@ -4091,6 +4278,60 @@ final class SurroundThemeTests: XCTestCase {
         }
     }
 
+    func testPaperBlossomsFivePetalCutMatchesTheDetailedStoneOutline() throws {
+        let images = try XCTUnwrap(SurroundTheme.paperBlossoms.board(for: .light).stoneImages)
+        let black = try XCTUnwrap(images.black.first?.cgImage)
+        let side = black.width
+        let center = CGFloat(side) / 2
+        let radius = center * images.footprint
+        let rect = CGRect(x: center - radius, y: center - radius, width: 2 * radius, height: 2 * radius)
+        let outline = images.outline.path(in: rect).cgPath
+        let ink = try rgbaPixels(for: black, side: side)
+        let alpha = stride(from: 3, to: ink.count, by: 4)
+        let night = try XCTUnwrap(SurroundTheme.paperBlossoms.board(for: .dark).stoneImages)
+        for color: StoneColor in [.black, .white] {
+            let variants = images.variants(color)
+            XCTAssertEqual(variants.count, 3)
+            XCTAssertEqual(variants, night.variants(color), "Changing appearance keeps the same paper at each point")
+            var papers = Set<Data>()
+            for image in variants {
+                let source = try XCTUnwrap(image.cgImage)
+                XCTAssertEqual(source.width, side)
+                XCTAssertEqual(source.height, side)
+                let pixels = try rgbaPixels(for: source, side: side)
+                XCTAssertTrue(alpha.allSatisfy { abs(Int(ink[$0]) - Int(pixels[$0])) <= 1 },
+                              "Every paper uses the same five-petal cut")
+                papers.insert(Data(pixels))
+            }
+            XCTAssertEqual(papers.count, 3, "Each paper has a distinct grain and fold depth")
+        }
+
+        // Halfway between the tips and the shallow dips, a circle would cover all ten samples.
+        for index in 0..<10 {
+            let angle = CGFloat(index) * .pi / 5
+            let point = CGPoint(x: center + 0.94 * radius * sin(angle),
+                                y: center - 0.94 * radius * cos(angle))
+            let isPetal = index.isMultiple(of: 2)
+            XCTAssertEqual(outline.contains(point), isPetal)
+            XCTAssertEqual(ink[(Int(point.y) * side + Int(point.x)) * 4 + 3] > 127, isPetal)
+        }
+
+        // A pixel center has a binary inside/outside result. Only pixels
+        // straddling the cut may have partial coverage in the raster.
+        let edge = outline.copy(strokingWithWidth: 1, lineCap: .round, lineJoin: .round, miterLimit: 1)
+        for y in 0..<side {
+            for x in 0..<side {
+                let point = CGPoint(x: CGFloat(x) + 0.5, y: CGFloat(y) + 0.5)
+                let coverage = ink[(y * side + x) * 4 + 3]
+                if outline.contains(point) != (coverage > 127) {
+                    guard coverage > 0, coverage < 255, edge.contains(point) else {
+                        return XCTFail("Paper cut differs from the detailed outline at \(point)")
+                    }
+                }
+            }
+        }
+    }
+
     @MainActor
     func testPaperBlossomsBlackFacetLiftPreservesOtherRendering() throws {
         typealias Raster = (pixels: [UInt8], width: Int, height: Int)
@@ -4135,8 +4376,7 @@ final class SurroundThemeTests: XCTestCase {
                             let radiusSquared = dx * dx + dy * dy
                             alphaDelta = max(alphaDelta,
                                 abs(Int(after.pixels[offset + 3]) - Int(before.pixels[offset + 3])))
-                            // The normalized paper asset's interior alpha is
-                            // 252–254; do not discard its near-opaque face.
+                            // Sample the fully covered face beneath game marks.
                             if radiusSquared < cell * cell / 16, before.pixels[offset + 3] > 250 {
                                 interiorLift += brightness(after.pixels, offset) - brightness(before.pixels, offset)
                                 interiorCount += 1
@@ -4223,6 +4463,18 @@ final class SurroundThemeTests: XCTestCase {
         }
     }
 
+    private static let linearComponent = (0...255).map { byte -> Double in
+        let value = Double(byte) / 255
+        return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+
+    private func pixelLuminance(_ pixels: [UInt8], _ offset: Int) -> Double {
+        let red = Self.linearComponent[Int(pixels[offset])]
+        let green = Self.linearComponent[Int(pixels[offset + 1])]
+        let blue = Self.linearComponent[Int(pixels[offset + 2])]
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+    }
+
     @MainActor
     func testPaperBlossomsClockPrintCoversTheFaceAndKeepsTimeReadable() throws {
         let theme = SurroundTheme.paperBlossoms
@@ -4253,10 +4505,15 @@ final class SurroundThemeTests: XCTestCase {
                         let active = isWarning ? warning : running
                         var facePixels = 0, printedPixels = 0, escapedPixels = 0
                         var largestDifference = 0, inkSample = 0
+                        var leastContrastBackground = color == .black ? 0.0 : 1.0
                         for i in stride(from: 0, to: idle.count, by: 4) {
                             if idle[i + 3] == 0 && active[i + 3] > 3 { escapedPixels += 1 }
                             guard idle[i + 3] == 255 else { continue }
                             facePixels += 1
+                            // The most saturated fold need not be the one closest to the text.
+                            let level = pixelLuminance(active, i)
+                            leastContrastBackground = color == .black ? max(leastContrastBackground, level)
+                                                                      : min(leastContrastBackground, level)
                             let change = difference(active, idle, at: i)
                             if change > 24 { printedPixels += 1 }
                             if change > largestDifference {
@@ -4270,15 +4527,16 @@ final class SurroundThemeTests: XCTestCase {
                         XCTAssertLessThan(coverage, 0.65, "Leave the original paper visible between petals: \(detail)")
                         XCTAssertGreaterThan(difference(running, warning, at: inkSample), 12,
                                              "Low time uses a distinct print: \(detail)")
-                        let ink = Color(.sRGB, red: Double(active[inkSample]) / 255,
-                                        green: Double(active[inkSample + 1]) / 255,
-                                        blue: Double(active[inkSample + 2]) / 255)
+                        func minimumContrast(_ ink: Color) -> Double {
+                            let text = luminance(ink, style: style)
+                            return (max(text, leastContrastBackground) + 0.05) / (min(text, leastContrastBackground) + 0.05)
+                        }
                         let timer = isWarning ? theme.clockSuddenDeathAccent(color, scheme: scheme)
                                               : theme.clockForeground(color, scheme: scheme)
-                        XCTAssertGreaterThanOrEqual(contrast(timer, ink, style: style), 4.5,
+                        XCTAssertGreaterThanOrEqual(minimumContrast(timer), 4.5,
                                                     "The countdown stays readable over a petal: \(detail)")
                         if case .strip(carriesSecondaryText: true) = placement {
-                            XCTAssertGreaterThanOrEqual(contrast(theme.identitySecondary(color), ink, style: style), 4.5,
+                            XCTAssertGreaterThanOrEqual(minimumContrast(theme.identitySecondary(color)), 4.5,
                                                         "Secondary text stays readable over a petal: \(detail)")
                         }
                     }
@@ -4312,16 +4570,6 @@ final class SurroundThemeTests: XCTestCase {
         let asset = try XCTUnwrap(UIImage(named: "PaperBlossomsTurnedCorner",
                                          in: Bundle(for: Self.self), compatibleWith: nil))
         XCTAssertNotNil(asset.cgImage, "The actual vermilion reverse must ship in the theme catalog")
-        let linear = (0...255).map { byte -> Double in
-            let value = Double(byte) / 255
-            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
-        }
-        func pixelLuminance(_ pixels: [UInt8], _ offset: Int) -> Double {
-            let red = linear[Int(pixels[offset])]
-            let green = linear[Int(pixels[offset + 1])]
-            let blue = linear[Int(pixels[offset + 2])]
-            return 0.2126 * red + 0.7152 * green + 0.0722 * blue
-        }
         let players = [OGSUser(username: "ordinary", id: 1),
                        OGSUser(username: "moderator", id: 2, isModerator: true),
                        OGSUser(username: "professional", id: 3, professional: true),
@@ -5302,6 +5550,18 @@ final class SurroundThemeTests: XCTestCase {
         }
     }
 
+    func testSakuraStreamGroundCoversRetinaViewportsWithoutUpscaling() {
+        // The tall phone sets the long-edge requirement, the 13-inch iPad the short edge.
+        for (width, height, scale): (CGFloat, CGFloat, CGFloat) in [(440, 956, 3), (1032, 1376, 2)] {
+            for size in [CGSize(width: width, height: height), CGSize(width: height, height: width)] {
+                let scene = SakuraStreamSceneLayout(size: size)
+                let pixels = scene.composition.sourceSize
+                XCTAssertLessThanOrEqual(scene.imageFrame.width * scale, pixels.width)
+                XCTAssertLessThanOrEqual(scene.imageFrame.height * scale, pixels.height)
+            }
+        }
+    }
+
     func testSakuraStreamSceneAssetsAreOpaqueAndMatchTheirComposition() throws {
         let bundle = Bundle(for: Self.self)
         for composition in SakuraStreamSceneLayout.Composition.allCases {
@@ -5403,7 +5663,7 @@ final class SurroundThemeTests: XCTestCase {
         try checkCanopies(size: CGSize(width: 402, height: 874),
                           corners: [(0..<201, 0..<200), (201..<402, 0..<200),
                                     (0..<201, 680..<874), (201..<402, 680..<874)],
-                          openings: [(175..<195, 34..<94), (0..<402, 215..<660), (170..<226, 706..<748)])
+                          openings: [(175..<195, 34..<94), (0..<402, 215..<660), (170..<226, 706..<776)])
         try checkCanopies(size: CGSize(width: 874, height: 402),
                           corners: [(0..<220, 0..<170), (620..<874, 0..<140),
                                     (0..<220, 255..<402), (680..<874, 240..<402)],
@@ -5431,6 +5691,7 @@ final class SurroundThemeTests: XCTestCase {
         XCTAssertEqual(SurroundTheme.current(storedID: "flowingInkJadePlain"), .flowingInkJadePlain)
         XCTAssertEqual(SurroundTheme.current(storedID: "summitMist"), .summitMist)
         XCTAssertEqual(SurroundTheme.current(storedID: "dahliaNursery"), .dahliaNursery)
+        XCTAssertEqual(SurroundTheme.current(storedID: "festivalDeck"), .festivalDeck)
         #else
         XCTAssertEqual(SurroundTheme.current(storedID: "nebulaPearl"), .nebulaPearl)
         XCTAssertEqual(SurroundTheme.current(storedID: "rakedGarden"), .rakedGarden)
@@ -5447,6 +5708,7 @@ final class SurroundThemeTests: XCTestCase {
         XCTAssertEqual(SurroundTheme.current(storedID: "goldenCrumb"), .standard)
         XCTAssertEqual(SurroundTheme.current(storedID: "summitMist"), .standard)
         XCTAssertEqual(SurroundTheme.current(storedID: "dahliaNursery"), .standard)
+        XCTAssertEqual(SurroundTheme.current(storedID: "festivalDeck"), .standard)
         #endif
     }
 
@@ -5458,7 +5720,7 @@ final class SurroundThemeTests: XCTestCase {
                                                 .flowingInk, .frostPine, .feltMeadow, .christmasKeepsakes])
         let otherLooks: [SurroundTheme] = [.flowingInkJade, .flowingInkJadePlain, .flowingInkPlain]
         let unreleased: [SurroundTheme] = [.nightGarden, .paperBlossoms, .sakuraStream, .whittledWoodland,
-                                          .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery]
+                                          .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery, .festivalDeck]
         XCTAssertEqual(SurroundTheme.allCases.filter(\.isDebugOnly), unreleased)
         #if DEBUG
         XCTAssertEqual(SurroundTheme.available, SurroundTheme.released + otherLooks + unreleased)
@@ -5483,6 +5745,54 @@ final class SurroundThemeTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(try XCTUnwrap(light.cgImage).width, 384, "\(theme) thumbnail stays sharp at 3×")
             if theme.colorScheme == nil {
                 XCTAssertNotEqual(light.pngData(), dark.pngData(), "\(theme) needs a Dark thumbnail")
+            }
+        }
+    }
+
+    // Lossy HEVC can give translucent artwork a bright fringe on 26.5.
+    private static let losslessThemeArtwork: [(folder: String, suffixes: [String])] = [
+        ("FrostPine", ["BoardFrost", "Pine", "Pinecone", "Twig"]),
+        ("SurroundStudio", ["Tree", "Foliage"]),
+        ("RakedGarden", ["Maple", "Rocks"]),
+        ("ChristmasKeepsakes", ["Tree", "GoldHollyCorner", "CopperHollyCorner"]),
+        ("NebulaPearl", ["Planet"] + (0...8).map { "Fragment\($0)" })
+    ]
+
+    // Guard the catalog even on runtimes that decode the lossy rendition correctly.
+    func testTranslucentThemeArtworkUsesLosslessCompression() throws {
+        guard FileManager.default.isReadableFile(atPath: #filePath) else {
+            throw XCTSkip("The source tree is not readable from this test run.")
+        }
+        let catalog = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Surround/Assets.xcassets")
+        for (folder, suffixes) in Self.losslessThemeArtwork {
+            for suffix in suffixes {
+                let name = folder + suffix
+                let manifest = catalog.appendingPathComponent("\(folder)/\(name).imageset/Contents.json")
+                let contents = try JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any]
+                let properties = try XCTUnwrap(contents?["properties"] as? [String: Any], name)
+                XCTAssertEqual(properties["compression-type"] as? String, "lossless", name)
+            }
+        }
+    }
+
+    func testTranslucentThemeArtworkRespectsAlphaWhenDecoded() throws {
+        let bundle = Bundle(for: SurroundThemeTests.self)
+        for (folder, suffixes) in Self.losslessThemeArtwork {
+            for suffix in suffixes {
+                let name = folder + suffix
+                let image = try XCTUnwrap(UIImage(named: name, in: bundle, compatibleWith: nil), name)
+                // Keep both native dimensions. Resampling can hide the fringe.
+                let pixels = try rgbaPixels(for: XCTUnwrap(image.cgImage, name))
+                // In premultiplied RGBA, each channel is bounded by alpha (allow rounding).
+                for i in stride(from: 0, to: pixels.count, by: 4) {
+                    let brightest = max(pixels[i], pixels[i + 1], pixels[i + 2])
+                    let alpha = pixels[i + 3]
+                    if Int(brightest) > Int(alpha) + 1 {
+                        XCTFail("\(name) pixel \(i / 4) has a premultiplied channel of \(brightest) at alpha \(alpha)")
+                        break
+                    }
+                }
             }
         }
     }
@@ -7252,6 +7562,413 @@ final class SurroundThemeTests: XCTestCase {
                 }
             }
         }
+    }
+
+    func testFestivalDeckTracksTheVisiblePlayingFaceAndLeavesTheCanalWhenHidden() {
+        let phone = CGSize(width: 402, height: 874)
+        let main = BoardSceneShadowRegion(bounds: CGRect(x: 1, y: 273, width: 400, height: 400))
+        let compact = BoardSceneShadowRegion(bounds: main.bounds, isDetailed: false)
+        let outside = BoardSceneShadowRegion(bounds: main.bounds.offsetBy(dx: 430, dy: 0))
+        let invalid = BoardSceneShadowRegion(bounds: CGRect(x: CGFloat.nan, y: 0, width: 400, height: 400))
+        let touching = BoardSceneShadowRegion(bounds: CGRect(x: phone.width, y: 0, width: 400, height: 400))
+        let hidden = FestivalDeckSceneLayout(size: phone, boards: [outside, invalid, touching])
+        XCTAssertNil(hidden.face)
+        XCTAssertFalse(hidden.spansWidth)
+        XCTAssertEqual(FestivalDeckSceneLayout(size: phone, boards: [compact]).face, compact.faceBounds)
+        let play = FestivalDeckSceneLayout(size: phone, boards: [main, outside])
+        XCTAssertEqual(play.face, main.faceBounds)
+        XCTAssertTrue(play.spansWidth)
+        let reduced = BoardSceneShadowRegion(bounds: CGRect(x: 55, y: 430, width: 292, height: 292))
+        for size in [phone, CGSize(width: 874, height: 402), CGSize(width: 1376, height: 1032)] {
+            let board = BoardSceneShadowRegion(bounds: CGRect(x: 55, y: 60, width: 292, height: 292))
+            let layout = FestivalDeckSceneLayout(size: size, boards: [compact, board])
+            XCTAssertEqual(layout.face, board.faceBounds)
+            XCTAssertFalse(layout.spansWidth)
+        }
+        XCTAssertEqual(FestivalDeckSceneLayout(size: phone, boards: [reduced]).face, reduced.faceBounds)
+    }
+
+    func testFestivalDeckBridgeAndPierFollowAllFourEdges() {
+        func check(_ bands: [FestivalDeckStage.Band], start: CGFloat, end: CGFloat,
+                   low: CGFloat, high: CGFloat, extent: CGFloat) {
+            let first = bands[0], middle = bands[1], last = bands[2]
+            XCTAssertLessThanOrEqual(first.origin, 0.001)
+            XCTAssertGreaterThanOrEqual(last.origin + last.length, extent - 0.001)
+            XCTAssertEqual(first.origin + first.length, middle.origin, accuracy: 0.001)
+            XCTAssertEqual(middle.origin + middle.length, last.origin, accuracy: 0.001)
+            XCTAssertEqual(first.origin + (start - first.source) * first.scale, low, accuracy: 0.001)
+            XCTAssertEqual(last.origin + (end - last.source) * last.scale, high, accuracy: 0.001)
+            XCTAssertTrue(bands.allSatisfy { $0.length > 0 && $0.scale.isFinite && $0.scale > 0 })
+        }
+        // Landscape Play and Zen, portrait Chat, Closed Duo and the cropped picker tile.
+        for (size, face) in [
+            (CGSize(width: 1376, height: 1032), CGRect(x: 509, y: 158, width: 782, height: 782)),
+            (CGSize(width: 1376, height: 1032), CGRect(x: 200, y: 18, width: 976, height: 976)),
+            (CGSize(width: 402, height: 874), CGRect(x: 8, y: 526, width: 250, height: 250)),
+            (CGSize(width: 466, height: 678), CGRect(x: 0, y: 165, width: 382, height: 382)),
+            (CGSize(width: 128, height: 128), CGRect(x: 28, y: 28, width: 256, height: 256))
+        ] {
+            let stage = FestivalDeckStage(face: face, viewport: size)
+            let art = stage.painting.opening
+            check(stage.columns, start: art.minX, end: art.maxX,
+                  low: face.minX, high: face.maxX, extent: size.width)
+            check(stage.rows, start: art.minY, end: art.maxY,
+                  low: face.minY, high: face.maxY, extent: size.height)
+        }
+    }
+
+    func testFestivalDeckWalkwayClearsClocksWithoutMovingTheCorners() {
+        let viewport = CGSize(width: 1376, height: 1032)
+        let face = CGRect(x: 509, y: 158, width: 782, height: 782)
+        let clocks = CGRect(x: 124, y: 449, width: 300, height: 200)
+        let stage = FestivalDeckStage(face: face, viewport: viewport, controls: [clocks])
+        let cuts = stage.walkwayRows
+        guard cuts.count == 3 else { return XCTFail("The walkway is still behind the clocks") }
+        let row = stage.rows[1]
+        XCTAssertEqual(cuts[0].origin, row.origin)
+        XCTAssertEqual(cuts[2].origin + cuts[2].length, row.origin + row.length, accuracy: 0.001)
+        XCTAssertEqual(cuts[1].scale, row.scale)
+        XCTAssertGreaterThanOrEqual(cuts[1].origin, clocks.maxY)
+        XCTAssertEqual(stage.stairColumns.count, 1)
+
+        // Don't pull the bank around for a panel that covers every possible
+        // landing, or for an equally tall clock on the far side of the board.
+        for cover in [CGRect(x: 0, y: 0, width: 490, height: 1032), clocks.offsetBy(dx: 900, dy: 0)] {
+            let fixed = FestivalDeckStage(face: face, viewport: viewport, controls: [cover])
+            XCTAssertEqual(fixed.walkwayRows.count, 1)
+        }
+    }
+
+    func testFestivalDeckPansTheDetailedBankWithoutStretchingTheStreetOrWalkway() throws {
+        let size = CGSize(width: 951, height: 669)
+        let face = CGRect(x: 368, y: 88, width: 491, height: 491)
+        let clocks = CGRect(x: 52, y: 262, width: 300, height: 200)
+        let source = FestivalDeckStage.WestBank.size
+        let pier = FestivalDeckStage.WestBank.walkway
+        for controls in [[], [clocks], [clocks.offsetBy(dx: 0, dy: -75)]] {
+            let stage = FestivalDeckStage(face: face, viewport: size, controls: controls)
+            let bank = try XCTUnwrap(stage.westBank)
+            let scale = bank.frame.width / source.width
+            XCTAssertEqual(bank.frame.height / source.height, scale, accuracy: 0.0001)
+            XCTAssertEqual(bank.landing.height / pier.height, scale, accuracy: 0.0001)
+            XCTAssertEqual(bank.landing.maxX, stage.columns[0].position(513), accuracy: 0.001)
+            XCTAssertLessThanOrEqual(bank.frame.minX, 0.001)
+            XCTAssertLessThanOrEqual(bank.frame.minY, 0.001)
+            XCTAssertGreaterThanOrEqual(bank.frame.maxY, size.height - 0.001)
+            XCTAssertGreaterThanOrEqual(bank.frame.maxX, bank.rail - 0.001)
+            XCTAssertGreaterThan(bank.landing.width, 0)
+            XCTAssertLessThan(scale * 3, 1.6, "Keep fine roof tiles close to native display resolution")
+            for control in controls {
+                XCTAssertFalse(control.intersects(bank.landing))
+            }
+        }
+        let book = CGRect(x: 503.5, y: 192, width: 355.5, height: 355.5)
+        XCTAssertNil(FestivalDeckStage(face: book, viewport: size).westBank)
+        // A larger name and rank row narrows the opening on the same display.
+        let smallerFace = CGRect(x: 392, y: 100, width: 467, height: 467)
+        let largeText = FestivalDeckStage(face: smallerFace, viewport: size, controls: [clocks])
+        let street = try XCTUnwrap(largeText.westBank)
+        XCTAssertFalse(street.landing.intersects(clocks))
+        XCTAssertEqual(street.frame.width / source.width, street.frame.height / source.height, accuracy: 0.001)
+        XCTAssertGreaterThanOrEqual(largeText.rows[2].position(FestivalDeckStage.WestBank.water.maxY),
+                                    size.height - 0.001)
+    }
+
+    func testFestivalDeckZenKeepsTheWalkwayAboveTheClocksThroughoutTheMove() throws {
+        let viewport = CGSize(width: 951, height: 669)
+        let play = CGRect(x: 368, y: 88, width: 491, height: 491)
+        let clocks = CGRect(x: 52, y: 262, width: 300, height: 200)
+        let smallClocks = CGRect(x: 16, y: 257.5, width: 146, height: 144)
+        let stage = FestivalDeckStage(face: play, viewport: viewport, controls: [clocks])
+        let landing = try XCTUnwrap(stage.westBank).landing
+        XCTAssertLessThan(landing.maxY, clocks.minY)
+        // Zen's new clock stack arrives before the board reaches its new
+        // frame. Re-solving on that stack would send the pier below it.
+        for step in 0...40 {
+            let progress = CGFloat(step) / 40
+            let side = 491 + 120 * progress
+            let face = CGRect(x: 368 - 198 * progress, y: 88 - 64 * progress, width: side, height: side)
+            let moving = FestivalDeckStage(face: face, viewport: viewport, controls: [smallClocks],
+                                            keeping: stage.crossings)
+            let bank = try XCTUnwrap(moving.westBank)
+            XCTAssertEqual(bank.landing.midY, landing.midY, accuracy: 4)
+            XCTAssertEqual(bank.landing.height, landing.height, accuracy: 1)
+            XCTAssertLessThan(bank.landing.maxY, smallClocks.minY)
+            XCTAssertEqual(bank.landing.maxX, moving.columns[0].position(513), accuracy: 0.001)
+        }
+        let rotated = CGSize(width: viewport.height, height: viewport.width)
+        let tall = CGRect(x: 24, y: 165, width: 621, height: 621)
+        let afterTurn = FestivalDeckStage(face: tall, viewport: rotated, keeping: stage.crossings)
+        XCTAssertEqual(afterTurn.walkwayRows.count, 1)
+    }
+
+    func testFestivalDeckZenKeepsTheSamePortraitStageAndStairs() {
+        let viewport = CGSize(width: 669, height: 951)
+        let play = CGRect(x: 47, y: 258, width: 575, height: 575)
+        let actions = CGRect(x: 302, y: 840, width: 312, height: 52)
+        let stage = FestivalDeckStage(face: play, viewport: viewport, controls: [actions])
+        XCTAssertLessThan(stage.crossings.stairs, 0)
+        for step in 0...40 {
+            let progress = CGFloat(step) / 40
+            let side = 575 + 46 * progress
+            let face = CGRect(x: 47 - 23 * progress, y: 258 - 93 * progress, width: side, height: side)
+            let layout = FestivalDeckSceneLayout(size: viewport, boards: [.init(bounds: face)])
+            XCTAssertFalse(layout.spansWidth)
+            let moving = FestivalDeckStage(face: face, viewport: viewport, keeping: stage.crossings)
+            XCTAssertNotNil(moving.northBank)
+            XCTAssertEqual(moving.stairColumns.count, 3)
+            XCTAssertEqual(moving.rows[2].position(moving.painting.opening.maxY), face.maxY, accuracy: 0.001)
+        }
+    }
+
+    func testFestivalDeckPortraitMarketCoversTheUpperShoreWithoutCrossingTheArch() throws {
+        let viewport = CGSize(width: 669, height: 951)
+        let face = CGRect(x: 47, y: 260, width: 575, height: 575)
+        let stage = FestivalDeckStage(face: face, viewport: viewport)
+        let bank = try XCTUnwrap(stage.northBank)
+        let source = FestivalDeckStage.NorthBank.size
+        let scale = bank.frame.width / source.width
+        XCTAssertEqual(bank.frame.height / source.height, scale, accuracy: 0.0001)
+        XCTAssertLessThan(scale * 3, 1.1)
+        XCTAssertTrue(bank.frame.insetBy(dx: -0.001, dy: -0.001).contains(
+            CGRect(x: 0, y: 0, width: viewport.width, height: bank.blend.upperBound)))
+        XCTAssertLessThan(bank.blend.upperBound, stage.rows[0].position(187))
+        XCTAssertNil(stage.westBank)
+        let book = CGRect(x: 137, y: 510, width: 395, height: 395)
+        XCTAssertNil(FestivalDeckStage(face: book, viewport: viewport).northBank)
+    }
+
+    func testFestivalDeckMovesItsStairsAwayFromTheActionCorner() {
+        let face = CGRect(x: 47, y: 266, width: 575, height: 575)
+        let actions = CGRect(x: 302, y: 850, width: 312, height: 52)
+        let stage = FestivalDeckStage(face: face, viewport: CGSize(width: 669, height: 951), controls: [actions])
+        let stairs = stage.stairColumns
+        guard stairs.count == 3 else { return XCTFail("The stairs are still under the action row") }
+        XCTAssertLessThanOrEqual(stairs[1].origin + stairs[1].length, actions.minX)
+        XCTAssertEqual(stairs[1].scale, stage.columns[1].scale)
+        XCTAssertEqual(stage.walkwayRows.count, 1)
+
+        let bank = CGRect(x: 0, y: 694, width: 402, height: 180)
+        let original = FestivalDeckStage.pierFrame(in: bank, controls: [])
+        for x: CGFloat in [8, 152] {
+            let card = CGRect(x: x, y: 702, width: 242, height: 52)
+            let pier = FestivalDeckStage.pierFrame(in: bank, controls: [card])
+            XCTAssertTrue(pier.contains(bank))
+            XCTAssertEqual(pier.width / pier.height, 941.0 / 332.0, accuracy: 0.001)
+            let sign: CGFloat = x == 8 ? 1 : -1
+            XCTAssertGreaterThan(sign * (pier.midX - original.midX), 50)
+        }
+    }
+
+    func testFestivalDeckWalkwayUsesTheSpaceBelowTheBookInformationCard() {
+        let face = CGRect(x: 503.5, y: 192, width: 355.5, height: 355.5)
+        let card = CGRect(x: 16, y: 88, width: 431.5, height: 325)
+        let stage = FestivalDeckStage(face: face, viewport: CGSize(width: 951, height: 669), controls: [card])
+        guard stage.walkwayRows.count == 3 else { return XCTFail("The walkway did not move below the card") }
+        let walk = stage.walkwayRows[1]
+        XCTAssertGreaterThanOrEqual(walk.origin, card.maxY)
+        XCTAssertLessThan(walk.origin + walk.length, face.maxY)
+    }
+
+    func testFestivalDeckUsesTheLongerCanalForBookTall() {
+        let viewport = CGSize(width: 669, height: 951)
+        let book = CGRect(x: 137, y: 510, width: 395, height: 395)
+        let open = CGRect(x: 47, y: 260, width: 575, height: 575)
+        let lowerStage = FestivalDeckStage(face: book, viewport: viewport)
+        let upperStage = FestivalDeckStage(face: open, viewport: viewport)
+        XCTAssertEqual(lowerStage.painting.name, "FestivalDeckStageTall")
+        XCTAssertEqual(upperStage.painting.name, "FestivalDeckStage")
+        // A vertically stretched bridge was particularly visible above the
+        // board in Book. The arch and the lantern at its foot must stay round.
+        XCTAssertEqual(lowerStage.columns[2].scale, lowerStage.rows[0].scale, accuracy: 0.001)
+    }
+
+    @MainActor
+    func testFestivalDeckGlassKeepsClocksAndNamesReadableOverTheMarket() {
+        let theme = SurroundTheme.festivalDeck
+        for side: StoneColor in [.white, .black] {
+            // Even the darkest water behind White and the brightest lantern
+            // behind Black must leave the small rank and capture count legible.
+            let backdrop: Color = side == .white ? .black : .white
+            for tint in FestivalDeckPlayerSurface.tintColors(side) {
+                let face = over(tint, backdrop, .dark)
+                for ink in [theme.clockForeground(side, scheme: .dark), theme.clockAccent(side),
+                            theme.identityForeground(side), theme.identitySecondary(side)] {
+                    XCTAssertGreaterThanOrEqual(contrast(ink, face), 4.5)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testFestivalDeckLightFollowsTheBadgeAndLeavesTheOppositeCornerClear() throws {
+        for side: StoneColor in [.white, .black] {
+            for center in [50, 190] {
+                let badge = CGRect(x: center - 40, y: 10, width: 80, height: 20)
+                let light = FestivalDeckTurnLight(color: side, badge: badge,
+                                                  clockSize: CGSize(width: 240, height: 96), cornerRadius: 12)
+                let image = try nativeMaterialPixels(light.frame(width: 240, height: 96), scale: 2)
+                func alpha(_ x: Int, _ y: Int) -> UInt8 {
+                    image.pixels[4 * (2 * y * image.width + 2 * x) + 3]
+                }
+                XCTAssertGreaterThan(alpha(center, 35), 40, "Warm light spills just below the pill")
+                XCTAssertEqual(alpha(240 - center, 20), 0)
+                XCTAssertEqual(alpha(center == 50 ? 0 : 239, 0), 0, "The corner clips the light")
+            }
+        }
+    }
+
+    func testFestivalDeckLastMoveCoversTheBrassHubWithContrastingSilk() throws {
+        let board = FestivalDeck.board
+        let pieces = try XCTUnwrap(board.stoneImages)
+        XCTAssertEqual(pieces.footprint, 0.94)
+        for side: StoneColor in [.black, .white] {
+            let palette = board.stones(side)
+            let silk = try XCTUnwrap(palette.detailedLastMoveFill)
+            XCTAssertEqual(silk, palette.flat)
+            XCTAssertGreaterThanOrEqual(contrast(palette.lastMove, silk, style: .dark), 4.5)
+        }
+    }
+
+    @MainActor
+    func testFestivalDeckSoftensOnlyDetailedWhiteLanterns() throws {
+        let board = FestivalDeck.board
+        var original = board
+        original.stoneImages?.whiteFaceGain = 1
+        for side: StoneColor in [.black, .white] {
+            for cell: CGFloat in [13, 14, 20, 40] {
+                let stone = Stone(color: side, shadowRadius: 1)
+                    .frame(width: cell, height: cell).padding(4)
+                    .environment(\.displayScale, 3)
+                let before = try nativeMaterialPixels(stone.environment(\.boardAppearance, original)).pixels
+                let after = try nativeMaterialPixels(stone.environment(\.boardAppearance, board)).pixels
+                let detail = "\(side), \(cell) pt"
+                guard side == .white, cell >= 14 else {
+                    XCTAssertEqual(after, before, detail)
+                    continue
+                }
+                // Measure the opaque silk independently of its shadow and transparent margin.
+                let face = stride(from: 0, to: before.count, by: 4).filter { before[$0 + 3] == 255 }
+                let initial = face.reduce(0.0) { $0 + pixelLuminance(before, $1) }
+                let softened = face.reduce(0.0) { $0 + pixelLuminance(after, $1) }
+                XCTAssertGreaterThan(softened, initial * 0.80, detail)
+                XCTAssertLessThan(softened, initial * 0.97, detail)
+                let alphaChange = stride(from: 3, to: before.count, by: 4)
+                    .map { abs(Int(after[$0]) - Int(before[$0])) }.max()
+                XCTAssertLessThanOrEqual(try XCTUnwrap(alphaChange), 1, detail)
+            }
+        }
+    }
+
+    @MainActor
+    func testFestivalDeckShadedSilkSeparatesLanternsFromTheBoard() throws {
+        let board = FestivalDeck.board
+        var plain = board
+        plain.imageStoneShading = .artwork
+        for side: StoneColor in [.black, .white] {
+            for cell: CGFloat in [13, 14, 20, 40] {
+                let stone = Stone(color: side, shadowRadius: 1)
+                    .frame(width: cell, height: cell).padding(4)
+                    .background(board.boardColor)
+                    .environment(\.displayScale, 3)
+                let before = try nativeMaterialPixels(stone.environment(\.boardAppearance, plain))
+                let after = try nativeMaterialPixels(stone.environment(\.boardAppearance, board))
+                let detail = "\(side), \(cell) pt"
+                guard cell >= 14 else {
+                    XCTAssertTrue(after.pixels == before.pixels, detail)
+                    continue
+                }
+
+                // Sample all around the rim, just inside the antialiased silhouette.
+                let radius = Double(cell) * 3 / 2
+                let center = Double(after.width) / 2
+                let clearRadius = side == .black ? 0.10 : 0.65
+                var rim = [Double]()
+                var originalRim = 0.0
+                var centerDelta = 0
+                for y in 0..<after.height {
+                    for x in 0..<after.width {
+                        let distance = hypot(Double(x) + 0.5 - center, Double(y) + 0.5 - center) / radius
+                        let i = (y * after.width + x) * 4
+                        if distance < clearRadius {
+                            for j in i..<(i + 3) {
+                                centerDelta = max(centerDelta, abs(Int(after.pixels[j]) - Int(before.pixels[j])))
+                            }
+                        } else if (0.92...0.97).contains(distance) {
+                            rim.append(pixelLuminance(after.pixels, i))
+                            originalRim += pixelLuminance(before.pixels, i)
+                        }
+                    }
+                }
+                XCTAssertLessThanOrEqual(centerDelta, 1, detail)
+                let edge = try XCTUnwrap(rim.sorted().dropFirst(rim.count / 2).first)
+                XCTAssertGreaterThanOrEqual((luminance(board.boardColor) + 0.05) / (edge + 0.05), 3, detail)
+                XCTAssertLessThan(rim.reduce(0, +), originalRim * 0.8, detail)
+
+                // Black's eight silk panels catch the light between the brass ribs.
+                if side == .black {
+                    func lift(at angle: Double) -> Double {
+                        let x = Int(center + radius * 0.515 * cos(angle))
+                        let y = Int(center + radius * 0.515 * sin(angle))
+                        let i = (y * after.width + x) * 4
+                        return pixelLuminance(after.pixels, i) - pixelLuminance(before.pixels, i)
+                    }
+                    for panel in 0..<8 {
+                        let angle = Double(panel) * .pi / 4
+                        let rib = lift(at: angle + .pi / 8)
+                        XCTAssertGreaterThan(lift(at: angle), max(0, rib) + 0.02, "\(detail), panel \(panel)")
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testFestivalDeckKeepsItsNightPaletteAndOnlyInlaysDetailedBoards() throws {
+        let theme = SurroundTheme.festivalDeck
+        XCTAssertTrue(theme.usesBoardAlignedBackdrop)
+        XCTAssertFalse(theme.usesSceneBoardSurface)
+        XCTAssertEqual(theme.colorScheme, .dark)
+        let board = theme.board(for: .dark)
+        XCTAssertEqual(board, theme.board(for: .light))
+        XCTAssertEqual(board.gridStyle, .satinBrass)
+        XCTAssertNotNil(board.boardTexture)
+        let pieces = try XCTUnwrap(board.stoneImages)
+        XCTAssertEqual(pieces.black.count, 1)
+        XCTAssertEqual(pieces.white.count, 1)
+        XCTAssertLessThan(pieces.footprint, 1)
+        for name in ["Corner", "Stud", "Canal", "Market", "Pier", "Stage", "StageTall"] {
+            XCTAssertNotNil(UIImage(named: "FestivalDeck" + name, in: FestivalDeck.bundle, compatibleWith: nil), name)
+        }
+        for (name, size) in [("FestivalDeckWestBank", FestivalDeckStage.WestBank.size),
+                             ("FestivalDeckNorthBank", FestivalDeckStage.NorthBank.size)] {
+            let bank = try XCTUnwrap(UIImage(named: name, in: FestivalDeck.bundle, compatibleWith: nil)?.cgImage)
+            XCTAssertEqual(CGSize(width: bank.width, height: bank.height), size)
+        }
+        for cell: CGFloat in [7, 13, 14, 20, 40] {
+            let geometry = EngravedGridGeometry(width: 9, height: 13, cellSize: cell)
+            let size = CGSize(width: 9 * cell, height: 13 * cell)
+            let plain = try nativeMaterialPixels(board.boardColor.frame(width: size.width, height: size.height))
+            let grid = try nativeMaterialPixels(board.boardColor.overlay {
+                SatinBrassGrid(geometry: geometry, ink: board.gridColor)
+            }.frame(width: size.width, height: size.height))
+            XCTAssertEqual(plain.pixels == grid.pixels, cell < 14)
+            if cell >= 14 {
+                // The gold corner plates must leave all four dark crossings exposed.
+                for x in [geometry.gridRect.minX, geometry.gridRect.maxX] {
+                    for y in [geometry.gridRect.minY, geometry.gridRect.maxY] {
+                        let index = 4 * (Int(y * 3) * grid.width + Int(x * 3))
+                        XCTAssertLessThan(grid.pixels[index], 110)
+                    }
+                }
+            }
+        }
+        for side: StoneColor in [.black, .white] {
+            let face = theme.clockSolidSurface(side)
+            XCTAssertGreaterThanOrEqual(contrast(theme.clockAccent(side), face), 4.5)
+            XCTAssertGreaterThanOrEqual(contrast(theme.clockForeground(side, scheme: .dark), face), 4.5)
+        }
+        XCTAssertGreaterThanOrEqual(contrast(theme.turnOutline(scheme: .dark), theme.clockSolidSurface(.black)), 4.5)
     }
 
     func testDahliaNurserySceneFollowsVisibleBoardScaleAndKeepsCornerArtSquare() {
@@ -9146,6 +9863,7 @@ final class SurroundThemeTests: XCTestCase {
                 let expected: ImageStoneShading = switch theme {
                 case .surroundStudio, .paperBlossoms: .clamshellShoulder
                 case .frostPine: .iceEdge
+                case .festivalDeck: .shadedSilk
                 default: .artwork
                 }
                 XCTAssertEqual(theme.board(for: scheme).imageStoneShading, expected)
@@ -10681,14 +11399,16 @@ final class SurroundThemeTests: XCTestCase {
         }
     }
 
-    private func rgbaPixels(for source: CGImage, side: Int) throws -> [UInt8] {
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+    private func rgbaPixels(for source: CGImage, side: Int? = nil) throws -> [UInt8] {
+        let width = side ?? source.width
+        let height = side ?? source.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
         try pixels.withUnsafeMutableBytes { buffer in
             let context = try XCTUnwrap(CGContext(data: buffer.baseAddress,
-                width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                 space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-            context.draw(source, in: CGRect(x: 0, y: 0, width: side, height: side))
+            context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
         }
         return pixels
     }

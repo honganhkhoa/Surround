@@ -1018,6 +1018,35 @@ final class ArtboardPhoneAuditTests: SurroundJourneyUITestCase {
         }
     }
 
+    func testFestivalDeckThemeStates() throws {
+        try auditThemeStates(theme: "festivalDeck", title: "Festival Deck", suffix: "-festival-deck",
+                             appearance: .dark)
+    }
+
+    func testFestivalDeckThemeScoring() throws {
+        try auditThemeScoring(theme: "festivalDeck", title: "Festival Deck", suffix: "-festival-deck",
+                              appearance: .dark)
+    }
+
+    func testFestivalDeckThemeSmallPhone() throws {
+        try auditThemeSmallPhone(theme: "festivalDeck", title: "Festival Deck", suffix: "-festival-deck",
+                                 appearance: .dark)
+    }
+
+    func testFestivalDeckThemeControlStates() {
+        auditThemeControlStates(theme: "festivalDeck", title: "Festival Deck",
+                                appearance: .dark, suffix: "-festival-deck")
+    }
+
+    func testFestivalDeckClockAndPlayerInteractions() throws {
+        try auditThemeControlInteractions(theme: "festivalDeck", title: "Festival Deck", suffix: "festival-deck")
+    }
+
+    func testFestivalDeckThemePanelTransitions() throws {
+        try auditThemePanelTransitions(theme: "festivalDeck", title: "Festival Deck",
+                                       suffix: "-festival-deck", appearance: .dark)
+    }
+
     func testDahliaNurseryThemeStates() throws {
         try auditThemeStates(theme: "dahliaNursery", title: "Dahlia Nursery", suffix: "-dahlia-nursery",
                              appearance: .light)

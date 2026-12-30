@@ -317,6 +317,29 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
                       "The picker keeps its line while the theme stays locked.")
     }
 
+    /// The window holds which of Home's sheets is open (`HomeSheets`). Home's
+    /// card opens the tiers. With nothing saved, the star opens Preferred
+    /// Settings on the form for a new setting.
+    func testHomesCardAndStarOpenTheirSheets() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("This checks the iPhone and iPad layouts.")
+        #else
+        let app = launchSelling("lapsed:frostPine")
+        element(ID.themeLapseCard, in: app)
+        tap(app.buttons["See Supporter tiers"].firstMatch, description: "See the Supporter tiers", in: app)
+        let tiers = element(ID.screenSupporter, in: app)
+        // The Duo has it outside the bar.
+        visibleBack(NSPredicate(format: "label == %@", "Close"), in: app, description: "Close over the tiers")?.tap()
+        XCTAssertTrue(pollUntil(timeout: 5) { !tiers.exists }, "Close closes the tiers.")
+
+        tap(ID.homePreferredSettings, in: app)
+        tap(requiredMenuButton(ID.homePreferredSettingsAdd, title: "Add a preferred setting…", in: app),
+            description: "Add a first preferred setting", in: app)
+        XCTAssertTrue(app.navigationBars["New preferred setting"].firstMatch.exists(within: 10),
+                      "Preferred Settings opens on the form for a new setting.")
+        #endif
+    }
+
     /// Where purchases are turned off, nothing is offered for sale: no tiers
     /// on Home's card or the picker's line, no offer and no price in All
     /// themes, no buy button on a theme's page. Restore Purchases stays,
@@ -410,6 +433,59 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
         XCTAssertEqual(element(ID.themeBuy, in: app, matching: .button).label,
                        "Buy only Christmas Keepsakes · $2.99")
         keepScreenshot("iPad – a locked theme's page", in: app)
+        #endif
+    }
+
+    /// A theme with a scene draws its own large title in the room the
+    /// system's takes, so Settings stays where it is as such a theme comes
+    /// and goes, at a large text size too. Nothing pulls the page down here,
+    /// which would put it right: Surround Studio's tile is in view at both
+    /// sizes, so nothing has to be scrolled to reach it.
+    func testSettingsKeepsItsPlaceAsAThemeComesAndGoes() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("This checks the navigation bar of an iPhone and an iPad.")
+        #else
+        guard #available(iOS 26.0, *) else { throw XCTSkip("A theme's own large title requires iOS 26.") }
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        var moved = [String]()
+        for size in [UIContentSizeCategory.large, .accessibilityMedium] {
+            let app = launchApp(additionalLaunchArguments: [
+                SurroundUITestContract.themeAccessLaunchArgument, "free",
+                "-UIPreferredContentSizeCategoryName", size.rawValue,
+            ], orientation: isPad ? .landscapeLeft : .portrait)
+            if isPad {
+                tap(ID.navigationSettings, in: app)
+                element(ID.screenSettings, in: app)
+            } else {
+                openSettings(in: app)
+            }
+            // Not themeOption, which may scroll to the tile: once a page is
+            // scrolled, it stays where it is with any title.
+            let classic = element(ID.themeOption("standard"), in: app, matching: .button)
+            let bar = app.navigationBars["Settings"].firstMatch
+            XCTAssertTrue(bar.exists(within: 5))
+            /// The top of the tiles and the bar's height, once both have stood
+            /// still for a second.
+            func place() -> [CGFloat] {
+                var last = [classic.frame.minY, bar.frame.height], since = Date.now
+                XCTAssertTrue(pollUntil(timeout: 10) {
+                    let look = [classic.frame.minY, bar.frame.height]
+                    if look != last { (last, since) = (look, .now) }
+                    return since.timeIntervalSinceNow <= -1
+                }, "Settings should stand still.")
+                return last
+            }
+            let places = [place()] + ["surroundStudio", "standard"].map { theme in
+                let option = themeOption(theme, in: app)
+                tap(option, description: "Choose \(theme)", in: app)
+                assertSelected(option, true)
+                defer { keepScreenshot("Settings' place – \(size.rawValue), \(theme)", in: app) }
+                return place()
+            }
+            let stays = places.allSatisfy { now in zip(now, places[0]).allSatisfy { abs($0 - $1) < 1 } }
+            if !stays { moved.append("\(size.rawValue): \(places)") }
+        }
+        XCTAssertEqual(moved, [], "The tiles' top and the bar's height in Classic, Surround Studio and Classic again")
         #endif
     }
 

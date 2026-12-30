@@ -93,12 +93,57 @@ struct StonePalette: Equatable {
     /// A narrow, centered edge keeps marks separate from image reflections.
     /// Small solid stones use the palette alone.
     var detailedMarkerCasing: Color? = nil
+    /// Mask a decorative center inside the confirmed last-move ring.
+    var detailedLastMoveFill: Color? = nil
 
     var territoryMark: Color { territory ?? flat }
 
     func flatOutlineWidth(forStoneDiameter diameter: CGFloat) -> CGFloat {
         guard let reference = outlineReferenceDiameter, reference > 0 else { return outlineWidth }
         return outlineWidth * min(2, max(1, diameter / reference))
+    }
+}
+
+/// The visible edge of a detailed stone, shared by surface shading and outlines.
+struct StoneOutline: InsettableShape, Equatable {
+    private let unitPath: Path?
+    private var insetAmount: CGFloat = 0
+
+    static let circle = Self(unitPath: nil)
+
+    // Match the five cuts of the Soft plum artwork. Its folds meet at the
+    // intersection, slightly below the center of the silhouette's bounds.
+    static let softPlum: Self = {
+        let x = 0.862 * sin(CGFloat.pi / 5)
+        let y = -0.862 * cos(CGFloat.pi / 5)
+        var path = Path()
+        path.move(to: CGPoint(x: -x, y: y))
+        for index in 0..<5 {
+            let rotation = CGAffineTransform(rotationAngle: CGFloat(index) * 2 * .pi / 5)
+            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: x, y: y).applying(rotation)
+            }
+            path.addCurve(to: point(0, -1), control1: point(-x + 0.046, y - 0.034),
+                          control2: point(-0.404, -1))
+            path.addCurve(to: point(x, y), control1: point(0.404, -1),
+                          control2: point(x - 0.046, y - 0.034))
+        }
+        path.closeSubpath()
+        let scale = 1 / path.cgPath.boundingBoxOfPath.width
+        return Self(unitPath: path.applying(CGAffineTransform(scaleX: scale, y: scale)))
+    }()
+
+    func inset(by amount: CGFloat) -> Self {
+        var result = self
+        result.insetAmount += amount
+        return result
+    }
+
+    func path(in bounds: CGRect) -> Path {
+        let rect = bounds.insetBy(dx: insetAmount, dy: insetAmount)
+        guard let unitPath else { return Path(ellipseIn: rect) }
+        return unitPath.applying(CGAffineTransform(translationX: rect.midX, y: rect.midY)
+            .scaledBy(x: rect.width, y: rect.height))
     }
 }
 
@@ -120,6 +165,7 @@ struct StoneImages: Equatable {
     var white: [UIImage]
     var smallArtwork: SmallArtwork? = nil
     var footprint: CGFloat = 0.94
+    var outline: StoneOutline = .circle
     /// Extra breathing room for detailed phone stones, independent of the
     /// source image's transparent margin. Large and solid stones keep their size.
     var smallStoneInset: CGFloat = 0
@@ -128,13 +174,18 @@ struct StoneImages: Equatable {
     var detailedOutset: CGFloat = 0
     /// Scene lighting applied to the artwork, independently of game marks.
     var tint: Color = .white
-    /// Lift dark material facets without changing their black point, alpha,
-    /// contact shadows or marks. One preserves the source artwork.
+    /// Adjust each face without tinting its contact shadow or game marks.
+    /// One preserves the source artwork.
     var blackFaceGain: Double = 1
+    var whiteFaceGain: Double = 1
     /// Optional wool silhouettes, sampled once from the source alpha. Other
     /// materials keep their clean edges. Points follow each image variant.
     var blackFiberContours: [FeltFiberContour] = []
     var whiteFiberContours: [FeltFiberContour] = []
+
+    func faceGain(for color: StoneColor) -> Double {
+        color == .black ? blackFaceGain : whiteFaceGain
+    }
 
     func usesSmallArtwork(at size: CGFloat) -> Bool {
         guard size.isFinite, usesDetailedStoneRendering(at: size),
@@ -219,7 +270,7 @@ enum StoneLightDirection: Equatable {
 enum ImageStoneShadowStyle: Equatable {
     case contact
     case raised
-    /// Petals sit above dry soil, with a short directional cast and tight core.
+    /// Petal-shaped artwork casts a short directional shadow with a tight core.
     case raisedBloom
     /// Clear ice rests close to the polished surface with a gentle contact.
     case ice
@@ -254,9 +305,12 @@ enum ImageStoneShading: Equatable {
     case clamshellShoulder
     case iceEdge
     case cranberryGlassEdge
+    case shadedSilk
 
-    /// Reflected edge light stays on the surface and casts no extra shadow.
-    var keepsAccentOutOfShadow: Bool { self == .iceEdge || self == .cranberryGlassEdge }
+    /// Surface lighting leaves the artwork's cast shadow unchanged.
+    var keepsAccentOutOfShadow: Bool {
+        self == .iceEdge || self == .cranberryGlassEdge || self == .shadedSilk
+    }
 
     func opacity(for color: StoneColor, cellSize: CGFloat, diameter: CGFloat) -> Double {
         guard cellSize.isFinite, diameter.isFinite,
@@ -266,6 +320,8 @@ enum ImageStoneShading: Equatable {
             return 0
         case .clamshellShoulder:
             return color == .white ? 0.18 * Double(min(1, max(0, (32 - diameter) / 12))) : 0
+        case .shadedSilk:
+            return color == .white ? 0.96 : 0.89
         case .iceEdge:
             return 0.38 * Double(min(1, max(0, (32 - diameter) / 10)))
         case .cranberryGlassEdge:
@@ -276,10 +332,66 @@ enum ImageStoneShading: Equatable {
         }
     }
 
+    private static let silkPanelLight: Gradient = {
+        let peach = Color(red: 1, green: 0.50, blue: 0.27)
+        let rose = Color(red: 0.99, green: 0.24, blue: 0.30)
+        return Gradient(stops: [
+            .init(color: peach.opacity(0.38), location: 0),
+            .init(color: rose.opacity(0.35), location: 0.46),
+            .init(color: rose.opacity(0.22), location: 0.68),
+            .init(color: rose.opacity(0), location: 1)
+        ])
+    }()
+
+    private static func drawRibbedSilk(in context: GraphicsContext, rect: CGRect, strength: Double) {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let radius = rect.width / 2
+        // One oval of light between each pair of brass ribs. Its inner end
+        // clears the gold hub and its outer end fades into the plum edge.
+        let length = radius * 0.359
+        let panel = Path(ellipseIn: CGRect(x: -length, y: -length, width: 2 * length, height: 2 * length))
+        let light = GraphicsContext.Shading.radialGradient(silkPanelLight, center: .zero,
+                                                           startRadius: 0, endRadius: length)
+        for index in 0..<8 {
+            var silk = context
+            silk.translateBy(x: center.x, y: center.y)
+            silk.rotate(by: .degrees(45 * Double(index)))
+            silk.translateBy(x: 0, y: -radius * 0.515)
+            silk.scaleBy(x: 0.49, y: 1)
+            silk.fill(panel, with: light)
+        }
+        let plum = Color(red: 0.072, green: 0.024, blue: 0.090)
+        context.fill(Path(ellipseIn: rect), with: .radialGradient(Gradient(stops: [
+            .init(color: plum.opacity(0), location: 0.72),
+            .init(color: plum.opacity(0.18), location: 0.86),
+            .init(color: plum.opacity(0.56), location: 0.94),
+            .init(color: plum.opacity(strength), location: 1)
+        ]), center: center, startRadius: 0, endRadius: radius))
+    }
+
     func draw(in context: GraphicsContext, rect: CGRect, color: StoneColor,
-              cellSize: CGFloat, lightDirection: StoneLightDirection) {
+              cellSize: CGFloat, lightDirection: StoneLightDirection, outline: StoneOutline) {
         let strength = opacity(for: color, cellSize: cellSize, diameter: rect.width)
         guard strength > 0 else { return }
+        if self == .shadedSilk {
+            if color == .black {
+                Self.drawRibbedSilk(in: context, rect: rect, strength: strength)
+                return
+            }
+            // The silk darkens only at the outer curve. Keep the lit center
+            // clear for the brass hub and the last-move ring.
+            let pigment = Color(red: 0.30, green: 0.09, blue: 0.04)
+            let radius = rect.width / 2
+            context.fill(Path(ellipseIn: rect), with: .radialGradient(Gradient(stops: [
+                .init(color: pigment.opacity(0), location: 0),
+                .init(color: pigment.opacity(0.10), location: 0.28),
+                .init(color: pigment.opacity(0.44), location: 0.61),
+                .init(color: pigment.opacity(0.81), location: 0.85),
+                .init(color: pigment.opacity(strength), location: 1)
+            ]), center: CGPoint(x: rect.midX, y: rect.midY),
+                startRadius: radius * 0.70, endRadius: radius))
+            return
+        }
         if self == .cranberryGlassEdge {
             let width = min(1.2, max(0.65, rect.width * 0.035))
             // The glass artwork's shoulder sits slightly inside its nominal
@@ -323,7 +435,7 @@ enum ImageStoneShading: Equatable {
                              y: rect.minY + rect.height * 0.3)
         // The clear center keeps the ivory face and shell lines untouched.
         // Shade stays inside the silhouette and follows the artwork's light.
-        context.fill(Path(ellipseIn: rect.insetBy(dx: 0.1, dy: 0.1)), with: .radialGradient(
+        context.fill(outline.inset(by: 0.1).path(in: rect), with: .radialGradient(
             Gradient(stops: [.init(color: .clear, location: 0.5),
                              .init(color: .black.opacity(strength * 0.2), location: 0.72),
                              .init(color: .black.opacity(strength), location: 1)]),
@@ -827,7 +939,7 @@ struct StoneMarkerText: View, Equatable {
 }
 
 enum BoardGridStyle: Equatable {
-    case straight, ragged, stitched, engraved, incised, shortbreadScore, soilSeam
+    case straight, ragged, stitched, engraved, incised, shortbreadScore, soilSeam, satinBrass
 
     func usesEngraving(at cellSize: CGFloat) -> Bool {
         self == .engraved && usesDetailedStoneRendering(at: cellSize)
@@ -852,6 +964,65 @@ enum BoardGridStyle: Equatable {
         case .shortbreadScore: return 0.72
         default: return 1
         }
+    }
+}
+
+/// Satin brass lines both sides of the dark cut. The far lip catches light
+/// from the lanterns. The four fittings sit in the half-cell around the grid,
+/// so coordinates and all playable intersections remain in their usual places.
+struct SatinBrassGrid: View, Equatable {
+    var geometry: EngravedGridGeometry
+    var ink: Color
+
+    private final class Assets {}
+    private static let bundle = Bundle(for: Assets.self)
+
+    var body: some View {
+        Canvas { context, _ in
+            let cell = geometry.cellSize
+            let grid = geometry.gridRect
+            guard usesDetailedStoneRendering(at: cell), !grid.isEmpty else { return }
+            let groove = max(0.7, min(3.2, cell * 0.038)) * geometry.lineScale
+            let lip = max(0.28, groove * 0.36)
+            let brass = Color(red: 0.91, green: 0.69, blue: 0.39)
+            let bronze = Color(red: 0.59, green: 0.31, blue: 0.14)
+            for (path, width) in [(geometry.innerPath, groove), (geometry.outlinePath, groove * 1.5)] {
+                context.stroke(path, with: .color(bronze.opacity(0.65)), lineWidth: width + 2 * lip)
+                var lit = context
+                lit.translateBy(x: lip * 0.65, y: lip * 0.65)
+                lit.stroke(path, with: .color(brass.opacity(0.94)), lineWidth: width + lip)
+                context.stroke(path, with: .color(ink), lineWidth: width)
+            }
+
+            let stud = context.resolve(Image(decorative: "FestivalDeckStud", bundle: Self.bundle).interpolation(.high))
+            for center in geometry.starCenters {
+                let radius = max(2, cell * (cell < 30 ? 0.13 : 0.11))
+                let frame = CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius)
+                if cell < 30 {
+                    context.fill(Path(ellipseIn: frame), with: .color(ink))
+                    let glint = CGRect(x: center.x - 0.43 * radius, y: center.y - 0.52 * radius,
+                                       width: 0.36 * radius, height: 0.36 * radius)
+                    context.fill(Path(ellipseIn: glint), with: .color(brass))
+                } else {
+                    context.draw(stud, in: frame)
+                }
+            }
+
+            let corner = context.resolve(Image(decorative: "FestivalDeckCorner", bundle: Self.bundle).interpolation(.high))
+            // Opposite arms would overlap on two-line boards.
+            let side = min(geometry.width, geometry.height) == 2 ? cell * 0.78 : cell * 1.04
+            for x in [grid.minX, grid.maxX] {
+                for y in [grid.minY, grid.maxY] {
+                    var fitting = context
+                    fitting.translateBy(x: x, y: y)
+                    fitting.scaleBy(x: x == grid.minX ? 1 : -1, y: y == grid.minY ? 1 : -1)
+                    fitting.draw(corner, in: CGRect(x: -0.35 * cell, y: -0.35 * cell, width: side, height: side))
+                }
+            }
+        }
+        .animation(nil, value: usesDetailedStoneRendering(at: geometry.cellSize))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -1438,12 +1609,12 @@ struct Stone: View {
             let path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: size, height: size), transform: nil)
             return AnyView(erasing: Group {
                 switch color {
-                case .black, .white:
-                    let palette = appearance.stones(color!)
+                case .some(let color):
+                    let palette = appearance.stones(color)
                     if appearance.usesShadedStones, shadowRadius > 0, usesDetailedStoneRendering(at: size),
                        let images = appearance.stoneImages,
-                       let image = images.variants(color!, at: size).first {
-                        let faceGain = color == .black ? images.blackFaceGain : 1
+                       let image = images.variants(color, at: size).first {
+                        let faceGain = images.faceGain(for: color)
                         let imageSize = images.displayRect(in: CGRect(x: 0, y: 0, width: size, height: size),
                                                            cellSize: size).width
                         Image(uiImage: image)
@@ -1474,8 +1645,9 @@ struct Stone: View {
                                 if appearance.imageStoneShading != .artwork {
                                     Canvas { context, canvasSize in
                                         appearance.imageStoneShading.draw(in: context,
-                                            rect: CGRect(origin: .zero, size: canvasSize), color: color!,
-                                            cellSize: size, lightDirection: appearance.stoneLightDirection)
+                                            rect: CGRect(origin: .zero, size: canvasSize), color: color,
+                                            cellSize: size, lightDirection: appearance.stoneLightDirection,
+                                            outline: images.outline)
                                     }
                                     .colorMultiply(images.tint)
                                     .allowsHitTesting(false)

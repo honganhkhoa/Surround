@@ -28,8 +28,8 @@ concurrency:
 # keep 30, interrupted at 26. Change part_deadline_seconds,
 # isolated_phase_deadline_seconds and activity_phase_deadline_seconds with
 # these limits. The iPhone lanes' steps run under the same supervisor, through
-# run-iphone-ui-tests.sh: the navigation step keeps 25 minutes, interrupted at
-# 21, the game control step 45, interrupted at 41, and the Activity bar step
+# run-iphone-ui-tests.sh: the navigation step keeps 31 minutes, interrupted at
+# 27, the game control step 45, interrupted at 41, and the Activity bar step
 # 30, interrupted at 26. A test gets five minutes in the first and the last
 # and 15 in the game control step. Change that script's deadlines with these
 # limits.
@@ -105,7 +105,7 @@ jobs:
   iphone-navigation-ui-tests:
     name: iOS ${{ matrix.ios }} iPhone navigation
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 125
+    timeout-minutes: 131
     strategy:
       fail-fast: false
       matrix:
@@ -140,9 +140,9 @@ jobs:
           .github/ci-tools/run-iphone-ui-tests.sh build \
             "${{ steps.simulator.outputs.id }}" "iPhone-iOS${{ matrix.ios }}"
 
-      - name: Run compact account, Messages navigation and long chat tests
+      - name: Run compact account, Messages navigation, long chat and second sheet tests
         if: ${{ !cancelled() && steps.iphone_ui_build.outcome == 'success' }}
-        timeout-minutes: 25
+        timeout-minutes: 31
         shell: bash
         run: |
           .github/ci-tools/run-iphone-ui-tests.sh navigation \

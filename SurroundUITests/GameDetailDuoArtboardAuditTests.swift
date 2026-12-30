@@ -581,6 +581,10 @@ final class GameDetailDuoArtboardAuditTests: SurroundJourneyUITestCase {
         auditThemeStates(theme: "koiPond", suffix: "-koi-pond", appearance: "light")
     }
 
+    func testFestivalDeckThemeStates() {
+        auditThemeStates(theme: "festivalDeck", suffix: "-festival-deck", appearance: "dark")
+    }
+
     func testDahliaNurseryThemeStates() {
         auditThemeStates(theme: "dahliaNursery", suffix: "-dahlia-nursery", appearance: "light")
     }
