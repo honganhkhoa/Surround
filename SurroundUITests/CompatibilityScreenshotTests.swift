@@ -1074,18 +1074,21 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
             for: .home,
             useCatalystDefaultWindowSize: true
         )
-        // `.defaultSize` applies to a newly created scene, while a relaunch
-        // correctly restores the user's latest geometry. The Debug fixture
-        // replaces its restored bootstrap with a fresh WindowGroup scene and
-        // marks only that scene's geometry probe. Require one root-content
-        // outcome and corroborate its outer size through UIWindow bounds,
-        // effectiveGeometry.systemFrame, and XCTest's application-window frame.
+        // A relaunch can restore any size. Use File > New Window after
+        // Home is ready and measure only that new scene. Keep the first
+        // one open so its teardown cannot affect the new title bar.
+        let id = SurroundUITestContract.AccessibilityID.self
+        let scenes = defaultApp.windows.matching(identifier: "SceneWindow")
+        let original = element(id.catalystWindowGeometry, in: defaultApp)
+        XCTAssertTrue(waitUntil(timeout: 10) { scenes.count == 1 })
+        defaultApp.typeKey("n", modifierFlags: [.shift, .command])
+        let fresh = scenes.containing(.any, identifier: id.catalystFreshWindowGeometry)
         _ = stableAppWindow(
             in: defaultApp,
+            window: fresh.firstMatch,
             requestedSize: defaultSize,
             captureName: "mac-default-window-size-contract",
-            geometryIdentifier: SurroundUITestContract.AccessibilityID
-                .catalystFreshWindowGeometry,
+            geometryIdentifier: id.catalystFreshWindowGeometry,
             geometryMatches: { value, outerFrame in
                 let rootGeometry = self.catalystWindowGeometryValue(
                     for: defaultSize
@@ -1102,6 +1105,9 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
             },
             requiredStableFrameCount: 10
         )
+        XCTAssertTrue(original.exists)
+        XCTAssertEqual(scenes.count, 2)
+        XCTAssertEqual(fresh.count, 1)
         defaultApp.terminate()
 
         let belowMinimumSize = CGSize(width: 800, height: 500)
@@ -1339,6 +1345,7 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
 
     private func stableAppWindow(
         in app: XCUIApplication,
+        window requestedWindow: XCUIElement? = nil,
         requestedSize: CGSize,
         captureName: String,
         geometryIdentifier: String = SurroundUITestContract.AccessibilityID
@@ -1348,7 +1355,7 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) -> XCUIElement {
-        let appWindow = app.windows.firstMatch
+        let appWindow = requestedWindow ?? app.windows.firstMatch
         XCTAssertTrue(
             appWindow.waitForExistence(timeout: 15),
             "Expected an application window before capturing \(captureName).",

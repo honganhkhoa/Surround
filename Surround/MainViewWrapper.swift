@@ -772,19 +772,12 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
                         options: nil
                     )
                     return
-                case .freshDefault:
-                    accessibilityIdentifier = SurroundUITestContract
-                        .AccessibilityID.catalystFreshWindowGeometry
-                case .primary, .additional:
-                    break
-                }
-
-                if claim == .primary,
-                   SurroundUITestContract.shouldUseCatalystDefaultWindowSize {
-                    OfflineUITestWindowCoordinator.openFreshDefaultScene(
-                        from: windowScene
-                    )
-                } else if claim != .additional {
+                case .additional:
+                    if SurroundUITestContract.shouldUseCatalystDefaultWindowSize {
+                        accessibilityIdentifier = SurroundUITestContract
+                            .AccessibilityID.catalystFreshWindowGeometry
+                    }
+                case .primary:
                     for session in UIApplication.shared.openSessions
                         where session.persistentIdentifier
                             != windowScene.session.persistentIdentifier
@@ -799,7 +792,7 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
 
                 // launchMac waits on this probe before sending window commands.
                 // Don't expose a transient match during state restoration.
-                isAccessibilityElement = geometryUpdateCompleted || requestedContentSize == nil
+                isAccessibilityElement = geometryUpdateCompleted
                 ownsWindowScene = true
                 updateAccessibilityGeometry()
                 setNeedsLayout()
@@ -1004,7 +997,7 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
 
         private func updateAccessibilityGeometry() {
             let contentSize = bounds.size
-            guard geometryUpdateCompleted || requestedContentSize == nil,
+            guard geometryUpdateCompleted,
                   window != nil,
                   contentSize.width.isFinite,
                   contentSize.height.isFinite,
@@ -1076,7 +1069,6 @@ private enum OfflineUITestWindowCoordinator {
     enum Claim: Equatable {
         case primary
         case additional
-        case freshDefault
         case rejected
     }
 
@@ -1094,46 +1086,10 @@ private enum OfflineUITestWindowCoordinator {
     /// opened during the journey is deliberately part of the test.
     static func isBootstrap(_ session: UISceneSession) -> Bool {
         launchSessions.contains(session.persistentIdentifier)
-            || defaultSizeBootstrapSessionIdentifiers.contains(session.persistentIdentifier)
     }
-
-    private static var defaultSizeBootstrapSessionIdentifier: String?
-    private static var defaultSizeBootstrapSessionIdentifiers = Set<String>()
-    private static var freshDefaultRequestStarted = false
-    private static var freshDefaultSessionIdentifier: String?
 
     static func claim(_ windowScene: UIWindowScene) -> Claim {
         let sessionIdentifier = windowScene.session.persistentIdentifier
-        if SurroundUITestContract.shouldUseCatalystDefaultWindowSize {
-            if let freshDefaultSessionIdentifier {
-                return freshDefaultSessionIdentifier == sessionIdentifier
-                    ? .freshDefault
-                    : .rejected
-            }
-            if let defaultSizeBootstrapSessionIdentifier {
-                if defaultSizeBootstrapSessionIdentifier
-                    == sessionIdentifier {
-                    return .primary
-                }
-
-                guard freshDefaultRequestStarted,
-                      !defaultSizeBootstrapSessionIdentifiers.contains(
-                        sessionIdentifier
-                      ) else {
-                    return .rejected
-                }
-
-                // A sessionless activation request creates exactly one fresh
-                // WindowGroup scene after the restored bootstrap sessions.
-                freshDefaultSessionIdentifier = sessionIdentifier
-                claimedSessionIdentifier = sessionIdentifier
-                return .freshDefault
-            }
-
-            defaultSizeBootstrapSessionIdentifier = sessionIdentifier
-            claimedSessionIdentifier = sessionIdentifier
-            return .primary
-        }
         if let claimedSessionIdentifier {
             if claimedSessionIdentifier == sessionIdentifier { return .primary }
             // Restored sessions can connect after the first openSessions
@@ -1144,40 +1100,6 @@ private enum OfflineUITestWindowCoordinator {
         launchSessions = Set(UIApplication.shared.openSessions.map(\.persistentIdentifier))
         claimedSessionIdentifier = sessionIdentifier
         return .primary
-    }
-
-    static func openFreshDefaultScene(from bootstrapScene: UIWindowScene) {
-        guard SurroundUITestContract.shouldUseCatalystDefaultWindowSize,
-              defaultSizeBootstrapSessionIdentifier
-                == bootstrapScene.session.persistentIdentifier,
-              !freshDefaultRequestStarted else {
-            return
-        }
-
-        let openSessions = UIApplication.shared.openSessions
-        defaultSizeBootstrapSessionIdentifiers = Set(
-            openSessions.map(\.persistentIdentifier)
-        )
-        freshDefaultRequestStarted = true
-
-        for session in openSessions
-            where session.persistentIdentifier
-                != bootstrapScene.session.persistentIdentifier
-                && !MacSettingsWindow.shared.owns(session) {
-            UIApplication.shared.requestSceneSessionDestruction(
-                session,
-                options: nil
-            )
-        }
-
-        UIApplication.shared.activateSceneSession(
-            for: UISceneSessionActivationRequest()
-        ) { error in
-            print(
-                "Offline UI-test fresh default scene activation failed: "
-                    + error.localizedDescription
-            )
-        }
     }
 }
 #endif
