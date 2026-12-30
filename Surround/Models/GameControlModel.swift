@@ -1473,22 +1473,38 @@ struct GameControlPopover: Equatable {
         /// native rail uses a 52 pt pitch within the group, an 8 pt gap to
         /// the next group and 64 pt for the theme button in its own circle.
         ///
-        /// Turned sideways, the closed Duo is too short for every button
-        /// below Back. The system then moves the last ones into More, a
-        /// circle of its own at the bottom, and the control moves down.
-        func railOffset(inHeight height: CGFloat) -> CGFloat {
-            func offset(_ shown: Int, more: CGFloat) -> CGFloat {
-                52 * CGFloat(shown) + 8 + more + (hasThemeButton ? 64 : 0)
-            }
-            // Back's center is 107 pt from the top, and the next circle's at
-            // least 60 pt below it. The rail's last center is 48 pt from the
-            // bottom.
-            let room = height - 48 - 167
-            let all = offset(buttons, more: 0)
+        /// Without room for every button, the system moves the last ones into
+        /// More, a circle of its own at the bottom, and the control moves
+        /// down. A keyboard can leave room for the control and More alone, or
+        /// for More alone, which then holds the control too.
+        ///
+        /// - Parameter room: From the highest center the control can have to
+        ///   the center of the rail's last button.
+        func railOffset(inRoom room: CGFloat) -> CGFloat {
+            let theme: CGFloat = hasThemeButton ? 64 : 0
+            let all = 52 * CGFloat(buttons) + 8 + theme
             if all <= room { return all }
-            return (1..<max(buttons, 2)).reversed().lazy.map { offset($0, more: 60) }
-                .first { $0 <= room } ?? min(all, offset(1, more: 60))
+            let more: CGFloat = 60
+            let shortened = (1..<max(buttons, 1)).reversed().map { 52 * CGFloat($0) + 8 + more + theme }
+            return (shortened + [more + theme, more]).first { $0 <= room } ?? 0
         }
+    }
+
+    /// The centers between which the control and the buttons below it stand
+    /// on the Duo's rail. A keyboard lifts the rail's end above itself.
+    static func railEnds(at placement: GameActiveGamesPlacement, in size: CGSize,
+                         keyboardOverlap: CGFloat) -> (top: CGFloat, bottom: CGFloat) {
+        let top: CGFloat = if placement == .wideRail {
+            // Below the clock. The game draws Back itself, and the system
+            // leaves it no room.
+            152
+        } else {
+            // 60 pt below Back, which is under the camera, and upright under
+            // the clock too.
+            size.height > size.width ? 258 : 167
+        }
+        let bottom = keyboardOverlap > 0 ? min(size.height - 48, size.height - keyboardOverlap - 32) : size.height - 48
+        return (top, bottom)
     }
 
     /// Book tall keeps the list in the upper pane. A full-height list
@@ -1506,7 +1522,8 @@ struct GameControlPopover: Equatable {
     /// bar containing the item, keeping the anchor inside a resized game.
     static func anchor(at placement: GameActiveGamesPlacement, form: GameControlForm,
                        item: CGRect?, in bounds: CGRect, railOnLeadingEdge: Bool,
-                       rightToLeft: Bool, followers: Followers) -> CGRect {
+                       rightToLeft: Bool, followers: Followers,
+                       keyboardOverlap: CGFloat = 0) -> CGRect {
         if let item, !item.isEmpty {
             return ActivityRequest.anchor(item.offsetBy(dx: -bounds.minX, dy: -bounds.minY), inside: bounds.size)
         }
@@ -1516,8 +1533,9 @@ struct GameControlPopover: Equatable {
         switch placement {
         case .compactRail, .wideRail:
             // The centers of the native items are 48 pt from the edge.
+            let ends = railEnds(at: placement, in: bounds.size, keyboardOverlap: keyboardOverlap)
             center = CGPoint(x: railOnLeadingEdge ? bounds.width - trailing : trailing,
-                             y: bounds.height - 48 - followers.railOffset(inHeight: bounds.height))
+                             y: ends.bottom - followers.railOffset(inRoom: ends.bottom - ends.top))
         case .bottomBar:
             center = CGPoint(x: bounds.width - trailing, y: bounds.height - 48)
         case .wideTopBar where form == .narrowTopBar:

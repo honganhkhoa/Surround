@@ -205,6 +205,32 @@ final class GameControlPopoverTests: XCTestCase {
         XCTAssertEqual(centerY(upright, buttons: 5, ink: true), 290, accuracy: 10, "Every button fits")
     }
 
+    /// The rail ends above the keyboard, and the buttons without room move
+    /// into More.
+    func testDuosRailPointsToActivityAboveTheKeyboard() {
+        func centerY(_ placement: GameActiveGamesPlacement, _ size: CGSize, keyboard: CGFloat,
+                     buttons: Int = 4, ink: Bool = false) -> CGFloat {
+            GameControlPopover.anchor(at: placement, form: .rail, item: nil, in: CGRect(origin: .zero, size: size),
+                                      railOnLeadingEdge: false, rightToLeft: false,
+                                      followers: .init(buttons: buttons, hasThemeButton: ink),
+                                      keyboardOverlap: keyboard).midY
+        }
+        // Centers measured in a game opened from Home, with chat's field in use.
+        let upright = CGSize(width: 466, height: 678), side = CGSize(width: 678, height: 466)
+        for (buttons, ink) in [(4, false), (5, false), (4, true)] {
+            XCTAssertEqual(centerY(.compactRail, upright, keyboard: 304, buttons: buttons, ink: ink), 282, accuracy: 10,
+                           "Every other button is in More: \(buttons), \(ink)")
+            XCTAssertEqual(centerY(.compactRail, side, keyboard: 230, buttons: buttons, ink: ink), 204, accuracy: 10,
+                           "Activity is in More too: \(buttons), \(ink)")
+        }
+        let open = CGSize(width: 951, height: 669)
+        XCTAssertEqual(centerY(.wideRail, open, keyboard: 264), 156, accuracy: 10, "Every button fits")
+        XCTAssertEqual(centerY(.wideRail, open, keyboard: 264, buttons: 5), 195, accuracy: 10, "Two buttons and More")
+        XCTAssertEqual(centerY(.wideRail, open, keyboard: 264, ink: true), 187, accuracy: 10,
+                       "The theme's button, Analyze and More")
+        XCTAssertEqual(centerY(.compactRail, upright, keyboard: 0), 414, accuracy: 10, "No keyboard")
+    }
+
     func testTallDuoPointsToActivityBeforeTheOtherButtonsBesideTheClock() {
         let game = CGRect(x: 0, y: 0, width: 669, height: 951)
         let window = GameControlWindowClass(windowSize: game.size, isRegularWidth: true, isPhone: true)

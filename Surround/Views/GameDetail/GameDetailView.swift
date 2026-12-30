@@ -304,6 +304,14 @@ struct GameDetailView: View {
         return windowGeometry.keyboardOverlap(keyboardScreenFrame)
     }
 
+    /// How much of the window's bottom the keyboard covers, which the Duo's
+    /// rail ends above.
+    private var windowKeyboardOverlap: CGFloat {
+        guard effectiveAttachedKeyboardVisible,
+              let keyboardScreenFrame, let windowGeometry else { return 0 }
+        return max(0, windowGeometry.windowFrame.maxY - keyboardScreenFrame.minY)
+    }
+
     /// Until Game Detail's own geometry arrives, a main-queue turn after its
     /// first layout, the window root's shape decides, so a game opened in
     /// landscape draws its first pass with the top bar's items, the in-game
@@ -1293,6 +1301,7 @@ struct GameDetailView: View {
                 showsClocksInHeader: showsClocksInHeader,
                 showsCurrentPlayerClockInHeader: showsCurrentPlayerClockInHeader,
                 keyboardVisible: effectiveAttachedKeyboardVisible || chatSession.wantsInputFocus,
+                keyboardOverlap: windowKeyboardOverlap,
                 softwareKeyboardVisible: effectiveAttachedKeyboardVisible,
                 gameControl: gameControlHost(for: currentGame),
                 cycleFlowingInk: cycleFlowingInkTheme,
@@ -1591,6 +1600,8 @@ private struct GameToolbarLayout: ViewModifier {
     let showsClocksInHeader: Bool
     let showsCurrentPlayerClockInHeader: Bool
     let keyboardVisible: Bool
+    /// How much of the window's bottom the keyboard covers.
+    let keyboardOverlap: CGFloat
     /// An on-screen keyboard; a hardware keyboard leaves nothing to dismiss.
     let softwareKeyboardVisible: Bool
     /// What the in-game control needs from its Game Detail. Every
@@ -2226,7 +2237,7 @@ private struct GameToolbarLayout: ViewModifier {
             .overlay {
                 GameControlPopoverPresenter(
                     placement: control.slot.placement, form: control.form, anchors: gameControlAnchors,
-                    followers: gameControlFollowers,
+                    followers: gameControlFollowers, keyboardOverlap: keyboardOverlap,
                     isPresented: gameControl.presentation,
                     popover: gameControl.popover(control.cardChallengeID)
                         .onAppear { nativeGameControlIdentity.popoverAppeared() }
@@ -2443,6 +2454,7 @@ private struct GameControlPopoverPresenter<Popover: View>: View {
     let form: GameControlForm
     let anchors: GameControlAnchors
     let followers: GameControlPopover.Followers
+    let keyboardOverlap: CGFloat
     @Environment(\.gameControlRailOnLeadingEdge) private var railOnLeadingEdge
     @Environment(\.layoutDirection) private var layoutDirection
     @Binding var isPresented: Bool
@@ -2454,7 +2466,7 @@ private struct GameControlPopoverPresenter<Popover: View>: View {
                 at: placement, form: form, item: form.isNative ? nil : anchors.frames[placement],
                 in: proxy.frame(in: .global),
                 railOnLeadingEdge: railOnLeadingEdge, rightToLeft: layoutDirection == .rightToLeft,
-                followers: followers
+                followers: followers, keyboardOverlap: keyboardOverlap
             )
             let division = form == .narrowTopBar ? SingleGameView.activeDivision(in: proxy) : nil
             let height = GameControlPopover.idealHeight(below: rect, division: division)
