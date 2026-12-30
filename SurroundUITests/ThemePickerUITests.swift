@@ -436,6 +436,59 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    /// A theme with a scene draws its own large title in the room the
+    /// system's takes, so Settings stays where it is as such a theme comes
+    /// and goes, at a large text size too. Nothing pulls the page down here,
+    /// which would put it right: Surround Studio's tile is in view at both
+    /// sizes, so nothing has to be scrolled to reach it.
+    func testSettingsKeepsItsPlaceAsAThemeComesAndGoes() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("This checks the navigation bar of an iPhone and an iPad.")
+        #else
+        guard #available(iOS 26.0, *) else { throw XCTSkip("A theme's own large title requires iOS 26.") }
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        var moved = [String]()
+        for size in [UIContentSizeCategory.large, .accessibilityMedium] {
+            let app = launchApp(additionalLaunchArguments: [
+                SurroundUITestContract.themeAccessLaunchArgument, "free",
+                "-UIPreferredContentSizeCategoryName", size.rawValue,
+            ], orientation: isPad ? .landscapeLeft : .portrait)
+            if isPad {
+                tap(ID.navigationSettings, in: app)
+                element(ID.screenSettings, in: app)
+            } else {
+                openSettings(in: app)
+            }
+            // Not themeOption, which may scroll to the tile: once a page is
+            // scrolled, it stays where it is with any title.
+            let classic = element(ID.themeOption("standard"), in: app, matching: .button)
+            let bar = app.navigationBars["Settings"].firstMatch
+            XCTAssertTrue(bar.exists(within: 5))
+            /// The top of the tiles and the bar's height, once both have stood
+            /// still for a second.
+            func place() -> [CGFloat] {
+                var last = [classic.frame.minY, bar.frame.height], since = Date.now
+                XCTAssertTrue(pollUntil(timeout: 10) {
+                    let look = [classic.frame.minY, bar.frame.height]
+                    if look != last { (last, since) = (look, .now) }
+                    return since.timeIntervalSinceNow <= -1
+                }, "Settings should stand still.")
+                return last
+            }
+            let places = [place()] + ["surroundStudio", "standard"].map { theme in
+                let option = themeOption(theme, in: app)
+                tap(option, description: "Choose \(theme)", in: app)
+                assertSelected(option, true)
+                defer { keepScreenshot("Settings' place – \(size.rawValue), \(theme)", in: app) }
+                return place()
+            }
+            let stays = places.allSatisfy { now in zip(now, places[0]).allSatisfy { abs($0 - $1) < 1 } }
+            if !stays { moved.append("\(size.rawValue): \(places)") }
+        }
+        XCTAssertEqual(moved, [], "The tiles' top and the bar's height in Classic, Surround Studio and Classic again")
+        #endif
+    }
+
     /// The bar's More button, where it folds trailing items away:
     /// OverflowBarButtonItem on iPadOS 26, TopOverflowBarButtonItem on
     /// iPadOS 27, labelled More everywhere.

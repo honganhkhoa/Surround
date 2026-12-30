@@ -1467,7 +1467,8 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     /// item, or the item in the bar's More menu. On the Duo's rail the
     /// native item takes no hold, and the hold's release acts as its tap. A
     /// missed hold is retried once and recorded unless the journey checks
-    /// that the first hold works.
+    /// that the first hold works. One that switched games is no missed hold:
+    /// it fails the journey.
     @discardableResult
     func openGameControlPopover(in app: XCUIApplication, popover expectedPopover: XCUIElement? = nil,
                                 retryMissedHold: Bool = true,
@@ -1496,11 +1497,15 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
             XCTAssertTrue(pollUntil(timeout: 10) {
                 control.exists && !control.frame.isEmpty && windowFrame(in: app).contains(control.frame)
             }, "Expected the in-game control on screen", file: file, line: line)
+            let game = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH %@", id.gameDetailPrefix)).firstMatch
+            let shown = retryMissedHold ? game.identifier : ""
             holdGameControl(control)
             if retryMissedHold {
                 // A successful lookup already confirms the hold. A fresh
                 // accessibility query can time out on the same open picker.
                 if popover.exists(within: 5) { return popover }
+                XCTAssertEqual(game.identifier, shown, "A hold never switches games", file: file, line: line)
                 let retry = XCTAttachment(string: "The first hold opened no popover; held again.\n"
                                           + control.debugDescription)
                 retry.name = "Game control hold retried"

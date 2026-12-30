@@ -711,19 +711,60 @@ final class GameControlModelTests: XCTestCase {
         }
     }
 
-    /// A press on the chip, on a clock the test moves, whose main-queue
-    /// turns the test runs.
+    /// A finger whose touch the test moves.
+    private final class Finger: UITouch {
+        private var time: TimeInterval
+        private var state = UITouch.Phase.began
+
+        init(at time: TimeInterval) { self.time = time }
+
+        override var timestamp: TimeInterval { time }
+        override var phase: UITouch.Phase { state }
+
+        /// Rests on the screen, or shifts a little.
+        func stays(at time: TimeInterval, _ phase: UITouch.Phase) {
+            self.time = time
+            state = phase
+        }
+
+        func leaves(at time: TimeInterval, _ phase: UITouch.Phase = .ended) {
+            self.time = time
+            state = phase
+        }
+
+        /// A pointer's next click.
+        func comesDownAgain(at time: TimeInterval) {
+            self.time = time
+            state = .began
+        }
+    }
+
+    /// A press on the chip, whose frames and main-queue turns the test runs.
     private final class Press {
-        var now: TimeInterval = 1_000
+        private var frame = [() -> Void]()
         private var turn = [() -> Void]()
-        private(set) lazy var press = GameControlPress(now: { [unowned self] in self.now },
+        private(set) lazy var press = GameControlPress(nextFrame: { [unowned self] in self.frame.append($0) },
                                                        nextTurn: { [unowned self] in self.turn.append($0) })
+        /// How often a hold opened the popover.
+        private(set) var holds = 0
+
+        /// The next frame, its touches handled.
+        func nextFrame() {
+            let work = frame
+            frame = []
+            work.forEach { $0() }
+        }
 
         /// The main queue's next turn.
         func nextTurn() {
             let work = turn
             turn = []
             work.forEach { $0() }
+        }
+
+        /// SwiftUI's long press fires.
+        func longPress() {
+            press.hold { [unowned self] in self.holds += 1 }
         }
 
         /// What the chip does for a release now.
@@ -734,73 +775,209 @@ final class GameControlModelTests: XCTestCase {
         }
     }
 
-    func testAHoldsPressEndsWhenItsPopoverCloses() {
-        let chip = Press()
-        chip.press.begin()
-        chip.now += 0.5
-        chip.press.hold()
-        chip.now += 2.5
-        XCTAssertEqual(chip.release(), .none, "Released on the item, the hold's own release does nothing more.")
-        chip.press.end()
-        chip.nextTurn()
-
-        // A hold dragged off the item: no release comes.
-        chip.press.begin()
-        chip.now += 0.5
-        chip.press.hold()
-        chip.now += 0.7
-        chip.press.end()
-        chip.nextTurn()
-        chip.now += 4
-        chip.press.popoverClosed()
-        XCTAssertEqual(chip.release(), .show(gameID: 7),
-                       "A release whose press wasn't seen, after the popover closed, is a tap.")
+    /// The touch says how long the finger was down, however late the app
+    /// handles it. In a busy app everything then comes at once, in this order
+    /// or another: SwiftUI's long press fires by the app's clock, for a quick
+    /// tap too, the press hears that the finger has left, and the button
+    /// releases. The release alone judges such a press.
+    func testAPressLastsAsLongAsItsFingerIsDown() {
+        enum Step { case longPress, lift, end, release }
+        let orders: [[Step]] = [
+            [.lift, .end, .release],
+            [.lift, .release, .end],
+            [.longPress, .lift, .end, .release],
+            [.lift, .end, .longPress, .release],
+            [.lift, .end, .release, .longPress],
+            [.lift, .release, .longPress, .end],
+        ]
+        for (duration, action) in [(0.1, GameControlAction.show(gameID: 7)), (0.49, .show(gameID: 7)),
+                                   (0.5, .openPopover), (3, .openPopover)] {
+            for (order, frameIsFirst) in orders.flatMap({ [($0, true), ($0, false)] }) {
+                let chip = Press(), finger = Finger(at: 1_000)
+                chip.press.begin(finger)
+                for step in order {
+                    switch step {
+                    case .longPress: chip.longPress()
+                    case .lift: finger.leaves(at: 1_000 + duration)
+                    case .end: chip.press.end(finger)
+                    case .release: XCTAssertEqual(chip.release(), action, "\(duration) s, \(order)")
+                    }
+                }
+                if frameIsFirst { chip.nextFrame() }
+                chip.nextTurn()
+                chip.nextFrame()
+                XCTAssertEqual(chip.holds, 0, "No hold after the release, \(duration) s, \(order)")
+            }
+        }
     }
 
-    func testAShortPressThatEndsWithoutAReleaseIsClearedAMainQueueTurnLater() {
+    /// If the finger still rests in the next frame after SwiftUI's long press
+    /// fired, the press is a hold: the popover opens, and the release does
+    /// nothing more. A press that ends off the item gets no release, and
+    /// nothing of it reaches the next press, which has no finger here.
+    func testAPressEndsWithItsFinger() {
         let chip = Press()
-        chip.press.begin()
-        chip.now += 0.2
-        chip.press.end()
-        chip.nextTurn()
-        chip.now += 5
-        XCTAssertEqual(chip.release(), .show(gameID: 7),
-                       "After a press dragged off the item, a release whose press wasn't seen is a tap.")
+        // A finger that rests may shift a little.
+        for (holds, phase) in [(1, UITouch.Phase.began), (2, .moved), (3, .stationary)] {
+            let hold = Finger(at: 1_000)
+            chip.press.begin(hold)
+            hold.stays(at: 1_000.4, phase)
+            chip.longPress()
+            chip.nextTurn()
+            XCTAssertEqual(chip.holds, holds - 1, "The finger may have left: its lift can wait for the next frame.")
+            hold.stays(at: 1_000.51, phase)
+            chip.nextFrame()
+            XCTAssertEqual(chip.holds, holds, "phase \(phase.rawValue)")
+            hold.leaves(at: 1_003)
+            chip.press.end(hold)
+            XCTAssertEqual(chip.release(), .none, "Released on the item, the hold's own release does nothing more.")
+            chip.nextTurn()
+        }
 
-        chip.press.begin()
-        chip.now += 0.1
-        XCTAssertEqual(chip.release(), .show(gameID: 7), "A tap releases before it stops showing as pressed.")
-        chip.press.end()
-        chip.nextTurn()
-        chip.press.begin()
-        chip.now += 0.1
-        chip.press.end()
-        XCTAssertEqual(chip.release(), .show(gameID: 7), "A release in the same turn still ends its press first.")
-        chip.press.begin()
-        chip.nextTurn()
-        chip.now += 0.6
-        XCTAssertEqual(chip.release(), .openPopover, "The earlier press's clear leaves the next press alone.")
+        for (holds, phase) in [(true, UITouch.Phase.ended), (false, .ended), (true, .cancelled), (false, .cancelled)] {
+            let finger = Finger(at: 1_010)
+            chip.press.begin(finger)
+            if holds {
+                chip.longPress()
+                chip.nextFrame()
+            }
+            finger.leaves(at: 1_011, phase)
+            chip.press.end(finger)
+            chip.nextTurn()
+            XCTAssertEqual(chip.release(), .show(gameID: 7),
+                           "A release without a finger is a tap: a hold before it \(holds), phase \(phase.rawValue)")
+        }
 
-        chip.press.begin()
-        chip.now += 0.2
+        // The popover closes while the finger that opened it still rests, and
+        // while one rests that hasn't held yet.
+        let resting = Finger(at: 1_020)
+        chip.press.begin(resting)
+        chip.longPress()
+        chip.nextFrame()
         chip.press.popoverClosed()
-        chip.now += 0.4
-        XCTAssertEqual(chip.release(), .openPopover, "A popover closing ends only a hold's press.")
+        resting.leaves(at: 1_022)
+        chip.press.end(resting)
+        XCTAssertEqual(chip.release(), .none, "The hold's own release does nothing more, whatever closed the popover.")
+        chip.nextTurn()
+        let early = Finger(at: 1_030)
+        chip.press.begin(early)
+        chip.press.popoverClosed()
+        early.leaves(at: 1_031)
+        chip.press.end(early)
+        XCTAssertEqual(chip.release(), .openPopover, "The closing leaves a finger's press alone.")
+        chip.nextTurn()
+
+        // A hold whose finger the press never saw opens the popover at once,
+        // and ends with its release or as the popover closes.
+        for closes in [false, true] {
+            let holds = chip.holds
+            chip.longPress()
+            XCTAssertEqual(chip.holds, holds + 1)
+            if closes { chip.press.popoverClosed() } else { XCTAssertEqual(chip.release(), .none) }
+            chip.nextTurn()
+            XCTAssertEqual(chip.release(), .show(gameID: 7), "The next release is its own, the popover closed \(closes).")
+        }
     }
 
-    func testAPressAsLongAsAHoldStaysUntilItsRelease() {
+    func testOneFingerNeverTakesAnothersPress() {
         let chip = Press()
-        chip.press.begin()
-        chip.now += 0.5
-        chip.press.end()
+        // The next finger is down before the turn that ends the last one, and
+        // before the frame in which the last one's long press would hold.
+        let last = Finger(at: 1_000), next = Finger(at: 1_000.3)
+        chip.press.begin(last)
+        chip.longPress()
+        last.leaves(at: 1_000.1)
+        chip.press.end(last)
+        XCTAssertEqual(chip.release(), .show(gameID: 7))
+        chip.press.begin(next)
         chip.nextTurn()
-        chip.now += 2.5
-        XCTAssertEqual(chip.release(), .openPopover,
-                       "Half a second or more, it stays after it stops showing as pressed; its release opens the popover.")
+        chip.nextFrame()
+        XCTAssertEqual(chip.holds, 0, "The next finger hasn't held.")
+        next.leaves(at: 1_001)
+        chip.press.end(next)
+        XCTAssertEqual(chip.release(), .openPopover, "The last finger's end leaves the next one's press alone.")
+        chip.nextTurn()
 
-        chip.press.begin()
-        chip.now += 61
-        XCTAssertEqual(chip.release(), .show(gameID: 7), "A press older than a minute was never released on the item.")
+        // A busy app hears of a hold that ends off the item and of the next
+        // finger in one turn, or never hears that the hold's finger left.
+        for (phase, isHeard) in [(UITouch.Phase.ended, true), (.ended, false), (.cancelled, true), (.cancelled, false)] {
+            let hold = Finger(at: 1_005), tap = Finger(at: 1_006.1)
+            chip.press.begin(hold)
+            chip.longPress()
+            chip.nextFrame()
+            hold.leaves(at: 1_006, phase)
+            if isHeard { chip.press.end(hold) }
+            chip.press.begin(tap)
+            tap.leaves(at: 1_006.2)
+            chip.press.end(tap)
+            XCTAssertEqual(chip.release(), .show(gameID: 7),
+                           "The next finger's press is its own: phase \(phase.rawValue), heard \(isHeard)")
+            chip.nextTurn()
+        }
+
+        // The same goes for a pointer's two clicks that share one touch.
+        let pointer = Finger(at: 1_007), holds = chip.holds
+        chip.press.begin(pointer)
+        chip.longPress()
+        pointer.leaves(at: 1_007.2)
+        chip.press.end(pointer)
+        pointer.comesDownAgain(at: 1_007.4)
+        chip.press.begin(pointer)
+        chip.nextTurn()
+        chip.nextFrame()
+        XCTAssertEqual(chip.holds, holds, "The second click hasn't held.")
+        pointer.leaves(at: 1_008.4)
+        chip.press.end(pointer)
+        XCTAssertEqual(chip.release(), .openPopover, "The second click was held for a second.")
+        chip.nextTurn()
+
+        // A second finger taps beside the one that holds.
+        let first = Finger(at: 1_010), second = Finger(at: 1_010.8)
+        chip.press.begin(first)
+        chip.press.begin(second)
+        second.leaves(at: 1_010.9)
+        chip.press.end(second)
+        chip.nextTurn()
+        first.leaves(at: 1_011)
+        XCTAssertEqual(chip.release(), .openPopover, "The first finger was down for a second.")
+    }
+
+    /// The recognizer passes the finger on and leaves its touch to the
+    /// button and the bar.
+    func testTheRecognizerOnlyTellsThePressOfItsFinger() {
+        let chip = Press(), event = UIEvent()
+        let recognizer = GameControlFingerRecognizer(press: chip.press)
+        XCTAssertFalse(recognizer.cancelsTouchesInView)
+        XCTAssertFalse(recognizer.delaysTouchesBegan)
+        XCTAssertFalse(recognizer.delaysTouchesEnded)
+        let other = UITapGestureRecognizer()
+        XCTAssertFalse(recognizer.canPrevent(other))
+        XCTAssertFalse(recognizer.canBePrevented(by: other), "It sees the finger's end after the hold recognized.")
+
+        let finger = Finger(at: 1_000)
+        recognizer.touchesBegan([finger], with: event)
+        XCTAssertEqual(recognizer.state, .possible)
+        finger.leaves(at: 1_001)
+        recognizer.touchesEnded([finger], with: event)
+        XCTAssertEqual(chip.release(), .openPopover, "The press knows when the finger came down.")
+        chip.nextTurn()
+
+        // The press hears of the end, whichever it is.
+        for phase in [UITouch.Phase.ended, .cancelled] {
+            let recognizer = GameControlFingerRecognizer(press: chip.press), finger = Finger(at: 1_010)
+            recognizer.touchesBegan([finger], with: event)
+            finger.leaves(at: 1_011, phase)
+            if phase == .ended {
+                recognizer.touchesEnded([finger], with: event)
+            } else {
+                recognizer.touchesCancelled([finger], with: event)
+            }
+            chip.nextTurn()
+            XCTAssertEqual(chip.release(), .show(gameID: 7), "Nothing of the press is left, phase \(phase.rawValue).")
+            // From iOS 26 on, the state changes only for the touches that
+            // UIKit itself delivers.
+            if #unavailable(iOS 26.0) { XCTAssertEqual(recognizer.state, .failed) }
+        }
     }
 
     // MARK: VoiceOver

@@ -6,11 +6,11 @@ final class FinishedGamePreviewTests: XCTestCase {
     private var preferenceSuites: [String] = []
     private var cancellables = Set<AnyCancellable>()
     /// What a wait gives a stubbed request or a publisher to arrive. They
-    /// take milliseconds, but on a hosted runner a request once needed more
-    /// than three seconds to start, and a longer limit costs a passing test
-    /// nothing. The two waits for something that must not happen keep their
-    /// own half second.
-    private let eventTimeout: TimeInterval = 15
+    /// take milliseconds, but no test before this class sends a request, and
+    /// in a hosted runner's new simulator the first one has needed almost 27
+    /// seconds to start. A longer limit costs a passing test nothing. The two
+    /// waits for something that must not happen keep their own half second.
+    private let eventTimeout: TimeInterval = 60
 
     override func tearDown() {
         cancellables.removeAll()

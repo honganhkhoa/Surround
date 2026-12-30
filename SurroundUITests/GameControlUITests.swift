@@ -828,11 +828,11 @@ final class GameControlUITests: SurroundJourneyUITestCase {
     }
 
     /// At accessibility sizes the bar gives a custom item the Large Content
-    /// Viewer, whose touch and hold shows an enlarged copy and turns the
-    /// release into a tap, which on the chip switches games. The control
-    /// takes the viewer off: a hold opens the popover and the game stays,
-    /// in the bottom bar and the landscape top bar on a phone, and in the
-    /// wide top bar on an iPad.
+    /// Viewer, whose touch and hold shows an enlarged copy, so the popover
+    /// opens only as the finger lifts on the item. The control takes the
+    /// viewer off: a hold opens the popover while the finger still rests, and
+    /// the game stays, in the bottom bar and the landscape top bar on a
+    /// phone, and in the wide top bar on an iPad.
     func testAtTheLargestTextSizeAHoldOpensThePopover() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("The Mac's native item takes no hold.")
@@ -848,6 +848,44 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         }
         tap(ID.gameOptions, in: app, matching: .button)
         element(ID.screenGameOptions, in: app)
+        #endif
+    }
+
+    /// A busy app handles a finger late, here 0.7 s after it came down. A
+    /// one-second hold still opens the popover and never switches games: the
+    /// finger's own touch says how long it was down. By the app's clock the
+    /// hold would be a tap: it would switch games, and
+    /// `openGameControlPopover` would fail.
+    func testAHoldThatTheAppSeesLateOpensThePopover() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("The Mac's native item takes no hold.")
+        #else
+        let app = launchLiveBanner([SurroundUITestContract.lateFingersLaunchArgument, "0.7"])
+        openTheGameFromHome(in: app)
+        assertTheControlIsTheChip(in: app)
+        openGameControlPopover(in: app, retryMissedHold: false)
+        assertStillShowingTheGame(bannerGame, in: app)
+        #endif
+    }
+
+    /// The app is busy for 0.7 s once a finger has come down, so it handles
+    /// a quick tap's lift late. By the app's clock the finger was then down
+    /// long enough for a hold. The tap still switches games and opens no
+    /// popover, here with a finger that shifts a little, as a person's does:
+    /// the app can hear of that move first, and of the lift a little later.
+    func testATapWhoseLiftTheAppSeesLateSwitches() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("The Mac's native item takes no hold.")
+        #else
+        let app = launchLiveBanner([SurroundUITestContract.lateLiftsLaunchArgument, "0.7"])
+        openTheGameFromHome(in: app)
+        assertTheControlIsTheChip(in: app)
+        let middle = theControl(in: app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 2, dy: 0)),
+                     withVelocity: .fast, thenHoldForDuration: 0)
+        element(ID.gameDetail(liveGameID), in: app)
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: ID.gameActiveGamesPopover).firstMatch
+                           .exists(within: 3), "A quick tap opens no popover, however late the app handles its lift")
         #endif
     }
 

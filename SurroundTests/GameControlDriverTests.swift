@@ -20,6 +20,8 @@ final class GameControlDriverTests: XCTestCase {
     private let cycle = SurroundUITestContract.gameControlCycleLaunchArgument
     private let control = SurroundUITestContract.forum224ControlLaunchArgument
     private let watchdog = SurroundUITestContract.mainThreadWatchdogLaunchArgument
+    private let lateFingers = SurroundUITestContract.lateFingersLaunchArgument
+    private let lateLifts = SurroundUITestContract.lateLiftsLaunchArgument
     private let conditionalMoves = SurroundUITestContract.liveGameBannerConditionalMovesLaunchArgument
 
     private func failure(_ arguments: [String]) -> ParseError? {
@@ -73,6 +75,21 @@ final class GameControlDriverTests: XCTestCase {
         XCTAssertEqual(failure([control, "70,122"]), .needs(flag: control, launch: testing))
         let missing = ParseError.missingValue(flag: control).description
         XCTAssertTrue(missing.contains("70,122"), missing)
+    }
+
+    func testLateFingersAndLiftsTakeSecondsInAUITestingLaunch() throws {
+        XCTAssertEqual(try Drivers.parse([testing, lateFingers, "0.7"]), Drivers(fingerDelay: 0.7))
+        XCTAssertEqual(try Drivers.parse([testing, lateLifts, "1.5"]), Drivers(liftDelay: 1.5))
+
+        for flag in [lateFingers, lateLifts] {
+            XCTAssertEqual(failure([testing, flag]), .missingValue(flag: flag))
+            for value in ["0", "-1", "soon", "inf", "nan"] {
+                XCTAssertEqual(failure([testing, flag, value]), .invalidValue(flag: flag, value: value), value)
+            }
+            XCTAssertEqual(failure([flag, "0.7"]), .needs(flag: flag, launch: testing))
+            let missing = ParseError.missingValue(flag: flag).description
+            XCTAssertTrue(missing.contains("0.7"), missing)
+        }
     }
 
     func testTheWatchdogRunsInAnyDebugLaunch() throws {
