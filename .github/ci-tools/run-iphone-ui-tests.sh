@@ -59,13 +59,14 @@ readonly navigation_test_cases=(
   GameContinuityUITests/testALongChatKeepsItsPlaceAcrossNativeRotation
   SupportSurroundUITests/testASheetOverSettingsKeepsItsPageWhileTheAppIsAway
 )
-# The game control step: the own-game freeze regression and eight journeys of
+# The game control step: the own-game freeze regression and nine journeys of
 # the in-game control in a phone's bars.
 readonly game_control_test_cases=(
   SurroundUITests/testCompactBottomBarKeepsActiveGamesBeforeTheModes
   SurroundUITests/testOwnGameNavigationAndSwitchingRemainResponsive
   GameControlUITests/testTheControlNeverHidesAnalyzeOrChat
   GameControlUITests/testAtTheLargestTextSizeAHoldOpensThePopover
+  GameControlUITests/testAHoldThatTheAppSeesLateOpensThePopover
   GameControlUITests/testTheControlOpensAfterActivitysRowLeftAWatchedGame
   GameControlUITests/testALinkClosesWhateverCoversTheWindow
   DemoGameUITests/testGameTakesTouchesAfterLinkOverLockedThemeDemo
