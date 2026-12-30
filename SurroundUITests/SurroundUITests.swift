@@ -2171,7 +2171,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertFalse(gameToolbarToggleIsOn(gameChatControl(in: app)))
     }
 
-    func testRegularIPadToolbarPlacesActiveGamesBetweenAnalyzeAndZen() throws {
+    func testRegularIPadToolbarPlacesActiveGamesBeforeAnalyzeAndZen() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("This toolbar order applies to native iPad.")
         #else
@@ -2221,12 +2221,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         add(order)
         keepScreenshot("Wide iPad toolbar order", in: app)
         XCTAssertLessThan(
-            analyzeButton.frame.midX, activeGamesButton.frame.midX,
-            "Active Games must follow Analyze in the regular iPad toolbar."
+            activeGamesButton.frame.midX, analyzeButton.frame.midX,
+            "Active Games must precede Analyze in the regular iPad toolbar."
         )
         XCTAssertLessThan(
-            activeGamesButton.frame.midX, zenButton.frame.midX,
-            "Active Games must precede Zen in the regular iPad toolbar."
+            analyzeButton.frame.midX, zenButton.frame.midX,
+            "Analyze must precede Zen in the regular iPad toolbar."
         )
         #endif
     }
@@ -2302,12 +2302,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                     order.lifetime = .keepAlways
                     add(order)
                     XCTAssertLessThan(
-                        analyzeButton.frame.midX, topButton.frame.midX,
-                        "Active Games must follow Analyze in the regular iPad toolbar."
+                        topButton.frame.midX, analyzeButton.frame.midX,
+                        "Active Games must precede Analyze in the regular iPad toolbar."
                     )
                     XCTAssertLessThan(
-                        topButton.frame.midX, zenButton.frame.midX,
-                        "Active Games must precede Zen in the regular iPad toolbar."
+                        analyzeButton.frame.midX, zenButton.frame.midX,
+                        "Analyze must precede Zen in the regular iPad toolbar."
                     )
                 }
             }
@@ -3831,6 +3831,43 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 SurroundUITestContract.AccessibilityID.gameChatBoardShow
             ].exists
         )
+        #endif
+    }
+
+    /// Small layouts keep Zen beside Options in Analyze, as wide ones do.
+    func testCompactAnalyzeEntersZenAndRestoresTheAnalysis() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("The compact Analyze layout requires an iOS device.")
+        #else
+        let app = launchApp(
+            additionalLaunchArguments: [
+                SurroundUITestContract.compatibilityScreenshotLaunchArgument,
+                SurroundUITestContract.compatibilitySceneLaunchArgument,
+                SurroundUITestContract.CompatibilityScene.activeGameBoard
+                    .rawValue,
+                SurroundUITestContract.compactGameLayoutLaunchArgument,
+            ],
+            orientation: .portrait
+        )
+        let board = element(SurroundUITestContract.AccessibilityID.gameBoard, in: app)
+        let livePosition = board.value as? String
+        setGameAnalyzing(true, in: app)
+        tap(SurroundUITestContract.AccessibilityID.gameAnalyzePrevious,
+            in: app, matching: .button)
+        let analysisPosition = board.value as? String
+        XCTAssertNotEqual(analysisPosition, livePosition)
+
+        let zen = element(SurroundUITestContract.AccessibilityID.gameZenEnter, in: app, matching: .button)
+        let options = element(SurroundUITestContract.AccessibilityID.gameOptions, in: app, matching: .button)
+        XCTAssertTrue(waitUntilHittable(zen, timeout: 10), "Analyze keeps Zen in the toolbar")
+        XCTAssertTrue(waitUntilHittable(options, timeout: 10), "Analyze keeps Options in the toolbar")
+        keepScreenshot("Compact Analyze keeps Zen", in: app)
+        activateZenControl(SurroundUITestContract.AccessibilityID.gameZenEnter, in: app)
+        element(SurroundUITestContract.AccessibilityID.gameZenExit, in: app)
+        XCTAssertEqual(board.value as? String, livePosition, "Zen shows the live game.")
+        activateZenControl(SurroundUITestContract.AccessibilityID.gameZenExit, in: app)
+        element(SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar, in: app)
+        XCTAssertEqual(board.value as? String, analysisPosition, "Leaving Zen restores the analysis.")
         #endif
     }
 

@@ -125,8 +125,7 @@ struct GameDetailView: View {
     /// Where this layout puts the control. It follows the arrangement and
     /// the pose alone, never the control.
     private var gameControlPlacement: GameActiveGamesPlacement {
-        toolbarArrangement.activeGamesPlacement(compact: compactLayout,
-                                                navigationBarHidden: hidesNavigationBarInDuoWide)
+        toolbarArrangement.activeGamesPlacement(compact: compactLayout)
     }
 
     /// Shows `game` as this route switches games: in place on Home's route,
@@ -303,6 +302,14 @@ struct GameDetailView: View {
         guard effectiveAttachedKeyboardVisible,
               let keyboardScreenFrame, let windowGeometry else { return 0 }
         return windowGeometry.keyboardOverlap(keyboardScreenFrame)
+    }
+
+    /// How much of the window's bottom the keyboard covers, which the Duo's
+    /// rail ends above.
+    private var windowKeyboardOverlap: CGFloat {
+        guard effectiveAttachedKeyboardVisible,
+              let keyboardScreenFrame, let windowGeometry else { return 0 }
+        return max(0, windowGeometry.windowFrame.maxY - keyboardScreenFrame.minY)
     }
 
     /// Until Game Detail's own geometry arrives, a main-queue turn after its
@@ -1294,6 +1301,7 @@ struct GameDetailView: View {
                 showsClocksInHeader: showsClocksInHeader,
                 showsCurrentPlayerClockInHeader: showsCurrentPlayerClockInHeader,
                 keyboardVisible: effectiveAttachedKeyboardVisible || chatSession.wantsInputFocus,
+                keyboardOverlap: windowKeyboardOverlap,
                 softwareKeyboardVisible: effectiveAttachedKeyboardVisible,
                 gameControl: gameControlHost(for: currentGame),
                 cycleFlowingInk: cycleFlowingInkTheme,
@@ -1592,6 +1600,8 @@ private struct GameToolbarLayout: ViewModifier {
     let showsClocksInHeader: Bool
     let showsCurrentPlayerClockInHeader: Bool
     let keyboardVisible: Bool
+    /// How much of the window's bottom the keyboard covers.
+    let keyboardOverlap: CGFloat
     /// An on-screen keyboard; a hardware keyboard leaves nothing to dismiss.
     let softwareKeyboardVisible: Bool
     /// What the in-game control needs from its Game Detail. Every
@@ -1721,13 +1731,6 @@ private struct GameToolbarLayout: ViewModifier {
         }
     }
 
-    private var pinnedUtilityPlacement: ToolbarItemPlacement {
-        #if os(iOS) && !targetEnvironment(macCatalyst) && canImport(SwiftUI, _version: 8.0.85)
-        if #available(iOS 27.1, *) { return .topBarPinnedTrailing }
-        #endif
-        return .topBarTrailing
-    }
-
     @ViewBuilder private var utilityModeButton: some View {
         if compact && interaction.panel == .chat {
             Button {
@@ -1744,7 +1747,7 @@ private struct GameToolbarLayout: ViewModifier {
             .accessibilityIdentifier(showsCompactChatBoard
                 ? SurroundUITestContract.AccessibilityID.gameChatBoardHide
                 : SurroundUITestContract.AccessibilityID.gameChatBoardShow)
-        } else if !analyzingIsPresented || !compact {
+        } else {
             Button { gameControl.toolbarAction(enterZenMode) } label: {
                 Label("Zen mode", systemImage: "arrow.up.backward.and.arrow.down.forward")
                     .modifier(GameToolbarMinimumTouchTarget())
@@ -1960,57 +1963,34 @@ private struct GameToolbarLayout: ViewModifier {
         }
     }
 
-    /// Keep the anchor above the same items as verticalControlItems.
-    private var wideRailOffset: CGFloat {
+    /// Back in the rail's lower group, where neither a navigation bar nor
+    /// the game's content has it.
+    private var showsBackInRail: Bool {
+        arrangement == .vertical && !compact && navigationBarHidden && !drawsBackInContent
+    }
+
+    /// The items after the control, as the arrangements' builders emit them.
+    private var gameControlFollowers: GameControlPopover.Followers {
         // Analyze, Chat, Zen and Options, plus Conditional moves and Back
-        // when those appear in this group.
-        GameControlPopover.wideRailOffset(
-            buttons: 4 + (showsConditionalMoves ? 1 : 0) + (drawsBackInContent ? 0 : 1),
+        // when those appear.
+        GameControlPopover.Followers(
+            buttons: 4 + (showsConditionalMoves ? 1 : 0) + (showsBackInRail ? 1 : 0),
             hasThemeButton: SurroundTheme.current(storedID: gameThemeID).isFlowingInk
         )
     }
 
-    /// Duo's vertical toolbar: the control in its own group at the bottom in
-    /// Closed, and in its own circle above the controls in the wide poses.
+    /// Duo's vertical toolbar, the same in every pose: the control in its own
+    /// circle above the others, which end at the bottom of the bar, so folding
+    /// keeps their order and nothing below the control moves when it shows or
+    /// hides. The wide poses hide the navigation bar, whose band held only the
+    /// system sidebar toggle; there the game draws Back at the top of the bar.
     @ToolbarContentBuilder private func verticalControlItems(_ slot: GameActiveGamesSlot) -> some ToolbarContent {
-        if compact {
-            flowingInkItems(placement: .topBarTrailing)
-            // Closed keeps utilities beside upper navigation
-            // and modes in their own lower native group.
-            if interaction.panel == .chat || !analyzingIsPresented {
-                ToolbarItem(placement: pinnedUtilityPlacement) {
-                    utilityModeButton
-                }
-            }
-            GameVerticalToolbarGroup(placement: .topBarTrailing) {
-                optionsButton
-            }
-            GameVerticalToolbarGroup(placement: .topBarTrailing) {
-                modeButtons
-            }
-        } else if navigationBarHidden {
-            // Duo wide hides the navigation bar, whose band held
-            // only the system sidebar toggle. The controls move
-            // to the vertical bar's lower group, which stays;
-            // the game draws Back at the top of the bar itself.
-            // The control comes first, above them, so nothing
-            // below it moves when it shows or hides.
-            GameActiveGamesSlotItems(slot: slot)
-            flowingInkItems(placement: .bottomBar)
-            GameVerticalToolbarGroup(placement: .bottomBar) {
-                if !drawsBackInContent { backButton }
-                modeButtons
-                utilityButtons
-            }
-        } else {
-            flowingInkItems(placement: .topBarTrailing)
-            GameVerticalToolbarGroup(placement: .topBarTrailing) {
-                modeButtons
-                utilityButtons
-            }
-        }
-        if slot.placement != .railSeparated {
-            GameActiveGamesSlotItems(slot: slot)
+        GameActiveGamesSlotItems(slot: slot)
+        flowingInkItems(placement: .bottomBar)
+        GameVerticalToolbarGroup(placement: .bottomBar) {
+            if showsBackInRail { backButton }
+            modeButtons
+            utilityButtons
         }
     }
 
@@ -2083,7 +2063,7 @@ private struct GameToolbarLayout: ViewModifier {
     /// follows the placement and the window's class, and the frame follows
     /// the form, the state and the class.
     private func gameControlBarState() -> GameControlBarState {
-        let placement = arrangement.activeGamesPlacement(compact: compact, navigationBarHidden: navigationBarHidden)
+        let placement = arrangement.activeGamesPlacement(compact: compact)
         let input = gameControlInput()
         let allowsPicker = gameControl.switchRule.allowsPicker
         let value = GameControlSlot(input, context: gameControlContext(allowsPicker: allowsPicker))
@@ -2221,13 +2201,13 @@ private struct GameToolbarLayout: ViewModifier {
         }
     }
 
-    /// Wide windows and the Mac: modes, the control and utilities at the top.
+    /// Wide windows and the Mac: the control, then the modes and the
+    /// utilities, at the top.
     @ToolbarContentBuilder private func wideControlItems(_ slot: GameActiveGamesSlot) -> some ToolbarContent {
-        // Wide windows keep the modes and the control at the top.
+        GameActiveGamesSlotItems(slot: slot)
         GameVerticalToolbarGroup(placement: .topBarTrailing) {
             modeButtons
         }
-        GameActiveGamesSlotItems(slot: slot)
         ToolbarItemGroup(placement: .topBarTrailing) {
             utilityButtons
         }
@@ -2257,7 +2237,7 @@ private struct GameToolbarLayout: ViewModifier {
             .overlay {
                 GameControlPopoverPresenter(
                     placement: control.slot.placement, form: control.form, anchors: gameControlAnchors,
-                    wideRailOffset: control.slot.placement == .railSeparated ? wideRailOffset : 0,
+                    followers: gameControlFollowers, keyboardOverlap: keyboardOverlap,
                     isPresented: gameControl.presentation,
                     popover: gameControl.popover(control.cardChallengeID)
                         .onAppear { nativeGameControlIdentity.popoverAppeared() }
@@ -2473,7 +2453,8 @@ private struct GameControlPopoverPresenter<Popover: View>: View {
     let placement: GameActiveGamesPlacement
     let form: GameControlForm
     let anchors: GameControlAnchors
-    let wideRailOffset: CGFloat
+    let followers: GameControlPopover.Followers
+    let keyboardOverlap: CGFloat
     @Environment(\.gameControlRailOnLeadingEdge) private var railOnLeadingEdge
     @Environment(\.layoutDirection) private var layoutDirection
     @Binding var isPresented: Bool
@@ -2485,7 +2466,7 @@ private struct GameControlPopoverPresenter<Popover: View>: View {
                 at: placement, form: form, item: form.isNative ? nil : anchors.frames[placement],
                 in: proxy.frame(in: .global),
                 railOnLeadingEdge: railOnLeadingEdge, rightToLeft: layoutDirection == .rightToLeft,
-                wideRailOffset: wideRailOffset
+                followers: followers, keyboardOverlap: keyboardOverlap
             )
             let division = form == .narrowTopBar ? SingleGameView.activeDivision(in: proxy) : nil
             let height = GameControlPopover.idealHeight(below: rect, division: division)
@@ -2826,11 +2807,11 @@ private struct GameActiveGamesSlotItems: ToolbarContent {
         if slot.isShown && slot.placement.form == .rail {
             GameVerticalToolbarGroup(placement: .bottomBar) { slot.view }
         }
-        // Duo's wide poses put Active games in its own circle above the
+        // The Duo's rail puts Active games in its own circle above the
         // controls, then this spacer, which stays without the slot: the
         // controls keep their place at the bottom of the rail either way.
         #if os(iOS) && !targetEnvironment(macCatalyst) && canImport(SwiftUI, _version: 8.0.85)
-        if slot.placement == .railSeparated {
+        if slot.placement.form == .rail {
             if #available(iOS 26.0, *) {
                 ToolbarSpacer(.flexible, placement: .bottomBar)
             }
@@ -2839,10 +2820,10 @@ private struct GameActiveGamesSlotItems: ToolbarContent {
         if slot.isShown && slot.placement == .bottomBar {
             ToolbarItem(placement: .bottomBar) { slot.view }
         }
-        if slot.isShown && slot.placement == .topBarBeforeModes {
+        if slot.isShown && slot.placement == .compactTopBar {
             ToolbarItem(placement: .topBarTrailing) { slot.view }
         }
-        if slot.isShown && slot.placement == .topBarAfterModes {
+        if slot.isShown && slot.placement == .wideTopBar {
             GameVerticalToolbarGroup(placement: .topBarTrailing) { slot.view }
         }
     }

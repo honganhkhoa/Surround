@@ -257,7 +257,7 @@ enum GameControlForm: Equatable {
     /// measured gets the chip, as it gets the full frames.
     init(_ placement: GameActiveGamesPlacement, isCatalyst: Bool, windowClass: GameControlWindowClass?) {
         self.init(placement.form, isCatalyst: isCatalyst)
-        if self == .topBar, placement == .topBarAfterModes, windowClass?.topBarFitsChip == false {
+        if self == .topBar, placement == .wideTopBar, windowClass?.topBarFitsChip == false {
             self = .narrowTopBar
         }
     }
@@ -1556,11 +1556,51 @@ struct GameControlPopover: Equatable {
     /// keeps its own while the popover goes.
     private(set) var listSessionID = UUID()
 
-    /// On a wide Duo the control sits above the bottom group. The native
-    /// rail uses a 52 pt pitch within the group, an 8 pt gap to the next
-    /// group and 64 pt for the theme button in its own circle.
-    static func wideRailOffset(buttons: Int, hasThemeButton: Bool) -> CGFloat {
-        52 * CGFloat(buttons) + 8 + (hasThemeButton ? 64 : 0)
+    /// What follows the control in its bar, from which a native item's
+    /// place is worked out.
+    struct Followers: Equatable {
+        /// The modes, Zen and Options, and Back where it is in their group.
+        var buttons: Int
+        /// The theme's button, which has its own circle between the control
+        /// and the others on the rail, and comes before the control elsewhere.
+        var hasThemeButton = false
+
+        /// On the Duo's rail the control sits above the bottom group. The
+        /// native rail uses a 52 pt pitch within the group, an 8 pt gap to
+        /// the next group and 64 pt for the theme button in its own circle.
+        ///
+        /// Without room for every button, the system moves the last ones into
+        /// More, a circle of its own at the bottom, and the control moves
+        /// down. A keyboard can leave room for the control and More alone, or
+        /// for More alone, which then holds the control too.
+        ///
+        /// - Parameter room: From the highest center the control can have to
+        ///   the center of the rail's last button.
+        func railOffset(inRoom room: CGFloat) -> CGFloat {
+            let theme: CGFloat = hasThemeButton ? 64 : 0
+            let all = 52 * CGFloat(buttons) + 8 + theme
+            if all <= room { return all }
+            let more: CGFloat = 60
+            let shortened = (1..<max(buttons, 1)).reversed().map { 52 * CGFloat($0) + 8 + more + theme }
+            return (shortened + [more + theme, more]).first { $0 <= room } ?? 0
+        }
+    }
+
+    /// The centers between which the control and the buttons below it stand
+    /// on the Duo's rail. A keyboard lifts the rail's end above itself.
+    static func railEnds(at placement: GameActiveGamesPlacement, in size: CGSize,
+                         keyboardOverlap: CGFloat) -> (top: CGFloat, bottom: CGFloat) {
+        let top: CGFloat = if placement == .wideRail {
+            // Below the clock. The game draws Back itself, and the system
+            // leaves it no room.
+            152
+        } else {
+            // 60 pt below Back, which is under the camera, and upright under
+            // the clock too.
+            size.height > size.width ? 258 : 167
+        }
+        let bottom = keyboardOverlap > 0 ? min(size.height - 48, size.height - keyboardOverlap - 32) : size.height - 48
+        return (top, bottom)
     }
 
     /// Book tall keeps the list in the upper pane. A full-height list
@@ -1578,7 +1618,8 @@ struct GameControlPopover: Equatable {
     /// bar containing the item, keeping the anchor inside a resized game.
     static func anchor(at placement: GameActiveGamesPlacement, form: GameControlForm,
                        item: CGRect?, in bounds: CGRect, railOnLeadingEdge: Bool,
-                       rightToLeft: Bool, wideRailOffset: CGFloat = 0) -> CGRect {
+                       rightToLeft: Bool, followers: Followers,
+                       keyboardOverlap: CGFloat = 0) -> CGRect {
         if let item, !item.isEmpty {
             return ActivityRequest.anchor(item.offsetBy(dx: -bounds.minX, dy: -bounds.minY), inside: bounds.size)
         }
@@ -1586,23 +1627,25 @@ struct GameControlPopover: Equatable {
         let center: CGPoint
         let trailing = rightToLeft ? 48 : bounds.width - 48
         switch placement {
-        case .rail, .railSeparated:
+        case .compactRail, .wideRail:
             // The centers of the native items are 48 pt from the edge.
-            let offset = placement == .railSeparated ? wideRailOffset : 0
+            let ends = railEnds(at: placement, in: bounds.size, keyboardOverlap: keyboardOverlap)
             center = CGPoint(x: railOnLeadingEdge ? bounds.width - trailing : trailing,
-                             y: bounds.height - 48 - offset)
+                             y: ends.bottom - followers.railOffset(inRoom: ends.bottom - ends.top))
         case .bottomBar:
             center = CGPoint(x: bounds.width - trailing, y: bounds.height - 48)
-        case .topBarAfterModes where form == .narrowTopBar:
+        case .wideTopBar where form == .narrowTopBar:
             // In tall Book and Open the status bar shares the toolbar
-            // row. The group ends 144 pt from the edge. Zen and Options
+            // row. The group ends 144 pt from the edge. The other buttons
             // follow Activity at a measured 57.5 pt pitch.
             let groupEnd = 16 + GameControlWindowClass.statusBarShareOfTopBarRow
-            let inset = (groupEnd + 2.5 * 57.5).rounded()
+            let inset = (groupEnd + (CGFloat(followers.buttons) + 0.5) * 57.5).rounded()
             center = CGPoint(x: rightToLeft ? inset : bounds.width - inset, y: 48)
-        case .topBarAfterModes, .topBarBeforeModes:
-            // Leave room for the trailing utility buttons.
-            center = CGPoint(x: rightToLeft ? 120 : bounds.width - 120, y: 22)
+        case .wideTopBar, .compactTopBar:
+            // The Mac's toolbar: the last button's center is 27 pt from the
+            // edge, and the others are 44 pt apart.
+            let inset = 27 + 44 * CGFloat(followers.buttons)
+            center = CGPoint(x: rightToLeft ? inset : bounds.width - inset, y: 22)
         }
         let frame = CGRect(x: center.x - 22, y: center.y - 22, width: 44, height: 44)
         return ActivityRequest.anchor(frame, inside: bounds.size)
