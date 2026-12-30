@@ -209,11 +209,11 @@ final class GameControlPopoverTests: XCTestCase {
     /// into More.
     func testDuosRailPointsToActivityAboveTheKeyboard() {
         func centerY(_ placement: GameActiveGamesPlacement, _ size: CGSize, keyboard: CGFloat,
-                     buttons: Int = 4, ink: Bool = false) -> CGFloat {
+                     buttons: Int = 4, ink: Bool = false, isBelowBack: Bool = false) -> CGFloat {
             GameControlPopover.anchor(at: placement, form: .rail, item: nil, in: CGRect(origin: .zero, size: size),
                                       railOnLeadingEdge: false, rightToLeft: false,
                                       followers: .init(buttons: buttons, hasThemeButton: ink),
-                                      keyboardOverlap: keyboard).midY
+                                      keyboardOverlap: keyboard, isBelowBack: isBelowBack).midY
         }
         // Centers measured in a game opened from Home, with chat's field in use.
         let upright = CGSize(width: 466, height: 678), side = CGSize(width: 678, height: 466)
@@ -224,10 +224,12 @@ final class GameControlPopoverTests: XCTestCase {
                            "Activity is in More too: \(buttons), \(ink)")
         }
         let open = CGSize(width: 951, height: 669)
-        XCTAssertEqual(centerY(.wideRail, open, keyboard: 264), 156, accuracy: 10, "Every button fits")
-        XCTAssertEqual(centerY(.wideRail, open, keyboard: 264, buttons: 5), 195, accuracy: 10, "Two buttons and More")
-        XCTAssertEqual(centerY(.wideRail, open, keyboard: 264, ink: true), 187, accuracy: 10,
-                       "The theme's button, Analyze and More")
+        for buttons in [4, 5] {
+            XCTAssertEqual(centerY(.wideRail, open, keyboard: 264, buttons: buttons, isBelowBack: true), 253, accuracy: 10,
+                           "Below Back, above one button and More: \(buttons)")
+        }
+        XCTAssertEqual(centerY(.wideRail, open, keyboard: 264, ink: true, isBelowBack: true), 247, accuracy: 10,
+                       "Below Back, above the theme's button and More")
         XCTAssertEqual(centerY(.compactRail, upright, keyboard: 0), 414, accuracy: 10, "No keyboard")
     }
 

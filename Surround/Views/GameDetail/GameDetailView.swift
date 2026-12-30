@@ -605,14 +605,25 @@ struct GameDetailView: View {
         return width >= 60 ? width : nil
     }
 
+    /// While a keyboard shortens the vertical bar, Back is the bar's first
+    /// button, above the in-game control, and the system makes room for it.
+    private func duoBackIsInBar(in geometry: GeometryProxy) -> Bool {
+        hidesNavigationBarInDuoWide && windowKeyboardOverlap > 0 && trailingVerticalBarWidth(in: geometry) != nil
+    }
+
     /// Hiding the navigation bar also removes the system Back from the top of
     /// the vertical bar; toolbar items can only take its lower group. The game
     /// draws Back where the system put it: on the bar's centre line, 48 pt in
     /// from the window edge, centred at y 144 below the vertical status bar.
     /// The overlay is trailing-aligned, but an offset is physical: it moves
     /// toward the trailing edge, which is on the left in right-to-left layouts.
+    ///
+    /// The system doesn't know of this Back. Above a keyboard, where the bar's
+    /// buttons need all of its height, it would put them over Back, so Back
+    /// is one of the bar's own buttons then: see `duoBackIsInBar(in:)`.
     @ViewBuilder private func duoBackButton(in geometry: GeometryProxy) -> some View {
-        if hidesNavigationBarInDuoWide, let barWidth = trailingVerticalBarWidth(in: geometry) {
+        if hidesNavigationBarInDuoWide, !duoBackIsInBar(in: geometry),
+           let barWidth = trailingVerticalBarWidth(in: geometry) {
             Button { dismiss() } label: {
                 Label("Back", systemImage: "chevron.backward")
                     .labelStyle(.iconOnly)
@@ -1297,6 +1308,7 @@ struct GameDetailView: View {
                 exitsZenFromContent: hidesZenChrome,
                 navigationBarHidden: hidesNavigationBarInDuoWide,
                 drawsBackInContent: hidesNavigationBarInDuoWide && trailingVerticalBarWidth(in: geometry) != nil,
+                leadsBarWithBack: duoBackIsInBar(in: geometry),
                 showsOpponentInHeader: showsOpponentInHeader,
                 showsClocksInHeader: showsClocksInHeader,
                 showsCurrentPlayerClockInHeader: showsCurrentPlayerClockInHeader,
@@ -1595,7 +1607,11 @@ private struct GameToolbarLayout: ViewModifier {
     let zenMode: Bool
     let exitsZenFromContent: Bool
     let navigationBarHidden: Bool
+    /// The game's content has Back in the bar's place for it, unless
+    /// `leadsBarWithBack`.
     let drawsBackInContent: Bool
+    /// Back is the vertical bar's first button, above the control.
+    let leadsBarWithBack: Bool
     let showsOpponentInHeader: Bool
     let showsClocksInHeader: Bool
     let showsCurrentPlayerClockInHeader: Bool
@@ -1985,6 +2001,14 @@ private struct GameToolbarLayout: ViewModifier {
     /// hides. The wide poses hide the navigation bar, whose band held only the
     /// system sidebar toggle; there the game draws Back at the top of the bar.
     @ToolbarContentBuilder private func verticalControlItems(_ slot: GameActiveGamesSlot) -> some ToolbarContent {
+        if leadsBarWithBack {
+            GameVerticalToolbarGroup(placement: .bottomBar) { backButton }
+            #if os(iOS) && !targetEnvironment(macCatalyst) && canImport(SwiftUI, _version: 8.0.85)
+            if #available(iOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .bottomBar)
+            }
+            #endif
+        }
         GameActiveGamesSlotItems(slot: slot)
         flowingInkItems(placement: .bottomBar)
         GameVerticalToolbarGroup(placement: .bottomBar) {
@@ -2238,6 +2262,7 @@ private struct GameToolbarLayout: ViewModifier {
                 GameControlPopoverPresenter(
                     placement: control.slot.placement, form: control.form, anchors: gameControlAnchors,
                     followers: gameControlFollowers, keyboardOverlap: keyboardOverlap,
+                    isBelowBack: leadsBarWithBack,
                     isPresented: gameControl.presentation,
                     popover: gameControl.popover(control.cardChallengeID)
                         .onAppear { nativeGameControlIdentity.popoverAppeared() }
@@ -2455,6 +2480,7 @@ private struct GameControlPopoverPresenter<Popover: View>: View {
     let anchors: GameControlAnchors
     let followers: GameControlPopover.Followers
     let keyboardOverlap: CGFloat
+    let isBelowBack: Bool
     @Environment(\.gameControlRailOnLeadingEdge) private var railOnLeadingEdge
     @Environment(\.layoutDirection) private var layoutDirection
     @Binding var isPresented: Bool
@@ -2466,7 +2492,7 @@ private struct GameControlPopoverPresenter<Popover: View>: View {
                 at: placement, form: form, item: form.isNative ? nil : anchors.frames[placement],
                 in: proxy.frame(in: .global),
                 railOnLeadingEdge: railOnLeadingEdge, rightToLeft: layoutDirection == .rightToLeft,
-                followers: followers, keyboardOverlap: keyboardOverlap
+                followers: followers, keyboardOverlap: keyboardOverlap, isBelowBack: isBelowBack
             )
             let division = form == .narrowTopBar ? SingleGameView.activeDivision(in: proxy) : nil
             let height = GameControlPopover.idealHeight(below: rect, division: division)

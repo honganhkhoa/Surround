@@ -1492,12 +1492,15 @@ struct GameControlPopover: Equatable {
 
     /// The centers between which the control and the buttons below it stand
     /// on the Duo's rail. A keyboard lifts the rail's end above itself.
+    ///
+    /// - Parameter isBelowBack: In the wide poses, Back is the rail's first
+    ///   button.
     static func railEnds(at placement: GameActiveGamesPlacement, in size: CGSize,
-                         keyboardOverlap: CGFloat) -> (top: CGFloat, bottom: CGFloat) {
+                         keyboardOverlap: CGFloat, isBelowBack: Bool) -> (top: CGFloat, bottom: CGFloat) {
         let top: CGFloat = if placement == .wideRail {
-            // Below the clock. The game draws Back itself, and the system
-            // leaves it no room.
-            152
+            // Below the clock, and 60 pt further below Back. The system
+            // leaves no room for a Back that the game draws itself.
+            isBelowBack ? 212 : 152
         } else {
             // 60 pt below Back, which is under the camera, and upright under
             // the clock too.
@@ -1523,7 +1526,7 @@ struct GameControlPopover: Equatable {
     static func anchor(at placement: GameActiveGamesPlacement, form: GameControlForm,
                        item: CGRect?, in bounds: CGRect, railOnLeadingEdge: Bool,
                        rightToLeft: Bool, followers: Followers,
-                       keyboardOverlap: CGFloat = 0) -> CGRect {
+                       keyboardOverlap: CGFloat = 0, isBelowBack: Bool = false) -> CGRect {
         if let item, !item.isEmpty {
             return ActivityRequest.anchor(item.offsetBy(dx: -bounds.minX, dy: -bounds.minY), inside: bounds.size)
         }
@@ -1533,7 +1536,8 @@ struct GameControlPopover: Equatable {
         switch placement {
         case .compactRail, .wideRail:
             // The centers of the native items are 48 pt from the edge.
-            let ends = railEnds(at: placement, in: bounds.size, keyboardOverlap: keyboardOverlap)
+            let ends = railEnds(at: placement, in: bounds.size, keyboardOverlap: keyboardOverlap,
+                                isBelowBack: isBelowBack)
             center = CGPoint(x: railOnLeadingEdge ? bounds.width - trailing : trailing,
                              y: ends.bottom - followers.railOffset(inRoom: ends.bottom - ends.top))
         case .bottomBar:
