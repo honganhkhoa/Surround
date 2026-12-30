@@ -1191,7 +1191,10 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
                                  dy: size.height - current.height)
             let corner = mainWindow(app).coordinate(withNormalizedOffset: CGVector(dx: fromLeft ? 0 : 1, dy: 1))
                 .withOffset(CGVector(dx: fromLeft ? 2 : -2, dy: -2))
-            corner.click(forDuration: 0.6, thenDragTo: corner.withOffset(delta))
+            // A quick release can leave the last few points unapplied.
+            // Keep the mouse down at the target until the window catches up.
+            corner.click(forDuration: 0.6, thenDragTo: corner.withOffset(delta),
+                         withVelocity: .slow, thenHoldForDuration: 0.2)
             _ = pollUntil(timeout: 3) { self.contentSize(in: app, isAbout: size) }
         }
         XCTAssertTrue(contentSize(in: app, isAbout: size),
