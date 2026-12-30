@@ -958,13 +958,14 @@ struct GameControlInteraction: Equatable {
 /// `GameControlInteraction.release(after:holdFired:)` needs. A reference, so
 /// a press redraws nothing.
 ///
-/// Once the finger has left, its own touch says how long it was down. The
+/// The finger's own touch says when it came down and when it left. The
 /// app's clock can't: a busy app handles a finger late, and a hold would
 /// then pass for a tap, or a quick tap for a hold.
 final class GameControlPress {
-    /// The finger's touch, and when it came down: a touch's own time moves
-    /// on with each of its events.
-    private var finger: (touch: UITouch, down: TimeInterval)?
+    /// The finger's touch, when it came down, and when it left (nil until
+    /// the press hears of it). A touch's time moves on with its events, and
+    /// UIKit can reuse the touch for a pointer's next click, even off the item.
+    private var finger: (touch: UITouch, down: TimeInterval, up: TimeInterval?)?
     private var holdFired = false
     private let nextFrame: (@escaping () -> Void) -> Void
     private let nextTurn: (@escaping () -> Void) -> Void
@@ -985,7 +986,7 @@ final class GameControlPress {
     /// it came down is what tells one press from the next.
     func begin(_ touch: UITouch) {
         if let finger, finger.touch !== touch, isDown { return }
-        finger = (touch, touch.timestamp)
+        finger = (touch, touch.timestamp, nil)
         holdFired = false
         #if DEBUG && MAIN_APP
         LateFingers.check(\.fingerDelay, since: touch.timestamp)
@@ -1020,6 +1021,8 @@ final class GameControlPress {
         #if DEBUG && MAIN_APP
         LateFingers.check(\.liftDelay, since: ended.down)
         #endif
+        // From now on the touch can be a pointer's next click.
+        finger?.up = touch.timestamp
         nextTurn { [weak self] in
             guard let self, self.finger?.down == ended.down else { return }
             self.finger = nil
@@ -1042,12 +1045,12 @@ final class GameControlPress {
             defer { holdFired = false }
             return (0, holdFired)
         }
-        return (finger.touch.timestamp - finger.down, holdFired)
+        return ((finger.up ?? finger.touch.timestamp) - finger.down, holdFired)
     }
 
     /// Whether the finger still rests on the screen, as far as the app knows.
     private var isDown: Bool {
-        guard let finger else { return false }
+        guard let finger, finger.up == nil else { return false }
         return [.began, .moved, .stationary].contains(finger.touch.phase)
     }
 
