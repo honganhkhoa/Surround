@@ -1674,14 +1674,18 @@ struct GameControlPopover: Equatable {
     /// The Conditional moves button on the Duo's rail, or More while that
     /// holds the button.
     ///
-    /// - Parameter index: The button's place in the rail's bottom group.
-    static func conditionalMovesAnchor(at placement: GameActiveGamesPlacement, index: Int, in size: CGSize,
+    /// - Parameters:
+    ///   - index: The button's place in the rail's bottom group.
+    ///   - isControlShown: The control is on the rail. Without it, the others
+    ///     get its room, so more of them stay out of More.
+    static func conditionalMovesAnchor(at placement: GameActiveGamesPlacement, index: Int, isControlShown: Bool, in size: CGSize,
                                        railOnLeadingEdge: Bool, rightToLeft: Bool, followers: Followers,
                                        keyboardOverlap: CGFloat, isBelowBack: Bool) -> CGRect {
         let ends = railEnds(at: placement, in: size, keyboardOverlap: keyboardOverlap, isBelowBack: isBelowBack)
+        let room = ends.bottom - ends.top + (isControlShown ? 0 : 60)
         let trailing = rightToLeft ? 48 : size.width - 48
         let center = CGPoint(x: railOnLeadingEdge ? size.width - trailing : trailing,
-                             y: ends.bottom - followers.railOffset(ofButton: index, inRoom: ends.bottom - ends.top))
+                             y: ends.bottom - followers.railOffset(ofButton: index, inRoom: room))
         return ActivityRequest.anchor(CGRect(x: center.x - 22, y: center.y - 22, width: 44, height: 44), inside: size)
     }
 

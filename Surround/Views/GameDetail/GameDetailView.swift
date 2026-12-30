@@ -2281,6 +2281,7 @@ private struct GameToolbarLayout: ViewModifier {
                 if arrangement == .vertical, !zenMode, showsConditionalMoves {
                     ConditionalPlanPresenter(
                         game: game, placement: control.slot.placement, index: showsBackInRail ? 1 : 0,
+                        isControlShown: control.slot.isShown,
                         followers: gameControlFollowers, keyboardOverlap: keyboardOverlap,
                         isBelowBack: leadsBarWithBack, isPresented: $showsConditionalPlan
                     ) { selectedConditionalVariation = $0 }
@@ -2544,6 +2545,7 @@ private struct ConditionalPlanPresenter: View {
     @ObservedObject var game: Game
     let placement: GameActiveGamesPlacement
     let index: Int
+    let isControlShown: Bool
     let followers: GameControlPopover.Followers
     let keyboardOverlap: CGFloat
     let isBelowBack: Bool
@@ -2556,7 +2558,7 @@ private struct ConditionalPlanPresenter: View {
     var body: some View {
         GeometryReader { proxy in
             let rect = GameControlPopover.conditionalMovesAnchor(
-                at: placement, index: index, in: proxy.frame(in: .global).size,
+                at: placement, index: index, isControlShown: isControlShown, in: proxy.frame(in: .global).size,
                 railOnLeadingEdge: railOnLeadingEdge, rightToLeft: layoutDirection == .rightToLeft,
                 followers: followers, keyboardOverlap: keyboardOverlap, isBelowBack: isBelowBack
             )

@@ -236,12 +236,13 @@ final class GameControlPopoverTests: XCTestCase {
     /// Conditional moves' plan points at its button, or at More while that
     /// holds the button.
     func testConditionalMovesPlanPointsToItsButtonOrMore() {
-        func centerY(keyboard: CGFloat, ink: Bool = false, index: Int = 0) -> CGFloat {
+        func centerY(_ placement: GameActiveGamesPlacement = .wideRail, _ size: CGSize = CGSize(width: 951, height: 669),
+                     keyboard: CGFloat, ink: Bool = false, index: Int = 0, activity: Bool = true) -> CGFloat {
             GameControlPopover.conditionalMovesAnchor(
-                at: .wideRail, index: index, in: CGSize(width: 951, height: 669),
+                at: placement, index: index, isControlShown: activity, in: size,
                 railOnLeadingEdge: false, rightToLeft: false,
                 followers: .init(buttons: 5, hasThemeButton: ink),
-                keyboardOverlap: keyboard, isBelowBack: keyboard > 0
+                keyboardOverlap: keyboard, isBelowBack: placement == .wideRail && keyboard > 0
             ).midY
         }
         // Centers measured with the bar's buttons above the keyboard.
@@ -249,6 +250,17 @@ final class GameControlPopoverTests: XCTestCase {
         XCTAssertEqual(centerY(keyboard: 264), 313, accuracy: 10, "The one button above More")
         XCTAssertEqual(centerY(keyboard: 264, index: 1), 373, accuracy: 10, "The next button is in More")
         XCTAssertEqual(centerY(keyboard: 264, ink: true), 373, accuracy: 10, "More holds every button of the group")
+
+        // Without Activity, the group has its room.
+        XCTAssertEqual(centerY(keyboard: 0, ink: true, activity: false), 410, accuracy: 10, "Nothing moves in a full bar")
+        XCTAssertEqual(centerY(keyboard: 264, activity: false), 258, accuracy: 10, "Analyze also stays above More")
+        XCTAssertEqual(centerY(keyboard: 264, ink: true, activity: false), 310, accuracy: 10,
+                       "The button stays between the theme's and More")
+        let upright = CGSize(width: 466, height: 678)
+        XCTAssertEqual(centerY(.compactRail, upright, keyboard: 304, activity: false), 279, accuracy: 10,
+                       "The one button above More, on the closed Duo")
+        XCTAssertEqual(centerY(.compactRail, upright, keyboard: 304, ink: true, activity: false), 342, accuracy: 10,
+                       "The theme's button takes that place")
     }
 
     func testTallDuoPointsToActivityBeforeTheOtherButtonsBesideTheClock() {
