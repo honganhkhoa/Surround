@@ -7412,19 +7412,11 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     }
 
     private var homeConditionalLaunchArguments: [String] {
-        var launchArguments = [
+        [
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
             SurroundUITestContract.compatibilitySceneLaunchArgument,
             SurroundUITestContract.CompatibilityScene.home.rawValue,
         ]
-        #if targetEnvironment(macCatalyst)
-        // Leave room for the plan buttons below the second band of large boards.
-        launchArguments += [
-            SurroundUITestContract.catalystWindowSizeLaunchArgument,
-            "1440x840",
-        ]
-        #endif
-        return launchArguments
     }
 
     func testHomeBoardsStayAlignedWithConditionalMoveButtons() throws {
@@ -7432,12 +7424,13 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             UIDevice.current.userInterfaceIdiom == .phone,
             "Full Home game cards require the regular-width iPad or Mac layout."
         )
-        let app = launchApp(
-            additionalLaunchArguments: homeConditionalLaunchArguments + [
-                SurroundUITestContract.homeBoardAlignmentLaunchArgument,
-            ],
-            orientation: .landscapeRight
-        )
+        let arguments = homeConditionalLaunchArguments + [SurroundUITestContract.homeBoardAlignmentLaunchArgument]
+        #if targetEnvironment(macCatalyst)
+        // Keep both rows visible together for the alignment measurements.
+        let app = launchMac(arguments, size: CGSize(width: 1440, height: 840))
+        #else
+        let app = launchApp(additionalLaunchArguments: arguments, orientation: .landscapeRight)
+        #endif
 
         let topPlanGameID = SurroundUITestContract.screenshotPrimaryGameID
         let bottomPlanGameID =
@@ -7739,7 +7732,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
     func testConditionalVariationsOpenAndJumpToAnalyze() {
         #if targetEnvironment(macCatalyst)
-        let orientation = UIDeviceOrientation.landscapeRight
+        // Leave the Analysis menu clear of the Dock. Home can scroll to the plan.
+        let app = launchMac(homeConditionalLaunchArguments, size: CGSize(width: 1200, height: 680))
         let idiom = "catalyst"
         let expectedVariationBoardSize: CGFloat = 200
         #else
@@ -7748,12 +7742,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             ? .portrait : .landscapeRight
         let idiom = isPhone ? "iphone" : "ipad"
         let expectedVariationBoardSize: CGFloat = isPhone ? 160 : 200
+        let app = launchApp(additionalLaunchArguments: homeConditionalLaunchArguments, orientation: orientation)
         #endif
         let gameID = SurroundUITestContract.conditionalMovesFixtureGameID
-        let app = launchApp(
-            additionalLaunchArguments: homeConditionalLaunchArguments,
-            orientation: orientation
-        )
 
         func press(_ button: XCUIElement, _ name: String, line: UInt = #line) {
             #if targetEnvironment(macCatalyst)
