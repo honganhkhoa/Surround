@@ -118,6 +118,11 @@ final class OGSServiceIsolationTests: XCTestCase {
         static var gameDetailStopped: (() -> Void)?
         static var gameDetailReleased: (() -> Void)?
         static var gameHistoryBody: Data?
+        /// What the account asks for: its overview and its sign-in.
+        static var accountBody: Data?
+        static var accountStatusCode = 200
+        static var accountGate: DispatchSemaphore?
+        static var accountStarted: (() -> Void)?
 
         private let deliveryLock = NSRecursiveLock()
         private var isStopped = false
@@ -168,8 +173,13 @@ final class OGSServiceIsolationTests: XCTestCase {
                 }
             case "/api/v1/ui/friends":
                 body = Data(#"{"friends":[]}"#.utf8)
-            case "/api/v1/ui/overview":
-                body = Data("{}".utf8)
+            case "/api/v1/ui/overview", "/api/v1/ui/config":
+                Self.lock.lock()
+                body = Self.accountBody ?? Data("{}".utf8)
+                statusCode = Self.accountStatusCode
+                responseGate = Self.accountGate
+                responseStarted = Self.accountStarted
+                Self.lock.unlock()
             case _ where path.hasPrefix("/api/v1/players/")
                 && path.hasSuffix("/game_history"):
                 Self.lock.lock()
@@ -201,9 +211,10 @@ final class OGSServiceIsolationTests: XCTestCase {
             if let responseGate {
                 // Keep the URL loading thread free to deliver stopLoading().
                 // A bounded wait also prevents a failed test from leaking a worker.
+                // It is long, as a hosted simulator can stand still for a while.
                 let released = responseReleased
                 DispatchQueue.global(qos: .userInitiated).async {
-                    if responseGate.wait(timeout: .now() + 10) == .success {
+                    if responseGate.wait(timeout: .now() + 60) == .success {
                         self.deliver(response: response, body: body)
                     } else {
                         self.deliveryLock.lock()
@@ -261,6 +272,10 @@ final class OGSServiceIsolationTests: XCTestCase {
         StubURLProtocol.gameDetailStopped = nil
         StubURLProtocol.gameDetailReleased = nil
         StubURLProtocol.gameHistoryBody = nil
+        StubURLProtocol.accountBody = nil
+        StubURLProtocol.accountStatusCode = 200
+        StubURLProtocol.accountGate = nil
+        StubURLProtocol.accountStarted = nil
         StubURLProtocol.lock.unlock()
     }
     override func tearDown() {
@@ -3148,6 +3163,131 @@ final class OGSServiceIsolationTests: XCTestCase {
         StubURLProtocol.lock.unlock()
 
         return detail.ogsGame
+    }
+
+    /// An overview can answer after the account that asked for it has gone,
+    /// signed out in this window or in another. It lists that account's games,
+    /// so nothing of it is shown or stored. A refusal signs out the account
+    /// that asked, also in a window whose account another window has signed
+    /// out, and no other account that has signed in since.
+    func testAnOverviewThatAnEarlierAccountAskedForChangesNothing() throws {
+        let gameID = 845_013
+        let earlier = try makeFinishedGameDetail(gameID: gameID).ogsGame.players.white.id
+        let overview = try JSONSerialization.data(
+            withJSONObject: ["active_games": [overviewEntryInPlay(gameID: gameID)]]
+        )
+        let service = makeService(
+            environment: .production,
+            httpClient: makeHTTPClient(responseUsername: "late-overview"),
+            label: "late-overview"
+        )
+        let changes: [(name: String, statusCode: Int, change: () throws -> Void, account: Int?)] = [
+            ("Signed out", 200, { service.logout() }, nil),
+            ("Another account", 200, {
+                service.logout()
+                try self.signInForPrivateMessageTest(service, userID: 555)
+            }, 555),
+            ("A refusal", 403, {}, nil),
+            ("A refusal, signed out and in again", 403, {
+                service.logout()
+                try self.signInForPrivateMessageTest(service, userID: earlier)
+            }, earlier),
+            // This window still shows the account until OGS refuses its next
+            // overview.
+            ("Signed out in another window", 200, { service.preferences[.ogsUIConfig] = nil }, earlier),
+            ("A refusal, with another account in another window", 403, {
+                service.preferences[.ogsUIConfig] = try self.makeUIConfig(jwt: "test-jwt-555", userID: 555)
+            }, earlier),
+            ("A refusal, while somebody signs in in another window", 403, {
+                service.preferences[.ogsUIConfig] = nil
+                service.preferences[.ogsSessionId] = "signing-in"
+                // As a load does that this window begins after the sign-out.
+                service.preferences[.latestOGSOverview] = overview
+            }, nil),
+        ]
+        for (name, statusCode, change, account) in changes {
+            try signInForPrivateMessageTest(service, userID: earlier)
+            let held = holdAccountAnswer(overview, statusCode: statusCode)
+            let answered = expectation(description: "\(name): the answer comes")
+            service.loadOverview { answered.fulfill() }
+            wait(for: [held.asked], timeout: 60)
+            try change()
+            held.gate.signal()
+            wait(for: [answered], timeout: 60)
+
+            XCTAssertEqual(service.user?.id, account, name)
+            XCTAssertTrue(service.activeGames.isEmpty, name)
+            XCTAssertNil(service.preferences[.latestOGSOverview], name)
+            XCTAssertNil(service.gameAtHand(gameID: gameID), name)
+            XCTAssertFalse(service.isLoadingOverview, name)
+        }
+        XCTAssertEqual(service.preferences[.ogsSessionId], "signing-in", "This window only followed")
+
+        try signInForPrivateMessageTest(service, userID: earlier)
+        let held = holdAccountAnswer(overview)
+        held.gate.signal()
+        let answered = expectation(description: "The answer comes")
+        service.loadOverview { answered.fulfill() }
+        wait(for: [held.asked, answered], timeout: 60)
+        XCTAssertEqual(service.appliedOverviewCount, 1, "None of those before it counted")
+        XCTAssertNotNil(service.activeGames[gameID], "The account is still the one that asked")
+        XCTAssertNotNil(service.preferences[.latestOGSOverview])
+    }
+
+    /// The app asks OGS for its sign-in again as it comes to the front. An
+    /// answer that comes after a sign-out, in this window or in another, must
+    /// not sign that account in again. A guest who has just signed in on OGS's
+    /// page asks for the first time.
+    func testASignInThatAnswersAfterASignOutIsNotStored() throws {
+        let service = makeService(
+            environment: .production,
+            httpClient: makeHTTPClient(responseUsername: "late-sign-in"),
+            label: "late-sign-in"
+        )
+        let answer = try JSONSerialization.data(withJSONObject: [
+            "csrf_token": "csrf", "user_jwt": "answered",
+            "user": ["username": "player-101", "id": 101, "anonymous": false],
+        ])
+        let cases: [(name: String, isSignedIn: Bool, change: (() throws -> Void)?, stored: String?)] = [
+            ("A guest signs in", false, nil, "answered"),
+            ("Still signed in", true, nil, "answered"),
+            ("Signed out", true, { service.logout() }, nil),
+            ("Signed out and in again", true, {
+                service.logout()
+                try self.signInForPrivateMessageTest(service, userID: 101)
+            }, "test-jwt-101"),
+            ("Signed out in another window", true, { service.preferences[.ogsUIConfig] = nil }, nil),
+        ]
+        for (name, isSignedIn, change, stored) in cases {
+            if isSignedIn { try signInForPrivateMessageTest(service, userID: 101) }
+            let held = holdAccountAnswer(answer)
+            if change == nil { held.gate.signal() }
+            let answered = expectation(description: "\(name): the answer comes")
+            let request = service.fetchUIConfig().sink { _ in answered.fulfill() } receiveValue: { _ in }
+            defer { request.cancel() }
+            wait(for: [held.asked], timeout: 60)
+            if let change {
+                try change()
+                held.gate.signal()
+            }
+            wait(for: [answered], timeout: 60)
+            XCTAssertEqual(service.preferences[.ogsUIConfig]?.userJwt, stored, name)
+        }
+    }
+
+    /// Holds OGS's answer to what the account asks for until `gate` is
+    /// signalled.
+    private func holdAccountAnswer(
+        _ body: Data, statusCode: Int = 200
+    ) -> (asked: XCTestExpectation, gate: DispatchSemaphore) {
+        let asked = expectation(description: "The account asks OGS"), gate = DispatchSemaphore(value: 0)
+        StubURLProtocol.lock.withLock {
+            StubURLProtocol.accountBody = body
+            StubURLProtocol.accountStatusCode = statusCode
+            StubURLProtocol.accountGate = gate
+            StubURLProtocol.accountStarted = { asked.fulfill() }
+        }
+        return (asked, gate)
     }
 
     /// The fixture's game as OGS's overview lists it, a few moves before its

@@ -1185,6 +1185,18 @@ class OGSService: ObservableObject {
         authenticationGenerationLock.unlock()
     }
 
+    /// The account a request is for, as this window knows it and as the
+    /// sign-in that all windows share does: another window can sign out too.
+    /// An answer that finds another one was for an earlier account, and
+    /// nothing it holds is taken.
+    private struct RequestAccount: Equatable {
+        let generation: UInt
+        let storedID: Int?
+    }
+    private var requestAccount: RequestAccount {
+        RequestAccount(generation: authenticationGeneration, storedID: ogsUIConfig?.user.id)
+    }
+
     @Published private(set) public var activeGames = [Int: Game]()
     @Published private(set) public var sortedActiveCorrespondenceGamesOnUserTurn: [Game] = []
     @Published private(set) public var sortedActiveCorrespondenceGamesNotOnUserTurn: [Game] = []
@@ -2708,10 +2720,7 @@ class OGSService: ObservableObject {
         // The account's stored games go first: as the account goes, this
         // window loads its unfilled game pages again, and looks for a copy
         // there.
-        preferences.reset(.latestOGSOverview)
-        preferences.reset(.latestOGSOverviewTime)
-        preferences.reset(.latestOGSOverviewOutdated)
-        preferences.reset(.cachedOGSGames)
+        forgetStoredGames()
         self.ogsUIConfig = nil
         if enablesAppSideEffects {
             SurroundService.shared.unregisterDevice()
@@ -2729,10 +2738,21 @@ class OGSService: ObservableObject {
         preferences.reset(.ogsRemoteStorageLastSync)
         FinishedGameCache.shared.clear()
     }
+
+    /// Empties what the app and its extensions store of an account's games.
+    private func forgetStoredGames() {
+        preferences.reset(.latestOGSOverview)
+        preferences.reset(.latestOGSOverviewTime)
+        preferences.reset(.latestOGSOverviewOutdated)
+        preferences.reset(.cachedOGSGames)
+    }
     
     func fetchUIConfig() -> AnyPublisher<OGSUIConfig, Error> {
         let jsonDecoder = JSONDecoder()
         jsonDecoder.keyDecodingStrategy = .convertFromSnakeCase
+        // Stored after a sign-out, the answer would bring that account's
+        // sign-in back, and the socket would use it.
+        let account = requestAccount
         return Future<Data, Error> { promise in
             self.httpClient.session.request("\(self.ogsRoot)/api/v1/ui/config").validate().responseData { response in
                 switch response.result {
@@ -2743,7 +2763,7 @@ class OGSService: ObservableObject {
                 }
             }
         }.decode(type: OGSUIConfig.self, decoder: jsonDecoder).receive(on: RunLoop.main).map({ config in
-            if config.user.anonymous == false {
+            if config.user.anonymous == false, self.requestAccount == account {
                 self.ogsUIConfig = config
             }
             return config
@@ -3163,19 +3183,32 @@ class OGSService: ObservableObject {
             overviewPublisher = fetchOverviewDirectlyFromOGS()
         }
 
+        // After a sign-out the answer lists that account's games, which the
+        // next one, or a guest, doesn't take.
+        let account = requestAccount
         overviewLoadingCancellable = overviewPublisher.receive(on: RunLoop.main).sink(receiveCompletion: { result in
             self.isLoadingOverview = false
             self.overviewLoadingCancellable = nil
             if case .failure(let error) = result {
                 print(error)
                 if let error = error as? AFError, case .responseValidationFailed(.unacceptableStatusCode(403)) = error {
-                    self.logout()
+                    if self.ogsUIConfig == nil {
+                        // Another window has signed the account out, maybe for
+                        // the same reason. This one still shows it, and can
+                        // have stored its games since. It follows, and leaves
+                        // what a sign-in there has stored.
+                        self.forgetStoredGames()
+                        self.checkLoginStatus()
+                    } else if self.requestAccount == account {
+                        self.logout()
+                    }
                 }
             }
             if let finishCallback = finishCallback {
                 finishCallback()
             }
         }, receiveValue: { overviewValue in
+            guard self.requestAccount == account else { return }
             self.applyOverview(overviewValue)
         })
     }
