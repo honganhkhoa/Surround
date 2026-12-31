@@ -42,6 +42,23 @@ final class AccountSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testFriendshipClaimInMessagesSilencesTheSharedResultInEveryWindow() async {
+        let session = makeSession()
+        let messages = session.makeNavigation(), main = session.makeNavigation()
+        let game = session.makeNavigation(gameWindow: .game(88))
+        let notice = OGSFriendshipNotice(action: .accept, user: OGSUser(username: "River", id: 14))
+        let decided = expectation(description: "Decide the shared notice once")
+        decided.assertForOverFulfill = true
+        for window in [game, main, messages] {
+            window.friendshipConfirmations.receive(notice, announce: { _ in
+                XCTFail("The Messages row took VoiceOver focus")
+            }, dismiss: { decided.fulfill() })
+        }
+        messages.friendshipConfirmations.claim(notice.id)
+        await fulfillment(of: [decided], timeout: 2)
+    }
+
+    @MainActor
     func testSigningBackInCannotReviveAGameHandoffWhileTheWindowOpens() throws {
         let windows = AppWindowCoordinator(focus: .init())
         let session = AccountSession(ogs: OGSService(previewState: .init()), windows: windows)

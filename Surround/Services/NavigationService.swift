@@ -486,9 +486,10 @@ class NavigationService: ObservableObject {
     /// every stack in this window. A constant, so a keystroke never
     /// publishes through this service: only conversation views observe it.
     let conversationDrafts = ConversationDraftStore()
-    /// Who speaks this window's confirmed friendship actions: the Messages
-    /// request row that shows the result, or else the window, once.
-    let friendshipConfirmations = FriendshipConfirmations()
+    /// Attached windows share the account's decision about who speaks:
+    /// a focused Messages result, or the app announcer once.
+    private(set) var friendshipConfirmations = FriendshipConfirmations()
+    private var friendshipNotices: AnyCancellable?
     /// The live games that started while this window was open, until it
     /// shows them. A constant, so its changes never publish through this
     /// service.
@@ -601,6 +602,23 @@ class NavigationService: ObservableObject {
     func attach(_ ogs: OGSService) {
         guard accountChanges == nil else { return }
         gameLoader = .service(ogs)
+        friendshipConfirmations = ogs.friendshipConfirmations
+        #if MAIN_APP
+        // A profile can also make a request with only a game or Settings
+        // window open. Decide all copies of the same notice together.
+        friendshipNotices = ogs.$friendshipNotice.compactMap { $0 }.sink { [weak self, weak ogs] notice in
+            guard let self, let ogs else { return }
+            let account = ogs.user?.id
+            self.friendshipConfirmations.receive(
+                notice,
+                announce: { [weak self, weak ogs] in
+                    guard let ogs, ogs.user?.id == account else { return }
+                    self?.announce($0)
+                },
+                dismiss: { [weak ogs] in ogs?.dismissFriendshipNotice(id: notice.id) }
+            )
+        }
+        #endif
         loadPagesAgain()
         accountChanges = ogs.$user
             .map { $0?.id }
@@ -1732,7 +1750,7 @@ extension NavigationService {
     }
 }
 
-/// Who speaks a friendship action OGS confirmed in one window. A Messages
+/// Who speaks a friendship action confirmed for the shared account. A Messages
 /// request row the user acted on shows the result in its place; when
 /// VoiceOver was on that row's controls, the row moves focus to the result
 /// and claims the notice as it arrives. Otherwise the window speaks it,

@@ -6473,6 +6473,36 @@ final class OGSServiceEventTests: XCTestCase {
         }
     }
 
+    func testAccountChangesClearBothDirectionsOfDirectChallengesImmediately() throws {
+        let service = makeService(socket: FakeWebsocket())
+        func direct(_ id: Int, from sender: Int, to recipient: Int) throws -> [String: Any] {
+            var game = seekGraphChallengePayload(id: id, challengerID: sender)
+            game["id"] = game["game_id"]
+            let clock = try XCTUnwrap(game["time_control_parameters"])
+            game["time_control_parameters"] = String(decoding: try JSONSerialization.data(withJSONObject: clock), as: UTF8.self)
+            return ["id": id, "game": game, "challenger_color": "automatic",
+                    "challenger": ["id": sender, "username": "sender"],
+                    "challenged": ["id": recipient, "username": "recipient"]]
+        }
+        service.ogsUIConfig = try makeUIConfig(jwt: "original", userID: 1)
+        service.user = OGSUser(username: "player", id: 1)
+        let challenges = try [direct(11, from: 1, to: 3), direct(12, from: 3, to: 1)]
+        service.processOverview(overview: ["challenges": challenges])
+        service.ogsUIConfig = try makeUIConfig(jwt: "refresh", userID: 1)
+        XCTAssertEqual(service.challengesSent.map(\.id), [11])
+        XCTAssertEqual(service.challengesReceived.map(\.id), [12])
+        service.ogsUIConfig = try makeUIConfig(jwt: "next", userID: 2)
+        XCTAssertTrue(service.challengesSent.isEmpty)
+        XCTAssertTrue(service.challengesReceived.isEmpty)
+        XCTAssertEqual(service.waitingLiveGames, 0)
+
+        service.processOverview(overview: ["challenges": challenges])
+        XCTAssertFalse(service.challengesReceived.isEmpty)
+        service.logout()
+        XCTAssertTrue(service.challengesReceived.isEmpty)
+        XCTAssertTrue(service.challengesSent.isEmpty)
+    }
+
     func testSeekGraphReadsBothRankAndRengoStartFormats() throws {
         let decoder = DictionaryDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase

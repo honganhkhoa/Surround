@@ -1579,6 +1579,9 @@ class OGSService: ObservableObject {
     @Published private(set) var friendInvitationsLoading = false
     @Published private(set) var friendInvitationsError: String?
     @Published private(set) var friendshipNotice: OGSFriendshipNotice?
+    #if MAIN_APP || TESTING
+    let friendshipConfirmations = FriendshipConfirmations()
+    #endif
     @Published private(set) var friendshipFailuresByPlayerID = [Int: OGSFriendshipFailure]()
     @Published private(set) var friendshipRefreshRevision: UInt = 0
 
@@ -2732,6 +2735,9 @@ class OGSService: ObservableObject {
                 unconfirmedAutomatchEntryIDs.removeAll()
                 automatchIDsPendingReconciliation.removeAll()
                 autoMatchEntryById.removeAll()
+                challengesReceived.removeAll()
+                challengesSent.removeAll()
+                waitingLiveGames = 0
                 seekGraphConnected = false
                 seekGraphAwaitingInitialSnapshot = false
                 seekGraphReconnectRequiresSnapshot = false
