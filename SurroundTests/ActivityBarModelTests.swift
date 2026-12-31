@@ -631,7 +631,7 @@ final class ActivityBarModelTests: XCTestCase {
             XCTAssertNil(state.shownBar, "It hides with the keyboard, as the tab bar does: \(facts)")
             state.isKeyboardOverWindow = false
             state.isTabBarAway = true
-            XCTAssertNil(state.shownBar, "After Back it waits for the tab bar: \(facts)")
+            XCTAssertNil(state.shownBar, "After Back it waits for the tab bar it stands on: \(facts)")
             state.isTabBarAway = false
             state.placeHidesBar = true
             XCTAssertNil(state.shownBar, "Game Detail, or a conversation, a pane's included: \(facts)")
@@ -653,6 +653,9 @@ final class ActivityBarModelTests: XCTestCase {
         state.isKeyboardOverWindow = true
         state.hasBottomTabBar = true
         XCTAssertEqual(state.shownBar, .swiftUIAccessory, "A docked keyboard hides it with the tab bar: no input.")
+        state.isTabBarAway = true
+        XCTAssertNil(state.shownBar, "After Back it waits for the tab bar.")
+        state.isTabBarAway = false
         state.placeHidesBar = true
         XCTAssertNil(state.shownBar)
         state.placeHidesBar = false

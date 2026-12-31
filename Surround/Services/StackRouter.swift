@@ -809,7 +809,8 @@ struct LoadTicket: Hashable {
 
 /// The stacks of one window's tabs in SwiftUI's `TabView`, so that a tab
 /// that isn't selected can ask the tab bar for what the selected tab asks
-/// (`StackRouter.hidesTabBar(tabIsSelected:selectedTabHidesTabBar:)`).
+/// (`StackRouter.hidesTabBar(tabIsSelected:selectedTabHidesTabBar:)`), and
+/// for the Activity bar in SwiftUI's accessory, which waits for the tab bar.
 /// Publishes as the screens of any of them start or stop asking for the tab
 /// bar to hide. A constant of the window's navigation, so its changes never
 /// publish through that.

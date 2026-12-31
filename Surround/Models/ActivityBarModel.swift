@@ -714,9 +714,10 @@ struct ActivityBarHostState: Equatable {
     /// The iPad: the selected tab's stack has a route that shows Game Detail
     /// on top, from the stack's own signal before the game's first layout.
     var isGameAskedFor = false
-    /// The custom bar: a screen keeps the tab bar away. It is the one on top;
-    /// on an iPhone also one that was popped, and in a narrow window on
-    /// iPadOS 18 one that was popped or covered, until it has gone.
+    /// The custom bar and SwiftUI's accessory: a screen keeps the tab bar
+    /// away. It is the one on top; on an iPhone also one that was popped, and
+    /// in a narrow window on iPadOS 18 one that was popped or covered, until it
+    /// has gone.
     var isTabBarAway = false
     /// A docked software keyboard shows over the window: the keyboard
     /// notification's end frame against the window's bounds.
@@ -737,8 +738,9 @@ struct ActivityBarHostState: Equatable {
     ///   stand at the window's edge and jump as a bottom tab bar comes, or
     ///   flash on an iPad until the sidebar comes. The iPadOS 18 sidebar's
     ///   copy takes it away through the policy.
-    /// - SwiftUI's accessory: on a screen the registry doesn't hide. A docked
-    ///   keyboard hides it with the tab bar.
+    /// - SwiftUI's accessory: on a screen the registry doesn't hide. It waits
+    ///   for the tab bar too: SwiftUI draws an accessory without one at the
+    ///   window's edge. A docked keyboard hides it with the tab bar.
     /// - UIKit's accessory: also while the requested tab bar is shown and the
     ///   container's view is in a window. On the iPad, while no game is asked
     ///   for in the selected tab and no docked keyboard shows; its sidebar
@@ -752,7 +754,7 @@ struct ActivityBarHostState: Equatable {
         case .customBar:
             return isKeyboardOverWindow || isTabBarAway ? nil : bar
         case .swiftUIAccessory:
-            return bar
+            return isTabBarAway ? nil : bar
         case .uiKitAccessory:
             guard requestedTabBar == .shown, isInWindow else { return nil }
             if facts.container == .iPadTabContainer {

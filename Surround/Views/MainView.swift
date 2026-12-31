@@ -365,7 +365,7 @@ struct MainView: View {
         }
         #else
         .modifier(ActivityBottomAccessoryHost(bar: nav.activityBar, places: nav.activityPlaces,
-                                              root: nav.rootView))
+                                              tabStacks: nav.swiftUITabStacks, root: nav.rootView))
         // Each tab's stack asks this tab bar for its screens, and only the
         // selected tab's screens count
         // (`StackRouter.hidesTabBar(tabIsSelected:selectedTabHidesTabBar:)`).
