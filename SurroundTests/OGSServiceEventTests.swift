@@ -7180,6 +7180,25 @@ final class OGSServiceEventTests: XCTestCase {
         return try XCTUnwrap(output).get()
     }
 
+    func testHostCanRetryRengoWithdrawalAfterAJoinOrLostReply() throws {
+        let service = try teamChangeService()
+        let original = try XCTUnwrap(service.hostingRengoChallengeById[80])
+        defer { ChallengePostURLProtocol.statusCode = 200 }
+        ChallengePostURLProtocol.statusCode = 503
+        XCTAssertThrowsError(try organizerResult(service.withdrawOrDeclineChallenge(challenge: original)))
+        service.onSeekGraphEvent(data: [hostedRengoPayload(white: [3, 4, 5])])
+        ChallengePostURLProtocol.statusCode = 200
+        try organizerResult(service.withdrawOrDeclineChallenge(challenge: original))
+        service.onSeekGraphEvent(data: [["challenge_id": 80, "delete": true]])
+        ChallengePostURLProtocol.statusCode = 404
+        XCTAssertThrowsError(try organizerResult(service.withdrawOrDeclineChallenge(challenge: original))) { error in
+            XCTAssertEqual((error as? AFError)?.responseCode, 404, "Activity needs the server's answer to resolve Retry")
+        }
+        service.user = OGSUser(username: "another", id: 3)
+        ChallengePostURLProtocol.statusCode = 200
+        XCTAssertThrowsError(try organizerResult(service.withdrawOrDeclineChallenge(challenge: original)))
+    }
+
     func testRengoChangeWaitsAcrossWindowsAndAppliesTheConfirmedOrder() throws {
         let service = try teamChangeService()
         let original = try XCTUnwrap(service.hostingRengoChallengeById[80])

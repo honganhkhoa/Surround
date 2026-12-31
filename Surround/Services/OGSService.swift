@@ -5282,8 +5282,12 @@ class OGSService: ObservableObject {
     #endif
     
     func withdrawOrDeclineChallenge(challenge: any OGSSubmittedChallenge) -> AnyPublisher<Void, Error> {
-        if let rengo = challenge as? OGSSeekgraphChallenge, rengo.rengo, rengo.challenger?.id == user?.id {
-            return organizeRengo(rengo) { _ in self.sendChallengeRemoval(challenge) }
+        if let rengo = challenge as? OGSSeekgraphChallenge, rengo.rengo {
+            // Withdrawal targets the host's challenge ID, even if the teams
+            // changed or the first DELETE succeeded but its reply was lost.
+            guard let userID = user?.id, rengo.challenger?.id == userID else {
+                return Fail(error: OGSServiceError.challengeActionUnavailable).eraseToAnyPublisher()
+            }
         }
         return performChallengeAction(challenge.id) { _ in self.sendChallengeRemoval(challenge) }
     }

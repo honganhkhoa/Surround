@@ -455,6 +455,28 @@ final class ActivityResultsTests: XCTestCase {
 
     // MARK: Rengo Start
 
+    func testFailedRengoStartLeavesTheCurrentLineupForReviewInsteadOfRetryingAnOldOne() {
+        let challenges = CurrentValueSubject<[Int: OGSSeekgraphChallenge], Never>([17: rengo(17)])
+        var connected = client.client
+        connected.hostedRengo = challenges.eraseToAnyPublisher()
+        store.attach(client: connected, navigator: navigator, scheduler: scheduler)
+        start(17, live: true)
+        fail(client.startReplies.last)
+        XCTAssertEqual(state("waiting-rengo-17"), .failed)
+        var changed = rengo(17)
+        changed.game.rengoWhiteTeam = [11, 12, 13]
+        challenges.send([17: changed])
+        XCTAssertNil(store.entries["waiting-rengo-17"])
+        store.retry(itemID: "waiting-rengo-17")
+        XCTAssertEqual(client.started, [17])
+
+        challenges.send([17: rengo(17)])
+        start(17, live: true)
+        challenges.send([:])
+        fail(client.startReplies.last)
+        XCTAssertNil(store.entries["waiting-rengo-17"])
+    }
+
     func testStartingRengoFollowsTheAcceptRule() {
         start(17, live: true)
         succeed(client.startReplies.last, with: 917)
