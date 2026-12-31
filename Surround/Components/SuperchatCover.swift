@@ -128,7 +128,8 @@ struct SuperchatCoverView: View {
     @EnvironmentObject private var context: SceneCoverContext
     /// The window's source. Its root says when the window is on screen; the
     /// cover never does.
-    @ObservedObject private var connection: ConnectionStatusSource
+    private let connection: ConnectionStatusSource
+    @State private var connectionStatus: ConnectionStatusModel.Status
     @State private var selectedModeratorID: Int?
     /// The rise whose reply focus was asked for, or skipped (compact height,
     /// a stale window). Each rise asks once, so a chip switch or a rotation
@@ -150,7 +151,8 @@ struct SuperchatCoverView: View {
         self.accountID = accountID
         self.store = store
         _ogs = ObservedObject(wrappedValue: ogs)
-        _connection = ObservedObject(wrappedValue: connection)
+        self.connection = connection
+        _connectionStatus = State(initialValue: connection.status)
         self.isFrontmost = isFrontmost
     }
 
@@ -161,7 +163,7 @@ struct SuperchatCoverView: View {
 
     /// Reconnecting… and Can't reach OGS both read Reconnecting… here.
     private var isOffline: Bool {
-        switch connection.status {
+        switch connectionStatus {
         case .reconnecting, .unreachable: true
         default: false
         }
@@ -171,7 +173,7 @@ struct SuperchatCoverView: View {
     /// status says it: "Connecting…" before the window's first connection,
     /// while its socket is on its first attempt, else "Reconnecting…".
     private var offlineWords: String {
-        let words = RootConnectionLine.words(status: connection.status, hasConnected: connection.hasConnected,
+        let words = RootConnectionLine.words(status: connectionStatus, hasConnected: connection.hasConnected,
                                              socket: ogs.socketStatus)
         return words == .connecting ? ActivityBarWords.connecting : ActivityBarWords.reconnecting
     }
@@ -207,6 +209,10 @@ struct SuperchatCoverView: View {
         .background(MessagesStyle.canvas.ignoresSafeArea())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(ID.superchatCover)
+        // The keyboard can lay out this window synchronously during objectWillChange,
+        // before the source stores the new status. Use the value it publishes so
+        // the title and the reply field change together.
+        .onReceive(connection.$status) { connectionStatus = $0 }
         .modifier(WholeAppThemeAppearance())
         .modifier(FixtureColorScheme(colorScheme: SurroundApp.fixtureColorScheme))
         .onChange(of: context.raiseCount, initial: true) { _, count in
