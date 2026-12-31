@@ -2890,6 +2890,189 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             .matching(NSPredicate(format: "label == %@ OR title == %@", title, title)).firstMatch
     }
 
+    func testMacGameLayoutWaitsForConfirmationsAndOtherSheets() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Play")
+        element(id.gameBoard, in: app)
+
+        func checkLayout(available: Bool, during: String) {
+            let reset = macCommand("View", "Reset Game Layout", in: app)
+            XCTAssertEqual(reset.isEnabled, available, during)
+            app.typeKey(.escape, modifierFlags: [])
+        }
+        checkLayout(available: true, during: "Before a confirmation")
+        macCommand("Game", "Pass…", in: app).click()
+        let pass = app.sheets.containing(NSPredicate(
+            format: "elementType == %lu AND title == %@", XCUIElement.ElementType.button.rawValue, "Dismiss"
+        )).firstMatch
+        XCTAssertTrue(pass.exists(within: 5))
+        checkLayout(available: false, during: "Pass confirmation")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !pass.exists })
+
+        macCommand("Help", "Keyboard Shortcuts", in: app).click()
+        let guide = element("help.shortcuts", in: app)
+        checkLayout(available: false, during: "Keyboard Shortcuts")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !guide.exists })
+
+        app.typeKey("o", modifierFlags: [.command])
+        let field = element("game.link.input", in: app)
+        checkLayout(available: false, during: "Open Game Link")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !field.exists })
+        checkLayout(available: true, during: "After dismissal")
+    }
+
+    func testMacGameLayoutWaitsForCoordinateEntryToClose() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1200, height: 760))
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Open a game")
+        element(id.gameBoard, in: app)
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        macCommand("Game", "Enter Coordinate…", in: app).click()
+        let field = element("game.coordinate.field", in: app)
+        let reset = macCommand("View", "Reset Game Layout", in: app)
+        XCTAssertFalse(reset.isEnabled, "A layout command must not close Analysis under the coordinate sheet.")
+        let view = app.menuBars.menuBarItems["View"]
+        for title in ["Analysis Along the Bottom", "Swap Chat and Analysis"] {
+            XCTAssertFalse(view.menuItems[title].firstMatch.isEnabled, title)
+        }
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !field.exists })
+        XCTAssertTrue(macCommand("View", "Reset Game Layout", in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
+    func testMacSameSpeedGameSwitchRestoresTheSecondBoardWithAnalysis() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let games = Contract.liveBannerCorrespondenceGameIDs
+        let app = launchMac([Contract.liveGameBannerNavigationLaunchArgument, Contract.replayMainWindowLaunchArgument],
+                            size: CGSize(width: 1180, height: 760))
+        click(macHomeRowButton(id.homeGame(games[0]), in: app), name: "First correspondence game")
+        element(id.gameDetail(games[0]), in: app)
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        click(macToolbarItem("OrbitFox, your move", identifier: id.gameActiveGamesButton, in: mainWindow(app)),
+              name: "Active games")
+        let popover = element(id.gameActiveGamesPopover, in: app)
+        let next = popover.descendants(matching: .button).matching(identifier: id.gameActiveGamesEntry(games[1])).firstMatch
+        click(next, name: "Second correspondence game")
+        element(id.gameDetail(games[1]), in: app)
+        element(id.gameAnalyzeControlBar, in: app)
+        app.typeKey("n", modifierFlags: [.shift, .command])
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let boards = scenes.containing(.any, identifier: id.gameDetail(games[1]))
+        let studies = boards.containing(.any, identifier: id.gameAnalyzeControlBar)
+        XCTAssertTrue(pollUntil(timeout: 12) { boards.count == 2 }, "Both windows should show the second game.")
+        XCTAssertTrue(pollUntil(timeout: 5) { studies.count == 2 }, "An unchanged panel choice follows the game.")
+    }
+
+    func testMacSettingsCoverTracksTheOfflineWindow() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.activityStateLaunchArgument, Contract.ActivityFixtureState.challengeReceived.rawValue,
+                             Contract.activityConnectionLaunchArgument, Contract.ActivityFixtureConnection.offline.rawValue],
+                            size: CGSize(width: 1180, height: 760))
+        let settings = openMacSettings(in: app)
+        let home = app.windows.matching(identifier: "SceneWindow").containing(.any, identifier: id.screenHome)
+        macCommand("Window", "Home", in: app).click()
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { home.count == 0 && settings.exists })
+        macCommand("Superchat (Debug)", "Start", in: app).click()
+        element(id.superchatCover, in: app)
+        let reply = element(id.superchatCoverReply, in: app, matching: .textField)
+        XCTAssertTrue(pollUntil(timeout: 10) {
+            !reply.isEnabled && reply.value as? String == "Reconnecting…"
+        }, "The reply in Settings should read Reconnecting… and be disabled.")
+        keepWindowScreenshots("Settings under the offline cover", in: app)
+    }
+
+    func testMacSettingsDemoLeavesAnOpenNewGameFormIntact() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let settings = openMacSettings(in: app)
+        selectMacSettingsTab("Gameplay", in: app)
+        macCommand("Window", "Home", in: app).click()
+        click(macHomeControl("New Game", identifier: id.homeNewGame, in: app), name: "New Game")
+        let quick = element(id.quickMatchRecap, in: app)
+        macCommand("Window", "Settings", in: app).click()
+        let before = scenes.count
+        click(element(id.settingsTryDemo, in: app), name: "Try It in a Demo Game")
+        let demo = scenes.containing(.any, identifier: id.demoBoard)
+        XCTAssertTrue(pollUntil(timeout: 10) {
+            scenes.count == before + 1 && demo.count == 1 && quick.exists && settings.exists
+        },
+                      "Start the demo separately without replacing or covering the open form.")
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == before && demo.count == 0 && quick.exists })
+    }
+
+    func testMacTrialFromOptionsClosesTheSheetBeforeShowingTheDemo() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument, Contract.themeAccessLaunchArgument, "free"],
+                            size: CGSize(width: 1200, height: 760))
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Play")
+        element(id.gameBoard, in: app)
+        click(macToolbarItem("Options", identifier: id.gameOptions, in: mainWindow(app)), name: "Game Options")
+        element(id.screenGameOptions, in: app)
+        click(element(id.themeAllThemes, in: app, matching: .button), name: "All themes")
+        openMacTrialPage(in: app, browser: element(id.screenAllThemes, in: app))
+        click(element(id.themeTryDemo, in: app), name: "Try Frost & Pine")
+        let page = app.descendants(matching: .any).matching(identifier: id.screenThemePage).firstMatch
+        XCTAssertTrue(pollUntil(timeout: 6) { !page.exists }, "Options cannot cover the trial board.")
+        element(id.demoBoard, in: app)
+        XCTAssertTrue(element(id.demoCaption, in: app).label.contains("Frost & Pine"))
+        closeMacDemo(in: app)
+        element(id.gameDetail(Contract.fixtureGameID), in: app)
+    }
+
+    func testMacTrialFromDetachedGameOpensItsOwnDemoWindow() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument, Contract.themeAccessLaunchArgument, "free"],
+                            size: CGSize(width: 1180, height: 760))
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Play")
+        element(id.gameBoard, in: app)
+        macCommand("Window", "Move Game to New Window", in: app).click()
+        let games = scenes.containing(.any, identifier: id.gameDetail(Contract.fixtureGameID))
+        XCTAssertTrue(pollUntil(timeout: 12) {
+            scenes.count == 2 && games.count == 1 && scenes.containing(.any, identifier: id.screenHome).count == 1
+        })
+        macCommand("Surround", "Themes…", in: app).click()
+        openMacTrialPage(in: app, browser: element(id.screenAllThemes, in: app))
+        click(element(id.themeTryDemo, in: app), name: "Try Frost & Pine")
+        let demos = scenes.containing(.any, identifier: id.demoBoard)
+        XCTAssertTrue(pollUntil(timeout: 12) { demos.count == 1 && scenes.count == 3 && games.count == 1 })
+        XCTAssertTrue(element(id.demoCaption, in: app).label.contains("Frost & Pine"))
+        keepWindowScreenshots("A trial in its own window beside the game", in: app)
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 2 && demos.count == 0 && games.count == 1 })
+    }
+
+    func testMacThemesFromADemoDoesNotOfferANestedTrial() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.themeAccessLaunchArgument, "free", Contract.demoGameLaunchArgument, "standard"],
+                            size: CGSize(width: 1180, height: 760), screen: id.screenDemoGame)
+        macCommand("Surround", "Themes…", in: app).click()
+        openMacTrialPage(in: app, browser: element(id.screenAllThemes, in: app))
+        element(id.themeBuy, in: app)
+        XCTAssertFalse(app.buttons[id.themeTryDemo].exists, "A demo cannot present a second demo.")
+        click(element(id.themeSheetDone, in: app), name: "Done")
+        element(id.demoBoard, in: app)
+    }
+
     func testMacGameLayoutMovesPanelsAndRemembersPositions() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
@@ -4040,22 +4223,33 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertEqual(element(id.themeOption("frostPine"), in: app).value as? String, "Locked")
     }
 
-    private func tryFrostAndPineDemo(in app: XCUIApplication, browser: XCUIElement? = nil) {
+    @discardableResult
+    private func openMacTrialPage(in app: XCUIApplication, browser: XCUIElement?) -> XCUIElement {
         let id = SurroundUITestContract.AccessibilityID.self
-        let frost = element(id.themeOption("frostPine"), in: app)
+        let frost: XCUIElement
         if let browser {
+            // Options also has a preview with the same identifier under the browser.
+            frost = browser.descendants(matching: .button).matching(identifier: id.themeOption("frostPine")).firstMatch
+            XCTAssertTrue(frost.exists(within: 6))
             // Debug-only themes may fill several rows above More themes.
             for _ in 0..<6 where !browser.frame.contains(frost.frame) || frost.frame.isEmpty {
                 browser.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
                     .scroll(byDeltaX: 0, deltaY: -200)
             }
             XCTAssertTrue(browser.frame.contains(frost.frame))
+        } else {
+            frost = element(id.themeOption("frostPine"), in: app)
         }
         // All Themes includes the offline product price. The smaller
         // Settings grid gives just the entitlement.
         XCTAssertEqual(frost.value as? String, browser == nil ? "Locked" : "Locked, $2.99")
         click(frost, name: "Frost & Pine")
-        let page = element(id.screenThemePage, in: app)
+        return element(id.screenThemePage, in: app)
+    }
+
+    private func tryFrostAndPineDemo(in app: XCUIApplication, browser: XCUIElement? = nil) {
+        let id = SurroundUITestContract.AccessibilityID.self
+        let page = openMacTrialPage(in: app, browser: browser)
         element(id.themeSheetDone, in: app)
         click(element(id.themeTryDemo, in: app), name: "Try Frost & Pine")
         let demo = element(id.screenDemoGame, in: app)
