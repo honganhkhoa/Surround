@@ -2875,12 +2875,50 @@ final class OGSServiceIsolationTests: XCTestCase {
         service.releaseConnection(gameID: gameID, owner: owner)
     }
 
+    /// A game that has just ended is in no overview. Its notification saved
+    /// it, so a tap on that notification need not wait for OGS.
+    func testAFinishedGameThatItsNotificationSavedIsAtHand() throws {
+        let gameID = 845_003
+        let service = makeService(
+            environment: .production,
+            httpClient: makeHTTPClient(responseUsername: "notification-cache"),
+            label: "notification-cache"
+        )
+        // As the notification service extension does.
+        func save(_ modify: (inout [String: Any]) -> Void = { _ in }) throws {
+            let detail = try makeFinishedGameDetail(gameID: gameID, modifyingGameData: modify)
+            let gameJSON = try XCTUnwrap(detail.rawData["gamedata"] as? [String: Any])
+            service.preferences[.cachedOGSGames] = [gameID: try JSONSerialization.data(withJSONObject: gameJSON)]
+        }
+        XCTAssertNil(service.gameAtHand(gameID: gameID))
+
+        try save()
+        let game = try XCTUnwrap(service.gameAtHand(gameID: gameID))
+        XCTAssertEqual(game.ogsID, gameID)
+        XCTAssertEqual(game.gamePhase, .finished)
+        XCTAssertNil(game.historyAnnulled, "OGS's own answer tells, when it comes.")
+        XCTAssertTrue(game.ogs === service)
+        XCTAssertNil(service.gameAtHand(gameID: gameID + 1))
+
+        try save { $0["annulled"] = true }
+        XCTAssertEqual(service.gameAtHand(gameID: gameID)?.historyAnnulled, true, "An annulled game is no win.")
+        try save { $0["annulled"] = false }
+        XCTAssertNil(try XCTUnwrap(service.gameAtHand(gameID: gameID)).historyAnnulled, "It can still be annulled.")
+        try save { $0["phase"] = "play" }
+        XCTAssertNil(service.gameAtHand(gameID: gameID), "A game in play has moved on since.")
+        service.preferences[.cachedOGSGames] = [gameID: Data("not-json".utf8)]
+        XCTAssertNil(service.gameAtHand(gameID: gameID))
+    }
+
     /// Signing out loads each game page whose game has not come once more. It
-    /// must not fill one with the copy that the account's overview left.
+    /// must not fill one with a copy that the account left: its overview's, or
+    /// one that a notification saved.
     func testSigningOutShowsNoGameFromTheAccountsStoredCopies() throws {
-        let gameID = 845_004
-        let detail = try makeFinishedGameDetail(gameID: gameID)
-        let gameJSON = try XCTUnwrap(detail.rawData["gamedata"] as? [String: Any])
+        let (listed, saved) = (845_004, 845_005)
+        func gameJSON(_ gameID: Int) throws -> [String: Any] {
+            let detail = try makeFinishedGameDetail(gameID: gameID)
+            return try XCTUnwrap(detail.rawData["gamedata"] as? [String: Any])
+        }
         let service = makeService(
             environment: .production,
             httpClient: makeHTTPClient(responseUsername: "signed-out-copies"),
@@ -2891,18 +2929,23 @@ final class OGSServiceIsolationTests: XCTestCase {
         navigation.attach(service)
         navigation.gameLoader = GameLoader(atHand: GameLoader.service(service).atHand, fetch: loads.loader.fetch)
         let stack = navigation.stack(for: .home)
-        stack.openGame(gameID: gameID, using: navigation)
-        loads.fail(gameID)
-        // The overview came after the page had failed.
+        for gameID in [listed, saved] {
+            stack.openGame(gameID: gameID, using: navigation)
+            loads.fail(gameID)
+        }
+        // The copies came after the pages had failed.
         service.preferences[.latestOGSOverview] = try JSONSerialization.data(
-            withJSONObject: ["active_games": [["json": gameJSON]]]
+            withJSONObject: ["active_games": [["json": gameJSON(listed)]]]
         )
-        XCTAssertNotNil(service.gameAtHand(gameID: gameID))
+        service.preferences[.cachedOGSGames] = [saved: try JSONSerialization.data(withJSONObject: gameJSON(saved))]
+        for gameID in [listed, saved] { XCTAssertNotNil(service.gameAtHand(gameID: gameID)) }
 
         service.logout()
-        XCTAssertNil(service.gameAtHand(gameID: gameID))
-        XCTAssertEqual(stack.pages[.game(gameID)]?.isLoading, true, "The page asks OGS again, now signed out")
-        XCTAssertEqual(loads.loads(of: gameID), 2)
+        for gameID in [listed, saved] {
+            XCTAssertNil(service.gameAtHand(gameID: gameID))
+            XCTAssertEqual(stack.pages[.game(gameID)]?.isLoading, true, "The page asks OGS again, now signed out")
+            XCTAssertEqual(loads.loads(of: gameID), 2)
+        }
     }
 
     func testCachedOverviewGameRejectsMalformedOrNonpositiveRequests() {

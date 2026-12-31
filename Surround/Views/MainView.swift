@@ -429,7 +429,7 @@ struct MainView: View {
                 dismiss: { [weak ogs] in ogs?.dismissFriendshipNotice(id: notice.id) }
             )
         }
-        .onChange(of: scenePhase, initial: true) { _, phase in
+        .onChange(of: scenePhase, initial: true) { oldPhase, phase in
             guard allowsRemoteActivity else { return }
             if phase == .active {
                 self.onAppActive(newLaunch: false)
@@ -437,7 +437,9 @@ struct MainView: View {
                 self.backgroundTask = SystemPlatformServices.shared.beginBackgroundTask {
                     self.endBackgroundTask()
                 }
-                userDefaults[.cachedOGSGames] = [Int: Data]()
+                // Not for a window that starts in the background: the tap on
+                // a notification that makes it can be for one of these games.
+                if oldPhase != phase { userDefaults[.cachedOGSGames] = [Int: Data]() }
                 if self.widgetInfos.count > 0 {
                     WidgetCenter.shared.reloadAllTimelines()
                     self.endBackgroundTask()

@@ -2915,10 +2915,11 @@ class OGSService: ObservableObject {
 
     /// The app's own copy of a game, with its data, for a page that opens it
     /// by its number: the known model (`knownProfileGame(gameID:)`), or else
-    /// the stored overview's. Nil where OGS has to be asked.
+    /// the stored overview's, or a finished one that its notification saved.
+    /// Nil where OGS has to be asked.
     func gameAtHand(gameID: Int) -> Game? {
         if let known = knownProfileGame(gameID: gameID), known.gameData != nil { return known }
-        return cachedOverviewGame(gameID: gameID)
+        return cachedOverviewGame(gameID: gameID) ?? finishedGameFromNotification(gameID: gameID)
     }
 
     func fetchPlayerInfo(userIds: [Int]) -> AnyPublisher<[OGSUser], Error> {
@@ -3175,6 +3176,23 @@ class OGSService: ObservableObject {
             return game
         }
         return nil
+    }
+
+    /// A game that has just ended is in no overview. The notification that
+    /// told of its end fetched it, for the board it shows, and saved it. One
+    /// saved in play has moved on since, so only a finished one counts.
+    private func finishedGameFromNotification(gameID: Int) -> Game? {
+        guard let data = preferences[.cachedOGSGames]?[gameID],
+              let gameJSON = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let ogsGame = try? dictionaryDecoder.decode(OGSGame.self, from: gameJSON),
+              ogsGame.gameId == gameID, ogsGame.phase == .finished else {
+            return nil
+        }
+        let game = Game(ogsGame: ogsGame)
+        // Only a yes: a no would outlast an annulment that OGS tells later.
+        if gameJSON["annulled"] as? Bool == true { game.historyAnnulled = true }
+        game.ogs = self
+        return game
     }
 
     /// Fetches and decodes one game's REST detail without changing WebSocket
