@@ -891,7 +891,7 @@ struct SingleGameView: View {
     // Opening chat never focuses the field; the keyboard appears only when
     // the field is tapped. Sharing a variation still requests focus itself.
     private var conversationPanel: some View {
-        ChatLog(game: game, session: chatSession, selection: chatSelection,
+        ChatLog(game: game, session: chatSession, page: chatPage, selection: chatSelection,
                 selectedChannel: selectedChatChannel,
                 variationShareDraft: currentGameVariationShareDraft,
                 showsComposer: false,
@@ -1388,7 +1388,7 @@ struct SingleGameView: View {
             if estimated { selectedChatItem = nil }
         }
         .onChange(of: showsChatPanel, initial: true) { _, visible in
-            if visible { game.markAllChatAsRead() }
+            if visible && !chatSession.isWithAnotherPage(than: chatPage) { game.markAllChatAsRead() }
         }
         .onChange(of: interaction.analysisResetRevision) { _, _ in
             // Account and game-speed changes reset the session. Panel switches,
