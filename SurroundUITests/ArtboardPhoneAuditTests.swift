@@ -29,7 +29,8 @@ final class ArtboardPhoneAuditTests: SurroundJourneyUITestCase {
         socketDown: Bool = false,
         hidesRank: Bool = false,
         theme: String? = nil,
-        appearance: SurroundUITestContract.Appearance? = nil
+        appearance: SurroundUITestContract.Appearance? = nil,
+        previewKoiMotion: Bool = false
     ) -> XCUIApplication {
         let usesHome = fromMainNavigation
         var arguments = [
@@ -53,6 +54,7 @@ final class ArtboardPhoneAuditTests: SurroundJourneyUITestCase {
         if let theme {
             arguments += [SurroundUITestContract.themeLaunchArgument, theme]
         }
+        if previewKoiMotion { arguments.append("--surround-koi-swim-preview") }
         if let appearance {
             arguments += [SurroundUITestContract.appearanceLaunchArgument, appearance.rawValue]
         } else if theme == nil && dark {
@@ -1229,6 +1231,31 @@ final class ArtboardPhoneAuditTests: SurroundJourneyUITestCase {
 
     func testReefLightThemeStates() throws {
         try auditThemeStates(theme: "reefLight", title: "Reef Light", suffix: "-reef-light", appearance: .light)
+    }
+
+    func testKoiPondMoonAcrossPanelsAndZen() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Use the compact game layout.")
+        let app = launch(artboard: 1, theme: "koiPond", appearance: .dark, previewKoiMotion: true)
+        defer {
+            XCUIDevice.shared.orientation = .portrait
+            app.terminate()
+        }
+        for portrait in [true, false] {
+            rotate(portrait ? .portrait : .landscapeLeft, app: app)
+            let direction = portrait ? "portrait" : "landscape"
+            func record(_ step: String) {
+                keepScreenshot("moon-\(direction)-\(step)", in: app)
+            }
+            auditStudioPanelTransitions(in: app, capture: record)
+            tap(ID.gameZenEnter, in: app, matching: .button)
+            element(ID.gameZenExit, in: app, matching: .button)
+            Thread.sleep(forTimeInterval: 0.7)
+            record("06-zen")
+            tap(ID.gameZenExit, in: app, matching: .button)
+            element(ID.gameZenEnter, in: app, matching: .button)
+            Thread.sleep(forTimeInterval: 0.7)
+            record("07-play-after-zen")
+        }
     }
 
     func testKoiPondThemeStates() throws {

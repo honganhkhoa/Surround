@@ -14,8 +14,12 @@ struct KoiPondScene: View {
     var layout = KoiPondSwimLayout()
     var boardIsHidden = false
     var swimSession: KoiPondSwimSession?
+    var freezesSchool = false
+    var isActive = true
     var gameID: GameID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
@@ -27,41 +31,59 @@ struct KoiPondScene: View {
                 boards[$0].faceBounds.intersection(viewport).area < boards[$1].faceBounds.intersection(viewport).area
             }
             let visibleBoard = primary.map { boards[$0] }
-            let face = visibleBoard?.faceBounds ?? viewport.insetBy(
+            // A boardless page uses the middle of the pond to space its fish.
+            // Only a measured board can turn their markings into silhouettes.
+            let guide = visibleBoard?.faceBounds ?? viewport.insetBy(
                 dx: viewport.width * 0.16, dy: viewport.height * 0.19)
             let water = gameArea?.intersection(viewport) ?? viewport
             let detailed = visibleBoard?.isDetailed != false
             let regularWidth = horizontalSizeClass == .regular
             let reservations = controlReservations + [shore.bank, shore.rocks].filter { !$0.isEmpty }
-            ZStack {
+            let faces = visible.map { boards[$0].faceBounds }
+            let otherBoards = visible.filter { $0 != primary }.map { boards[$0].faceBounds }
+            let showsLight = !reduceTransparency && contrast != .increased
+            let window = windowInScene ?? viewport
+            let boardlessPage = swimSession?.isBoardlessPage == true
+            // Still compositions reserve the same patch in both appearances.
+            let showsMoon = scheme == .dark && showsLight
+            let reflection = showsMoon || swimSession == nil || freezesSchool
+                ? placedMoon(in: viewport, window: window, shore: shore, faces: faces,
+                             avoiding: reservations + [guide] + otherBoards)
+                : nil
+            if showsMoon, let reflection, gameID != nil {
+                let origin = scene.frame(in: .global).origin
+                let center = CGPoint(x: origin.x + reflection.frame.midX, y: origin.y + reflection.frame.midY)
+                Color.clear.preference(key: KoiPondMoonlightKey.self, value: KoiPondMoonlight(
+                    center: center, reach: min(560, min(window.width, window.height) * 0.92)))
+            }
+            if let swimSession, !freezesSchool {
+                // Swim in window coordinates. Zen can move the canvas as well as the board.
+                let toWindow = CGAffineTransform(translationX: -window.minX, y: -window.minY)
+                // Only faces supply glass. In open water the inset guide
+                // spreads the slower koi through the middle of the pond.
+                let swimGuide = visibleBoard?.faceBounds ?? (boardlessPage || boardIsHidden ? guide : nil)
+                let routes = swimSession.routes(for: gameID, window: CGRect(origin: .zero, size: window.size),
+                                                water: water.applying(toWindow), board: swimGuide?.applying(toWindow),
+                                                detailed: detailed, avoiding: (reservations + otherBoards).map { $0.applying(toWindow) },
+                                                layout: layout, elapsed: swimSession.elapsed,
+                                                reduceMotion: reduceMotion, regularWidth: regularWidth)
+                KoiPondMotion(scheme: scheme, session: swimSession, routes: routes, shore: shore,
+                              windowOrigin: window.origin, glass: faces.map { $0.applying(toWindow) },
+                              moon: reflection, showsLight: showsLight, reduceMotion: reduceMotion, isActive: isActive)
+            } else {
                 Canvas { context, _ in
                     guard !viewport.isEmpty else { return }
                     let pond = KoiPondArtwork(context: context, scheme: scheme)
                     pond.water(in: viewport)
-                    if swimSession == nil {
-                        pond.drawBank(shore)
-                        if detailed { pond.submergedFish(in: face, regularWidth: regularWidth) }
-                        pond.surfaceFish(around: face, in: water, window: viewport,
-                                         excluding: reservations, regularWidth: regularWidth)
+                    if detailed {
+                        pond.centralFish(in: guide, underGlass: visibleBoard != nil, regularWidth: regularWidth)
                     }
-                }
-                if let swimSession {
-                    // Swim in window coordinates. Zen can move the canvas as well as the board.
-                    let window = windowInScene ?? viewport
-                    let toWindow = CGAffineTransform(translationX: -window.minX, y: -window.minY)
-                    let otherBoards = visible.filter { $0 != primary }.map { boards[$0].faceBounds }
-                    let measuredFace = visibleBoard?.faceBounds ?? (boardIsHidden ? face : nil)
-                    let routes = swimSession.routes(for: gameID, window: CGRect(origin: .zero, size: window.size),
-                                                    water: water.applying(toWindow), board: measuredFace?.applying(toWindow),
-                                                    detailed: detailed, avoiding: (reservations + otherBoards).map { $0.applying(toWindow) },
-                                                    layout: layout, elapsed: swimSession.elapsed,
-                                                    reduceMotion: reduceMotion, regularWidth: regularWidth)
-                    KoiPondMotion(scheme: scheme, session: swimSession, routes: routes,
-                                  windowOrigin: window.origin, reduceMotion: reduceMotion)
-                    // The irregular edges and gaps between the rocks occlude fish at the shoreline.
-                    Canvas { context, _ in
-                        KoiPondArtwork(context: context, scheme: scheme).drawBank(shore)
-                    }
+                    pond.surfaceFish(around: guide, in: water, window: viewport,
+                                     excluding: reservations + otherBoards + [reflection?.frame].compactMap { $0 },
+                                     regularWidth: regularWidth)
+                    if showsLight { pond.ripples(in: viewport, at: 0) }
+                    if showsMoon { reflection?.draw(in: context, at: 0, excluding: swimSession == nil ? faces : []) }
+                    pond.drawBank(shore)
                 }
             }
         }
@@ -84,6 +106,18 @@ struct KoiPondScene: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
+
+    private func placedMoon(in viewport: CGRect, window: CGRect, shore: KoiPondShore,
+                            faces: [CGRect], avoiding obstacles: [CGRect]) -> KoiPondMoon? {
+        guard let swimSession, !swimSession.isBoardlessPage else {
+            return KoiPondMoon(in: viewport, avoiding: obstacles)
+        }
+        return swimSession.moon(for: gameID, in: window) {
+            guard !faces.isEmpty || boardIsHidden else { return nil }
+            return KoiPondMoon(in: viewport, avoiding: obstacles)
+                ?? KoiPondMoon(in: viewport, avoiding: [shore.bank, shore.rocks])
+        }
+    }
 }
 
 /// The selected task and physical display division persist when Zen moves the foreground.
@@ -103,19 +137,35 @@ final class KoiPondSwimSession: ObservableObject {
         let regularWidth: Bool
     }
 
+    /// A page can swim immediately. A game with no anchors yet waits for its board.
+    let isBoardlessPage: Bool
     private let seed: UInt64
     private lazy var school = KoiPondSwimSchool(seed: seed)
     private var habitat: Habitat?
+    private var moonAnchor: (game: GameID?, windowSize: CGSize, frame: CGRect)?
     private(set) var planned: [KoiPondSwimRoute] = []
     private var clock = KoiPondSwimClock()
     fileprivate var elapsed: TimeInterval { clock.elapsed(at: ProcessInfo.processInfo.systemUptime) }
 
-    init(seed: UInt64 = .random(in: .min ... .max)) {
+    init(seed: UInt64 = .random(in: .min ... .max), isBoardlessPage: Bool = false) {
         self.seed = seed
+        self.isBoardlessPage = isBoardlessPage
     }
 
     func setRunning(_ running: Bool, at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         clock.setRunning(running, at: uptime)
+    }
+
+    /// Keep the opening reflection through panel changes, missing board anchors and
+    /// Zen's shifting canvas. A new game or resized window gets a fresh composition.
+    func moon(for gameID: GameID?, in window: CGRect, opening: () -> KoiPondMoon?) -> KoiPondMoon? {
+        guard !window.isEmpty else { return nil }
+        if let anchor = moonAnchor, anchor.game == gameID, anchor.windowSize == window.size {
+            return KoiPondMoon(frame: anchor.frame.offsetBy(dx: window.minX, dy: window.minY))
+        }
+        guard let moon = opening() else { return nil }
+        moonAnchor = (gameID, window.size, moon.frame.offsetBy(dx: -window.minX, dy: -window.minY))
+        return moon
     }
 
     func routes(for gameID: GameID?, window: CGRect, water: CGRect, board: CGRect?,
@@ -162,8 +212,9 @@ final class KoiPondSwimSession: ObservableObject {
         return planned
     }
 
-    /// Aim for one koi beneath the glass and one or two at the surface.
-    /// In tight water let a fish arrive later instead of stacking two bodies.
+    /// A game opens with one koi beneath the glass and one or two at the surface.
+    /// Scrolling pages can cover much of the pond with cards, so start with
+    /// as many as fit without overlapping. The rest swim in from the edge.
     private func openingResidents(in fitted: [KoiPondSwimRoute], regularWidth: Bool) -> Set<KoiPondSwimRoute.ID> {
         // Compare the small groups that fit together. Taking the highest-scoring
         // fish first can crowd out the only clear view of a different portrait.
@@ -174,7 +225,7 @@ final class KoiPondSwimSession: ObservableObject {
             let limit = route.submerged || !regularWidth ? 1 : 2
             let gold = route.id == .submergedGold || route.id == .surfaceGold
             for (fish, score) in groups {
-                guard fish.filter({ $0.submerged == route.submerged }).count < limit,
+                guard isBoardlessPage || fish.filter({ $0.submerged == route.submerged }).count < limit,
                       !fish.contains(where: { $0.bounds(at: 0).intersects(bounds) }) else { continue }
                 // A new marking is worth less than 10% of a fully visible body.
                 // Gold gets a slight edge over the two red-and-white patterns.
@@ -207,34 +258,49 @@ private struct KoiPondMotion: View {
     let scheme: ColorScheme
     let session: KoiPondSwimSession
     let routes: [KoiPondSwimRoute]
+    let shore: KoiPondShore
     let windowOrigin: CGPoint
+    let glass: [CGRect]
+    let moon: KoiPondMoon?
+    let showsLight: Bool
     let reduceMotion: Bool
+    let isActive: Bool
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        let swimming = !reduceMotion && scenePhase == .active && !routes.isEmpty
-        let showsRipples = !reduceTransparency && contrast != .increased
+        let swimming = isActive && !reduceMotion && scenePhase == .active && !routes.isEmpty
         TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !swimming)) { _ in
             let elapsed = session.elapsed
-            Canvas { context, size in
+            // Water fills every pixel. Drawing the bed, swimmers and bank together
+            // avoids retaining separate full-screen surfaces around the animation.
+            Canvas(opaque: true) { context, size in
+                let viewport = CGRect(origin: .zero, size: size)
+                guard !viewport.isEmpty else { return }
+                let pond = KoiPondArtwork(context: context, scheme: scheme)
+                pond.water(in: viewport)
+
                 var fish = context
                 fish.translateBy(x: windowOrigin.x, y: windowOrigin.y)
-                if scheme == .dark { fish.addFilter(.colorMultiply(Color(themeHex: 0x91A7B0))) }
-                if showsRipples && !reduceMotion {
+                if scheme == .dark { fish.addFilter(.colorMultiply(Color(themeHex: 0xC1D6FF))) }
+                for route in routes {
+                    KoiPondSwimmer.draw(in: fish, route: route, at: elapsed, glass: glass,
+                                        silhouette: KoiPondArtwork.silhouette(for: scheme))
+                }
+                // A wake stays on the surface even when another koi passes beneath it.
+                if showsLight && !reduceMotion {
+                    var surface = fish
+                    for face in glass { surface.clip(to: Path(face), options: .inverse) }
                     for route in routes {
-                        KoiPondSwimmer.drawTailRipples(in: fish, route: route, at: elapsed)
+                        KoiPondSwimmer.drawTailRipples(in: surface, route: route, at: elapsed)
                     }
                 }
-                for route in routes {
-                    KoiPondSwimmer.draw(in: fish, route: route, at: elapsed)
-                }
                 // Reflections follow the pond's crop, over the koi and under the bank.
-                if showsRipples {
-                    KoiPondArtwork(context: context, scheme: scheme)
-                        .ripples(in: CGRect(origin: .zero, size: size), at: elapsed)
+                if showsLight {
+                    pond.ripples(in: viewport, at: elapsed)
+                    // The foreground glass tints a passing reflection beneath the grid.
+                    moon?.draw(in: context, at: elapsed)
                 }
+                pond.drawBank(shore)
             }
         }
         .onAppear { session.setRunning(swimming) }
@@ -274,7 +340,7 @@ struct KoiPondSubmergedView: View {
             guard !face.isEmpty else { return }
             let pond = KoiPondArtwork(context: context, scheme: scheme)
             pond.water(in: face)
-            pond.submergedFish(in: face, regularWidth: horizontalSizeClass == .regular)
+            pond.centralFish(in: face, underGlass: true, regularWidth: horizontalSizeClass == .regular)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -282,12 +348,11 @@ struct KoiPondSubmergedView: View {
 }
 
 private struct KoiPondArtwork {
-    private let context: GraphicsContext
+    let context: GraphicsContext
+    let scheme: ColorScheme
 
-    init(context: GraphicsContext, scheme: ColorScheme) {
-        var light = context
-        if scheme == .dark { light.addFilter(.colorMultiply(Color(themeHex: 0x91A7B0))) }
-        self.context = light
+    static func silhouette(for scheme: ColorScheme) -> Color {
+        Color(themeHex: scheme == .dark ? 0x839EC1 : 0x83B2AE)
     }
 
     private func resolve(_ name: String) -> GraphicsContext.ResolvedImage {
@@ -300,51 +365,50 @@ private struct KoiPondArtwork {
     }
 
     func water(in rect: CGRect) {
-        context.fill(Path(rect), with: .color(Color(themeHex: 0x2F6873)))
-        context.draw(resolve("KoiPondWater"), in: waterFrame(in: rect))
+        let night = scheme == .dark
+        context.fill(Path(rect), with: .color(Color(themeHex: night ? 0x06152A : 0x014B66)))
+        // Filter the sunlight on the pond bed before drawing the koi. The
+        // shallows keep their detail without yellow glare across the fish.
+        var bed = context
+        bed.addFilter(.colorMultiply(Color(themeHex: night ? 0x4F6FAB : 0xA1DEFC)))
+        bed.opacity = 0.68
+        bed.draw(resolve("KoiPondWater"), in: waterFrame(in: rect))
     }
 
-    /// One continuous field of reflected light, sampled in 24 phases. Only the
-    /// two adjacent masks change per frame. The pond bed stays on its own canvas.
-    private static let reflections: [Image] = {
-        guard let atlas = UIImage(named: "KoiPondRipples", in: KoiPond.bundle, compatibleWith: nil)?.cgImage
-        else { return [] }
-        let side = atlas.width / 6
-        return (0..<24).compactMap { index in
-            let cell = CGRect(x: index % 6 * side, y: index / 6 * side, width: side, height: side)
-            return atlas.cropping(to: cell).map { Image(decorative: $0, scale: 1) }
-        }
-    }()
-
     func ripples(in rect: CGRect, at elapsed: TimeInterval) {
-        guard elapsed > 0, !Self.reflections.isEmpty else { return }
-        let frames = Self.reflections
-        let phase = elapsed.truncatingRemainder(dividingBy: 16) / 16 * Double(frames.count)
-        let first = Int(phase)
-        let mix = phase - Double(first)
-        let strength = 0.10 * min(1, elapsed / 2)
+        guard !rect.isEmpty, let mask = elapsed == 0 ? KoiPondLight.still : KoiPondLight.reflection(at: elapsed) else { return }
         let frame = waterFrame(in: rect)
+        let offset = frame.height * 0.009
+        let night = scheme == .dark
         var light = context
-        light.opacity = strength * (1 - mix)
-        light.draw(frames[first], in: frame)
-        light.opacity = strength * mix
-        light.draw(frames[(first + 1) % frames.count], in: frame)
+        var image = context.resolve(Image(decorative: mask, scale: 1))
+        // A pale crest alone disappears against white scales. Its cool trough
+        // crosses the koi and the pond bed in the same window coordinates.
+        let waves = frame.insetBy(dx: -offset, dy: -offset)
+        light.opacity = 0.13
+        image.shading = .color(Color(themeHex: night ? 0x061930 : 0x074656))
+        light.draw(image, in: waves.offsetBy(dx: 0, dy: offset))
+        light.opacity = night ? 0.056 : 0.068
+        image.shading = .color(Color(themeHex: night ? 0x93CFFF : 0xAFF2F4))
+        light.draw(image, in: waves)
     }
 
     func drawBank(_ shore: KoiPondShore) {
-        if !shore.bank.isEmpty { context.draw(resolve("KoiPondBank"), in: shore.bank) }
-        if !shore.rocks.isEmpty { context.draw(resolve("KoiPondRocks"), in: shore.rocks) }
+        var bank = context
+        if scheme == .dark { bank.addFilter(.colorMultiply(Color(themeHex: 0x748DBB))) }
+        if !shore.bank.isEmpty { bank.draw(resolve("KoiPondBank"), in: shore.bank) }
+        if !shore.rocks.isEmpty { bank.draw(resolve("KoiPondRocks"), in: shore.rocks) }
     }
 
-    func submergedFish(in face: CGRect, regularWidth: Bool) {
+    func centralFish(in face: CGRect, underGlass: Bool, regularWidth: Bool) {
         let side = min(face.width, face.height)
         fish("KoiPondSanke", in: face, x: 0.29, y: 0.44, length: side * 0.31,
-             heading: 216, opacity: 0.66)
+             heading: 216, opacity: 0.66, underGlass: underGlass)
         fish("KoiPondGold", in: face, x: 0.67, y: 0.72, length: side * 0.29,
-             heading: 203, opacity: 0.76)
+             heading: 203, opacity: 0.76, underGlass: underGlass)
         if regularWidth {
             fish("KoiPondKohaku", in: face, x: 0.30, y: 0.78, length: side * 0.24,
-                 heading: 118, opacity: 0.68)
+                 heading: 118, opacity: 0.68, underGlass: underGlass)
         }
     }
 
@@ -368,7 +432,7 @@ private struct KoiPondArtwork {
         }
         var openings = [viewport.insetBy(dx: 2, dy: 2)]
         for obstruction in [face] + controls {
-            openings = openings.flatMap { $0.subtracting(obstruction.insetBy(dx: -2, dy: -2)) }
+            openings = openings.flatMap { $0.subtractingPondObstacle(obstruction.insetBy(dx: -2, dy: -2)) }
         }
         for (name, target, length, facesLeft, slot) in fishTargets {
             let image = resolve(name)
@@ -389,13 +453,14 @@ private struct KoiPondArtwork {
                let rail = railWater(beside: viewport, in: window, slot: slot, count: count),
                let fallback = KoiPondFishPlacement(in: rail, toward: CGPoint(x: rail.midX, y: rail.midY),
                                                    length: length, aspect: aspect, facesLeft: facesLeft),
+               !controls.contains(where: { $0.intersects(fallback.bounds) }),
                fallback.length > (placement?.length ?? 0) {
                 placement = fallback
             }
             guard let best = placement else { continue }
             fish(name, in: best.bounds, x: 0.5, y: 0.5, length: best.length,
-                 heading: best.heading, opacity: 0.92)
-            openings = openings.flatMap { $0.subtracting(best.bounds.insetBy(dx: -8, dy: -8)) }
+                 heading: best.heading, opacity: 0.80)
+            openings = openings.flatMap { $0.subtractingPondObstacle(best.bounds.insetBy(dx: -8, dy: -8)) }
         }
     }
 
@@ -413,11 +478,13 @@ private struct KoiPondArtwork {
     }
 
     private func fish(_ name: String, in rect: CGRect, x: CGFloat, y: CGFloat, length: CGFloat,
-                      heading: Double, opacity: Double) {
-        let image = resolve(name)
+                      heading: Double, opacity: Double, underGlass: Bool = false) {
+        var image = resolve(name)
+        if underGlass { image.shading = .color(Self.silhouette(for: scheme)) }
         guard image.size.height > 0 else { return }
         let width = length * image.size.width / image.size.height
         var water = context
+        if scheme == .dark { water.addFilter(.colorMultiply(Color(themeHex: 0xC1D6FF))) }
         water.opacity = opacity
         water.translateBy(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height)
         water.rotate(by: .degrees(heading))
@@ -454,12 +521,12 @@ private struct KoiPondFishPlacement {
     }
 }
 
-private extension CGRect {
-    var area: CGFloat { isNull ? 0 : width * height }
+extension CGRect {
+    fileprivate var area: CGFloat { isNull ? 0 : width * height }
 
     /// The panel and board slots are axis-aligned. Keep the four disjoint
     /// strips around an occluder so the number of candidates stays small.
-    func subtracting(_ obstacle: CGRect) -> [CGRect] {
+    func subtractingPondObstacle(_ obstacle: CGRect) -> [CGRect] {
         let overlap = intersection(obstacle)
         guard !overlap.isEmpty else { return [self] }
         return [

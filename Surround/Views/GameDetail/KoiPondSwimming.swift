@@ -11,15 +11,19 @@ struct KoiPondSwimPose: Equatable {
     let bend: CGFloat
 }
 
-private struct SwimRandom {
+private struct SwimRandom: RandomNumberGenerator {
     var state: UInt64
 
-    mutating func unit() -> Double {
+    mutating func next() -> UInt64 {
         state &+= 0x9E3779B97F4A7C15
         var bits = state
         bits = (bits ^ (bits >> 30)) &* 0xBF58476D1CE4E5B9
         bits = (bits ^ (bits >> 27)) &* 0x94D049BB133111EB
-        return Double((bits ^ (bits >> 31)) >> 11) / 9_007_199_254_740_992
+        return bits ^ (bits >> 31)
+    }
+
+    mutating func unit() -> Double {
+        Double(next() >> 11) / 9_007_199_254_740_992
     }
 }
 
@@ -67,11 +71,16 @@ private struct SwimOutline {
     }
 }
 
-/// Several tail strokes accelerate the fish, then the tail settles as it coasts.
-/// Distance is the integral of that speed, so seeking or resuming needs no frame history.
+/// Each resident has its own sequence of strokes, drifts and glides. Integrate
+/// speed against the swim clock so seeking or resuming needs no frame history.
 private struct SwimGait {
-    private struct Bout {
-        let start, strokeEnd, end, period, strength: Double
+    private enum Pattern: CaseIterable {
+        case surge, cruise, drift, flick, doubleKick
+    }
+
+    private struct Phase {
+        let start, duration, distance, startSpeed, endSpeed: Double
+        let period, strength: Double
         let firstBeat: Int
         let strokeDurations: [Double]
     }
@@ -80,85 +89,130 @@ private struct SwimGait {
         let travelTime, beat, amplitude: Double
     }
 
-    private let bouts: [Bout]
-    private let duration, offset, speedContrast: Double
+    private let phases: [Phase]
+    private let duration, offset, paceScale: Double
     private let beatCount: Int
 
     init(submerged: Bool, rhythm: Double, phase: Double, random: inout SwimRandom) {
         let basePeriod = (submerged ? 1.24 : 1.04) + 0.22 * rhythm
-        speedContrast = 0.43 + 0.10 * random.unit()
-        var bouts: [Bout] = [], time = 0.0, beat = 0
-        for _ in 0..<16 {
-            let count = 2 + Int(3 * random.unit())
-            let period = basePeriod * (0.80 + 0.38 * random.unit())
-            let strokes = (0..<count).map { _ in period * (0.74 + 0.52 * random.unit()) }
-            let strokeEnd = time + strokes.reduce(0, +)
-            let end = strokeEnd + 2.0 + 2.8 * random.unit()
-            bouts.append(Bout(start: time, strokeEnd: strokeEnd, end: end, period: period,
-                              strength: 0.82 + 0.18 * random.unit(), firstBeat: beat, strokeDurations: strokes))
-            time = end
+        var phases: [Phase] = [], time = 0.0, distance = 0.0, beat = 0
+        func move(to speed: Double, period: Double, strokes count: Int = 0, strength: Double = 0) {
+            let previous = phases.last?.endSpeed ?? 1
+            let strokes = (0..<count).map { _ in period * (0.84 + 0.32 * random.unit()) }
+            let span = count == 0 ? period : strokes.reduce(0, +)
+            phases.append(Phase(start: time, duration: span, distance: distance,
+                                startSpeed: previous, endSpeed: speed, period: period, strength: strength,
+                                firstBeat: beat, strokeDurations: strokes))
+            distance += span * (previous + speed) / 2
+            time += span
             beat += count
         }
-        self.bouts = bouts
+
+        // Every fish tries all five patterns before the next shuffle. Avoid
+        // repeating a pattern at a shuffle boundary or when the sequence loops.
+        var first: Pattern?, previous: Pattern?
+        for round in 0..<4 {
+            var patterns = Pattern.allCases.shuffled(using: &random)
+            if patterns.first == previous { patterns.swapAt(0, 1) }
+            if round == 3, patterns.last == first { patterns.swapAt(patterns.count - 1, patterns.count - 2) }
+            first = first ?? patterns.first
+            previous = patterns.last
+            for pattern in patterns {
+                let period = basePeriod * (0.88 + 0.24 * random.unit())
+                switch pattern {
+                case .surge:
+                    move(to: 1.52 + 0.26 * random.unit(), period: period,
+                         strokes: 2 + Int(3 * random.unit()), strength: 0.82 + 0.18 * random.unit())
+                    move(to: 1, period: 2.0 + 1.8 * random.unit())
+                case .cruise:
+                    // Shallow, sustained beats hold speed without a burst.
+                    move(to: 1, period: period * 1.15, strokes: 3 + Int(3 * random.unit()),
+                         strength: 0.38 + 0.16 * random.unit())
+                case .drift:
+                    // Lose momentum, make one small correction, then ease away.
+                    move(to: 0.29, period: 1.6 + random.unit())
+                    move(to: 0.29, period: period * 1.55, strokes: 1, strength: 0.24)
+                    move(to: 1, period: period, strokes: 2, strength: 0.55)
+                case .flick:
+                    move(to: 1.64 + 0.20 * random.unit(), period: period * 0.86, strokes: 1, strength: 0.98)
+                    move(to: 1, period: 3.8 + 1.6 * random.unit())
+                case .doubleKick:
+                    move(to: 1.42, period: period, strokes: 1, strength: 0.84)
+                    move(to: 1.10, period: 0.48 + 0.32 * random.unit())
+                    move(to: 1.66, period: period * 0.90, strokes: 1, strength: 0.96)
+                    move(to: 1, period: 2.2 + 1.3 * random.unit())
+                }
+            }
+        }
+        self.phases = phases
         duration = time
+        paceScale = time / distance
         offset = phase * time
         beatCount = beat
     }
 
-    private func position(at elapsed: TimeInterval) -> (bout: Bout, local: Double, cycle: Double) {
+    private func position(at elapsed: TimeInterval) -> (index: Int, local: Double, cycle: Double) {
         let shifted = elapsed + offset, cycle = floor(shifted / duration)
         let local = shifted - cycle * duration
-        var low = 0, high = bouts.count - 1
+        var low = 0, high = phases.count - 1
         while low < high {
-            let middle = (low + high) / 2
-            if local < bouts[middle].end { high = middle } else { low = middle + 1 }
+            let middle = (low + high + 1) / 2
+            if local < phases[middle].start { high = middle - 1 } else { low = middle }
         }
-        return (bouts[low], local, cycle)
+        return (low, local, cycle)
     }
 
-    /// The fin reverses near each half beat. The shortest glide is two
-    /// seconds, so all surviving ripples come from the current bout.
+    /// A crest can outlast the short pause between two kicks. Look back
+    /// through just the phases touched by its lifetime, even across the wrap.
     func forEachTailSweep(at elapsed: TimeInterval, within lifetime: TimeInterval, _ visit: (TimeInterval) -> Void) {
-        let (bout, local, _) = position(at: elapsed)
-        var start = bout.start
-        for period in bout.strokeDurations {
-            for end in [start + period / 2, start + period] {
-                let age = local - end
-                if age < 0 { return }
-                if age < lifetime && age <= elapsed { visit(age) }
+        var (index, local, _) = position(at: elapsed)
+        while true {
+            let phase = phases[index]
+            var age = local - phase.start
+            if phase.strength > 0.6 {
+                for period in phase.strokeDurations {
+                    for sweep in [age - period / 2, age - period] where sweep >= 0 && sweep < lifetime && sweep <= elapsed {
+                        visit(sweep)
+                    }
+                    age -= period
+                    if age < 0 { break }
+                }
             }
-            start += period
+            guard local - phase.start < lifetime, local - phase.start <= elapsed else { return }
+            if index == 0 {
+                index = phases.count
+                local += duration
+            }
+            index -= 1
         }
     }
 
     func at(_ elapsed: TimeInterval) -> Sample {
-        let (bout, local, cycle) = position(at: elapsed)
-        let active = local < bout.strokeEnd
-        let start = active ? bout.start : bout.strokeEnd
-        let span = (active ? bout.strokeEnd : bout.end) - start
-        let u = (local - start) / span
-        // Speed follows a smoothstep from slow to fast while stroking and
-        // from fast to slow on the coast. Each interval averages exactly 1×.
-        let integral = span * u * (u * u * (2 - u) - 1)
-        let travelTime = elapsed + (active ? speedContrast : -speedContrast) * integral
-        var beat = cycle * Double(beatCount) + Double(bout.firstBeat)
-        guard active else {
-            return Sample(travelTime: travelTime, beat: 2 * .pi * (beat + Double(bout.strokeDurations.count)), amplitude: 0)
+        let (index, local, cycle) = position(at: elapsed)
+        let phase = phases[index], time = local - phase.start
+        let u = time / phase.duration
+        // Integrate smoothstep between adjacent speeds. Normalize the entire
+        // cycle once so lingering never changes the route's mean pace.
+        let meanSpeed = phase.startSpeed + (phase.endSpeed - phase.startSpeed) * u * u * (1 - 0.5 * u)
+        let travelTime = elapsed - local + (phase.distance + time * meanSpeed) * paceScale
+        var beat = cycle * Double(beatCount) + Double(phase.firstBeat)
+        guard !phase.strokeDurations.isEmpty else {
+            return Sample(travelTime: travelTime, beat: 2 * .pi * beat, amplitude: 0)
         }
 
-        var strokeTime = local - bout.start
-        for period in bout.strokeDurations {
+        var strokeTime = time
+        for period in phase.strokeDurations {
             if strokeTime < period {
-                let phase = strokeTime / period
+                let fraction = strokeTime / period
                 // Match the phase derivative at neighbouring strokes of different lengths.
-                beat += phase + (period / bout.period - 1) * sin(2 * .pi * phase) / (2 * .pi)
+                beat += fraction + (period / phase.period - 1) * sin(2 * .pi * fraction) / (2 * .pi)
                 break
             }
             beat += 1
             strokeTime -= period
         }
-        let ramp = min(1, (local - bout.start) / (0.34 * bout.period), (bout.strokeEnd - local) / (0.52 * bout.period))
-        let amplitude = bout.strength * ramp * ramp * (3 - 2 * ramp)
+        let ramp = min(1, time / max(0.30, 0.34 * phase.period), (phase.duration - time) / (0.45 * phase.period))
+        let amplitude = phase.strength * ramp * ramp * (3 - 2 * ramp)
         return Sample(travelTime: travelTime, beat: 2 * .pi * beat, amplitude: amplitude)
     }
 }
@@ -386,7 +440,10 @@ struct KoiPondSwimRoute: Identifiable {
             // Favor a diagonal glide where there's room, without sacrificing
             // an unobstructed view for a particular heading.
             let opening = fraction * 2.5 + 0.45 * abs(sin(2 * sample.heading)) - (outsideOpening ? 2 : 0)
-            let score = opening - hypot(sample.point.x - target.x, sample.point.y - target.y) / max(1, length)
+            // A clipped tail can rule this entire portrait out of the opening
+            // school. Prefer enough space for a full sweep, even on a glide.
+            let clearance: CGFloat = window.contains(body) ? 0.45 : 0
+            let score = opening + clearance - hypot(sample.point.x - target.x, sample.point.y - target.y) / max(1, length)
                 - 0.5 * min(delta, 1 - delta)
             if score > bestScore {
                 bestScore = score
@@ -501,7 +558,10 @@ struct KoiPondSwimRoute: Identifiable {
 
     func bounds(at seconds: TimeInterval) -> CGRect {
         guard isPresent(at: seconds) else { return .null }
-        let pose = pose(at: seconds)
+        return bounds(for: pose(at: seconds))
+    }
+
+    func bounds(for pose: KoiPondSwimPose) -> CGRect {
         let lateralBeat = 0.184 * pose.tailAmplitude
         let flex = (pose.bend - lateralBeat)...(pose.bend + lateralBeat)
         return swimmer.outline.footprint(center: pose.center, heading: pose.heading, length: pose.length, flex: flex)
@@ -523,15 +583,15 @@ struct KoiPondSwimSchool {
             Swimmer(.submergedGold, .gold, .board(x: 0.68, y: 0.66, size: 0.28, across: false),
                     opacity: 0.76, random: &random),
             Swimmer(.upperKohaku, .kohaku, .outer(x: 0.81, above: true, size: 1.0, railY: 0.28),
-                    opacity: 0.92, random: &random),
+                    opacity: 0.80, random: &random),
             Swimmer(.lowerSanke, .sanke, .outer(x: 0.19, above: false, size: 0.91, railY: 0.70),
-                    opacity: 0.92, random: &random),
+                    opacity: 0.80, random: &random),
             Swimmer(.surfaceGold, .gold, .outer(x: 0.82, above: false, size: 0.82, railY: 0.50),
-                    opacity: 0.91, random: &random),
+                    opacity: 0.79, random: &random),
             Swimmer(.submergedKohaku, .kohaku, .board(x: 0.25, y: 0.75, size: 0.24, across: false),
                     opacity: 0.64, random: &random),
             Swimmer(.leftKohaku, .kohaku, .outer(x: 0.18, above: true, size: 0.88, railY: 0.12),
-                    opacity: 0.87, random: &random)
+                    opacity: 0.76, random: &random)
         ]
     }
 
@@ -756,12 +816,22 @@ struct KoiPondSwimSchool {
             let sweep = min(width * (0.12 + 0.18 * random.unit()), innerChord * 0.16)
             let cross = random.unit() < 0.5 ? -sweep : sweep
             let t = 0.31 + 0.38 * random.unit()
-            let bend = CGPoint(
-                x: min(water.maxX, max(water.minX, approach.x + (departure.x - approach.x) * t - dy / distance * cross)),
-                y: min(water.maxY, max(water.minY, approach.y + (departure.y - approach.y) * t + dx / distance * cross))
-            )
-            knots += [incoming, entry, approach, bend, departure, exit, outgoing,
-                      to.beyond(window, alignedWith: outgoing, by: 1.54 * length)]
+            func bend(at fraction: CGFloat, offset: CGFloat) -> CGPoint {
+                let x = approach.x + (departure.x - approach.x) * fraction - dy / distance * offset
+                let y = approach.y + (departure.y - approach.y) * fraction + dx / distance * offset
+                return CGPoint(x: min(water.maxX, max(water.minX, x)), y: min(water.maxY, max(water.minY, y)))
+            }
+            knots += [incoming, entry, approach]
+            // Alternate direct passages, single bows and lazy S-turns. The
+            // second bend needs room to straighten out before the next bank.
+            let passage = (i + Int(swimmer.phase * 3)) % 3
+            if passage == 2, from.opposite == to, innerChord > 1.25 * length, width > length {
+                knots.append(bend(at: 0.32, offset: 0.72 * cross))
+                knots.append(bend(at: 0.68, offset: -0.72 * cross))
+            } else {
+                knots.append(bend(at: t, offset: passage == 0 ? 0 : cross))
+            }
+            knots += [departure, exit, outgoing, to.beyond(window, alignedWith: outgoing, by: 1.54 * length)]
         }
         return knots
     }

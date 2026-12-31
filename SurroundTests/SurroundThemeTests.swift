@@ -544,7 +544,7 @@ final class SurroundThemeTests: XCTestCase {
     }
 
     @MainActor
-    func testKoiPondFrozenSceneKeepsItsPixelsAcrossZen() throws {
+    func testKoiPondFrozenSceneChangesOnlyWhereGlassMovesAcrossZen() throws {
         let window = CGRect(x: 0, y: 0, width: 956, height: 440)
         let session = KoiPondSwimSession(seed: 31)
         let play = koiZenLayout(in: window, zen: false)
@@ -564,8 +564,137 @@ final class SurroundThemeTests: XCTestCase {
         session.setRunning(false, at: 13.2)
         let paused = try pixels(zen: false)
         XCTAssertFalse(initial == paused, "The control frames must contain moving koi")
-        XCTAssertTrue(try pixels(zen: true) == paused, "Entering Zen moved the paused fish")
+        let zen = try pixels(zen: true)
+        let a = play.board, b = koiZenLayout(in: window, zen: true).board
+        var changed = 0
+        for i in stride(from: 0, to: paused.count, by: 4) where paused[i..<(i + 4)] != zen[i..<(i + 4)] {
+            let x = i / 4 % Int(window.width), y = i / 4 / Int(window.width)
+            let pixel = CGRect(x: x, y: y, width: 1, height: 1)
+            // A stationary koi gains or loses its markings only where the
+            // moving glass edge changes the depth of this pixel.
+            guard (a.intersects(pixel) && !b.contains(pixel)) || (b.intersects(pixel) && !a.contains(pixel))
+            else { return XCTFail("Entering Zen moved the paused fish at (\(x), \(y))") }
+            changed += 1
+        }
+        XCTAssertGreaterThan(changed, 20, "The glass should sweep over a visible part of this fish")
         XCTAssertTrue(try pixels(zen: false) == paused, "Leaving Zen moved the paused fish")
+    }
+
+    @MainActor
+    func testKoiPondMoonStaysInTheWindowThroughPanelsAndZen() throws {
+        let window = CGRect(x: 0, y: 0, width: 440, height: 956)
+        let board = BoardSceneShadowRegion(bounds: CGRect(x: 0, y: 285, width: 440, height: 440))
+        let session = KoiPondSwimSession(seed: 31)
+        session.setRunning(true, at: 0)
+        session.setRunning(false, at: 3.5)
+        func render(_ boards: [BoardSceneShadowRegion], controls: [CGRect] = [], canvas: CGRect = window,
+                    layout: KoiPondSwimLayout = .init()) throws -> [UInt8] {
+            // Empty swimming bounds isolate the reflection from moving fish.
+            let pond = KoiPondScene(scheme: .dark, boards: boards, gameArea: .zero,
+                                    controlReservations: controls,
+                                    windowInScene: window.offsetBy(dx: -canvas.minX, dy: -canvas.minY),
+                                    layout: layout, boardIsHidden: layout.hidesChatBoard,
+                                    swimSession: session, isActive: false)
+                .frame(width: canvas.width, height: canvas.height)
+            return try nativeMaterialPixels(pond, scale: 1).pixels
+        }
+        let waiting = try render([])
+        let play = try render([board])
+        XCTAssertFalse(play == waiting, "The measured game should have a moon")
+        XCTAssertTrue(try render([]) == play, "Losing the board anchor briefly must not blink the moon")
+        XCTAssertTrue(try render([], controls: [window], layout: .init(panel: .chat, hidesChatBoard: true)) == play)
+        XCTAssertTrue(try render([BoardSceneShadowRegion(bounds: window)], layout: .init(panel: .analyze)) == play,
+                      "The pane itself tints the reflection when it moves over the moon")
+
+        let crop = CGRect(x: 38, y: 27, width: 380, height: 896)
+        let zen = try render([], canvas: crop)
+        // Compare the bright crescent at the same physical points after the canvas moves.
+        func crescent(_ pixels: [UInt8], in canvas: CGRect) -> Set<Int> {
+            var points = Set<Int>()
+            for y in 45..<145 {
+                for x in 202..<290 {
+                    let i = ((y - Int(canvas.minY)) * Int(canvas.width) + x - Int(canvas.minX)) * 4
+                    if pixels[i] > 110 && pixels[i + 2] > 160 { points.insert(y * 440 + x) }
+                }
+            }
+            return points
+        }
+        let before = crescent(play, in: window), after = crescent(zen, in: crop)
+        XCTAssertGreaterThan(before.count, 100)
+        XCTAssertGreaterThan(before.intersection(after).count, before.union(after).count * 9 / 10)
+        XCTAssertTrue(try render([board]) == play)
+    }
+
+    func testKoiPondMoonCanRecomposeForANewGameOrWindowSize() throws {
+        let session = KoiPondSwimSession(seed: 31)
+        let phone = CGRect(x: 0, y: 0, width: 440, height: 956)
+        let wide = CGRect(x: 0, y: 0, width: 956, height: 440)
+        func place(_ id: GameID, _ window: CGRect, avoiding controls: [CGRect] = []) -> CGRect? {
+            session.moon(for: id, in: window) { KoiPondMoon(in: window, avoiding: controls) }?.frame
+        }
+        let first = try XCTUnwrap(place(.OGS(1), phone))
+        XCTAssertNil(place(.OGS(1), .zero))
+        XCTAssertEqual(place(.OGS(1), phone, avoiding: [first]), first)
+        let next = try XCTUnwrap(place(.OGS(2), phone, avoiding: [first]))
+        XCTAssertFalse(next.intersects(first))
+        XCTAssertNotEqual(try XCTUnwrap(place(.OGS(2), wide)), next)
+    }
+
+    @MainActor
+    func testKoiPondMoonRipplesInOpenWaterAndLeavesTheGridClear() throws {
+        let viewport = CGRect(x: 0, y: 0, width: 440, height: 956)
+        let pane = CGRect(x: 0, y: 132, width: 440, height: 440)
+        let shore = CGRect(x: 0, y: 0, width: 195, height: 162)
+        let controls = CGRect(x: 302, y: 60, width: 124, height: 50)
+        let obstacles = [pane, shore, controls]
+        let moon = try XCTUnwrap(KoiPondMoon(in: viewport, avoiding: obstacles))
+        XCTAssertTrue(viewport.contains(moon.frame))
+        XCTAssertFalse(obstacles.contains { $0.intersects(moon.frame) })
+        XCTAssertNil(KoiPondMoon(in: viewport, avoiding: [viewport]))
+        func pixels(_ time: Double) throws -> [UInt8] {
+            let water = Canvas { context, _ in
+                moon.draw(in: context, at: time, excluding: [pane])
+            }.frame(width: viewport.width, height: viewport.height)
+            return try nativeMaterialPixels(water, scale: 1).pixels
+        }
+        let initial = try pixels(0), later = try pixels(2)
+        XCTAssertTrue(try pixels(16) == initial, "Moon and pond share one loop")
+        XCTAssertGreaterThan(zip(initial, later).filter { abs(Int($0) - Int($1)) > 10 }.count, 300)
+        XCTAssertTrue(initial[(132 * 440 * 4)...].allSatisfy { $0 == 0 }, "No reflected light on the glass")
+    }
+
+    @MainActor
+    func testKoiPondCrossingKeepsTheSameOutlineAndLosesOnlySubmergedMarkings() throws {
+        let window = CGRect(x: 0, y: 0, width: 440, height: 956)
+        let routes = KoiPondSwimSchool(seed: 31).routes(in: window, gameArea: window,
+            board: CGRect(x: 0, y: 285, width: 440, height: 440), detailed: true, avoiding: [])
+        let route = try XCTUnwrap(routes.first { $0.assetName == "KoiPondSanke" })
+        let t = try XCTUnwrap(stride(from: 0.0, to: 180.0, by: 0.5).first { window.contains(route.bounds(at: $0)) })
+        let edge = route.pose(at: t).center.x.rounded()
+        let glass = CGRect(x: edge, y: 0, width: window.width - edge, height: window.height)
+        func pixels(_ panes: [CGRect]) throws -> [UInt8] {
+            let water = Canvas { context, _ in
+                KoiPondSwimmer.draw(in: context, route: route, at: t, glass: panes, silhouette: .blue)
+            }.frame(width: window.width, height: window.height)
+            return try nativeMaterialPixels(water, scale: 1).pixels
+        }
+        let clear = try pixels([]), crossing = try pixels([glass]), deep = try pixels([window])
+        var surface = 0, submerged = 0, peakDifference = 0
+        for i in stride(from: 0, to: clear.count, by: 4) where clear[i + 3] > 20 || crossing[i + 3] > 20 {
+            let under = i / 4 % Int(window.width) >= Int(edge)
+            let expected = under ? deep : clear
+            // The clipped draw can round a premultiplied color channel by one
+            // level. The alpha of the shared outline must still match exactly.
+            for channel in i..<(i + 3) {
+                peakDifference = max(peakDifference, abs(Int(crossing[channel]) - Int(expected[channel])))
+            }
+            XCTAssertEqual(crossing[i + 3], clear[i + 3])
+            if under { submerged += 1 } else { surface += 1 }
+        }
+        XCTAssertGreaterThan(surface, 100)
+        XCTAssertGreaterThan(submerged, 100)
+        XCTAssertLessThanOrEqual(peakDifference, 1)
+        XCTAssertFalse(clear == crossing)
     }
 
     @MainActor
@@ -583,6 +712,8 @@ final class SurroundThemeTests: XCTestCase {
             let before = try pixels(at: 15.95, scheme: scheme)
             let crest = try pixels(at: 16, scheme: scheme)
             let later = try pixels(at: 19, scheme: scheme)
+            XCTAssertTrue(try pixels(at: 0, scheme: scheme) == crest,
+                          "Still water and the opening frame need the same reflections as a full loop")
             XCTAssertTrue(try pixels(at: 32, scheme: scheme) == crest)
             var peak = 0, step = 0, changed = 0
             for i in crest.indices {
@@ -1155,6 +1286,34 @@ final class SurroundThemeTests: XCTestCase {
         }
     }
 
+    func testKoiPondEachFishCruisesDriftsAndGlidesInView() {
+        let window = CGRect(x: 0, y: 0, width: 440, height: 956)
+        let routes = KoiPondSwimSchool(seed: 31).routes(in: window, gameArea: window,
+            board: CGRect(x: 0, y: 285, width: 440, height: 440), detailed: true, avoiding: [])
+        XCTAssertEqual(routes.count, 5)
+        for route in routes {
+            var cruise = 0.0, drift = 0.0, glide = 0.0
+            var longestCruise = 0.0, longestDrift = 0.0, longestGlide = 0.0
+            let dt = 0.05
+            for step in 0..<3600 {
+                let t = Double(step) * dt
+                let a = route.pose(at: t), b = route.pose(at: t + dt)
+                let visible = window.contains(a.center) && window.contains(b.center)
+                let pace = hypot(b.center.x - a.center.x, b.center.y - a.center.y) / (dt * route.speed)
+                let steady = (0.75...1.05).contains(pace) && (0.32...0.56).contains(a.tailAmplitude)
+                cruise = visible && steady ? cruise + dt : 0
+                drift = visible && pace < 0.40 && a.tailAmplitude < 0.30 ? drift + dt : 0
+                glide = visible && a.tailAmplitude == 0 ? glide + dt : 0
+                longestCruise = max(longestCruise, cruise)
+                longestDrift = max(longestDrift, drift)
+                longestGlide = max(longestGlide, glide)
+            }
+            XCTAssertGreaterThan(longestCruise, 2.5, "Sustained shallow beats should hold a steady pace")
+            XCTAssertGreaterThan(longestDrift, 1.5, "The fish should linger without stopping")
+            XCTAssertGreaterThan(longestGlide, 3.5, "Leave time for a long coast with a still tail")
+        }
+    }
+
     func testKoiPondSlowSwimsRespectSolidBoardsAndTheClosedDuoRail() {
         let window = CGRect(x: 0, y: 0, width: 240, height: 360)
         let content = CGRect(x: 0, y: 0, width: 192, height: 360)
@@ -1379,17 +1538,24 @@ final class SurroundThemeTests: XCTestCase {
         let times = stride(from: 0.0, through: 180.0, by: 0.05)
         var push: (time: Double, pose: KoiPondSwimPose)?
         var quiet = 0.0
+        var wakeSurvivedPause = false
         for time in times {
             deep.forEachTailRipple(at: time) { _, _ in XCTFail("A submerged tail disturbed the surface") }
-            quiet = surface.pose(at: time).tailAmplitude == 0 ? quiet + 0.05 : 0
+            let resting = surface.pose(at: time).tailAmplitude == 0
+            let priorQuiet = quiet
+            quiet = resting ? quiet + 0.05 : 0
             surface.forEachTailRipple(at: time) { pose, age in
                 XCTAssertGreaterThan(pose.tailAmplitude, 0.6)
                 XCTAssertLessThan(quiet, KoiPondSwimRoute.rippleLifetime)
+                if !resting, priorQuiet > 0.35, age * KoiPondSwimRoute.rippleLifetime > priorQuiet {
+                    wakeSurvivedPause = true
+                }
                 if push == nil, age < 0.05, pond.insetBy(dx: 85, dy: 85).contains(pose.center) {
                     push = (time - age * KoiPondSwimRoute.rippleLifetime, pose)
                 }
             }
         }
+        XCTAssertTrue(wakeSurvivedPause, "The first kick's wake must survive the pause into the second kick")
         let stroke = try XCTUnwrap(push)
         var found = false
         surface.forEachTailRipple(at: stroke.time + 0.4) { pose, age in
@@ -1557,6 +1723,78 @@ final class SurroundThemeTests: XCTestCase {
     }
 
     @MainActor
+    func testKoiPondPreservesPhotographedPebblesInBothAppearances() throws {
+        let bundle = Bundle(for: Self.self)
+        let charcoal = try XCTUnwrap(UIImage(named: "KoiPondBlackStone", in: bundle, compatibleWith: nil)?.cgImage)
+        let cream = try XCTUnwrap(UIImage(named: "KoiPondWhiteStone", in: bundle, compatibleWith: nil)?.cgImage)
+        for scheme in [ColorScheme.light, .dark] {
+            let board = KoiPondBoard.appearance(for: scheme)
+            XCTAssertEqual(board.imageStoneShadow, .contact)
+            let stones = try XCTUnwrap(board.stoneImages)
+            XCTAssertEqual(stones.tint, .white)
+            let white = try rgbaPixels(for: XCTUnwrap(stones.white.first?.cgImage))
+            XCTAssertTrue(try white == rgbaPixels(for: cream))
+            let black = try rgbaPixels(for: XCTUnwrap(stones.black.first?.cgImage))
+            XCTAssertTrue(try black == rgbaPixels(for: charcoal))
+        }
+    }
+
+    @MainActor
+    func testKoiPondMoonlightFollowsTheGlass() throws {
+        let source = KoiPondMoonlight(center: CGPoint(x: 90, y: -20), reach: 200)
+        let appearance = KoiPondBoard.appearance(for: .dark)
+        let tint = try XCTUnwrap(appearance.waterGlass)
+        func render(_ light: KoiPondMoonlight?, inScene: Bool = true, solid: Bool = false) throws -> [UInt8] {
+            let glass = KoiPondGlassFace(tint: tint, opaqueColor: appearance.boardColor,
+                                         surfaceIsInScene: inScene, cellSize: 30, cornerRadius: 0,
+                                         reduceTransparency: solid)
+                .frame(width: 270, height: 270)
+                .background(Color(themeHex: 0x06152A))
+                .environment(\.colorScheme, .dark)
+                .environment(\.koiPondMoonlight, light)
+            return try nativeMaterialPixels(glass, scale: 1).pixels
+        }
+        let unlit = try render(nil), lit = try render(source)
+        func blueGain(_ x: Int, _ y: Int) -> Int {
+            let i = (y * 270 + x) * 4 + 2
+            return Int(lit[i]) - Int(unlit[i])
+        }
+        XCTAssertGreaterThan(blueGain(90, 1), 12, "The near bevel catches silver light")
+        XCTAssertGreaterThan(blueGain(90, 10), 4, "A softer wash reaches the glass below the rim")
+        XCTAssertTrue(lit.suffix(40 * 270 * 4) == unlit.suffix(40 * 270 * 4))
+        XCTAssertTrue(try render(source, inScene: false) == render(nil, inScene: false))
+        XCTAssertTrue(try render(source, solid: true) == render(nil, solid: true))
+    }
+
+    @MainActor
+    func testKoiPondStoneTintFadesAcrossTheMoonFacingHalf() throws {
+        let source = KoiPondMoonlight(center: CGPoint(x: 90, y: 0), reach: 200)
+        func tint(_ color: StoneColor, at x: CGFloat) throws -> [UInt8] {
+            let local = try XCTUnwrap(source.local(to: CGRect(x: x, y: -15, width: 30, height: 30)))
+            let layer = Canvas { context, size in
+                local.drawStoneTint(in: context, rect: CGRect(origin: .zero, size: size), color: color)
+            }.frame(width: 30, height: 30)
+            let pixels = try nativeMaterialPixels(layer, scale: 1).pixels
+            return stride(from: 3, to: pixels.count, by: 4).map { pixels[$0] }
+        }
+
+        for color: StoneColor in [.black, .white] {
+            for x: CGFloat in [30, 120] {
+                let alpha = try tint(color, at: x)
+                let lit = alpha.indices.filter { alpha[$0] > 1 }
+                XCTAssertGreaterThan(lit.count, 240, "Spread the light across the curve, without a small spot")
+                XCTAssertTrue(lit.allSatisfy { x < 90 ? $0 % 30 >= 15 : $0 % 30 < 15 })
+                XCTAssertLessThanOrEqual(alpha.max() ?? 0, 26, "Keep the mineral grain visible")
+                let edge = x < 90 ? 27 : 2
+                let inner = x < 90 ? 22 : 7
+                XCTAssertGreaterThan(alpha[15 * 30 + edge], alpha[15 * 30 + inner])
+            }
+            XCTAssertTrue(try tint(color, at: 75).allSatisfy { $0 == 0 }, "Moon centered on the stone")
+            XCTAssertTrue(try tint(color, at: 280).allSatisfy { $0 == 0 }, "Stone beyond the moon's reach")
+        }
+    }
+
+    @MainActor
     func testKoiPondPolishedRimFollowsPhysicalLightAndLeavesTheGridClear() throws {
         for scheme in [ColorScheme.light, .dark] {
             let board = KoiPondBoard.appearance(for: scheme)
@@ -1603,6 +1841,82 @@ final class SurroundThemeTests: XCTestCase {
             XCTAssertEqual(try centerAlpha(scene: false), 255, "Standalone boards supply their own pond")
             XCTAssertEqual(try centerAlpha(scene: true, reduceTransparency: true), 255,
                            "Reduce Transparency uses the legible solid pond color")
+        }
+    }
+
+    @MainActor
+    func testKoiPondUsesLightLetteringOnlyOverWaterInDaylight() throws {
+        let ink = Rectangle().fill(KoiPond.foreground).frame(width: 40, height: 40)
+        let labels = HStack(spacing: 0) {
+            ink.modifier(HomeSceneLegibility())
+            ink
+        }
+        .environment(\.surroundTheme, .koiPond)
+        .environment(\.colorScheme, .light)
+        let image = try nativeMaterialPixels(labels, scale: 1)
+        func green(at x: Int) -> UInt8 { image.pixels[(20 * image.width + x) * 4 + 1] }
+        XCTAssertGreaterThan(green(at: 20), 220, "Labels over the pond use light ink")
+        XCTAssertLessThan(green(at: 60), 80, "Adjacent cards keep their dark lettering")
+    }
+
+    /// Red and gold scales in the middle of the pond, clear of both banks.
+    @MainActor
+    private func koiMarkings(_ scene: some View) throws -> Set<Int> {
+        let raster = try nativeMaterialPixels(scene.frame(width: 480, height: 640), scale: 1)
+        XCTAssertTrue(stride(from: 3, to: raster.pixels.count, by: 4).allSatisfy { raster.pixels[$0] == 255 },
+                      "Translucent fins and reflections must leave the pond opaque")
+        var marked = Set<Int>()
+        for y in 200..<480 {
+            for x in 100..<380 {
+                let i = (y * raster.width + x) * 4
+                let red = Int(raster.pixels[i])
+                if red > Int(raster.pixels[i + 1]) + 20 && red > Int(raster.pixels[i + 2]) + 10 {
+                    marked.insert(i)
+                }
+            }
+        }
+        return marked
+    }
+
+    @MainActor
+    func testKoiPondKeepsMarkingsInOpenWaterUntilThereIsRealGlass() throws {
+        let window = CGRect(x: 0, y: 0, width: 480, height: 640)
+        let pane = BoardSceneShadowRegion(bounds: window.insetBy(dx: 75, dy: 120))
+        let offscreen = BoardSceneShadowRegion(bounds: pane.bounds.offsetBy(dx: 500, dy: 0))
+        for scheme in [ColorScheme.light, .dark] {
+            func markings(_ boards: [BoardSceneShadowRegion]) throws -> Set<Int> {
+                try koiMarkings(GameDetailBackdrop(sceneBoards: boards)
+                    .environment(\.surroundTheme, .koiPond)
+                    .environment(\.colorScheme, scheme))
+            }
+            let open = try markings([])
+            XCTAssertGreaterThan(open.count, 100, "Home should show red and gold scales in the center")
+            XCTAssertTrue(try markings([offscreen]) == open)
+            XCTAssertTrue(try markings([pane]).isEmpty, "Glass should leave only the quiet silhouettes")
+        }
+    }
+
+    @MainActor
+    func testKoiPondBoardlessPagesSwimInColorBeforeAnyBoardAppears() throws {
+        for width in [UserInterfaceSizeClass.compact, .regular] {
+            for scheme in [ColorScheme.light, .dark] {
+                let session = KoiPondSwimSession(seed: 31, isBoardlessPage: true)
+                let page = KoiPondScene(scheme: scheme, boards: [], swimSession: session, isActive: false)
+                    .environment(\.horizontalSizeClass, width)
+                let start = try koiMarkings(page)
+                XCTAssertGreaterThan(start.count, 100)
+                XCTAssertEqual(session.planned.count, width == .regular ? 7 : 5)
+                let opening = session.planned.filter { $0.visibleWater.contains($0.bounds(at: 0)) }
+                XCTAssertGreaterThan(opening.count, width == .regular ? 3 : 2)
+                for (i, fish) in opening.enumerated() {
+                    XCTAssertFalse(opening.prefix(i).contains { $0.bounds(at: 0).intersects(fish.bounds(at: 0)) })
+                }
+                session.setRunning(true, at: 10)
+                session.setRunning(false, at: 14)
+                let later = try koiMarkings(page)
+                XCTAssertGreaterThan(later.subtracting(start).count, 100, "The fish themselves should move through the center")
+                XCTAssertTrue(try koiMarkings(page) == later, "A paused page should keep the last pose")
+            }
         }
     }
 
@@ -6723,7 +7037,8 @@ final class SurroundThemeTests: XCTestCase {
     @MainActor
     func testKoiPondPebbleChipsCarryMineralGrainBehindReadableNames() throws {
         let theme = SurroundTheme.koiPond
-        for scheme: ColorScheme in [.light, .dark] {
+        let source = KoiPondMoonlight(center: CGPoint(x: 35, y: 10), reach: 400)
+        for (scheme, light): (ColorScheme, KoiPondMoonlight?) in [(.light, nil), (.dark, nil), (.dark, source)] {
             let style: UIUserInterfaceStyle = scheme == .dark ? .dark : .light
             for stone: StoneColor in [.black, .white] {
                 let inks = [theme.identityForeground(stone), theme.identitySecondary(stone),
@@ -6735,6 +7050,7 @@ final class SurroundThemeTests: XCTestCase {
                     let chip = KoiPondPebbleChip(color: stone, cornerRadius: 11)
                         .frame(width: size.width, height: size.height)
                         .environment(\.colorScheme, scheme)
+                        .environment(\.koiPondMoonlight, light)
                     let image = try nativeMaterialPixels(chip, scale: 1)
                     var grain = 0, low = 255, high = 0
                     var darkest = Color.white, lightest = Color.black

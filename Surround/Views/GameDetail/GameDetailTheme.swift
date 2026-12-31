@@ -1692,8 +1692,8 @@ final class GoldenCrumb {
     static let turnGlow = adaptive(0xCA854D, 0xBA8A66)
 }
 
-/// Open Water takes its dark and pale player surfaces from the two pebble
-/// stones. The golden koi supplies the running-clock accent against the teal.
+/// Deep Swim and Blue Hour borrow their player surfaces from the two pebbles.
+/// The golden koi supplies the running-clock accent in both appearances.
 final class KoiPond {
     private init() {}
     static let bundle = Bundle(for: KoiPond.self)
@@ -1704,29 +1704,29 @@ final class KoiPond {
         })
     }
 
-    static let page = adaptive(0xCFDFD9, 0x102B31)
-    static let panel = adaptive(0xEFF4EE, 0x203A40)
-    static let foreground = adaptive(0x142D31, 0xEEF5ED)
-    static let detailSecondary = adaptive(0x415E60, 0xBCD0CD)
-    static let panelBorder = adaptive(0x54787B, 0x98B5B2)
-    static let deepGlass = adaptive(0x263B3E, 0x223235)
-    static let paleGlass = adaptive(0xEFE7D5, 0xDBD4C4)
-    static let blackSurfaceTop = adaptive(0x344746, 0x2E3C3E)
-    static let blackSurfaceBottom = adaptive(0x192A2C, 0x152527)
-    static let whiteSurfaceTop = adaptive(0xE9DFCA, 0xCFC8B8)
-    static let whiteSurfaceBottom = adaptive(0xFFF8E9, 0xE6DFCD)
-    static let blackForeground = adaptive(0xFFFBED, 0xFFFBEF)
-    static let whiteForeground = adaptive(0x29312E, 0x1D2B28)
+    static let page = adaptive(0xCFDFD9, 0x0D263D)
+    static let panel = adaptive(0xEFF4EE, 0x13283D)
+    static let foreground = adaptive(0x142D31, 0xEDF6FF)
+    static let detailSecondary = adaptive(0x415E60, 0xB9D1E2)
+    static let panelBorder = adaptive(0x54787B, 0x99B9D2)
+    static let deepGlass = adaptive(0x263B3E, 0x192C40)
+    static let paleGlass = adaptive(0xEFE7D5, 0xB5C8D8)
+    static let blackSurfaceTop = adaptive(0x344746, 0x233B51)
+    static let blackSurfaceBottom = adaptive(0x192A2C, 0x102031)
+    static let whiteSurfaceTop = adaptive(0xE9DFCA, 0xB8CAD9)
+    static let whiteSurfaceBottom = adaptive(0xFFF8E9, 0xD9E6F0)
+    static let blackForeground = adaptive(0xFFFBED, 0xEEF7FF)
+    static let whiteForeground = adaptive(0x29312E, 0x132635)
     static let blackAccent = adaptive(0xF6D39B, 0xECD0A2)
     static let whiteAccent = adaptive(0x6B4921, 0x5C381B)
-    static let blackSecondary = adaptive(0xD0E0DB, 0xC7D9D4)
-    static let whiteSecondary = adaptive(0x495853, 0x394A47)
-    static let action = adaptive(0x215F63, 0x24595E)
-    static let selection = adaptive(0x1B5D64, 0xADDFD8)
+    static let blackSecondary = adaptive(0xD0E0DB, 0xC0D6E8)
+    static let whiteSecondary = adaptive(0x495853, 0x354858)
+    static let action = adaptive(0x215F63, 0x233F5A)
+    static let selection = adaptive(0x1B5D64, 0xB7E2FE)
     static let conditional = adaptive(0x934834, 0xF2B89A)
-    static let chatBubble = adaptive(0xDCE8DF, 0x2D484A)
-    static let keyline = adaptive(0xFFFFF2, 0x142B2E)
-    static let idle = adaptive(0xC3D6CE, 0x3E595B)
+    static let chatBubble = adaptive(0xDCE8DF, 0x29445F)
+    static let keyline = adaptive(0xFFFFF2, 0x10283D)
+    static let idle = adaptive(0xC3D6CE, 0x3B556F)
     static let turnOutline = adaptive(0x8E5D24, 0xE6BE7E)
     static let turnGlow = adaptive(0xDAA453, 0xD8A65D)
 }
@@ -2069,6 +2069,12 @@ extension SurroundTheme {
 
     /// Whether the scene includes decorative artwork behind its surfaces.
     var showsSceneArt: Bool { hasScene && self != .flowingInkJadePlain && self != .flowingInkPlain }
+
+    /// Even in daylight the pond is dark. Use its night lettering and halo
+    /// only where words sit directly over water, leaving cards and bars alone.
+    func sceneTextScheme(in scheme: ColorScheme) -> ColorScheme {
+        self == .koiPond ? .dark : scheme
+    }
 
     /// Whether a screen that wears the theme draws its own large title over
     /// the scene art, from iOS 26 (`ThemeSceneNavigationTitle`). Where the
@@ -4687,6 +4693,33 @@ extension View {
 }
 
 // MARK: - Scene
+
+/// Text set on a theme's scene rather than on a card: a thin halo in the
+/// page color edges the glyphs, and a feathered patch of it, sized to the
+/// words, quiets the art just behind them. It keeps text readable over the
+/// scene's brightest and darkest details without hiding the art. Plain
+/// pages need neither.
+struct HomeSceneLegibility: ViewModifier {
+    @Environment(\.surroundTheme) private var theme
+
+    func body(content: Content) -> some View {
+        if theme.showsSceneArt {
+            content
+                .shadow(color: theme.pageBackground.opacity(0.9), radius: 1)
+                .background {
+                    Capsule()
+                        .fill(theme.pageBackground.opacity(0.65))
+                        .padding(-8)
+                        .blur(radius: 10)
+                }
+                .transformEnvironment(\.colorScheme) { scheme in
+                    scheme = theme.sceneTextScheme(in: scheme)
+                }
+        } else {
+            content
+        }
+    }
+}
 
 /// Scene art behind bare system status text sometimes needs a narrow
 /// contrast margin. Read the owning window's actual status frame: there is no

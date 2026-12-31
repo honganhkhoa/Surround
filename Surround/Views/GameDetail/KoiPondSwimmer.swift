@@ -43,25 +43,47 @@ enum KoiPondSwimmer {
 
     /// The pond is behind the native controls, boards and shoreline. Their
     /// painted shapes determine which parts of a passing fish remain visible.
-    static func draw(in context: GraphicsContext, route: KoiPondSwimRoute, at elapsed: TimeInterval) {
+    static func draw(in context: GraphicsContext, route: KoiPondSwimRoute, at elapsed: TimeInterval,
+                     glass: [CGRect] = [], silhouette: Color = .clear) {
         guard route.isPresent(at: elapsed) else { return }
         let pose = route.pose(at: elapsed)
         guard route.visibleWater.insetBy(dx: -pose.length, dy: -pose.length).contains(pose.center) else { return }
 
         var water = context
         water.clip(to: Path(route.visibleWater))
-        draw(in: water, asset: route.assetName, center: pose.center, length: pose.length,
-             heading: pose.heading, tailPhase: pose.beat, amplitude: pose.tailAmplitude,
-             bend: pose.bend, opacity: route.opacity)
+        func paint(in layer: GraphicsContext, tint: Color? = nil) {
+            draw(in: layer, asset: route.assetName, center: pose.center, length: pose.length,
+                 heading: pose.heading, tailPhase: pose.beat, amplitude: pose.tailAmplitude,
+                 bend: pose.bend, opacity: route.opacity, tint: tint)
+        }
+        // A route can cross any pane. Clip the *same* stroke on both sides
+        // of the cut, so the nose can lose its markings before the tail.
+        let extent = route.bounds(for: pose).insetBy(dx: -1, dy: -1)
+        var panes = Path()
+        for face in glass where face.intersects(extent) {
+            if face.contains(extent) {
+                paint(in: water, tint: silhouette)
+                return
+            }
+            panes.addRect(face)
+        }
+        if !panes.isEmpty {
+            var deep = water
+            deep.clip(to: panes)
+            paint(in: deep, tint: silhouette)
+            water.clip(to: panes, options: .inverse)
+        }
+        paint(in: water)
     }
 
     /// Heading is in canvas radians (right = 0, down = π/2). Bend is the
     /// signed steering displacement at the tip, as a fraction of body length.
     static func draw(in context: GraphicsContext, asset: String, center: CGPoint,
                      length: CGFloat, heading: Double, tailPhase: Double,
-                     amplitude: CGFloat = 1, bend: CGFloat = 0, opacity: Double = 1) {
+                     amplitude: CGFloat = 1, bend: CGFloat = 0, opacity: Double = 1, tint: Color? = nil) {
         guard length > 0, opacity > 0 else { return }
-        let image = context.resolve(Image(decorative: asset + "Swim", bundle: KoiPond.bundle))
+        var image = context.resolve(Image(decorative: asset + "Swim", bundle: KoiPond.bundle))
+        if let tint { image.shading = .color(tint) }
         guard image.size.height > 0, image.size.width > 0 else { return }
         // Each neutral portrait shares a centered 180 × 255 canvas, with 250
         // source pixels per body length. Its photographed head points straight up.

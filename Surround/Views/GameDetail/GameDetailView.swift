@@ -48,6 +48,7 @@ struct GameDetailView: View {
     private var gameThemeID = SurroundTheme.standard.rawValue
     @State private var flowingInkCycleRevision = 0
     @StateObject private var koiPondVisit = KoiPondSwimSession()
+    @State private var moonlight: KoiPondMoonlight?
 
     @Binding var currentGame: Game?
     /// Back clears the game as the slide-out begins. The screen keeps drawing
@@ -1150,7 +1151,7 @@ struct GameDetailView: View {
                                                                    divided: SingleGameView.activeDivision(in: geometry) != nil,
                                                                    hidesChatBoard: interaction.isChatVisible && !showsCompactChatBoard),
                                          boardIsHidden: layout?.showsBoard == false,
-                                         swimSession: SurroundUITestContract.freezesKoiPond ? nil : koiPondVisit,
+                                         swimSession: koiPondVisit, freezesSchool: SurroundUITestContract.freezesKoiPond,
                                          gameID: currentGame.ID)
                         }
                     }
@@ -1322,6 +1323,8 @@ struct GameDetailView: View {
                 exitZenMode: exitZenMode,
                 restoresChatPanel: restoresChatPanel
             ))
+            .onPreferenceChange(KoiPondMoonlightKey.self) { moonlight = $0 }
+            .environment(\.koiPondMoonlight, theme == .koiPond && colorScheme == .dark ? moonlight : nil)
             // Games use the whole window; the native sidebar overlays it.
             .appTabBarHidden(true)
             // Content and toolbar items (header chips and their details, the
@@ -2313,14 +2316,15 @@ private struct GameToolbarLayout: ViewModifier {
 
 /// Our own chrome where a hidden navigation bar leaves its corner: Exit Zen,
 /// the Zen circle and its countdown, and the Duo sidebar button.
-struct GameChromeButtonSurface<SurfaceShape: Shape>: ViewModifier {
+struct GameChromeButtonSurface<SurfaceShape: InsettableShape>: ViewModifier {
     var shape: SurfaceShape
 
     func body(content: Content) -> some View {
+        let lit = content.background { KoiPondSheen(shape: shape) }
         if #available(iOS 26.0, macCatalyst 26.0, *) {
-            content.glassEffect(.regular.interactive(), in: shape)
+            lit.glassEffect(.regular.interactive(), in: shape)
         } else {
-            content.background(.regularMaterial, in: shape)
+            lit.background(.regularMaterial, in: shape)
         }
     }
 }

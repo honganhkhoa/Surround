@@ -1451,6 +1451,8 @@ struct BoardAppearance: Equatable {
     var gridLineScale: CGFloat = 1
     /// Detailed grid treatment; intersections stay on the same grid.
     var gridStyle: BoardGridStyle = .straight
+    /// Light or shadow on the far wall of an incised line.
+    var gridLipColor: Color? = nil
     var gridStitchColor: Color = .clear
     /// Rendered stones for detailed sizes; the palettes still draw small
     /// boards, widgets and markers.

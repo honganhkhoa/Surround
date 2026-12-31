@@ -264,13 +264,13 @@ struct Goban: View {
                     ).equatable()
                 }
                 if appearance.gridStyle == .incised {
-                    // The far wall of a knife-cut groove catches the light.
-                    // Its dark core and hoshi use the exact native paths below.
+                    // A wood cut catches light and an etching in glass casts a shadow.
+                    // The core and hoshi use the exact native paths below.
                     Canvas { context, _ in
                         guard usesDetailedStoneRendering(at: size) else { return }
                         let grid = EngravedGridGeometry(width: width, height: height, cellSize: size)
                         let offset = min(0.8, size * 0.024)
-                        let lip = appearance.boardDepth?.highlight ?? .white
+                        let lip = appearance.gridLipColor ?? appearance.boardDepth?.highlight ?? .white
                         context.translateBy(x: offset, y: offset)
                         context.stroke(grid.innerPath, with: .color(lip), lineWidth: 0.72 * appearance.gridLineScale)
                         context.stroke(grid.outlinePath, with: .color(lip), lineWidth: appearance.gridLineScale)
@@ -1087,6 +1087,9 @@ private struct ImageStoneCanvas: View, Equatable {
     var lanternGrid: EngravedGridGeometry?
     var blackPalette: StonePalette
     var whitePalette: StonePalette
+    #if MAIN_APP || TESTING
+    var moonlight: KoiPondMoonlight?
+    #endif
     // The raised profile is capped at a 3 pt blur and 3 pt offset; allow
     // three blur radii beyond that offset, including edge intersections.
     private var overhang: CGFloat { shadowStyle == .contact ? 6 : 12 }
@@ -1196,6 +1199,9 @@ private struct ImageStoneCanvas: View, Equatable {
                 if !stone.isRemoved {
                     shading.draw(in: stoneContext, rect: stone.rect, color: stone.color,
                                  cellSize: cellSize, lightDirection: lightDirection, outline: images.outline)
+                    #if MAIN_APP || TESTING
+                    moonlight?.drawStoneTint(in: stoneContext, rect: stone.rect, color: stone.color)
+                    #endif
                 }
                 if let contour = images.fiberContour(stone.color, variant: stone.variant) {
                     // Eight stable tuft patterns per artwork keep a dense
@@ -1347,6 +1353,9 @@ private struct ImageStoneCanvas: View, Equatable {
 struct Stones: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.boardAppearance) private var appearance
+    #if MAIN_APP || TESTING
+    @Environment(\.koiPondMoonlight) private var moonlight
+    #endif
     @ObservedObject var boardPosition: BoardPosition
     var variation: Variation?
     var geometry: GeometryProxy
@@ -1354,6 +1363,7 @@ struct Stones: View {
     var indicators: BoardIndicatorPlan
     /// Whether the position's score estimate is drawn (`BoardView.showsEstimate`).
     var showsEstimate = true
+    var surfaceIsInScene = false
 
     var body: some View {
         let width = boardPosition.width
@@ -1482,6 +1492,22 @@ struct Stones: View {
         let edge = { (palette: StonePalette) in
             drawsPaths ? (drawsShadow ? palette.rim : palette.outline) ?? .clear : .clear
         }
+        var canvas = ImageStoneCanvas(stones: imageStones, images: stoneImages, cellSize: size,
+                                      lightDirection: appearance.stoneLightDirection,
+                                      shadowStyle: appearance.imageStoneShadow,
+                                      shading: appearance.imageStoneShading,
+                                      hasIvoryPaperBacking: appearance.hasIvoryPaperBacking,
+                                      lanternGrid: appearance.gridStyle == .satinBrass
+                                          ? EngravedGridGeometry(width: width, height: height, cellSize: size) : nil,
+                                      blackPalette: black, whitePalette: white)
+        #if MAIN_APP || TESTING
+        if surfaceIsInScene, appearance.waterGlass != nil, !imageStones.isEmpty, let moonlight {
+            // The pixel-rounded stone grid is centered inside the coordinate margins.
+            let frame = geometry.frame(in: .global)
+            canvas.moonlight = moonlight.local(to: frame.insetBy(
+                dx: (frame.width - size * CGFloat(width)) / 2, dy: (frame.height - size * CGFloat(height)) / 2))
+        }
+        #endif
         return ZStack {
             ForEach(whitePaths.indices, id: \.self) { index in
                 Path(whitePaths[index]).fill(fill(white))
@@ -1498,15 +1524,7 @@ struct Stones: View {
             // for themes with image stones; the choice follows the theme, not
             // the cell size, so a resizing board never mounts or removes it.
             if appearance.stoneImages != nil {
-                ImageStoneCanvas(stones: imageStones, images: stoneImages, cellSize: size,
-                                 lightDirection: appearance.stoneLightDirection,
-                                 shadowStyle: appearance.imageStoneShadow,
-                                 shading: appearance.imageStoneShading,
-                                 hasIvoryPaperBacking: appearance.hasIvoryPaperBacking,
-                                 lanternGrid: appearance.gridStyle == .satinBrass
-                                     ? EngravedGridGeometry(width: width, height: height, cellSize: size) : nil,
-                                 blackPalette: black, whitePalette: white)
-                .equatable()
+                canvas.equatable()
             }
             
             if boardPosition.removedStones != nil {
@@ -2107,7 +2125,8 @@ struct BoardView: View {
                     variation: variation,
                     geometry: boardGeometry,
                     indicators: indicators,
-                    showsEstimate: showsEstimate
+                    showsEstimate: showsEstimate,
+                    surfaceIsInScene: surfaceIsInScene
                 )
                 BoardMarkupOverlay(
                     boardPosition: displayedPosition,

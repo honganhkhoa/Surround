@@ -65,7 +65,7 @@ private struct GameActionControlsLayout: Layout {
     }
 }
 
-private struct GameControlGlass<Surface: Shape>: ViewModifier {
+private struct GameControlGlass<Surface: InsettableShape>: ViewModifier {
     var shape: Surface
     var interactive = true
     var prominent = false
@@ -83,6 +83,9 @@ private struct GameControlGlass<Surface: Shape>: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
+        let lit = content.background {
+            if theme == .koiPond && !disabled { KoiPondSheen(shape: shape) }
+        }
         if theme == .festivalDeck {
             let side: StoneColor = prominent ? .black : .white
             content
@@ -108,18 +111,18 @@ private struct GameControlGlass<Surface: Shape>: ViewModifier {
             content.background(prominent ? prominentFill : Color(uiColor: .secondarySystemGroupedBackground), in: shape)
         } else if #available(iOS 26, *) {
             if prominent {
-                content.glassEffect(.regular.tint(disabled ? prominentFill : (theme.actionGlassTint ?? prominentFill))
+                lit.glassEffect(.regular.tint(disabled ? prominentFill : (theme.actionGlassTint ?? prominentFill))
                     .interactive(interactive && !disabled), in: shape)
             } else {
                 // Scene decorations can pass beneath More. Give its ink
                 // a stable surface that follows the current appearance.
-                content.glassEffect((theme == .nightGarden || theme == .christmasKeepsakes || theme == .sakuraStream || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb || theme == .summitMist || theme == .dahliaNursery
+                lit.glassEffect((theme == .nightGarden || theme == .christmasKeepsakes || theme == .sakuraStream || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb || theme == .summitMist || theme == .dahliaNursery
                     ? Glass.regular.tint(theme.panel.opacity(0.9)) : .clear)
                     .interactive(interactive), in: shape)
             }
         } else if prominent {
             if theme.usesLightSceneSurfaces && !disabled {
-                content.background {
+                lit.background {
                     shape.fill(.regularMaterial)
                         .overlay { shape.fill(prominentFill.opacity(0.92)) }
                 }
@@ -127,7 +130,7 @@ private struct GameControlGlass<Surface: Shape>: ViewModifier {
                 content.background(prominentFill, in: shape)
             }
         } else {
-            content.background(.thinMaterial, in: shape)
+            lit.background(.thinMaterial, in: shape)
         }
     }
 }

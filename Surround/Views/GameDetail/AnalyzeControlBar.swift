@@ -655,7 +655,10 @@ private struct MarkerToolMenu: View {
 private struct AnalyzeControlBarSurface: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .background { ChristmasKeepsakesSurfaceLighting() }
+            .background {
+                ChristmasKeepsakesSurfaceLighting()
+                KoiPondSheen(shape: Rectangle())
+            }
             .background(GameDetailAppearance.panel, ignoresSafeAreaEdges: [])
             .overlay {
                 Rectangle().stroke(GameDetailAppearance.panelBorder, lineWidth: 0.5)
