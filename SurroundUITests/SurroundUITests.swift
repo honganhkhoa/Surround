@@ -7424,25 +7424,25 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             UIDevice.current.userInterfaceIdiom == .phone,
             "Full Home game cards require the regular-width iPad or Mac layout."
         )
-        let arguments = homeConditionalLaunchArguments + [SurroundUITestContract.homeBoardAlignmentLaunchArgument]
+        var arguments = homeConditionalLaunchArguments + [SurroundUITestContract.homeBoardAlignmentLaunchArgument]
         #if targetEnvironment(macCatalyst)
-        // Keep both rows visible together for the alignment measurements.
-        let app = launchMac(arguments, size: CGSize(width: 1440, height: 840))
-        #else
-        let app = launchApp(additionalLaunchArguments: arguments, orientation: .landscapeRight)
+        // Request room for both rows. macOS can limit the height to the visible desktop.
+        arguments += [SurroundUITestContract.catalystWindowSizeLaunchArgument, "1440x840"]
         #endif
+        let app = launchApp(additionalLaunchArguments: arguments, orientation: .landscapeRight)
 
         let topPlanGameID = SurroundUITestContract.screenshotPrimaryGameID
         let bottomPlanGameID =
             SurroundUITestContract.homeHistoryRetryFixtureGameID
         let noPlanGameID =
             SurroundUITestContract.conditionalMovesFixtureGameID
-        let topBoard = elementAfterScrolling(
-            SurroundUITestContract.AccessibilityID.homeGame(topPlanGameID),
-            in: app,
-            matching: .button
-        )
-        #if !targetEnvironment(macCatalyst)
+        let topBoardID = SurroundUITestContract.AccessibilityID.homeGame(topPlanGameID)
+        #if targetEnvironment(macCatalyst)
+        // Wait for sizing to finish before checking the actual board and button frames.
+        element(SurroundUITestContract.AccessibilityID.catalystWindowGeometry, in: app)
+        let topBoard = element(topBoardID, in: app, matching: .button)
+        #else
+        let topBoard = elementAfterScrolling(topBoardID, in: app, matching: .button)
         scrollIntoTappableArea(topBoard, in: app)
         #endif
         let bottomBoard = element(
