@@ -111,15 +111,35 @@ final class StackRouter: ObservableObject {
 
     /// Move only the root conversation's compact presentation across a layout
     /// edge. Covering destinations remain full-width with unchanged history.
+    /// An edge older than All messages' open brings no conversation over the
+    /// inbox that it opened (`openInbox(by:)`).
     func showMessagesColumns(_ usesColumns: Bool, peer: OGSUser?) {
         if usesColumns {
             if case .messagesConversation = path.first { path.removeFirst() }
-        } else if let peer, peer.id > 0 {
+        } else if !inboxIsOpening, let peer, peer.id > 0 {
             users[peer.id] = peer
             if case .messagesConversation = path.first { return }
             path.insert(.messagesConversation(peer.id), at: 0)
         }
     }
+
+    /// The window opened Messages' inbox while another tab was in front, no
+    /// tab was chosen since, and Messages has not been in front yet, or only
+    /// for a moment.
+    private(set) var inboxIsOpening = false
+
+    /// The window opens Messages' inbox, for All messages: every screen over
+    /// it goes. A window that became narrow behind another tab tells Messages
+    /// so only as Messages' own tab comes to the front, which would bring the
+    /// conversation that stood beside the inbox over it.
+    func openInbox(by _: PageWriter) {
+        inboxIsOpening = !isActive
+        reset(preserving: nil)
+    }
+
+    /// Messages has been in front, or a tab was chosen before it was: from
+    /// now on a layout edge brings the conversation again.
+    func inboxOpenEnds() { inboxIsOpening = false }
 
     /// The routes over the stack's root. A screen pushed as a view
     /// (`AppNavigationLink`, `appNavigationDestination`) is not among them.
@@ -181,6 +201,12 @@ final class StackRouter: ObservableObject {
     func setActive(_ active: Bool) {
         guard isActive != active else { return }
         isActive = active
+        // Messages has heard by now of a layout change that waited for its
+        // tab (iOS 18.6 to 27.2); the moment more is for one that is late.
+        // From then on a window becomes narrow in front of the person.
+        if active, inboxIsOpening {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.inboxOpenEnds() }
+        }
     }
 
     /// The views on screen that draw this stack, each with whether its tab
@@ -244,6 +270,7 @@ final class StackRouter: ObservableObject {
         updateScreensHideTabBar()
         hidTabBarWhileSelected = false
         followsSelectedTab = false
+        inboxOpenEnds()
     }
 
     /// Whether the screen for `route` is on top: nothing is pushed above it and

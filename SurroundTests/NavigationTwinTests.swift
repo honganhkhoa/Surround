@@ -214,6 +214,60 @@ final class NavigationTwinTests: XCTestCase {
         XCTAssertEqual(probe.loads(of: 90_024), 2)
     }
 
+    /// All messages shows the inbox, also where the window became narrow
+    /// behind another tab. Messages hears of that only as its tab is shown,
+    /// just before its stack is on screen, and brings no conversation over
+    /// the inbox; the test has it hear just after too, which no run showed.
+    /// The conversation beside the inbox still comes over it in a window that
+    /// becomes narrow with Messages in front, and as the person chooses
+    /// Messages after it did behind another tab, also where All messages was
+    /// overtaken by another open.
+    @MainActor
+    func testAllMessagesShowsTheInboxInAWindowThatBecameNarrow() {
+        let peer = OGSUser(username: "Peer", id: 5)
+        for hearsFirst in [true, false] {
+            let probe = NavigationProbe(), host = UUID()
+            let messages = probe.window.stack(for: .privateMessages)
+            probe.select(.privateMessages)
+            probe.tabAppears(.privateMessages, drawnBy: host)
+            messages.showMessagesColumns(true, peer: peer)
+            probe.leavesFor(.home, from: .privateMessages, drawnBy: host)
+
+            probe.window.openMessagesInbox()
+            if hearsFirst { messages.showMessagesColumns(false, peer: peer) }
+            probe.tabAppears(.privateMessages, drawnBy: host)
+            if !hearsFirst { messages.showMessagesColumns(false, peer: peer) }
+            XCTAssertEqual(probe.shows(.privateMessages), .root, "All messages shows the inbox")
+
+            let inFront = expectation(description: "Messages has been in front for a moment")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { inFront.fulfill() }
+            wait(for: [inFront], timeout: 10)
+            XCTAssertEqual(probe.shows(.privateMessages), .root, "The inbox stays")
+            for choosesAllMessages in [false, true] {
+                if choosesAllMessages { probe.window.openMessagesInbox() }
+                messages.showMessagesColumns(true, peer: peer)
+                messages.showMessagesColumns(false, peer: peer)
+                XCTAssertEqual(probe.shows(.privateMessages), .screen(.messagesConversation(peer.id)),
+                               "The window became narrow with Messages in front, All messages chosen there: \(choosesAllMessages)")
+            }
+
+            // The in-game control's game has sent Messages back to its root
+            // in the meantime, or a link overtook All messages before
+            // Messages was on screen.
+            for before in ["nothing", "a game", "All messages and a link"] {
+                messages.showMessagesColumns(true, peer: peer)
+                probe.leavesFor(.home, from: .privateMessages, drawnBy: host)
+                if before == "a game" { probe.chip(to: 90_025) }
+                if before == "All messages and a link" { probe.window.openMessagesInbox(); probe.link(to: 90_026) }
+                probe.select(.privateMessages)
+                messages.showMessagesColumns(false, peer: peer)
+                probe.tabAppears(.privateMessages, drawnBy: host)
+                XCTAssertEqual(probe.shows(.privateMessages), .screen(.messagesConversation(peer.id)),
+                               "The person chose Messages after \(before)")
+            }
+        }
+    }
+
     /// A link's game is loaded once, though its window closes while it loads
     /// and comes back with new views: the load is the page's, which Home's
     /// stack keeps as it starts over. It used to be a task of Home's view,

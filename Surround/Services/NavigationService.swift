@@ -179,7 +179,8 @@ struct GameLoader {
     }
 }
 
-/// Who puts a game on a stack, and answers its page's load: only the window.
+/// Who puts a game on a stack, answers its page's load, or opens Messages'
+/// inbox: only the window.
 /// `window`, the app's one value, can be named in this file alone, so a view
 /// that tried would not compile (`StackRouter.put(_:showsCarousel:at:_:by:)`).
 struct PageWriter {
@@ -831,7 +832,7 @@ class NavigationService: ObservableObject {
         case .messagesInbox:
             closeTrackedPresentations()
             select(.privateMessages)
-            stack(for: .privateMessages).reset(preserving: nil)
+            stack(for: .privateMessages).openInbox(by: .window)
         }
         for (tab, keepsGame) in tabsAnOpenResets(open) {
             stack(for: tab).reset(preserving: keepsGame ? Self.gameRoute(of: tab) : nil)
@@ -900,7 +901,11 @@ class NavigationService: ObservableObject {
     /// Selects `tab`: the one way to choose the window's tab, for the person
     /// and for every open. Nothing is published when it is selected already.
     func select(_ tab: RootView) {
-        if rootView != tab { rootView = tab }
+        guard rootView != tab else { return }
+        // Whatever chose this tab came after All messages, if that was
+        // still under way.
+        stack(for: .privateMessages).inboxOpenEnds()
+        rootView = tab
     }
 
     /// The selected tab, for the tab bar, the sidebar and the menu, which
