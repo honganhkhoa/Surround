@@ -578,7 +578,14 @@ final class SurroundThemeTests: XCTestCase {
             let pond = KoiPondScene(scheme: .light, boards: [board], gameArea: layout.water,
                                     controlReservations: layout.panels, swimSession: session, gameID: .OGS(26268404))
                 .frame(width: window.width, height: window.height)
+            #if targetEnvironment(macCatalyst)
+            // Repeated ImageRenderer.cgImage snapshots can change the water's
+            // RGB channels by up to two levels with the clock still paused.
+            // Compare exact pixels in a fresh, cleared buffer each time.
+            return try nativeMaterialPixelsUsingDirectContext(pond, scale: 1).pixels
+            #else
             return try nativeMaterialPixels(pond, scale: 1).pixels
+            #endif
         }
         let initial = try pixels(zen: false)
         // Pause the actual scene clock at a nonzero instant, as Reduce Motion does.
