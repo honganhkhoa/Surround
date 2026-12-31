@@ -1918,7 +1918,7 @@ struct StackHost<Content: View>: View {
         #if targetEnvironment(macCatalyst)
         case .macDemo:
             if let demo = nav.demoGames.presentation {
-                DemoGameView(presentation: demo) { navigation.remove(.macDemo) }
+                MacDemoRouteScreen(navigation: navigation, presentation: demo)
             }
         #endif
         case .playerHistory(let playerID, let opponentID):
@@ -1958,6 +1958,19 @@ struct StackHost<Content: View>: View {
         }
     }
 }
+
+#if targetEnvironment(macCatalyst)
+/// Keep the dismissal closure out of the stack's destination builder,
+/// just as for the challenge form below.
+private struct MacDemoRouteScreen: View {
+    let navigation: StackRouter
+    let presentation: DemoGamePresentation
+
+    var body: some View {
+        DemoGameView(presentation: presentation) { navigation.remove(.macDemo) }
+    }
+}
+#endif
 
 /// A challenge's form as a route's page. SwiftUI calls
 /// `StackHost.destination(for:)` each time it draws the pages again

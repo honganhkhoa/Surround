@@ -429,6 +429,7 @@
 		BC6E33F4260C388F008A59F7 /* WelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC6E33F3260C388F008A59F7 /* WelcomeView.swift */; };
 		BC70594D25FEFAD500AC4DE9 /* StoreKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BC70594C25FEFAD500AC4DE9 /* StoreKit.framework */; };
 		BC70596225FF00F400AC4DE9 /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC70596125FF00F400AC4DE9 /* AboutView.swift */; };
+		AC7639A91FB048FF93FF63E2 /* MacHelp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A044F53BFDDD4D36816AD61F /* MacHelp.swift */; };
 		BC70596A25FF209300AC4DE9 /* SupporterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC70596925FF209300AC4DE9 /* SupporterView.swift */; };
 		BC7407DB25493B71001D5581 /* SurroundService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7407DA25493B71001D5581 /* SurroundService.swift */; };
 		BC8346B3A100495EB9BAA832 /* GameControlState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FB7716AFD83430980B45D64 /* GameControlState.swift */; };
@@ -1006,6 +1007,7 @@
 		BC6E33F3260C388F008A59F7 /* WelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomeView.swift; sourceTree = "<group>"; };
 		BC70594C25FEFAD500AC4DE9 /* StoreKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = StoreKit.framework; path = System/Library/Frameworks/StoreKit.framework; sourceTree = SDKROOT; };
 		BC70596125FF00F400AC4DE9 /* AboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
+		A044F53BFDDD4D36816AD61F /* MacHelp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacHelp.swift; sourceTree = "<group>"; };
 		BC70596925FF209300AC4DE9 /* SupporterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupporterView.swift; sourceTree = "<group>"; };
 		BC7407DA25493B71001D5581 /* SurroundService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SurroundService.swift; sourceTree = "<group>"; };
 		BC8CE87E2657B1B100E4BE1A /* GameTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameTests.swift; sourceTree = "<group>"; };
@@ -1462,6 +1464,7 @@
 				07613D00CC3F4C05A355028B /* MessagesFoldLayout.swift */,
 				83D77B1E20E44D38A49C6FC9 /* MessagesPlayerSearchTask.swift */,
 				BC70596125FF00F400AC4DE9 /* AboutView.swift */,
+				A044F53BFDDD4D36816AD61F /* MacHelp.swift */,
 				BC70596925FF209300AC4DE9 /* SupporterView.swift */,
 				BC6E33F3260C388F008A59F7 /* WelcomeView.swift */,
 				BC511BC72C3CE61E00DDA256 /* View+apply.swift */,
@@ -2213,6 +2216,7 @@
 				BC0F1C4D2526EF6700E3E66B /* OGSChallenge.swift in Sources */,
 				BC5EEC29259D851B00675761 /* Variation.swift in Sources */,
 				BC70596225FF00F400AC4DE9 /* AboutView.swift in Sources */,
+				AC7639A91FB048FF93FF63E2 /* MacHelp.swift in Sources */,
 				BC042B4824AB2DD10050B2D1 /* TimerView.swift in Sources */,
 				BCA4904224E3FCC1002F4336 /* ThirdPartyLoginView.swift in Sources */,
 				BCE530FE251DF65B00BF8E28 /* GameControlRow.swift in Sources */,

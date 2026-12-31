@@ -2188,9 +2188,10 @@ final class AppRouteTests: XCTestCase {
             throw XCTSkip("The source tree is not readable from this test run.")
         }
         let window = try String(contentsOf: app.appendingPathComponent("Views/MainView.swift"), encoding: .utf8)
-        XCTAssertNotNil(window.range(of: #"return WindowEnvironmentHost \{ tabNavigation\(in: \$0\) \}\s*\.modifier\(HomeSheets\(\)\)\s*\.modifier\(ActivitySheetPresenter\(\)\)"#,
-                                     options: .regularExpression),
-                        "The window shows Home's sheets, inside Activity's.")
+        let host = #"WindowEnvironmentHost \{ tabNavigation\(in: \$0\) \}\s*\.modifier\(nav\.windowCommandHost\)"#
+        let sheets = #"\s*\.modifier\(HomeSheets\(\)\)\s*\.modifier\(ActivitySheetPresenter\(\)\)"#
+        XCTAssertNotNil(window.range(of: host + sheets, options: .regularExpression),
+                        "The window shows Home's sheets outside the tab commands and inside Activity's.")
         for name in Set(RootView.allCases.flatMap(files)).sorted() {
             var text = try String(contentsOf: app.appendingPathComponent("Views/\(name).swift"), encoding: .utf8)
             if name == "HomeView",
