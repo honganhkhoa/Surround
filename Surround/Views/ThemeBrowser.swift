@@ -556,6 +556,7 @@ struct RestoreThemePurchases: View {
 struct AllThemesView: View {
     @Binding var selection: SurroundTheme
     @ObservedObject var store: SurroundService
+    var offersDemo = true
     @State private var page: SurroundTheme?
     @State private var showingSupporter = false
 
@@ -657,7 +658,7 @@ struct AllThemesView: View {
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.screenAllThemes)
         .appNavigationDestination(isPresented: Binding(get: { page != nil }, set: { if !$0 { page = nil } })) {
             if let page {
-                ThemePageView(theme: page, store: store)
+                ThemePageView(theme: page, store: store, offersDemo: offersDemo)
             }
         }
         .appNavigationDestination(isPresented: $showingSupporter) {

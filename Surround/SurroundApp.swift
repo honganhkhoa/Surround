@@ -137,6 +137,7 @@ struct SurroundApp: App {
         WindowGroup(id: MacSettingsWindow.id, for: UUID.self) { request in
             MacSettingsRoot(request: request.wrappedValue)
                 .frame(width: 640, height: 568)
+                .modifier(WholeAppThemeAppearance())
                 .modifier(FixtureColorScheme(colorScheme: Self.fixtureColorScheme))
         }
         .windowResizability(.contentSize)

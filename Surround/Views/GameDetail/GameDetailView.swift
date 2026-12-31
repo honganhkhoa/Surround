@@ -65,6 +65,19 @@ struct GameDetailView: View {
     var allowsActiveGamesCarousel = true
     
     @State var showSettings = false
+    #if targetEnvironment(macCatalyst)
+    @Environment(\.openWindow) private var openWindow
+    @State private var trialAfterOptions: DemoGamePresentation?
+    #endif
+
+    private func optionsDismissed() {
+        #if targetEnvironment(macCatalyst)
+        guard let demo = trialAfterOptions else { return }
+        trialAfterOptions = nil
+        guard ogs.superchatCover == nil, currentGame != nil else { return }
+        nav.openThemeTrial(demo, using: openWindow)
+        #endif
+    }
     /// The in-game control's popover: where it is open, and the window's
     /// Activity request it made.
     @State private var gameControlPopover = GameControlPopover()
@@ -1225,7 +1238,7 @@ struct GameDetailView: View {
         .overlay(alignment: .topTrailing) { zenExitOverlay(in: geometry) }
         .overlay(alignment: .topLeading) { duoSidebarButton }
         .overlay(alignment: .topTrailing) { duoBackButton(in: geometry) }
-        .sheet(isPresented: self.$showSettings) {
+        .sheet(isPresented: self.$showSettings, onDismiss: optionsDismissed) {
             AppNavigationStack {
                 ScrollView {
                     VStack {
@@ -1252,6 +1265,12 @@ struct GameDetailView: View {
                     }
                 }
             }
+            #if targetEnvironment(macCatalyst)
+            .environment(\.openMacDemo, { demo in
+                trialAfterOptions = demo
+                showSettings = false
+            })
+            #endif
             // Settings retain the app's accent even when legacy game bars
             // use the meadow foreground for their unbacked controls.
             .modifier(GameDetailLegacyTint(color: .accentColor))
@@ -1280,6 +1299,9 @@ struct GameDetailView: View {
             if newGame.ID != oldGame.ID {
                 chatSessions.deactivate(gameID: oldGame.ID, accountID: ogs.user?.id, on: chatPage)
                 selectedConditionalVariation = nil
+                #if targetEnvironment(macCatalyst)
+                trialAfterOptions = nil
+                #endif
                 showSettings = false
                 closeGameControlPopover()
                 if GameDetailDisplayReset.restoresDisplayDefaults(from: oldGame, to: newGame) {
@@ -1296,6 +1318,9 @@ struct GameDetailView: View {
         }
         .onChange(of: ogs.user?.id) { _, newAccountID in
             chatSessions.discardOtherAccounts(keeping: newAccountID)
+            #if targetEnvironment(macCatalyst)
+            trialAfterOptions = nil
+            #endif
             clearKeyboardVisibility()
             selectedConditionalVariation = nil
             festivalPlayViewport = nil

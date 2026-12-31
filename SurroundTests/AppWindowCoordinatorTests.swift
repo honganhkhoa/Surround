@@ -27,6 +27,23 @@ final class AppWindowCoordinatorTests: XCTestCase {
         }
     }
 
+    #if targetEnvironment(macCatalyst)
+    @MainActor
+    func testSettingsDemoNeedsAnotherSceneWhileTheRequestingWindowHasASheet() {
+        let main = NavigationService()
+        XCTAssertTrue(main.canShowDemoFromSettings)
+        main.home.showingNewGameView = true
+        XCTAssertFalse(main.canShowDemoFromSettings)
+        main.home.showingNewGameView = false
+        main.macStore = .themes
+        XCTAssertFalse(main.canShowDemoFromSettings)
+        main.macStore = nil
+        XCTAssertTrue(main.canShowDemoFromSettings)
+        XCTAssertFalse(NavigationService(windowRole: .settings).canShowDemoFromSettings)
+        XCTAssertFalse(NavigationService(gameWindow: .game(42)).canShowDemoFromSettings)
+    }
+    #endif
+
     @MainActor
     func testMainWindowActivationConsumesOnlyTheLatestSettingsActionOnce() throws {
         let activation = MainWindowActivation<() -> Void>()

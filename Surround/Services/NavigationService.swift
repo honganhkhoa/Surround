@@ -531,6 +531,14 @@ class NavigationService: ObservableObject {
             && !home.showingSupporterTiers && !home.showingNewGameView && !home.showingPreferredSettings && !home.showingSettings
     }
 
+    /// Settings has its own scene and can still start a demo while a
+    /// sheet in the requesting window covers its tab stack.
+    @MainActor
+    var canShowDemoFromSettings: Bool {
+        windowRole == .main && canPresentMacSheet && !isClearingTheWindow
+            && windowPresentations?.names.isEmpty != false && windowPresentations?.isMoving != true
+    }
+
     func showMacStore(_ page: MacStorePage) {
         guard canPresentMacSheet else { return }
         // In the same turn as the click, bring the sidebar and the

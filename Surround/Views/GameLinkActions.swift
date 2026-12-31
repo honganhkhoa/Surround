@@ -189,6 +189,7 @@ struct GameLinkReceiver: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .appReviewPresentationBlocked(presenter.showsField || invalid || replacement != nil)
             .onDrop(of: [.url, .plainText], isTargeted: $targeted, perform: receive)
             .task(id: drop.pending?.id) { [request = drop.pending] in
                 await readDrop(request)

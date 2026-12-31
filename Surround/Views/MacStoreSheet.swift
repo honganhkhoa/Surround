@@ -34,9 +34,27 @@ struct MacStoreCommands: Commands {
     }
 }
 
-/// One sheet per main window. A demo starts only once the sheet has
+extension NavigationService {
+    /// Only a main window has a tab stack that can host a trial. Preserve a
+    /// detached game (or a demo in another tab) and give the trial its own scene.
+    @MainActor
+    func openThemeTrial(_ demo: DemoGamePresentation, using openWindow: OpenWindowAction, separately: Bool = false) {
+        switch windowRole {
+        case .main where !separately && demoGames.presentation == nil:
+            demoGames.open(demo)
+        case .main, .game(.game):
+            let request = GameWindowRequest(demo: demo, id: demo.id, finish: {})
+            AppWindowCoordinator.shared.show(request, using: openWindow)
+        case .settings, .game(.demo):
+            break
+        }
+    }
+}
+
+/// One sheet per window. A demo starts only once the sheet has
 /// dismissed, so its board is immediately usable on the first click.
 struct MacStorePresentation: ViewModifier {
+    @Environment(\.openWindow) private var openWindow
     @EnvironmentObject private var nav: NavigationService
     @EnvironmentObject private var ogs: OGSService
     @EnvironmentObject private var store: SurroundService
@@ -48,6 +66,7 @@ struct MacStorePresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .appReviewPresentationBlocked(nav.macStore != nil || restoring || foundNothing || pendingDemo != nil)
             .focusedSceneValue(\.macStoreWindow, canOpen ? nav : nil)
             .focusedSceneValue(\.macRestoreRequest, canOpen && !store.processingTransaction
                                && !store.themePurchaseStates.values.contains(.buying) ? $restoring : nil)
@@ -85,8 +104,8 @@ struct MacStorePresentation: ViewModifier {
     private func finish() {
         guard let pendingDemo else { return }
         self.pendingDemo = nil
-        guard ogs.superchatCover == nil, !nav.returnToMacDemo(), nav.demoGames.presentation == nil else { return }
-        nav.demoGames.open(pendingDemo)
+        guard ogs.superchatCover == nil else { return }
+        nav.openThemeTrial(pendingDemo, using: openWindow)
     }
 }
 
@@ -107,7 +126,7 @@ struct MacStoreSheet: View {
             AppNavigationStack {
                 switch page {
                 case .themes:
-                    AllThemesView(selection: SurroundTheme.storedBinding($themeID), store: store)
+                    AllThemesView(selection: SurroundTheme.storedBinding($themeID), store: store, offersDemo: !fromDemo)
                 case .theme(let theme):
                     ThemePageView(theme: theme, store: store, offersDemo: !fromDemo)
                 case .support:

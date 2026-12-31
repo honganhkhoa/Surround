@@ -18,6 +18,7 @@ struct MacHelpPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .appReviewPresentationBlocked(page != nil)
             .focusedSceneValue(\.macHelpPage, ogs.superchatCover == nil ? $page : nil)
             .sheet(item: $page) { destination in
                 switch destination {

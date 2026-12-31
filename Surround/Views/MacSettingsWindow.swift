@@ -180,6 +180,10 @@ final class MacSettingsWindow {
             }
             switch destination {
             case .demo(let demo):
+                guard source.nav.canShowDemoFromSettings else {
+                    source.nav.openThemeTrial(demo, using: openWindow, separately: true)
+                    return
+                }
                 activate()
                 // Never replace a demo the user is already playing.
                 if !source.nav.returnToMacDemo(), source.nav.demoGames.presentation == nil {
