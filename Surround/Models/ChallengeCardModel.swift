@@ -188,8 +188,18 @@ struct ChallengeSession {
 @MainActor
 final class ChallengeRequest: ObservableObject {
     @Published private(set) var isPending = false
-    @Published var problem: GameSetupProblem?
+    @Published private var presentedProblem: GameSetupProblem?
     private var subscription: AnyCancellable?
+
+    var problem: GameSetupProblem? {
+        get { presentedProblem }
+        set {
+            // SwiftUI can dismiss the same alert again while updating its view.
+            // Check the current request, since the binding can still see the old alert.
+            guard newValue != nil || presentedProblem != nil else { return }
+            presentedProblem = newValue
+        }
+    }
 
     func perform<Reply>(
         using service: OGSService,

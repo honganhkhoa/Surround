@@ -91,6 +91,23 @@ final class OGSServiceIsolationTests: XCTestCase {
     }
 
     @MainActor
+    func testDismissingTheSameSettingProblemTwiceOnlyPublishesOnce() {
+        let request = ChallengeRequest()
+        request.problem = .setting(OGSService.PreferredSettingError.loading)
+        var changes = 0
+        let observer = request.objectWillChange.sink { changes += 1 }
+        defer { observer.cancel() }
+
+        request.problem = nil
+        XCTAssertNil(request.problem)
+        XCTAssertEqual(changes, 1)
+        request.problem = nil
+        XCTAssertEqual(changes, 1)
+        request.problem = .challenge
+        XCTAssertEqual(changes, 2, "A later problem still presents its alert.")
+    }
+
+    @MainActor
     func testChallengeCardRecoversFromImmediateRefusalOrEmptyReplyWithoutResending() async throws {
         let (service, _) = try signedInForSettings()
         let request = ChallengeRequest()
