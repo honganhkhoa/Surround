@@ -199,8 +199,12 @@
 		AC094B751A2146E99D72BD53 /* GameDetailZenChromeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D8078A24FC940AF945A55C9 /* GameDetailZenChromeUITests.swift */; };
 		AC2611250000000000000002 /* KoiPondScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2611250000000000000001 /* KoiPondScene.swift */; };
 		AC2612300000000000000002 /* KoiPondLight.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2612300000000000000001 /* KoiPondLight.swift */; };
+		AC2612310000000000000012 /* StudioRoom.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2612310000000000000011 /* StudioRoom.swift */; };
+		AC2612310000000000000022 /* StudioStones.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2612310000000000000021 /* StudioStones.swift */; };
 		AC2611250000000000000003 /* KoiPondScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2611250000000000000001 /* KoiPondScene.swift */; };
 		AC2612300000000000000003 /* KoiPondLight.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2612300000000000000001 /* KoiPondLight.swift */; };
+		AC2612310000000000000013 /* StudioRoom.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2612310000000000000011 /* StudioRoom.swift */; };
+		AC2612310000000000000023 /* StudioStones.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2612310000000000000021 /* StudioStones.swift */; };
 		AC2611250000000000000012 /* KoiPondSwimming.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2611250000000000000011 /* KoiPondSwimming.swift */; };
 		AC2611250000000000000013 /* KoiPondSwimming.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2611250000000000000011 /* KoiPondSwimming.swift */; };
 		AC2611250000000000000022 /* KoiPondSwimmer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2611250000000000000021 /* KoiPondSwimmer.swift */; };
@@ -822,6 +826,8 @@
 		AB0A00072026110900000007 /* AppAnnouncer+System.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppAnnouncer+System.swift"; sourceTree = "<group>"; };
 		AC2611250000000000000001 /* KoiPondScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KoiPondScene.swift; sourceTree = "<group>"; };
 		AC2612300000000000000001 /* KoiPondLight.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KoiPondLight.swift; sourceTree = "<group>"; };
+		AC2612310000000000000011 /* StudioRoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioRoom.swift; sourceTree = "<group>"; };
+		AC2612310000000000000021 /* StudioStones.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioStones.swift; sourceTree = "<group>"; };
 		AC2611250000000000000011 /* KoiPondSwimming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KoiPondSwimming.swift; sourceTree = "<group>"; };
 		AC2611250000000000000021 /* KoiPondSwimmer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KoiPondSwimmer.swift; sourceTree = "<group>"; };
 		AC7100022026110900000002 /* ActivityModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityModel.swift; sourceTree = "<group>"; };
@@ -1576,6 +1582,8 @@
 				DA2612020000000000000011 /* DahliaNurseryControls.swift */,
 				AC2611250000000000000001 /* KoiPondScene.swift */,
 				AC2612300000000000000001 /* KoiPondLight.swift */,
+				AC2612310000000000000011 /* StudioRoom.swift */,
+				AC2612310000000000000021 /* StudioStones.swift */,
 				AC2611250000000000000011 /* KoiPondSwimming.swift */,
 				AC2611250000000000000021 /* KoiPondSwimmer.swift */,
 				1C70DA827D5C4B4FA1029CF7 /* GameDetailClockState.swift */,
@@ -2033,6 +2041,8 @@
 				EF2611250000B00000000003 /* KoiPondBoard.swift in Sources */,
 				AC2611250000000000000003 /* KoiPondScene.swift in Sources */,
 				AC2612300000000000000003 /* KoiPondLight.swift in Sources */,
+				AC2612310000000000000013 /* StudioRoom.swift in Sources */,
+				AC2612310000000000000023 /* StudioStones.swift in Sources */,
 				AC2611250000000000000013 /* KoiPondSwimming.swift in Sources */,
 				AC2611250000000000000023 /* KoiPondSwimmer.swift in Sources */,
 				9E9D055A19B544A88B5DDE1D /* GameDetailClockState.swift in Sources */,
@@ -2302,6 +2312,8 @@
 				EF2611250000B00000000002 /* KoiPondBoard.swift in Sources */,
 				AC2611250000000000000002 /* KoiPondScene.swift in Sources */,
 				AC2612300000000000000002 /* KoiPondLight.swift in Sources */,
+				AC2612310000000000000012 /* StudioRoom.swift in Sources */,
+				AC2612310000000000000022 /* StudioStones.swift in Sources */,
 				AC2611250000000000000012 /* KoiPondSwimming.swift in Sources */,
 				AC2611250000000000000022 /* KoiPondSwimmer.swift in Sources */,
 				FC2410010000000000000003 /* FeltControlSurface.swift in Sources */,

@@ -427,7 +427,7 @@ final class SurroundThemeTests: XCTestCase {
     func testThemeStoneArtworkStaysCenteredUnderMarkers() throws {
         let bundle = Bundle(for: SurroundThemeTests.self)
         let families = ["NebulaPearlGlass", "NebulaPearlPearl", "RakedGardenBasalt",
-                        "RakedGardenJade", "SurroundStudioSlate", "SurroundStudioClamshell",
+                        "RakedGardenJade",
                         "FrostPineMidnight", "FrostPinePale"]
         let names = families.flatMap { family in (0..<4).map { "\(family)\($0)" } }
             + ["FeltMeadowBlackStone", "FeltMeadowWhiteStone",
@@ -437,9 +437,15 @@ final class SurroundThemeTests: XCTestCase {
                "GoldenCrumbBlackStone", "GoldenCrumbWhiteStone",
                "FestivalDeckBlackStone", "FestivalDeckWhiteStone",
                "ChristmasKeepsakesRubyStone", "ChristmasKeepsakesIvoryStone"]
+        var artwork = try names.map { name in
+            (name, try XCTUnwrap(UIImage(named: name, in: bundle, compatibleWith: nil), name))
+        }
+        for scheme: ColorScheme in [.light, .dark] {
+            let stones = try XCTUnwrap(SurroundTheme.surroundStudio.board(for: scheme).stoneImages)
+            artwork += (stones.black + stones.white).enumerated().map { ("Studio \(scheme) \($0.offset)", $0.element) }
+        }
         let side = 128
-        for name in names {
-            let image = try XCTUnwrap(UIImage(named: name, in: bundle, compatibleWith: nil), name)
+        for (name, image) in artwork {
             let source = try XCTUnwrap(image.cgImage, name)
             let pixels = try rgbaPixels(for: source, side: side)
             var alphaSum = 0.0, weightedX = 0.0, weightedY = 0.0
@@ -8754,6 +8760,11 @@ final class SurroundThemeTests: XCTestCase {
 
     func testStudioNightControlFallbacksKeepReadableTextAndRoles() throws {
         try assertNightControlFallbacksKeepReadableTextAndRoles(.surroundStudio)
+        let theme = SurroundTheme.surroundStudio
+        for style: UIUserInterfaceStyle in [.light, .dark] {
+            XCTAssertGreaterThanOrEqual(contrast(theme.homeActionForeground, theme.panel, style: style), 4.5)
+            XCTAssertGreaterThanOrEqual(contrast(theme.chatCoordinateForeground, theme.chatBubble, style: style), 4.5)
+        }
     }
 
     func testFeltMeadowNightControlFallbacksKeepReadableTextAndRoles() throws {
@@ -8937,7 +8948,10 @@ final class SurroundThemeTests: XCTestCase {
         XCTAssertNotEqual(day.boardColor, night.boardColor)
         XCTAssertLessThan(luminance(night.boardColor, style: .dark), luminance(day.boardColor))
         XCTAssertEqual(night.gridStyle, day.gridStyle)
-        XCTAssertEqual(night.gridLineScale, day.gridLineScale)
+        XCTAssertGreaterThan(night.gridLineScale, day.gridLineScale)
+        XCTAssertLessThan(night.gridLineScale, day.gridLineScale * 1.25)
+        XCTAssertEqual(night.boardDepth?.thicknessRatio, day.boardDepth?.thicknessRatio)
+        XCTAssertEqual(night.boardDepth?.maximumThickness, day.boardDepth?.maximumThickness)
         XCTAssertEqual(night.stoneLightDirection, day.stoneLightDirection)
         XCTAssertEqual(night.boardBevel, day.boardBevel)
     }
@@ -9907,37 +9921,543 @@ final class SurroundThemeTests: XCTestCase {
         XCTAssertGreaterThan(contrast(.white, theme.statusBadge), 4.5)
     }
 
-    /// Catch a missing catalog entry, flattened decoration transparency,
-    /// opaque stone padding or mismatched stone diameter.
-    func testStudioAssetsKeepSeparateBoardAndEqualAlphaStoneFootprints() throws {
-        // This target runs in xctest, with the catalog in the test bundle;
-        // the runtime theme correctly loads its images from the app bundle.
+    func testStudioDomesticPlanKeepsSixFullMatsAndStaggeredJoins() {
+        let mats = StudioRoom.Plan.mats
+        let floor = StudioRoom.Plan.floor
+        let unit = StudioRoom.Plan.unit
+        XCTAssertEqual(mats.count, 6)
+        for mat in mats {
+            XCTAssertTrue(floor.contains(mat))
+            XCTAssertEqual(min(mat.width, mat.height), unit)
+            XCTAssertEqual(max(mat.width, mat.height), 2 * unit)
+        }
+        // Count every cell, including any duplicates, in the domestic plan.
+        let cells = (0..<3).map { row in
+            (0..<4).map { col in
+                let point = CGPoint(x: floor.minX + unit * (CGFloat(col) + 0.5),
+                                    y: floor.minY + unit * (CGFloat(row) + 0.5))
+                return mats.indices.filter { mats[$0].contains(point) }
+            }
+        }
+        XCTAssertEqual(cells, [[[0], [0], [1], [1]], [[2], [3], [3], [4]], [[2], [5], [5], [4]]])
+    }
+
+    @MainActor
+    func testStudioCropsOneRoomAtPortraitSquareAndWideSizes() throws {
+        // With one dimension fixed, the exposed area must be the same crop
+        // of the 4:3 room, including the posts, projected light and joins.
+        for scheme: ColorScheme in [.light, .dark] {
+            let full = try nativeMaterialPixels(StudioRoom(scheme: scheme).frame(width: 600, height: 450), scale: 1)
+            for size in [CGSize(width: 207, height: 450), CGSize(width: 450, height: 450),
+                         CGSize(width: 600, height: 276)] {
+                let crop = try nativeMaterialPixels(
+                    StudioRoom(scheme: scheme).frame(width: size.width, height: size.height), scale: 1)
+                var difference = 0
+                for y in 1..<(crop.height - 1) {
+                    for x in 1..<(crop.width - 1) {
+                        let a = (y * full.width + x) * 4
+                        let b = (y * crop.width + x) * 4
+                        difference += abs(Int(full.pixels[a + 1]) - Int(crop.pixels[b + 1]))
+                    }
+                }
+                XCTAssertLessThan(Double(difference) / Double(crop.width * crop.height), 1,
+                                  "The room changed when cropped to \(size) in \(scheme)")
+            }
+        }
+    }
+
+    @MainActor
+    func testStudioShojiKeepsTheRailFaceAndMeetingEdgesDistinct() throws {
+        // Crop at room scale and sample between the lattice bars.
+        for scheme: ColorScheme in [.light, .dark] {
+            let room = try nativeMaterialPixels(
+                StudioRoom(scheme: scheme).frame(width: StudioRoom.Plan.size.width, height: 100), scale: 1)
+            func brightness(_ columns: Range<Int>, _ rows: Range<Int>) -> Double {
+                var sum = 0.0
+                for y in rows {
+                    for x in columns {
+                        let i = (y * room.width + x) * 4
+                        sum += 0.299 * Double(room.pixels[i]) + 0.587 * Double(room.pixels[i + 1])
+                            + 0.114 * Double(room.pixels[i + 2])
+                    }
+                }
+                return sum / Double(columns.count * rows.count)
+            }
+
+            let minimumStep = scheme == .light ? 14.0 : 1.5
+            // Each fixed panel ends behind the exposed sliding track.
+            // A ridge separates its contact shadow from the empty groove.
+            for span in [76..<116, 1316..<1372] {
+                let rear = brightness(span, 44..<46)
+                let ridge = brightness(span, 48..<51)
+                let groove = brightness(span, 53..<56)
+                let lip = brightness(span, 59..<61)
+                XCTAssertGreaterThan(ridge, max(rear, groove) + minimumStep)
+                XCTAssertGreaterThan(lip, groove + minimumStep)
+            }
+
+            // Both middle doors cover that groove with a wooden face.
+            for span in [474..<534, 926..<978] {
+                let ledge = brightness(span, 35..<40)
+                let face = brightness(span, 44..<48)
+                let foot = brightness(span, 58..<60)
+                XCTAssertGreaterThan(ledge, face + minimumStep)
+                XCTAssertGreaterThan(face, foot + minimumStep)
+                XCTAssertGreaterThan(brightness(span, 53..<56), foot + minimumStep)
+                XCTAssertGreaterThan(brightness(span, 65..<73), foot + minimumStep)
+            }
+
+            // The joint between doors continues down across the lower rails.
+            for rows in [6..<27, 42..<54] {
+                let wood = min(brightness(713..<718, rows), brightness(726..<731, rows))
+                let seam = try XCTUnwrap((719..<726).map { brightness($0..<($0 + 1), rows) }.min())
+                XCTAssertLessThan(seam, 0.86 * wood)
+                if scheme == .light {
+                    XCTAssertGreaterThan(seam, 0.43 * wood, "The meeting edges look like a black slot")
+                }
+            }
+
+            // A strip of the fixed stile peeks out on either side of the pair.
+            XCTAssertLessThan(brightness(272..<276, 9..<14), brightness(256..<261, 9..<14) * 0.72)
+            XCTAssertLessThan(brightness(1171..<1176, 9..<14), brightness(1189..<1194, 9..<14) * 0.72)
+
+            // The angled post exposes timber on its inner side, even above
+            // the rail. A flat, skewed rectangle would expose paper here.
+            let side = brightness(305..<309, 10..<14)
+            let paper = brightness(323..<331, 10..<14)
+            XCTAssertLessThan(side, paper * 0.72)
+        }
+    }
+
+    @MainActor
+    func testStudioRushKeepsItsWeaveInDaylightAndVariesBetweenMats() throws {
+        let size = StudioRoom.Plan.size
+        let room = try nativeMaterialPixels(StudioRoom(scheme: .light).frame(width: size.width, height: size.height),
+                                            scale: 1)
+        // Differences across neighboring rows isolate the weave from the
+        // slow change in exposure between the window and the back wall.
+        func detail(_ x: Int, _ y: Int) -> Double {
+            let i = (y * room.width + x) * 4 + 1
+            return Double(room.pixels[i + room.width * 4]) - Double(room.pixels[i])
+        }
+        let lit = CGRect(x: 147, y: 119, width: 316, height: 156)
+        var variation = 0.0
+        for y in Int(lit.minY)..<Int(lit.maxY) {
+            for x in Int(lit.minX)..<Int(lit.maxX) { variation += abs(detail(x, y)) }
+        }
+        XCTAssertGreaterThan(variation / Double(lit.width * lit.height), 3, "The bright rush is washed out")
+
+        // The row-to-row change should dominate across the horizontal
+        // ribs. The upright mats catch stronger light across the columns.
+        for rect in StudioRoom.Plan.mats {
+            let body = rect.insetBy(dx: 32, dy: 32)
+            var dx = 0.0, dy = 0.0
+            for y in stride(from: Int(body.minY), to: Int(body.maxY), by: 2) {
+                for x in stride(from: Int(body.minX), to: Int(body.maxX), by: 2) {
+                    let i = (y * room.width + x) * 4 + 1
+                    dx += abs(Double(room.pixels[i + 4]) - Double(room.pixels[i]))
+                    dy += abs(detail(x, y))
+                }
+            }
+            if rect.width > rect.height {
+                XCTAssertGreaterThan(dy, dx * 1.08, "Crosswise stitches obscure the rows in \(rect)")
+            } else {
+                XCTAssertLessThan(dy, dx * 0.65, "The upright ribs have lost relief in \(rect)")
+            }
+        }
+
+        // The central horizontal mats share an orientation but should
+        // never have the very same ridges and knots.
+        let d = StudioRoom.Plan.mats[3].insetBy(dx: 32, dy: 32)
+        let offset = Int(StudioRoom.Plan.mats[5].minY - StudioRoom.Plan.mats[3].minY)
+        var upper = 0.0, lower = 0.0, product = 0.0
+        for y in Int(d.minY)..<Int(d.maxY) {
+            for x in Int(d.minX)..<Int(d.maxX) {
+                let a = detail(x, y), b = detail(x, y + offset)
+                upper += a * a
+                lower += b * b
+                product += a * b
+            }
+        }
+        XCTAssertLessThan(abs(product), 0.7 * sqrt(upper * lower))
+    }
+
+    @MainActor
+    func testStudioProjectionKeepsContinuousPostsAndSoftMapleEdges() throws {
+        // Exercise the same first draw as the picker before reading the
+        // mask. Reading it first would hide concurrent rendering defects.
+        _ = try nativeMaterialPixels(StudioRoom(scheme: .light).frame(width: 128, height: 128))
+        let mask = try XCTUnwrap(StudioRoom.projection.cgImage)
+        let pixels = try rgbaPixels(for: mask)
+        // Every ray is black. Stray color also changes the accumulated alpha.
+        XCTAssertTrue(stride(from: 0, to: pixels.count, by: 4).allSatisfy {
+            pixels[$0] == 0 && pixels[$0 + 1] == 0 && pixels[$0 + 2] == 0
+        }, "The shoji shadows must form a black alpha mask")
+        let scale = Double(mask.width) / 1200
+        func alpha(_ x: Int, _ y: Int) -> Double {
+            Double(pixels[(y * mask.width + x) * 4 + 3]) / 255
+        }
+
+        // Follow the center of the post at x = 307 from the sill across
+        // the recess. Light should fall away gradually over the wooden lip.
+        func post(_ y: Int) -> Double {
+            let x = 307 + 0.82 * Double(y - 59)
+            return alpha(Int(x * scale), Int(Double(y) * scale))
+        }
+        XCTAssertLessThan(post(73), 0.35)
+        XCTAssertGreaterThan(post(91), 0.8)
+        for y in stride(from: 75, through: 91, by: 2) {
+            XCTAssertLessThan(abs(post(y) - post(y - 2)), 0.26)
+        }
+        // A segmented blur used to leave bright stripes through the
+        // middle of the post. The maple and lattice can only deepen it.
+        for y in stride(from: 103, through: 501, by: 2) {
+            XCTAssertGreaterThan(post(y), 0.78, "Break in the post shadow at row \(y)")
+        }
+
+        // Keep a dark body but let very few edges cross most of the
+        // shadow in just two mask pixels, even next to the sill.
+        func checkLeaf(x: Range<Int>, y: Range<Int>, line: UInt = #line) {
+            func scaled(_ range: Range<Int>) -> Range<Int> {
+                Int(Double(range.lowerBound) * scale)..<Int(Double(range.upperBound) * scale)
+            }
+            var darkest = 0.0, edges = 0, sharp = 0
+            for row in scaled(y) {
+                for column in scaled(x) {
+                    let a = alpha(column, row)
+                    darkest = max(darkest, a)
+                    if a > 0.1 && a < 0.85 {
+                        edges += 1
+                        let dx = alpha(column + 1, row) - alpha(column - 1, row)
+                        let dy = alpha(column, row + 1) - alpha(column, row - 1)
+                        if hypot(dx, dy) > 0.6 { sharp += 1 }
+                    }
+                }
+            }
+            XCTAssertGreaterThan(darkest, 0.78, line: line)
+            XCTAssertGreaterThan(edges, 0, line: line)
+            XCTAssertLessThan(sharp, edges / 10, line: line)
+        }
+        checkLeaf(x: 84..<168, y: 96..<154)   // Below the sill, above Black's clock
+        checkLeaf(x: 330..<400, y: 192..<249) // Central leaf
+    }
+
+    func testStudioDetailedBoardKeepsShortFibersAndAReadableGrid() throws {
+        for scheme: ColorScheme in [.light, .dark] {
+            let board = SurroundTheme.surroundStudio.board(for: scheme)
+            let image = try XCTUnwrap(board.boardTexture?.image.cgImage)
+            let pixels = try rgbaPixels(for: image)
+            let grid = luminance(board.gridColor, style: scheme == .dark ? .dark : .light)
+            let row = image.width * 4
+            var darkest = 1.0, total = 0.0, variation = 0
+            for i in stride(from: 0, to: pixels.count, by: 4) {
+                let wood = pixelLuminance(pixels, i)
+                darkest = min(darkest, wood)
+                total += wood
+                if i >= row { variation += abs(Int(pixels[i + 1]) - Int(pixels[i - row + 1])) }
+            }
+            XCTAssertGreaterThanOrEqual((darkest + 0.05) / (grid + 0.05), 3, "\(scheme)")
+            // Smooth unbroken stripes have almost no change along a fiber.
+            let along = Double(variation) / Double(image.width * (image.height - 1))
+            XCTAssertGreaterThan(along, scheme == .dark ? 0.6 : 0.85, "\(scheme)")
+            XCTAssertLessThan(along, 2.0, "\(scheme)")
+            if scheme == .dark {
+                XCTAssertLessThan(total / Double(image.width * image.height), 0.15, "Moon Window")
+            }
+        }
+    }
+
+    func testStudioCoordinatesStayReadableAcrossDetailedKaya() throws {
+        for scheme: ColorScheme in [.light, .dark] {
+            let board = SurroundTheme.surroundStudio.board(for: scheme)
+            let texture = try XCTUnwrap(board.boardTexture)
+            XCTAssertEqual(texture.brightensCoordinateMargins, scheme == .light,
+                           "The lifted margin would wash out pale coordinates on the cool corner")
+            let image = try XCTUnwrap(texture.image.cgImage)
+            let pixels = try rgbaPixels(for: image)
+            let ink = luminance(board.coordinateColor, style: scheme == .dark ? .dark : .light)
+            // The one-cell label margins occupy up to an eighth of a
+            // seven-line board. Test the wood under them, including grain.
+            var minimumContrast = Double.infinity
+            for y in 0..<image.height {
+                let columns = y < image.height / 8 ? image.width : image.width / 8
+                for x in 0..<columns {
+                    let wood = pixelLuminance(pixels, (y * image.width + x) * 4)
+                    let ratio = (max(ink, wood) + 0.05) / (min(ink, wood) + 0.05)
+                    minimumContrast = min(minimumContrast, ratio)
+                }
+            }
+            XCTAssertGreaterThanOrEqual(minimumContrast, 4.5, "\(scheme)")
+        }
+    }
+
+    func testStudioPlantCutoutsKeepTheirOriginalResolutionAndTransparency() throws {
         let bundle = Bundle(for: SurroundThemeTests.self)
-        func image(named name: String) throws -> UIImage {
-            try XCTUnwrap(UIImage(named: name, in: bundle, compatibleWith: nil), name)
-        }
-        let side = 128
-        _ = try image(named: "SurroundStudioBoard")
-        _ = try image(named: "SurroundStudioScene")
-        for name in ["SurroundStudioFoliage", "SurroundStudioTree", "SurroundStudioVase"] {
-            let source = try XCTUnwrap(image(named: name).cgImage, name)
-            let pixels = try rgbaPixels(for: source, side: side)
+        for name in ["SurroundStudioTree", "SurroundStudioFoliage"] {
+            let image = try XCTUnwrap(UIImage(named: name, in: bundle, compatibleWith: nil)?.cgImage, name)
+            XCTAssertEqual(image.width, 768)
+            XCTAssertEqual(image.height, 768)
+            let pixels = try rgbaPixels(for: image, side: 128)
             let alpha = stride(from: 3, to: pixels.count, by: 4).map { pixels[$0] }
-            XCTAssertTrue(alpha.contains(0), "\(name) leaves the room visible around its artwork")
-            XCTAssertTrue(alpha.contains { $0 > 250 }, "\(name) contains visible artwork")
+            XCTAssertTrue(alpha.contains(0))
+            XCTAssertTrue(alpha.contains { $0 > 250 })
+            XCTAssertTrue(alpha.contains { (1...254).contains($0) }, "Fine tips in \(name) need partial opacity")
         }
-        let stones = try StoneImages(
-            black: (0..<4).map { try image(named: "SurroundStudioSlate\($0)") },
-            white: (0..<4).map { try image(named: "SurroundStudioClamshell\($0)") }
-        )
-        try assertEqualAlphaStoneFootprints(stones)
+    }
+
+    func testStudioStoneResolutionFollowsDestinationPixels() throws {
+        for scheme: ColorScheme in [.light, .dark] {
+            let board = SurroundTheme.surroundStudio.board(for: scheme)
+            let stones = try XCTUnwrap(board.stoneImages)
+            for (lines, pixels) in [(19, 256), (9, 256), (7, 384)] {
+                let geometry = BoardDepthGeometry(containerSize: CGSize(width: 1032, height: 1032),
+                                                  boardWidth: lines, boardHeight: lines, showsCoordinates: false,
+                                                  displayScale: 2, depth: board.boardDepth)
+                let cell = geometry.cellSize
+                let diameter = cell - 2 * board.stonePadding(at: cell)
+                func images(_ color: StoneColor) -> [UIImage] {
+                    Array(stones.artwork(color, at: cell, diameter: diameter, displayScale: 2))
+                }
+                let selected = StoneImages(black: images(.black), white: images(.white))
+                XCTAssertEqual(selected.black.count, 4)
+                XCTAssertEqual(selected.white.count, 4)
+                for image in selected.black + selected.white {
+                    XCTAssertEqual(image.cgImage?.width, pixels)
+                }
+                if lines == 7 {
+                    try assertEqualAlphaStoneFootprints(selected)
+                    XCTAssertTrue(selected.black.first === images(.black).first)
+                    XCTAssertTrue(selected.white.first === images(.white).first)
+                }
+            }
+        }
+    }
+
+    func testStudioEnlargementsAreLazyAndRespectTheTransparentMargin() {
+        var stones = StudioStones.day
+        var requests = [Int]()
+        let faces = stones.black
+        stones.largeArtwork = .init { _, variant in
+            requests.append(variant)
+            return faces[variant]
+        }
+        let limit = 256 * stones.footprint / 2
+        for (size, scale): (CGFloat, CGFloat) in [(limit, 2), (limit + 1, 1), (13, 32)] {
+            _ = Array(stones.artwork(.black, at: size, diameter: size, displayScale: scale))
+        }
+        XCTAssertTrue(requests.isEmpty)
+        let enlarged = stones.artwork(.black, at: limit + 1, diameter: limit + 1, displayScale: 2)
+        XCTAssertEqual(enlarged.count, 4)
+        XCTAssertTrue(requests.isEmpty)
+        XCTAssertTrue(enlarged.first === faces.first)
+        XCTAssertEqual(requests, [0], "A standalone stone needs just one face")
+        let sparse = stones.artwork(.black, at: 140, diameter: 138, displayScale: 2) { $0 == 2 }
+        XCTAssertEqual(Array(sparse), faces)
+        XCTAssertEqual(requests, [0, 2], "Only the variant in play should be enlarged")
+    }
+
+    func testStudioShellGrainStaysContinuousOnLargeStones() throws {
+        for stones in [StudioStones.day, StudioStones.night] {
+            // The first variant's bands run nearly horizontally through
+            // the center. Strong steps across them reveal the grain.
+            // Strong steps along them reveal square-cut deposits.
+            let faces = stones.artwork(.white, at: 140, diameter: 138, displayScale: 2)
+            let face = try XCTUnwrap(faces.first?.cgImage)
+            let pixels = try rgbaPixels(for: face)
+            let side = face.width
+            let rows = (side / 6)..<(5 * side / 6)
+            let columns = (2 * side / 5)..<(3 * side / 5)
+            var along = 0, across = 0
+            for y in rows {
+                for x in columns {
+                    let i = (y * side + x) * 4 + 1
+                    let level = Int(pixels[i])
+                    if abs(level - Int(pixels[i + 4])) > 8 { along += 1 }
+                    if abs(level - Int(pixels[i + side * 4])) > 8 { across += 1 }
+                }
+            }
+            XCTAssertGreaterThan(across, rows.count * columns.count / 16, "Shell bands lost their contrast")
+            XCTAssertLessThan(along * 150, across, "Abrupt stops along the shell bands")
+        }
+    }
+
+    func testStudioDaylightSlateKeepsItsMatteShoulderAndMineralVariation() throws {
+        let side = 144
+        let slate = try StudioStones.day.black.map { try rgbaPixels(for: XCTUnwrap($0.cgImage), side: side) }
+        // Compare the two directions at the same distance from the highlight.
+        // Across it the window reflection should spread a little farther.
+        func sample(_ x: Double, _ y: Double) -> [Double] {
+            let i = Int((x * 0.94 + 1) * Double(side) / 2)
+            let j = Int((y * 0.94 + 1) * Double(side) / 2)
+            return slate.map { Double($0[(j * side + i) * 4 + 1]) }
+        }
+        var across = 0.0, along = 0.0
+        for step in 24...37 {
+            let offset = Double(step) / 100
+            for sign: Double in [-1, 1] {
+                across += sample(-0.46 + sign * offset, -0.49 - sign * offset).reduce(0, +)
+                along += sample(-0.46 + offset, -0.49 + offset).reduce(0, +)
+            }
+        }
+        XCTAssertGreaterThan(across, along * 1.08)
+        var variation = 0.0, count = 0
+        for y in -35...35 {
+            for x in -35...35 where x * x + y * y < 35 * 35 {
+                let levels = sample(Double(x) / 40, Double(y) / 40)
+                for a in levels.indices {
+                    for b in 0..<a {
+                        variation += abs(levels[a] - levels[b])
+                        count += 1
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(variation / Double(count), 1.65, "The four slate faces look too similar")
+    }
+
+    @MainActor
+    func testStudioDefersArtworkForPalettesAndFlatStones() throws {
+        let theme = SurroundTheme.surroundStudio
+        for scheme: ColorScheme in [.light, .dark] {
+            let original = theme.board(for: scheme)
+            XCTAssertEqual(original, theme.board(for: scheme))
+            let wood = try XCTUnwrap(original.$boardTexture.compact)
+            let faces = try XCTUnwrap(original.$stoneImages.compact)
+            XCTAssertNil(wood.image.cgImage)
+            XCTAssertTrue(faces.black.isEmpty && faces.white.isEmpty)
+            let detailedFaces = try XCTUnwrap(original.stoneImages)
+            var board = original
+            var woodRequests = 0, faceRequests = 0
+            board.$boardTexture = .generated(.init(compact: wood) {
+                woodRequests += 1
+                return wood
+            })
+            board.$stoneImages = .generated(.init(compact: faces) {
+                faceRequests += 1
+                return detailedFaces
+            })
+            var copy = board
+            XCTAssertEqual(copy, board)
+            copy.boardTexture = nil
+            copy.stoneImages = nil
+            XCTAssertNotEqual(copy, board)
+            XCTAssertNil(copy.boardTexture)
+            XCTAssertNil(copy.stoneImages)
+
+            func render(diameter: CGFloat, shadow: CGFloat) throws {
+                _ = try nativeMaterialPixels(Stone(color: .white, shadowRadius: shadow)
+                    .frame(width: diameter, height: diameter)
+                    .environment(\.boardAppearance, board)
+                    .environment(\.colorScheme, scheme))
+            }
+            try render(diameter: 7, shadow: 1)
+            try render(diameter: 13, shadow: 1)
+            try render(diameter: 20, shadow: 0)
+            XCTAssertEqual(faceRequests, 0)
+            try render(diameter: 14, shadow: 1)
+            XCTAssertGreaterThan(faceRequests, 0)
+            XCTAssertEqual(woodRequests, 0)
+        }
+    }
+
+    @MainActor
+    func testStudioCacheReleasesThePreviousAppearance() throws {
+        let day = SurroundTheme.surroundStudio.board(for: .light)
+        let night = SurroundTheme.surroundStudio.board(for: .dark)
+        StudioRoom.discardUnused(keeping: .dark)
+        weak var wood: BoardTexture.Source?
+        weak var faces: StoneImages.LargeArtwork?
+        try autoreleasepool {
+            wood = try XCTUnwrap(day.boardTexture?.source)
+            faces = try XCTUnwrap(day.stoneImages?.largeArtwork)
+            let otherWood = try XCTUnwrap(night.boardTexture?.source)
+            let otherFaces = try XCTUnwrap(night.stoneImages?.largeArtwork)
+            // A quick return to daylight must not repeat the raster work.
+            XCTAssertTrue(wood === day.boardTexture?.source)
+            XCTAssertTrue(faces === day.stoneImages?.largeArtwork)
+            StudioRoom.discardUnused(keeping: .dark)
+            XCTAssertTrue(otherWood === night.boardTexture?.source)
+            XCTAssertTrue(otherFaces === night.stoneImages?.largeArtwork)
+        }
+        XCTAssertNil(wood)
+        XCTAssertNil(faces)
+        XCTAssertNotNil(day.boardTexture?.image.cgImage)
+        XCTAssertNotNil(day.stoneImages?.largeArtwork)
+    }
+
+    @MainActor
+    func testBoardTexturePreparedRimFollowsItsSource() {
+        let key = BoardTexture.Source.Key(lifted: true, tileSize: nil)
+        weak var originalRim: UIImage?
+        autoreleasepool {
+            var texture = BoardTexture(image: UIImage(), mapping: .board)
+            let copy = texture
+            let rim = UIImage()
+            originalRim = rim
+            texture.source.prepared[key] = rim
+            XCTAssertTrue(copy.source.prepared[key] === rim)
+            texture.image = UIImage()
+            XCTAssertNil(texture.source.prepared[key])
+            XCTAssertTrue(copy.source.prepared[key] === rim)
+        }
+        XCTAssertNil(originalRim)
+    }
+
+    func testStudioDrawsAndReusesItsMaterials() throws {
+        for scheme: ColorScheme in [.light, .dark] {
+            let board = SurroundTheme.surroundStudio.board(for: scheme)
+            let wood = try XCTUnwrap(board.boardTexture)
+            let stones = try XCTUnwrap(board.stoneImages)
+            XCTAssertEqual(wood.mapping, .board)
+            XCTAssertEqual(stones.black.count, 4)
+            XCTAssertEqual(stones.white.count, 4)
+            try assertEqualAlphaStoneFootprints(stones)
+            let again = SurroundTheme.surroundStudio.board(for: scheme)
+            XCTAssertTrue(wood.image === again.boardTexture?.image)
+            XCTAssertTrue(stones.white.first === again.stoneImages?.white.first)
+            XCTAssertTrue(stones.black.first === again.stoneImages?.black.first)
+        }
+    }
+
+    @MainActor
+    func testStudioMoonWindowLightsTheNearEdgeAndPreservesWarmWood() throws {
+        let day = try nativeMaterialPixels(StudioRoom(scheme: .light).frame(width: 480, height: 320), scale: 1)
+        let night = try nativeMaterialPixels(StudioRoom(scheme: .dark).frame(width: 480, height: 320), scale: 1)
+        func average(_ pixels: [UInt8], x: Int, y: Int) -> Double {
+            var total = 0.0
+            for row in y..<(y + 40) {
+                for col in x..<(x + 40) {
+                    total += pixelLuminance(pixels, (row * day.width + col) * 4)
+                }
+            }
+            return total / 1600
+        }
+        let near = average(night.pixels, x: 100, y: 60)
+        let far = average(night.pixels, x: 340, y: 230)
+        XCTAssertGreaterThan(near, far + 0.03)
+        XCTAssertGreaterThan(average(day.pixels, x: 100, y: 60), near + 0.3)
+
+        let wood = try rgbaPixels(for: XCTUnwrap(StudioRoom.kaya(dark: true).image.cgImage), side: 64)
+        let warmth = stride(from: 0, to: wood.count, by: 4).map { Int(wood[$0]) - Int(wood[$0 + 2]) }
+        XCTAssertGreaterThan(warmth[48 * 64 + 48], 20)
+        XCTAssertLessThan(warmth[0], warmth[48 * 64 + 48])
+    }
+
+    func testStudioMoonWindowDimsBothClocksAndKeepsLightType() {
+        let theme = SurroundTheme.surroundStudio
+        for stone: StoneColor in [.black, .white] {
+            let ink = theme.clockForeground(stone, scheme: .dark)
+            XCTAssertGreaterThan(luminance(ink, style: .dark), 0.8)
+            for surface in [theme.clockSolidSurface(stone)] + theme.identityChipColors(stone) {
+                XCTAssertLessThan(luminance(surface, style: .dark), 0.13)
+            }
+        }
+        XCTAssertGreaterThan(luminance(theme.clockSolidSurface(.white), style: .dark),
+                             luminance(theme.clockSolidSurface(.black), style: .dark) + 0.04)
     }
 
     @MainActor
     func testStudioShoulderPreservesLargeFlatAndBlackStones() throws {
-        let bundle = Bundle(for: Self.self)
-        let black = try XCTUnwrap(UIImage(named: "SurroundStudioSlate0", in: bundle, compatibleWith: nil))
-        let white = try XCTUnwrap(UIImage(named: "SurroundStudioClamshell0", in: bundle, compatibleWith: nil))
         for scheme: ColorScheme in [.light, .dark] {
             for theme in SurroundTheme.allCases {
                 let expected: ImageStoneShading = switch theme {
@@ -9949,8 +10469,9 @@ final class SurroundThemeTests: XCTestCase {
                 XCTAssertEqual(theme.board(for: scheme).imageStoneShading, expected)
             }
             var board = SurroundTheme.surroundStudio.board(for: scheme)
-            let tint = board.stoneImages?.tint ?? .white
-            board.stoneImages = StoneImages(black: [black], white: [white], tint: tint)
+            let stones = try XCTUnwrap(board.stoneImages)
+            board.stoneImages = StoneImages(black: [try XCTUnwrap(stones.black.first)],
+                                            white: [try XCTUnwrap(stones.white.first)])
             for color: StoneColor in [.black, .white] {
                 for (diameter, shadow): (CGFloat, CGFloat) in [(7, 1), (13.99, 1), (20, 0),
                                                                (20, 1), (32, 1), (44, 1)] {

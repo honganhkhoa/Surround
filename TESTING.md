@@ -890,7 +890,50 @@ Garden additionally has these night/appearance selectors (prefix with `SurroundU
 - `ArtboardPhoneAuditTests/testRakedGardenNightThemeSmallPhone`: fixed dark SE-size Play, Analyze and scoring.
 - `GameDetailIPadArtboardAuditTests/testRakedGardenThemeAppearanceContinuity`: no fixed appearance override. Keeps Play mounted through day-to-night and native rotation, then retains the selected Analyze branch through night-to-day and returns to Home. It first confirms that Home follows a live appearance change, then checks rendered board brightness as well as position, clocks, selection and board geometry, and restores the original device appearance/orientation even after a failure. `XCUIDevice.appearance` reports a requested style even when the Simulator does not apply it: throughout a newly created device's first boot (seen on iOS 26.5 and 27.2), every request times out and Home stays unchanged. Boot such a device once and restart it before running this audit.
 
-Studio uses the same bounded fixture routes, with these additional selectors:
+Studio uses the same bounded fixture routes. Compare daylight and Moon Window
+in the same game. The window, maple shadows, mat joins and plants stay put
+when the appearance changes. The six 2:1 mats form a single 4:3 room. A narrow
+window crops the right side and a wide one crops the bottom. In a wide
+window, check that the two middle shoji sit in front of the outer panels.
+Their lower rails meet at a fine vertical seam. The groove in the sill
+should be visible to the left and right and disappear under both doors.
+At each overlap, look for a strip of the rear upright behind the front one.
+In phone portrait, check the left overlap and the open stretch of track.
+The thin lattice ends on each rail, with a wooden face above its narrow
+contact shadow.
+
+The two top mats should meet at a plain seam. Look for single cloth along a
+long-to-short join and two strips of cloth where long edges meet. The ridges
+should remain visible under the window and vary between the two central
+mats. On the side mats the ribs run vertically. Inspect them at native
+scale for diagonal scratches or overly prominent crosswise stitches. The
+maple shadows should have soft tips even just below the sill above Black's
+clock. Check that the lobes remain distinct and the long shadows fade
+smoothly across the sill and floor.
+
+Inspect the soft reflections on the shoji sill and both lossless plant
+cutouts, including the gaps between leaves, fine twigs and bark in the
+lower-left corner and the leaf tips over the upper rail. At phone size,
+check the short kaya fibers, straight dark grid, slate rims and shell bands
+around the last-move ring. The four daylight slate variants have soft,
+broad highlights over distinct mineral grain. On a full-width 13-inch
+iPad, compare 7×7 with 9×9. The former uses 384 px faces, the latter 256 px.
+Look for short shell markings that taper into the longer bands without
+square ends, especially on the larger stones. As the board resizes,
+each point should retain its variant, lighting and transparent margin.
+In Dark, the window lights the upper-left edge of the warm wood,
+the grid gets slightly heavier and both clocks use light digits.
+White's clock and name chip remain lighter
+than Black's. Check both the normal and urgent clocks, including the leading
+edge of the running clock. In the 17 pt dense marker fixture, inspect the
+coordinates against both the lit corner and the darker grain. Daylight
+uses dark ink and Moon Window uses pale ink. In Moon Window, compare the
+wood behind 19 and 18 with the rim on an unlabeled board. The texture
+under the labels keeps its natural brightness even near the bevel.
+At 13 and 7 pt the board and stones stay solid.
+Regenerate the two picker previews after changes to the Studio drawing code.
+
+Additional Studio selectors include the following tests.
 
 - `ArtboardPhoneAuditTests/testSurroundStudioNightThemeStates`: eight fixed-dark captures covering Play, Chat, Analyze and Zen in both full-size phone orientations.
 - `ArtboardPhoneAuditTests/testSurroundStudioNightThemeScoring`: two fixed-dark captures for stone removal and score details.
