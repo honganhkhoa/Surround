@@ -272,6 +272,29 @@ final class OGSServiceIsolationTests: XCTestCase {
         super.tearDown()
     }
 
+    /// A build from Xcode carries a development profile and gets a token for
+    /// the sandbox push service. The signature around the profile's property
+    /// list isn't text, and must not hide what the list says.
+    func testABuildFromXcodeRegistersForTheSandboxPushService() {
+        func signedProfile(for environment: String) -> Data {
+            let propertyList = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <plist version="1.0">
+            <dict>
+            \t<key>Entitlements</key>
+            \t<dict>
+            \t\t<key>aps-environment</key>
+            \t\t<string>\(environment)</string>
+            \t</dict>
+            </dict>
+            </plist>
+            """
+            return Data([0x30, 0x82, 0xFF, 0x00]) + Data(propertyList.utf8) + Data([0xA0, 0x82, 0xE9])
+        }
+        XCTAssertTrue(SurroundService.isForSandboxPushService(profile: signedProfile(for: "development")))
+        XCTAssertFalse(SurroundService.isForSandboxPushService(profile: signedProfile(for: "production")))
+    }
+
     #if targetEnvironment(simulator)
     /// Apple gives a simulator tokens for the sandbox push service only, so a
     /// registration that says "production" gets no push.
