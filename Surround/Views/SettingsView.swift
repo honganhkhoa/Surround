@@ -21,7 +21,7 @@ enum CorrespondenceNotifications {
     static func savePreference(_ enabled: Bool, store: SurroundService) {
         userDefaults[.notificationEnabled] = enabled
         guard !SurroundUITestContract.isEnabled else { return }
-        store.setPushEnabled(enabled: enabled)
+        store.pushPreferenceChanged()
     }
 
     static func setEnabled(_ enabled: Bool, store: SurroundService) {

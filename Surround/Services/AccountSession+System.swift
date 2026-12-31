@@ -39,6 +39,7 @@ final class LiveAccount {
 
     private func enterForeground() {
         endBackgroundTask()
+        SurroundService.shared.retryPendingPushUpdates()
         let visit = UUID()
         foreground = visit
         WidgetCenter.shared.getCurrentConfigurations { [weak self] result in

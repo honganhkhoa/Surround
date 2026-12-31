@@ -402,6 +402,10 @@ extension SettingKey {
         return .init(name: "profileShowsRatings", defaultValue: false)
     }
     
+    static var pushPreferencePending: SettingKey<Bool> {
+        .init(name: "pushPreferencePending", defaultValue: false)
+    }
+
     static var sgsAccessToken: SettingKey<String> {
         return .init(name: "sgsAccessToken")
     }

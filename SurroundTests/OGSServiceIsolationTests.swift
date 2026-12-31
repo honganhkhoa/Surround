@@ -898,6 +898,165 @@ final class OGSServiceIsolationTests: XCTestCase {
         XCTAssertNil(SurroundService.productionPush(mac: "unknown", iOS: "production"))
     }
 
+    /// A companion with manual replies and an in-memory substitute for the
+    /// device Keychain. Recreating the queue simulates a fresh app process.
+    private final class PushWrites {
+        let preferences: UserDefaults
+        var saved = Set<String>()
+        var storeAvailable = true
+        var changes = [PushRegistrationUpdates.Change]()
+        var deferredRegistrations = [Data]()
+        var replies = [(Int?) -> Void]()
+
+        init(_ preferences: UserDefaults) { self.preferences = preferences }
+
+        func start() -> PushRegistrationUpdates {
+            let store = PushRevocationStore(
+                load: { [unowned self] in storeAvailable ? saved : nil },
+                save: { [unowned self] in saved = $0; return true }
+            )
+            return PushRegistrationUpdates(
+                preferences: preferences, store: store,
+                register: { [unowned self] in deferredRegistrations.append($0) },
+                send: { [unowned self] change, reply in
+                    changes.append(change)
+                    replies.append(reply)
+                }
+            )
+        }
+
+        func reply(_ status: Int?) throws {
+            let next = try XCTUnwrap(replies.first)
+            replies.removeFirst()
+            next(status)
+        }
+    }
+
+    private func pushWrites() -> PushWrites {
+        let suite = "com.honganhkhoa.Surround.IsolationTests.push.\(UUID().uuidString)"
+        preferenceSuites.append(suite)
+        let writes = PushWrites(UserDefaults(suiteName: suite)!)
+        writes.preferences[.sgsAccessToken] = "fixture-one"
+        writes.preferences[.notificationEnabled] = true
+        return writes
+    }
+
+    func testPushSignOutRetriesAnOfflineRevocationAfterRelaunchUntilRemovedOrUnknown() throws {
+        for finalStatus in [200, 400] {
+            let writes = pushWrites()
+            let first = writes.start()
+            first.signOut()
+            XCTAssertNil(writes.preferences[.sgsAccessToken])
+            XCTAssertEqual(writes.saved, ["fixture-one"])
+            XCTAssertEqual(writes.changes, [.revoke("fixture-one")])
+            try writes.reply(nil)
+            XCTAssertTrue(writes.replies.isEmpty, "An offline write must not spin")
+            let relaunched = writes.start()
+            relaunched.retry()
+            try writes.reply(503)
+            XCTAssertEqual(writes.saved, ["fixture-one"])
+            writes.preferences[.notificationEnabled] = false
+            relaunched.preferenceChanged()
+            try writes.reply(finalStatus)
+            XCTAssertTrue(writes.saved.isEmpty)
+            relaunched.retry()
+            XCTAssertEqual(writes.changes, Array(repeating: .revoke("fixture-one"), count: 3))
+        }
+    }
+
+    func testPushSignOutDoesNotOverwriteUnavailableKeychainAndDefersRegistration() throws {
+        let writes = pushWrites()
+        writes.saved = ["older"]
+        writes.storeAvailable = false
+        let queue = writes.start()
+        queue.signOut()
+        XCTAssertEqual(writes.saved, ["older"])
+        XCTAssertNil(queue.beginRegistration(Data([1])))
+        XCTAssertNil(queue.beginRegistration(Data([2])))
+        try writes.reply(nil)
+        XCTAssertEqual(writes.deferredRegistrations, [Data([2])])
+        writes.storeAvailable = true
+        let latest = try XCTUnwrap(queue.beginRegistration(Data([2])))
+        queue.registered("fixture-one")
+        queue.finish(latest)
+        XCTAssertEqual(writes.changes.last, .enabled("fixture-one", true))
+        try writes.reply(200)
+        XCTAssertEqual(writes.changes.last, .revoke("older"))
+        try writes.reply(400)
+        XCTAssertEqual(writes.preferences[.sgsAccessToken], "fixture-one")
+        XCTAssertEqual(writes.changes.filter { $0 == .revoke("fixture-one") }.count, 1)
+        XCTAssertTrue(writes.saved.isEmpty)
+    }
+
+    func testAPushRegistrationReturnedAfterLogoutIsOnlyUsedForRevocation() throws {
+        let writes = pushWrites()
+        let queue = writes.start()
+        let ticket = try XCTUnwrap(queue.beginRegistration(Data([1])))
+        queue.signOut()
+        XCTAssertFalse(queue.accepts(ticket))
+        queue.revoke("issued-too-late")
+        XCTAssertEqual(writes.saved, ["fixture-one", "issued-too-late"])
+        XCTAssertTrue(writes.changes.isEmpty)
+        queue.finish(ticket)
+        try writes.reply(200)
+        try writes.reply(400)
+        XCTAssertNil(writes.preferences[.sgsAccessToken])
+        XCTAssertTrue(writes.saved.isEmpty)
+        XCTAssertTrue(writes.changes.contains(.revoke("issued-too-late")))
+    }
+
+    func testPushPreferencesCoalesceAndRetryOnlyTheLatestValue() throws {
+        let writes = pushWrites()
+        let queue = writes.start()
+        func toggle(_ enabled: Bool) {
+            writes.preferences[.notificationEnabled] = enabled
+            queue.preferenceChanged()
+        }
+        toggle(false)
+        toggle(true)
+        toggle(false)
+        toggle(true)
+        XCTAssertEqual(writes.changes, [.enabled("fixture-one", false)])
+        try writes.reply(200)
+        XCTAssertEqual(writes.changes, [.enabled("fixture-one", false), .enabled("fixture-one", true)])
+        try writes.reply(503)
+        XCTAssertTrue(writes.replies.isEmpty)
+        XCTAssertEqual(writes.preferences[.pushPreferencePending], true)
+        let ticket = try XCTUnwrap(queue.beginRegistration(Data([3])))
+        queue.registered(nil)
+        queue.finish(ticket)
+        XCTAssertEqual(writes.changes.last, .enabled("fixture-one", true))
+        try writes.reply(200)
+        XCTAssertEqual(writes.preferences[.pushPreferencePending], false)
+        queue.retry()
+        XCTAssertEqual(writes.changes.count, 3)
+
+        toggle(false)
+        try writes.reply(nil)
+        let relaunched = writes.start()
+        relaunched.retry()
+        XCTAssertEqual(writes.changes.last, .enabled("fixture-one", false))
+        try writes.reply(200)
+        XCTAssertEqual(writes.preferences[.pushPreferencePending], false)
+    }
+
+    func testDisablingWhileAPushLoginIsBeingCreatedReconcilesTheLoginThatActuallyWon() throws {
+        let writes = pushWrites()
+        let queue = writes.start()
+        let ticket = try XCTUnwrap(queue.beginRegistration(Data([1])))
+        writes.preferences[.notificationEnabled] = false
+        queue.preferenceChanged()
+        queue.registered("fixture-two")
+        queue.finish(ticket)
+        XCTAssertEqual(writes.changes, [.enabled("fixture-two", false)])
+        try writes.reply(200)
+        XCTAssertEqual(writes.changes.last, .revoke("fixture-one"))
+        try writes.reply(200)
+        XCTAssertTrue(writes.replies.isEmpty)
+        XCTAssertTrue(writes.saved.isEmpty)
+        XCTAssertEqual(writes.preferences[.sgsAccessToken], "fixture-two")
+    }
+
     func testOverlappingPushRegistrationsSerializeAndKeepOnlyTheNewestToken() throws {
         var queue = PushRegistrationQueue()
         let first = try XCTUnwrap(queue.begin(Data([1])))

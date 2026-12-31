@@ -2175,6 +2175,7 @@ class OGSService: ObservableObject {
             // OGS sends them again to the next connection.
             superchatModeratorIDs.removeAll()
         case "surround/socketOpened":
+            if enablesAppSideEffects { SurroundService.shared.retryPendingPushUpdates() }
             if wantsGameCount { subscribeToGameCount() }
             refreshVisiblePublicGames()
             hasFreshServerClockSample = false
