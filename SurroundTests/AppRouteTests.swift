@@ -1073,6 +1073,7 @@ final class AppRouteTests: XCTestCase {
     private final class Covering: WindowPresentations {
         private(set) var names = ["A sheet"]
         var isMoving = false
+        var screenLeaves = false
         /// The dismissals asked for: whether each was animated.
         private(set) var dismissals: [Bool] = []
         /// The looks the service asked for, oldest first. Each is its own, as
@@ -1097,11 +1098,12 @@ final class AppRouteTests: XCTestCase {
             return true
         }
 
-        /// UIKit took everything away, and the service looks until it knows:
-        /// each round, every look it had asked for.
+        /// UIKit took everything away and no screen slides, and the service
+        /// looks until it knows: each round, every look it had asked for.
         func goes(looks: Int = NavigationService.emptyLooksInARow) {
             names = []
             isMoving = false
+            screenLeaves = false
             for _ in 0..<looks {
                 let round = nextLooks
                 nextLooks = []
@@ -1200,6 +1202,50 @@ final class AppRouteTests: XCTestCase {
             XCTAssertTrue(hasRun(navigation), name)
             XCTAssertEqual(covering.dismissals, [], name)
         }
+    }
+
+    /// As you go back, UIKit takes the screen from its stack at once, and
+    /// SwiftUI writes the stack's path a moment later, for a swipe once the
+    /// finger lets go. An open that comes in between waits, one that only
+    /// changes Home's game too: that game is on its way out, and would take
+    /// the open's with it.
+    @MainActor
+    func testEveryOpenWaitsWhileAScreenLeaves() throws {
+        for (name, open, hasRun) in everyOpen {
+            let (navigation, covering) = coveredWindow()
+            covering.goes()
+            showHomesGame(41, in: navigation)
+            covering.screenLeaves = true
+            let stackChanges = countStackChanges(of: navigation)
+
+            try open(navigation)
+            XCTAssertTrue(covering.isLookedAt())
+            XCTAssertEqual(stackChanges.value, 0, "\(name) waits")
+            navigation.stack(for: .home).swiftUIWrites([])
+            XCTAssertTrue(covering.isLookedAt())
+            XCTAssertFalse(hasRun(navigation), "\(name) waits until the list is back")
+
+            covering.goes()
+            XCTAssertTrue(hasRun(navigation), "\(name) runs then")
+            XCTAssertNil(navigation.heldInternalNavigation, name)
+            XCTAssertEqual(covering.dismissals, [], "\(name): UIKit has nothing to close")
+        }
+    }
+
+    /// A finger can hold a screen for as long as it likes. The open runs then
+    /// after the longest clearing, once.
+    @MainActor
+    func testAnOpenRunsAnywayWhileAScreenIsHeld() {
+        let (navigation, covering) = coveredWindow()
+        covering.goes()
+        covering.screenLeaves = true
+        navigation.openMessagesInbox()
+        for _ in 1..<NavigationService.longestClearing { XCTAssertTrue(covering.isLookedAt()) }
+        XCTAssertEqual(navigation.rootView, .home)
+        covering.isLookedAt()
+        XCTAssertEqual(navigation.rootView, .privateMessages)
+        XCTAssertFalse(covering.isLookedAt(), "The looking ends")
+        XCTAssertFalse(navigation.isClearingTheWindow)
     }
 
     /// Several opens can come while the window is being cleared, such as a

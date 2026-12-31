@@ -352,6 +352,7 @@ final class NavigationProbe {
 private final class ProbeCovering: WindowPresentations {
     private(set) var names = ["A sheet"]
     private(set) var isMoving = false
+    let screenLeaves = false
     private var nextLooks: [() -> Void] = []
 
     func dismiss(animated: Bool) { isMoving = true }

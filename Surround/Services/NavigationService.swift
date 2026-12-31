@@ -500,9 +500,9 @@ class NavigationService: ObservableObject {
     /// This window's latest internal open.
     private(set) var heldInternalNavigation: Open?
 
-    /// What covers this window's screens. Set by the window's root
-    /// (`letsOpensClearItsWindow(of:)`); with none, as in most tests, every
-    /// open runs at once.
+    /// What covers this window's screens, and whether one of them slides away.
+    /// Set by the window's root (`letsOpensClearItsWindow(of:)`); with none, as
+    /// in most tests, every open runs at once.
     var windowPresentations: (any WindowPresentations)?
     /// The clearing of the window that is under way, and that an open waits
     /// for.
@@ -538,6 +538,11 @@ class NavigationService: ObservableObject {
     /// window's screens, and runs once nothing is left. Says whether it waits
     /// for that.
     ///
+    /// It waits as well while a screen slides away. As you go back, UIKit takes
+    /// the screen from its stack at once, and SwiftUI writes the stack's path a
+    /// moment later: for a swipe, once the finger lets go. Until then the path
+    /// still names that screen, and a game put in its place would go with it.
+    ///
     /// On the Mac a question such as whether to resign stays in front as its
     /// flag goes, and as its game's page goes. UIKit's dismissal takes it away
     /// there too (macOS 27.2).
@@ -553,10 +558,13 @@ class NavigationService: ObservableObject {
     private func waitsForTheWindow(_ navigation: Open) -> Bool {
         // It pushes and pops no screen, so it runs at once, while the window
         // is being cleared: a row of a game's control's popover changes the
-        // game as the popover closes.
-        let runsAtOnce = changesHomesGameInPlace(navigation)
+        // game as the popover closes. Not while a screen slides away, which can
+        // be that game's own.
+        let screenLeaves = windowPresentations?.screenLeaves == true
+        let runsAtOnce = !screenLeaves && changesHomesGameInPlace(navigation)
         if clearing == nil {
-            guard !runsOverTheWindow, let windowPresentations, !windowPresentations.names.isEmpty else { return false }
+            guard !runsOverTheWindow, let windowPresentations,
+                  screenLeaves || !windowPresentations.names.isEmpty else { return false }
             let id = UUID()
             clearing = id
             clear(windowPresentations, for: id)
@@ -571,32 +579,33 @@ class NavigationService: ObservableObject {
     }
 
     /// Takes away everything that covers the window's screens, then runs the
-    /// open that waited: once nothing is left, or after the longest clearing.
+    /// open that waited: once nothing is left and no screen slides away, or
+    /// after the longest clearing.
     @MainActor
     private func clear(_ window: any WindowPresentations, for id: UUID, look: Int = 1, dismissals: Int = 0,
                        emptyLooks: Int = 0) {
         // UIKit ignores a dismissal while something is on its way in or out.
         // After three of them something keeps coming up, and the rest go
         // without their animations.
-        let dismisses = emptyLooks == 0 && !window.isMoving
+        let dismisses = emptyLooks == 0 && !window.isMoving && !window.names.isEmpty
         if dismisses { window.dismiss(animated: dismissals < 3) }
         looksAgain { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.clearing == id else { return }
-                let left = window.names
-                let emptyLooks = left.isEmpty ? emptyLooks + 1 : 0
+                let left = window.names, isClear = left.isEmpty && !window.screenLeaves
+                let emptyLooks = isClear ? emptyLooks + 1 : 0
                 guard emptyLooks == Self.emptyLooksInARow || look == Self.longestClearing else {
                     return self.clear(window, for: id, look: look + 1,
                                       dismissals: dismissals + (dismisses ? 1 : 0), emptyLooks: emptyLooks)
                 }
-                if !left.isEmpty {
+                if !isClear {
                     // Every open that finds it there waits this long, so say
                     // what it is.
-                    let names = left.map { $0.prefix(60) }.joined(separator: ", ")
+                    let names = left.isEmpty ? "a screen on its way out" : left.map { $0.prefix(60) }.joined(separator: ", ")
                     Self.log.error("An open ran while the window still presented \(names, privacy: .public)")
                 }
                 self.clearing = nil
-                self.runsOverTheWindow = !left.isEmpty
+                self.runsOverTheWindow = !isClear
                 self.replayHeldNavigation()
                 self.runsOverTheWindow = false
             }
@@ -1401,6 +1410,9 @@ protocol WindowPresentations: AnyObject {
     var names: [String] { get }
     /// Whether any of it is still on its way in or out.
     var isMoving: Bool { get }
+    /// Whether a screen under it slides away, or a finger holds one on its
+    /// way back.
+    var screenLeaves: Bool { get }
     /// Asks for all of it to go.
     func dismiss(animated: Bool)
 }
@@ -1460,6 +1472,21 @@ final class UIKitWindowPresentations: WindowPresentations {
 
     var names: [String] { presented.map { "\(type(of: $0))" } }
     var isMoving: Bool { presented.contains { $0.isBeingPresented || $0.isBeingDismissed } }
+
+    /// UIKit's navigation controllers tell it: the path of a stack can still
+    /// say how it stood before. A popup that one of its screens presents gives
+    /// a stack a transition too, but one with a presentation style.
+    var screenLeaves: Bool {
+        var controllers = [window?.rootViewController].compactMap { $0 }
+        while let controller = controllers.popLast() {
+            if let stack = controller as? UINavigationController, stack.viewIfLoaded?.window != nil,
+               let slide = stack.transitionCoordinator, slide.presentationStyle == .none,
+               slide.viewController(forKey: .to)?.parent === stack,
+               let leaving = slide.viewController(forKey: .from), !stack.viewControllers.contains(leaving) { return true }
+            controllers += controller.children
+        }
+        return false
+    }
 
     func dismiss(animated: Bool) {
         window?.rootViewController?.dismiss(animated: animated)
