@@ -1233,14 +1233,24 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     /// A launch whose window content has `size`, at Home or `screen`.
     func launchMac(_ arguments: [String], size: CGSize,
                    screen: String? = SurroundUITestContract.AccessibilityID.screenHome,
-                   language: String? = nil,
+                   language: String? = nil, requireLaunchSize: Bool = false,
                    file: StaticString = #filePath, line: UInt = #line) -> XCUIApplication {
         let app = launchApp(additionalLaunchArguments: arguments + [
             SurroundUITestContract.catalystWindowSizeLaunchArgument, "\(Int(size.width))x\(Int(size.height))",
         ], language: language)
-        XCTAssertTrue(pollUntil(timeout: 15) { self.contentSize(in: app, isAbout: size) },
-                      "The window's content is \(size): \(String(describing: contentSize(in: app)))",
-                      file: file, line: line)
+        // Catalyst can restore the last window's frame after accepting the
+        // fixture size. Use the same corner drag and size check as a live
+        // resize, only for a single window with a known, explicit target.
+        let ready = pollUntil(timeout: 15) { self.contentSize(in: app, isAbout: size) }
+        if !ready, !requireLaunchSize, let current = contentSize(in: app),
+           !arguments.contains(SurroundUITestContract.catalystDefaultWindowSizeLaunchArgument),
+           app.windows.matching(identifier: "SceneWindow").count == 1 {
+            let growLeft = size.width > current.width && mainWindow(app).frame.maxX > size.width + 8
+            resizeMacWindow(toContent: size, in: app, fromLeft: growLeft, file: file, line: line)
+        } else {
+            XCTAssertTrue(ready, "The window's content is \(size): \(String(describing: contentSize(in: app)))",
+                          file: file, line: line)
+        }
         if let screen { element(screen, in: app, file: file, line: line) }
         return app
     }

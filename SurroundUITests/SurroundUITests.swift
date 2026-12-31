@@ -2524,7 +2524,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
     func testMacOfflineRelaunchStartsWithOneWindowAtTheNewSize() {
         let arguments = [SurroundUITestContract.homeStatesLaunchArgument]
-        let app = launchMac(arguments, size: CGSize(width: 1180, height: 760))
+        let app = launchMac(arguments, size: CGSize(width: 1180, height: 760), requireLaunchSize: true)
         app.typeKey("n", modifierFlags: [.shift, .command])
         let scenes = app.windows.matching(identifier: "SceneWindow")
         XCTAssertTrue(pollUntil(timeout: 12) { scenes.count == 2 })
@@ -2533,7 +2533,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         // The next fixture must start clean even when Catalyst restores
         // both main windows and their previous frames.
         let size = CGSize(width: 1160, height: 740)
-        let fresh = launchMac(arguments, size: size)
+        let fresh = launchMac(arguments, size: size, requireLaunchSize: true)
         XCTAssertEqual(fresh.windows.matching(identifier: "SceneWindow").count, 1)
         XCTAssertEqual(contentSize(in: fresh), size)
     }
