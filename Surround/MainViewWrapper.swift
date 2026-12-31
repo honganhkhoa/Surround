@@ -101,7 +101,7 @@ private struct LiveAccountWindow: View {
             .modifier(SuperchatCoverMount(ogs: ogs, nav: nav, store: .shared))
             // The window's connection source, width class and shape, around
             // the cover's mount so the cover shares the source.
-            .modifier(ConnectionStatusHost(ogs: ogs, path: SystemNetworkPathMonitor.shared, navigation: nav))
+            .modifier(ConnectionStatusHost(ogs: ogs, navigation: nav))
             .onChange(of: scenePhase, initial: true) { _, phase in window.update(phase) }
             .environmentObject(ogs)
             .environmentObject(sgs)
@@ -327,22 +327,12 @@ private struct OfflineWindowHosts: ViewModifier {
         if isMounted {
             content
                 .modifier(SuperchatCoverMount(ogs: ogs, nav: nav, store: .shared))
-                .modifier(ConnectionStatusHost(navigation: nav, source: Self.connectionSource(ogs)))
+                .modifier(ConnectionStatusHost(ogs: ogs, navigation: nav))
         } else if SurroundUITestContract.simulatesGameDetailSocketDown {
-            content.modifier(ConnectionStatusHost(navigation: nav, source: Self.connectionSource(ogs)))
+            content.modifier(ConnectionStatusHost(ogs: ogs, navigation: nav))
         } else {
             content.modifier(GameControlWindowClassHost())
         }
-    }
-
-    /// The window's source. A fixed network path: offline runs never read
-    /// the device's. On the held clock where the launch asks, so a journey's
-    /// outage says "Reconnecting…" until the journey passes its 30 s.
-    private static func connectionSource(_ ogs: OGSService) -> ConnectionStatusSource {
-        if SurroundUITestContract.holdsConnectionOutage {
-            return ConnectionStatusSource(ogs: ogs, path: ConstantNetworkPath.satisfied, heldBy: .shared)
-        }
-        return ConnectionStatusSource(ogs: ogs, path: ConstantNetworkPath.satisfied)
     }
 }
 

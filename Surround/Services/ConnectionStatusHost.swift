@@ -65,16 +65,24 @@ struct ConnectionStatusHost: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
     private let navigation: NavigationService
 
-    init(ogs: OGSService, path: NetworkPathMonitoring, navigation: NavigationService) {
-        self.init(navigation: navigation, source: ConnectionStatusSource(ogs: ogs, path: path))
+    // All account windows, including Settings, use the same source policy.
+    // Offline journeys never consult the device's network path.
+    private static func connectionSource(_ ogs: OGSService) -> ConnectionStatusSource {
+        #if DEBUG && MAIN_APP
+        if SurroundUITestContract.isEnabled {
+            if SurroundUITestContract.holdsConnectionOutage {
+                return ConnectionStatusSource(ogs: ogs, path: ConstantNetworkPath.satisfied, heldBy: .shared)
+            }
+            return ConnectionStatusSource(ogs: ogs, path: ConstantNetworkPath.satisfied)
+        }
+        #endif
+        return ConnectionStatusSource(ogs: ogs, path: SystemNetworkPathMonitor.shared)
     }
 
-    /// - Parameter makeSource: The window's source, made once. The offline
-    ///   UI-test roots pass one on a held clock where the launch asks.
-    init(navigation: NavigationService, source makeSource: @autoclosure @escaping () -> ConnectionStatusSource) {
+    init(ogs: OGSService, navigation: NavigationService) {
         self.navigation = navigation
         _source = StateObject(wrappedValue: {
-            let source = makeSource()
+            let source = Self.connectionSource(ogs)
             // On screen from the start; the change handler in `body`
             // corrects this for a window made in the background. A window
             // that opens while the device already reports no network says

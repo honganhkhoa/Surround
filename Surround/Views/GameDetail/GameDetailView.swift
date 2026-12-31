@@ -1776,7 +1776,7 @@ private struct GameToolbarLayout: ViewModifier {
 
     #if targetEnvironment(macCatalyst)
     private var gameLayout: MacGameLayoutTarget {
-        MacGameLayoutTarget(panels: Binding {
+        MacGameLayoutTarget(board: ObjectIdentifier(game), panels: Binding {
             MacGamePanels(chat: chatIsPresented, analysis: analyzingIsPresented, arrangement: macArrangement)
         } set: { updated in
             if updated.arrangement != macArrangement { macArrangement = updated.arrangement }

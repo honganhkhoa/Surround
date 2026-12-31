@@ -9,6 +9,7 @@ import SwiftUI
 /// The menu and popover use the same binding as the toolbar. Only a visible
 /// game publishes it, so a hidden tab or a Settings window has no target.
 struct MacGameLayoutTarget {
+    let board: ObjectIdentifier
     let panels: Binding<MacGamePanels>
     let playback: Bool
 
@@ -214,6 +215,23 @@ struct MacGamePanelHandle: ViewModifier {
 
 struct MacGameLayoutCommands: Commands {
     @FocusedValue(\.macGameLayout) private var target
+    @FocusedValue(\.windowNavigation) private var scene
+    @FocusedValue(\.gameCommands) private var game
+
+    // A layout binding can outlive the board's command focus while a
+    // sheet or confirmation covers it. Recheck before each write too.
+    private var available: MacGameLayoutTarget? {
+        guard let scene, let game, let target, !game.selection.zen,
+              game.target.nav === scene.nav, scene.state.accountID == game.selection.account,
+              game.selection.game == target.board else { return nil }
+        return target
+    }
+
+    private func change(_ action: (MacGameLayoutTarget) -> Void) {
+        guard let scene, let game, let available,
+              game.target.accepts(game.selection, in: scene, needsBoardFocus: false) else { return }
+        action(available)
+    }
 
     private var swapTitle: String {
         target?.playback == true ? String(localized: "Swap Chat and Playback")
@@ -229,13 +247,16 @@ struct MacGameLayoutCommands: Commands {
         CommandGroup(after: .sidebar) {
             Divider()
             Button(swapTitle) {
-                target?.panels.wrappedValue.swap()
+                change { $0.panels.wrappedValue.swap() }
             }
-            .disabled(target?.panels.wrappedValue.canSwap != true)
-            Toggle(bottomTitle, isOn: target?.bottom ?? .constant(false))
-                .disabled(target == nil)
-            Button("Reset Game Layout") { target?.reset() }
-                .disabled(target == nil)
+            .disabled(available?.panels.wrappedValue.canSwap != true)
+            Toggle(bottomTitle, isOn: Binding(
+                get: { target?.bottom.wrappedValue ?? false },
+                set: { value in change { $0.bottom.wrappedValue = value } }
+            ))
+            .disabled(available == nil)
+            Button("Reset Game Layout") { change { $0.reset() } }
+                .disabled(available == nil)
         }
     }
 }

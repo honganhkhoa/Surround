@@ -239,7 +239,7 @@ struct MacSettingsRoot: View {
                     }
                     .onChange(of: phase) { _, phase in nav.reportAccountPhase(phase) }
                     .modifier(SuperchatCoverMount(ogs: source.ogs, nav: nav, store: .shared))
-                    .modifier(GameControlWindowClassHost())
+                    .modifier(ConnectionStatusHost(ogs: source.ogs, navigation: nav))
                     .environmentObject(source.ogs)
                     .environmentObject(source.sgs)
                     .environmentObject(nav)
