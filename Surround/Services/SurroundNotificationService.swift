@@ -159,6 +159,7 @@ class SurroundNotificationService {
                             if let ogsGame = try? decoder.decode(OGSGame.self, from: gameData) {
                                 let newGame = Game(ogsGame: ogsGame)
                                 let result = self.scheduleGameEndNotificationIfNecessary(oldGame: oldGame, newGame: newGame)
+                                if result { userDefaults.saveNotifiedGame(ogsId, from: data) }
                                 if let callback = completionHandler {
                                     callback(result)
                                 }

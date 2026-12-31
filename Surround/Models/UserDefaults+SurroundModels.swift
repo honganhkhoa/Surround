@@ -196,6 +196,22 @@ extension UserDefaults {
 }
 #endif
 
+extension UserDefaults {
+    /// Saves a game that a notification is about, from OGS's answer about it:
+    /// for the board that the notification shows, and for the app, which
+    /// opens a finished game from here (`OGSService.gameAtHand(gameID:)`), as
+    /// no overview lists it any more.
+    func saveNotifiedGame(_ gameID: Int, from detail: [String: Any]) {
+        guard var game = detail["gamedata"] as? [String: Any] else { return }
+        // OGS tells this beside the game.
+        if let annulled = detail["annulled"] as? Bool { game["annulled"] = annulled }
+        guard let data = try? JSONSerialization.data(withJSONObject: game) else { return }
+        var games = self[.cachedOGSGames] ?? [:]
+        games[gameID] = data
+        self[.cachedOGSGames] = games
+    }
+}
+
 extension SettingKey {
 #if DEBUG
     static var appStoreScreenshotWidgetFixture: SettingKey<AppStoreScreenshotWidgetFixture> {

@@ -62,18 +62,7 @@ class NotificationService: UNNotificationServiceExtension {
             Session.default.sessionConfiguration.httpCookieStorage?.setCookie(sessionIdCookie)
             AF.request("\(OGSService.ogsRoot)/api/v1/games/\(ogsGameId)").validate().responseJSON { response in
                 if let responseData = response.value as? [String: Any] {
-                    if var gameData = responseData["gamedata"] as? [String: Any] {
-                        // OGS tells this beside the game. The app reads it
-                        // from here (`OGSService.gameAtHand(gameID:)`).
-                        if let annulled = responseData["annulled"] as? Bool { gameData["annulled"] = annulled }
-                        if let cachedData = try? JSONSerialization.data(withJSONObject: gameData) {
-                            var cachedGames = userDefaults[.cachedOGSGames] ?? [Int: Data]()
-                            cachedGames[ogsGameId] = cachedData
-                            userDefaults[.cachedOGSGames] = cachedGames
-                            self.triggerContentHandler()
-                            return
-                        }
-                    }
+                    userDefaults.saveNotifiedGame(ogsGameId, from: responseData)
                 }
                 self.triggerContentHandler()
             }

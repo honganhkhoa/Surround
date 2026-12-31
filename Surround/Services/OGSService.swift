@@ -2915,11 +2915,42 @@ class OGSService: ObservableObject {
 
     /// The app's own copy of a game, with its data, for a page that opens it
     /// by its number: the known model (`knownProfileGame(gameID:)`), or else
-    /// the stored overview's, or a finished one that its notification saved.
+    /// a finished one that its notification saved, or the stored overview's.
     /// Nil where OGS has to be asked.
+    ///
+    /// The known model is the one that the game's connection keeps, whatever
+    /// copy a page brings. So it takes a stored copy that says more: the end
+    /// of a game that the app was suspended with in play, and everything of
+    /// one whose data has not come.
     func gameAtHand(gameID: Int) -> Game? {
-        if let known = knownProfileGame(gameID: gameID), known.gameData != nil { return known }
-        return cachedOverviewGame(gameID: gameID) ?? finishedGameFromNotification(gameID: gameID)
+        let ended = finishedGameFromNotification(gameID: gameID)
+        guard let known = knownProfileGame(gameID: gameID) else {
+            return ended ?? cachedOverviewGame(gameID: gameID)
+        }
+        if let ended, known.gameData?.phase != .finished {
+            take(ended, into: known)
+        } else if known.gameData == nil, known.gamePhase != .finished,
+                  let listed = cachedOverviewGame(gameID: gameID) {
+            take(listed, into: known)
+        }
+        return known.gameData == nil ? nil : known
+    }
+
+    /// Gives a known game the data of a stored copy, as an overview that lists
+    /// it does (`processOverview(overview:)`). What waits for a snapshot from
+    /// the socket, such as a game that recovers its connection, still waits.
+    private func take(_ stored: Game, into known: Game) {
+        guard let gameID = known.ogsID, var gameData = stored.gameData else { return }
+        if gameData.phase != .finished {
+            gameData.clock.calculateTimeLeft(
+                with: gameData.timeControl.system,
+                serverTimeOffset: serverTimeOffset,
+                pauseControl: gameData.pauseControl
+            )
+        }
+        known.gameData = gameData
+        if stored.historyAnnulled == true { known.historyAnnulled = true }
+        republishActiveGame(known, id: gameID)
     }
 
     func fetchPlayerInfo(userIds: [Int]) -> AnyPublisher<[OGSUser], Error> {
@@ -3171,11 +3202,25 @@ class OGSService: ObservableObject {
                   ) else {
                 continue
             }
-            let game = Game(ogsGame: ogsGame)
-            game.ogs = self
-            return game
+            return storedGame(ogsGame)
         }
         return nil
+    }
+
+    /// A game of the stored overview, or one that its notification saved, if
+    /// the signed-in account plays in it. Anybody else has to ask OGS: the
+    /// stores don't say whose games they hold, and a request that a
+    /// notification's extension or the widget began before a sign-out can
+    /// fill them again after it.
+    ///
+    /// The stored sign-in says who that is. `user` is still the earlier
+    /// account while a change of account loads the window's pages again
+    /// (`NavigationService.attach(_:)`).
+    private func storedGame(_ ogsGame: OGSGame) -> Game? {
+        guard isLoggedIn, let accountID = ogsUIConfig?.user.id else { return nil }
+        let game = Game(ogsGame: ogsGame)
+        game.ogs = self
+        return game.stoneColor(ofPlayerWithId: accountID) == nil ? nil : game
     }
 
     /// A game that has just ended is in no overview. The notification that
@@ -3185,13 +3230,12 @@ class OGSService: ObservableObject {
         guard let data = preferences[.cachedOGSGames]?[gameID],
               let gameJSON = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let ogsGame = try? dictionaryDecoder.decode(OGSGame.self, from: gameJSON),
-              ogsGame.gameId == gameID, ogsGame.phase == .finished else {
+              ogsGame.gameId == gameID, ogsGame.phase == .finished,
+              let game = storedGame(ogsGame) else {
             return nil
         }
-        let game = Game(ogsGame: ogsGame)
         // Only a yes: a no would outlast an annulment that OGS tells later.
         if gameJSON["annulled"] as? Bool == true { game.historyAnnulled = true }
-        game.ogs = self
         return game
     }
 
