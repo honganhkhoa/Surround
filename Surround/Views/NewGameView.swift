@@ -565,6 +565,18 @@ struct NewGameView: View {
         )
     }
 
+    private func gameFound() -> (Int) -> Void {
+        let open = nav.openerForChallenge(closesNewGame: true)
+        return { [weak nav] gameID in
+            nav?.announce(.init(
+                .gameStarted(gameID),
+                audience: .anyWindow,
+                speech: String(localized: "Game found")
+            ))
+            open(gameID)
+        }
+    }
+
     private func submitQuickMatches(
         entries: [OGSAutomatchEntry],
         retryingFailedEntries: Bool = false
@@ -585,7 +597,7 @@ struct NewGameView: View {
         var submittedEntries = [OGSAutomatchEntry]()
         var failedEntries = [OGSAutomatchEntry]()
         for entry in entries {
-            if allowsRemoteActivity && !ogs.findAutomatch(entry: entry) {
+            if allowsRemoteActivity && !ogs.findAutomatch(entry: entry, found: entry.isCorrespondence ? nil : gameFound()) {
                 quickMatchSubmission.finish(uuid: entry.uuid)
                 failedEntries.append(entry)
                 continue

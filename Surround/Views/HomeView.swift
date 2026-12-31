@@ -1148,25 +1148,6 @@ struct HomeView: View {
             // just finished — refresh so it appears here immediately.
             loadRecentFinishedGames()
         }
-        .onReceive(ogs.automatchLifecycleEvents) { event in
-            guard case .started(
-                _,
-                let gameID?,
-                requestedLocally: true
-            ) = event.kind,
-                  let route = AppRoute(
-                    rootView: .home,
-                    ogsGameID: gameID
-                  ) else {
-                return
-            }
-            nav.announce(.init(
-                .gameStarted(gameID),
-                audience: .anyWindow,
-                speech: String(localized: "Game found")
-            ))
-            nav.handle(route: route)
-        }
         #if targetEnvironment(macCatalyst)
         .navigationTitle(ogs.isLoggedIn ? Text("Home") : Text("Welcome"))
         .toolbar(removing: ogs.isLoggedIn ? .title : nil)

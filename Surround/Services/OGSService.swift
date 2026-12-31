@@ -1325,8 +1325,8 @@ class OGSService: ObservableObject {
     @Published private(set) public var autoMatchEntryById = [String: OGSAutomatchEntry]()
     @Published private(set) var automatchAvailableEntryByID =
         [String: OGSAutomatchAvailableEntry]()
-    @Published private(set) var quickMatchPopularityStats =
-        OGSQuickMatchPopularityStats.empty
+    @Published private(set) var quickMatchPopularityByOwner = [UUID: OGSQuickMatchPopularityStats]()
+    private var initialPopularity = OGSQuickMatchPopularityStats.empty
     let automatchLifecycleEvents = PassthroughSubject<
         OGSAutomatchLifecycleEvent,
         Never
@@ -1336,7 +1336,9 @@ class OGSService: ObservableObject {
     private var automatchIDsAwaitingReplay = Set<String>()
     private var unconfirmedAutomatchEntryIDs = Set<String>()
     private var automatchIDsPendingReconciliation = Set<String>()
-    private var locallyRequestedLiveAutomatchUUID: String?
+    /// Search state is account-wide. Only the originating window receives
+    /// the one-shot opener, which holds that window weakly.
+    private var locallyRequestedLiveAutomatch: (uuid: String, found: ((Int) -> Void)?)?
     private var handledGameStartedNotificationIDs = Set<String>()
     private var latestSocketAuthenticationTime: TimeInterval?
     private var hasFreshServerClockSample = false
@@ -1385,10 +1387,12 @@ class OGSService: ObservableObject {
     }
     private var pendingRealtimeGameStartedNotifications:
         PendingRealtimeGameStartedNotifications?
-    private var wantsAutomatchAvailability = false
+    // Each mounted form owns its rank range and request. The live feed is
+    // shared until the last form closes, including across reconnects.
+    private var automatchAvailabilityOwners = Set<UUID>()
+    private var wantsAutomatchAvailability: Bool { !automatchAvailabilityOwners.isEmpty }
     private var automatchAvailabilitySubscribed = false
-    private var quickMatchPopularityRequest: DataRequest?
-    private var quickMatchPopularityGeneration = UUID()
+    private var popularityRequests = [UUID: (generation: UUID, request: DataRequest)]()
     var waitingGames: Int {
         return challengesSent.count + openChallengeSentById.count + autoMatchEntryById.count
     }
@@ -1820,7 +1824,7 @@ class OGSService: ObservableObject {
         participatingRengoChallengeById = state.participatingRengoChallengeById
         automatchAvailableEntryByID = state.automatchAvailableEntryByID
         isReconcilingAutomatches = state.isReconcilingAutomatches
-        quickMatchPopularityStats = state.quickMatchPopularityStats
+        initialPopularity = state.quickMatchPopularityStats
         cachedUsersById = state.cachedUsersById
         preferredGameSettings = state.preferredGameSettings
         finishedGamesSnapshot = state.finishedGamesSnapshot
@@ -2321,8 +2325,8 @@ class OGSService: ObservableObject {
                     let removedCount = self.autoMatchEntryById.removeValue(
                         forKey: uuid
                     ) == nil ? 0 : 1
-                    if self.locallyRequestedLiveAutomatchUUID == uuid {
-                        self.locallyRequestedLiveAutomatchUUID = nil
+                    if self.locallyRequestedLiveAutomatch?.uuid == uuid {
+                        self.locallyRequestedLiveAutomatch = nil
                     }
                     self.localAutomatchSubmissionTimingByUUID.removeValue(
                         forKey: uuid
@@ -2336,7 +2340,7 @@ class OGSService: ObservableObject {
                 } else if payload["uuid"] is NSNull {
                     let removedCount = self.autoMatchEntryById.count
                     self.autoMatchEntryById.removeAll()
-                    self.locallyRequestedLiveAutomatchUUID = nil
+                    self.locallyRequestedLiveAutomatch = nil
                     self.localAutomatchSubmissionTimingByUUID.removeAll()
                     self.automatchIDsAwaitingReplay.removeAll()
                     self.unconfirmedAutomatchEntryIDs.removeAll()
@@ -2349,10 +2353,11 @@ class OGSService: ObservableObject {
         case "automatch/start":
             if let uuid = (data as? [String: Any] ?? [:])["uuid"] as? String {
                 self.autoMatchEntryById.removeValue(forKey: uuid)
-                let requestedLocally = self.locallyRequestedLiveAutomatchUUID
-                    == uuid
+                let search = self.locallyRequestedLiveAutomatch
+                let requestedLocally = search?.uuid == uuid
+                let gameID = (data as? [String: Any])?["game_id"] as? Int
                 if requestedLocally {
-                    self.locallyRequestedLiveAutomatchUUID = nil
+                    self.locallyRequestedLiveAutomatch = nil
                 }
                 self.localAutomatchSubmissionTimingByUUID.removeValue(
                     forKey: uuid
@@ -2363,10 +2368,11 @@ class OGSService: ObservableObject {
                 self.publishAutomatchLifecycleEvent(
                     .started(
                         uuid: uuid,
-                        gameID: (data as? [String: Any])?["game_id"] as? Int,
+                        gameID: gameID,
                         requestedLocally: requestedLocally
                     )
                 )
+                if requestedLocally, let gameID, gameID > 0 { search?.found?(gameID) }
             }
         case "private-message":
             if let messageData = data as? [String: Any] {
@@ -2707,11 +2713,11 @@ class OGSService: ObservableObject {
                 resetBlockedPlayers()
                 automatchAvailabilitySubscribed = false
                 automatchAvailableEntryByID.removeAll()
-                quickMatchPopularityGeneration = UUID()
-                quickMatchPopularityRequest?.cancel()
-                quickMatchPopularityRequest = nil
-                quickMatchPopularityStats = .empty
-                locallyRequestedLiveAutomatchUUID = nil
+                for item in popularityRequests.values { item.request.cancel() }
+                popularityRequests.removeAll()
+                quickMatchPopularityByOwner.removeAll()
+                initialPopularity = .empty
+                locallyRequestedLiveAutomatch = nil
                 localAutomatchSubmissionTimingByUUID.removeAll()
                 handledGameStartedNotificationIDs.removeAll()
                 latestSocketAuthenticationTime = nil
@@ -4218,7 +4224,7 @@ class OGSService: ObservableObject {
         // tied to a request submitted by this process. A timestamped push still
         // has to pass relative ordering or adjusted recency checks.
         if start.timestamp == nil {
-            return locallyRequestedLiveAutomatchUUID == entry.uuid
+            return locallyRequestedLiveAutomatch?.uuid == entry.uuid
                     || latestSocketAuthenticationTime == nil
                 ? .cancelAutomatch
                 : .ignore
@@ -7073,17 +7079,16 @@ class OGSService: ObservableObject {
         return game.requiresUserAction(forPlayerWithId: userId)
     }
     
-    func subscribeToAutomatchAvailability() {
-        wantsAutomatchAvailability = true
+    func subscribeToAutomatchAvailability(for owner: UUID) {
+        automatchAvailabilityOwners.insert(owner)
         reconcileAutomatchAvailabilitySubscription()
     }
 
-    func unsubscribeFromAutomatchAvailability() {
-        wantsAutomatchAvailability = false
-        quickMatchPopularityGeneration = UUID()
-        quickMatchPopularityRequest?.cancel()
-        quickMatchPopularityRequest = nil
-        quickMatchPopularityStats = .empty
+    func unsubscribeFromAutomatchAvailability(for owner: UUID) {
+        guard automatchAvailabilityOwners.remove(owner) != nil else { return }
+        popularityRequests.removeValue(forKey: owner)?.request.cancel()
+        quickMatchPopularityByOwner[owner] = nil
+        guard !wantsAutomatchAvailability else { return }
         automatchAvailableEntryByID.removeAll()
 
         guard automatchAvailabilitySubscribed else { return }
@@ -7095,13 +7100,18 @@ class OGSService: ObservableObject {
         automatchAvailabilitySubscribed = false
     }
 
+    func quickMatchPopularityStats(for owner: UUID) -> OGSQuickMatchPopularityStats {
+        quickMatchPopularityByOwner[owner] ?? initialPopularity
+    }
+
     func refreshQuickMatchPopularityStats(
+        for owner: UUID,
         userRank: Double,
         lowerRankDifference: Int,
         upperRankDifference: Int
     ) {
         guard
-            wantsAutomatchAvailability,
+            automatchAvailabilityOwners.contains(owner),
             let ranks = OGSQuickMatchPopularityStats.rankQueryParameter(
                 userRank: userRank,
                 lowerRankDifference: lowerRankDifference,
@@ -7111,22 +7121,21 @@ class OGSService: ObservableObject {
             return
         }
         let generation = UUID()
-        quickMatchPopularityGeneration = generation
-        quickMatchPopularityRequest?.cancel()
-
-        quickMatchPopularityRequest = httpClient.session.request(
+        popularityRequests.removeValue(forKey: owner)?.request.cancel()
+        let request = httpClient.session.request(
             "\(ogsRoot)/termination-api/automatch-stats",
             parameters: [
                 "ranks": ranks
             ]
         )
         .validate()
-        .responseJSON { [weak self] response in
+        popularityRequests[owner] = (generation, request)
+        request.responseJSON { [weak self] response in
             guard let self,
-                  self.quickMatchPopularityGeneration == generation else {
+                  self.popularityRequests[owner]?.generation == generation else {
                 return
             }
-            self.quickMatchPopularityRequest = nil
+            self.popularityRequests[owner] = nil
             guard case .success(let object) = response.result,
                   let stats = OGSQuickMatchPopularityStats(
                     jsonObject: object
@@ -7135,7 +7144,7 @@ class OGSService: ObservableObject {
                 // malformed responses. A valid empty object still clears it.
                 return
             }
-            self.quickMatchPopularityStats = stats
+            self.quickMatchPopularityByOwner[owner] = stats
         }
     }
 
@@ -7153,7 +7162,7 @@ class OGSService: ObservableObject {
         automatchAvailabilitySubscribed = true
     }
 
-    func findAutomatch(entry: OGSAutomatchEntry) -> Bool {
+    func findAutomatch(entry: OGSAutomatchEntry, found: ((Int) -> Void)? = nil) -> Bool {
         guard ogsWebsocket.opened, ogsWebsocket.authenticated else {
             return false
         }
@@ -7169,7 +7178,7 @@ class OGSService: ObservableObject {
         }
 
         if isLiveSearch {
-            locallyRequestedLiveAutomatchUUID = entry.uuid
+            locallyRequestedLiveAutomatch = (entry.uuid, found)
         }
         let submissionClientTime = currentTime()
         localAutomatchSubmissionTimingByUUID[entry.uuid] =
@@ -7281,8 +7290,8 @@ class OGSService: ObservableObject {
                 self.localAutomatchSubmissionTimingByUUID.removeValue(
                     forKey: uuid
                 )
-                if self.locallyRequestedLiveAutomatchUUID == uuid {
-                    self.locallyRequestedLiveAutomatchUUID = nil
+                if self.locallyRequestedLiveAutomatch?.uuid == uuid {
+                    self.locallyRequestedLiveAutomatch = nil
                 }
                 self.publishAutomatchLifecycleEvent(
                     .notFoundAfterReconciliation(uuid: uuid)

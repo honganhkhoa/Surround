@@ -6085,7 +6085,11 @@ final class OGSServiceEventTests: XCTestCase {
             upperRankDifference: 3
         )
 
-        service.subscribeToAutomatchAvailability()
+        let first = UUID(), second = UUID()
+        service.subscribeToAutomatchAvailability(for: first)
+        service.subscribeToAutomatchAvailability(for: first)
+        service.subscribeToAutomatchAvailability(for: second)
+        XCTAssertEqual(socket.emissions.filter { $0.command == "automatch/available/subscribe" }.count, 1)
         XCTAssertEqual(
             socket.emissions.last?.command,
             "automatch/available/subscribe"
@@ -6110,7 +6114,12 @@ final class OGSServiceEventTests: XCTestCase {
             2
         )
 
-        service.unsubscribeFromAutomatchAvailability()
+        socket.deliver(name: "automatch/available/add", data: payload)
+        service.unsubscribeFromAutomatchAvailability(for: first)
+        service.unsubscribeFromAutomatchAvailability(for: first)
+        XCTAssertNotNil(service.automatchAvailableEntryByID["available-live"])
+        XCTAssertFalse(socket.emissions.contains { $0.command == "automatch/available/unsubscribe" })
+        service.unsubscribeFromAutomatchAvailability(for: second)
         XCTAssertEqual(
             socket.emissions.last?.command,
             "automatch/available/unsubscribe"
@@ -6145,6 +6154,7 @@ final class OGSServiceEventTests: XCTestCase {
     }
 
     func testQuickMatchPopularityRequestLifecycle() throws {
+        let owner = UUID()
         QuickMatchStatsURLProtocol.reset()
         let monitor = QuickMatchStatsEventMonitor()
         let socket = FakeWebsocket()
@@ -6153,7 +6163,7 @@ final class OGSServiceEventTests: XCTestCase {
             urlProtocolClass: QuickMatchStatsURLProtocol.self,
             eventMonitors: [monitor]
         )
-        service.subscribeToAutomatchAvailability()
+        service.subscribeToAutomatchAvailability(for: owner)
 
         // These are deadlines, not sleeps: normal completions return early.
         // Each completion travels roughly eight queue hops, one of them
@@ -6163,7 +6173,7 @@ final class OGSServiceEventTests: XCTestCase {
         let requestTimeout: TimeInterval = 30
         let normalRanks = "26,27,28,29"
         var publishedTotals = [Int]()
-        let updates = service.$quickMatchPopularityStats.dropFirst().sink {
+        let updates = service.$quickMatchPopularityByOwner.compactMap { $0[owner] }.removeDuplicates().sink {
             publishedTotals.append($0.totalAcrossBoardSizes)
         }
         defer { updates.cancel() }
@@ -6203,12 +6213,13 @@ final class OGSServiceEventTests: XCTestCase {
         ), ranks: normalRanks)
         let validUpdate = completion("valid stats processed", ranks: normalRanks)
         service.refreshQuickMatchPopularityStats(
+            for: owner,
             userRank: 28,
             lowerRankDifference: 2,
             upperRankDifference: 1
         )
         guard waitForRequests([validUpdate]) else { return }
-        XCTAssertEqual(service.quickMatchPopularityStats.totalAcrossBoardSizes, 4)
+        XCTAssertEqual(service.quickMatchPopularityStats(for: owner).totalAcrossBoardSizes, 4)
         XCTAssertEqual(publishedTotals, [4])
 
         let request = try XCTUnwrap(
@@ -6230,12 +6241,13 @@ final class OGSServiceEventTests: XCTestCase {
         ), ranks: normalRanks)
         let emptyUpdate = completion("valid empty stats processed", ranks: normalRanks)
         service.refreshQuickMatchPopularityStats(
+            for: owner,
             userRank: 28,
             lowerRankDifference: 2,
             upperRankDifference: 1
         )
         guard waitForRequests([emptyUpdate]) else { return }
-        XCTAssertEqual(service.quickMatchPopularityStats, .empty)
+        XCTAssertEqual(service.quickMatchPopularityStats(for: owner), .empty)
         XCTAssertEqual(publishedTotals, [4, 0])
 
         QuickMatchStatsURLProtocol.enqueue(.response(
@@ -6244,12 +6256,13 @@ final class OGSServiceEventTests: XCTestCase {
         ), ranks: normalRanks)
         let replacementUpdate = completion("replacement stats processed", ranks: normalRanks)
         service.refreshQuickMatchPopularityStats(
+            for: owner,
             userRank: 28,
             lowerRankDifference: 2,
             upperRankDifference: 1
         )
         guard waitForRequests([replacementUpdate]) else { return }
-        XCTAssertEqual(service.quickMatchPopularityStats.totalAcrossBoardSizes, 7)
+        XCTAssertEqual(service.quickMatchPopularityStats(for: owner).totalAcrossBoardSizes, 7)
         XCTAssertEqual(publishedTotals, [4, 0, 7])
 
         for (description, plan) in [
@@ -6262,6 +6275,7 @@ final class OGSServiceEventTests: XCTestCase {
             QuickMatchStatsURLProtocol.enqueue(plan, ranks: normalRanks)
             let processed = completion(description, ranks: normalRanks)
             service.refreshQuickMatchPopularityStats(
+                for: owner,
                 userRank: 28,
                 lowerRankDifference: 2,
                 upperRankDifference: 1
@@ -6270,7 +6284,7 @@ final class OGSServiceEventTests: XCTestCase {
             // letting an inverted timeout pass before the response is handled.
             guard waitForRequests([processed]) else { return }
             XCTAssertEqual(publishedTotals, [4, 0, 7])
-            XCTAssertEqual(service.quickMatchPopularityStats.totalAcrossBoardSizes, 7)
+            XCTAssertEqual(service.quickMatchPopularityStats(for: owner).totalAcrossBoardSizes, 7)
         }
 
         let supersededRanks = "19,20,21"
@@ -6283,6 +6297,7 @@ final class OGSServiceEventTests: XCTestCase {
             "superseded cancellation processed", ranks: supersededRanks, cancelled: true
         )
         service.refreshQuickMatchPopularityStats(
+            for: owner,
             userRank: 20,
             lowerRankDifference: 1,
             upperRankDifference: 1
@@ -6300,6 +6315,7 @@ final class OGSServiceEventTests: XCTestCase {
         ), ranks: supersedingRanks)
         let supersedingUpdate = completion("newer response processed", ranks: supersedingRanks)
         service.refreshQuickMatchPopularityStats(
+            for: owner,
             userRank: 21,
             lowerRankDifference: 1,
             upperRankDifference: 1
@@ -6309,7 +6325,22 @@ final class OGSServiceEventTests: XCTestCase {
         // through a URLProtocol after cancellation.
         guard waitForRequests([firstStopped, firstCompleted, supersedingUpdate]) else { return }
         XCTAssertEqual(publishedTotals, [4, 0, 7, 9])
-        XCTAssertEqual(service.quickMatchPopularityStats.totalAcrossBoardSizes, 9)
+        let other = UUID()
+        service.subscribeToAutomatchAvailability(for: other)
+        QuickMatchStatsURLProtocol.enqueue(.response(
+            statusCode: 200,
+            body: Data(#"{"9x9":{"rapid":{"fischer":3}}}"#.utf8)
+        ), ranks: normalRanks)
+        let secondForm = completion("independent rank range", ranks: normalRanks)
+        service.refreshQuickMatchPopularityStats(
+            for: other, userRank: 28, lowerRankDifference: 2, upperRankDifference: 1
+        )
+        guard waitForRequests([secondForm]) else { return }
+        XCTAssertEqual(service.quickMatchPopularityStats(for: other).totalAcrossBoardSizes, 3)
+        XCTAssertEqual(service.quickMatchPopularityStats(for: owner).totalAcrossBoardSizes, 9)
+        service.unsubscribeFromAutomatchAvailability(for: other)
+        XCTAssertEqual(service.quickMatchPopularityStats(for: other), .empty)
+        XCTAssertEqual(service.quickMatchPopularityStats(for: owner).totalAcrossBoardSizes, 9)
 
         QuickMatchStatsURLProtocol.enqueue(.hold, ranks: normalRanks)
         let cancellationStarted = XCTestExpectation(description: "request before unsubscribe")
@@ -6320,6 +6351,7 @@ final class OGSServiceEventTests: XCTestCase {
             "unsubscribe cancellation processed", ranks: normalRanks, cancelled: true
         )
         service.refreshQuickMatchPopularityStats(
+            for: owner,
             userRank: 28,
             lowerRankDifference: 2,
             upperRankDifference: 1
@@ -6329,11 +6361,11 @@ final class OGSServiceEventTests: XCTestCase {
         QuickMatchStatsURLProtocol.observeNextStop(ranks: normalRanks) {
             unsubscribeCancelled.fulfill()
         }
-        service.unsubscribeFromAutomatchAvailability()
+        service.unsubscribeFromAutomatchAvailability(for: owner)
         guard waitForRequests([unsubscribeCancelled, unsubscribeCompleted]) else { return }
-        XCTAssertEqual(service.quickMatchPopularityStats, .empty)
+        XCTAssertEqual(service.quickMatchPopularityStats(for: owner), .empty)
 
-        service.subscribeToAutomatchAvailability()
+        service.subscribeToAutomatchAvailability(for: owner)
         QuickMatchStatsURLProtocol.enqueue(.hold, ranks: normalRanks)
         let accountRequestStarted = XCTestExpectation(description: "request before account switch")
         QuickMatchStatsURLProtocol.observeNextRequest(ranks: normalRanks) {
@@ -6343,6 +6375,7 @@ final class OGSServiceEventTests: XCTestCase {
             "account switch cancellation processed", ranks: normalRanks, cancelled: true
         )
         service.refreshQuickMatchPopularityStats(
+            for: owner,
             userRank: 28,
             lowerRankDifference: 2,
             upperRankDifference: 1
@@ -6354,7 +6387,7 @@ final class OGSServiceEventTests: XCTestCase {
         }
         service.ogsUIConfig = try makeUIConfig(jwt: "new-account", userID: 2)
         guard waitForRequests([accountSwitchCancelled, accountSwitchCompleted]) else { return }
-        XCTAssertEqual(service.quickMatchPopularityStats, .empty)
+        XCTAssertEqual(service.quickMatchPopularityStats(for: owner), .empty)
     }
 
     func testSeekGraphSubscriptionWaitsForAuthenticationAndReconnects() {
@@ -7593,21 +7626,10 @@ final class OGSServiceEventTests: XCTestCase {
         func play(_ haptic: AppAnnouncement.Haptic) {}
     }
 
-    /// Two windows, each with its own service and socket. makeService keeps
-    /// one preferences suite for tearDown, so the first one is removed here.
-    private func twoWindowServices() throws -> (OGSService, FakeWebsocket, OGSService, FakeWebsocket) {
-        let socketA = FakeWebsocket()
-        let serviceA = makeService(socket: socketA)
-        let suiteA = try XCTUnwrap(preferenceSuite)
-        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suiteA) }
-        let socketB = FakeWebsocket()
-        return (serviceA, socketA, makeService(socket: socketB), socketB)
-    }
-
-    /// Every window's socket delivers a search's cancellation. With New game
-    /// open in both windows, Search cancelled is spoken once.
+    /// Two windows listening to one account announce each cancellation once.
     func testTwoWindowsSpeakOneSearchCancellationOnce() throws {
-        let (serviceA, socketA, serviceB, socketB) = try twoWindowServices()
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
         let windows = AppAnnouncerWindowRegistry()
         let windowA = UUID(), windowB = UUID()
         windows.update(windowA, owner: UUID(), activation: .active)
@@ -7626,18 +7648,18 @@ final class OGSServiceEventTests: XCTestCase {
             }
         }
         let subscriptions = [
-            announceCancellations(serviceA, from: windowA),
-            announceCancellations(serviceB, from: windowB),
+            announceCancellations(service, from: windowA),
+            announceCancellations(service, from: windowB),
         ]
         defer { subscriptions.forEach { $0.cancel() } }
 
-        socketA.deliver(name: "automatch/cancel", data: ["uuid": "search-1"])
+        socket.deliver(name: "automatch/cancel", data: ["uuid": "search-1"])
         time += 0.3
-        socketB.deliver(name: "automatch/cancel", data: ["uuid": "search-1"])
+        socket.deliver(name: "automatch/cancel", data: ["uuid": "search-1"])
         XCTAssertEqual(output.texts, ["Search cancelled"])
 
-        socketB.deliver(name: "automatch/cancel", data: ["uuid": "search-2"])
-        socketA.deliver(name: "automatch/cancel", data: ["uuid": "search-2"])
+        socket.deliver(name: "automatch/cancel", data: ["uuid": "search-2"])
+        socket.deliver(name: "automatch/cancel", data: ["uuid": "search-2"])
         XCTAssertEqual(output.texts, ["Search cancelled", "Search cancelled"],
                        "Another search is another event.")
     }
@@ -7645,38 +7667,40 @@ final class OGSServiceEventTests: XCTestCase {
     /// Only the window that searched learns it found a game, even when the
     /// user is in the other window; Activity's later Game started is the
     /// same event.
+    @MainActor
     func testOnlyTheWindowThatSearchedSaysGameFoundAndOnlyOnce() throws {
-        let (serviceA, socketA, serviceB, socketB) = try twoWindowServices()
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        let first = NavigationService(), other = NavigationService()
+        first.home.showingNewGameView = true
+        other.home.showingNewGameView = true
+        let draft = other.home.newGamePresentation
         let windows = AppAnnouncerWindowRegistry()
-        let windowA = UUID(), windowB = UUID()
+        let windowA = first.announcerWindow, windowB = other.announcerWindow
         windows.update(windowA, owner: UUID(), activation: .active)
         windows.update(windowB, owner: UUID(), activation: .active)
         XCTAssertEqual(windows.frontmostWindow, windowB)
         let output = SpokenText()
         let announcer = AppAnnouncer(now: { 100 }, scenes: windows, output: output)
 
-        // What HomeView does with the event, in each window.
-        func announceGameFound(_ service: OGSService, from window: UUID) -> AnyCancellable {
-            service.automatchLifecycleEvents.sink { event in
-                guard case .started(_, let gameID?, requestedLocally: true) = event.kind else { return }
-                announcer.post(.init(
-                    .gameStarted(gameID), audience: .anyWindow, speech: "Game found"
-                ), from: window)
-            }
-        }
-        let subscriptions = [
-            announceGameFound(serviceA, from: windowA),
-            announceGameFound(serviceB, from: windowB),
-        ]
-        defer { subscriptions.forEach { $0.cancel() } }
-
+        let open = first.openerForChallenge(closesNewGame: true)
+        var openings = 0
         let entry = OGSQuickMatchDraft(
             mode: .exact, boardSize: 9, speed: .rapid, system: .fischer
         ).makeAutomatchEntry(uuid: "found-search")
-        XCTAssertTrue(serviceA.findAutomatch(entry: entry))
-        for socket in [socketA, socketB] {
+        XCTAssertTrue(service.findAutomatch(entry: entry) { gameID in
+            openings += 1
+            announcer.post(.init(.gameStarted(gameID), audience: .anyWindow, speech: "Game found"), from: windowA)
+            open(gameID)
+        })
+        for _ in 0..<2 {
             socket.deliver(name: "automatch/start", data: ["uuid": entry.uuid, "game_id": 901])
         }
+        XCTAssertEqual(openings, 1)
+        XCTAssertEqual(first.pendingGameOpen?.ogsGameID, 901)
+        XCTAssertNil(other.pendingGameOpen)
+        XCTAssertTrue(other.home.showingNewGameView)
+        XCTAssertEqual(other.home.newGamePresentation, draft)
         XCTAssertEqual(output.texts, ["Game found"])
         XCTAssertEqual(
             announcer.post(.init(.gameStarted(901), audience: .frontmostWindow, speech: "Game started"),

@@ -456,6 +456,7 @@ struct QuickMatchForm<Header: View>: View {
     let activeCorrespondenceSearchCount: Int
     let isSubmitting: Bool
     @State private var advancedIsExpanded = false
+    @State private var availabilityOwner = UUID()
     let eligibleOpenChallenges: [OGSSeekgraphChallenge]
     let allowsRemoteActivity: Bool
     let activeLiveEntry: OGSAutomatchEntry?
@@ -518,7 +519,7 @@ struct QuickMatchForm<Header: View>: View {
     private var activitySnapshot: OGSQuickMatchActivitySnapshot {
         OGSQuickMatchActivitySnapshot(
             availableEntries: ogs.automatchAvailableEntryByID.values,
-            popularity: ogs.quickMatchPopularityStats,
+            popularity: ogs.quickMatchPopularityStats(for: availabilityOwner),
             currentUserID: ogs.user?.id,
             currentRank: ogs.user?.ranking,
             lowerRankDifference: displayedDraft.lowerRankDifference,
@@ -788,9 +789,10 @@ struct QuickMatchForm<Header: View>: View {
         }
         .task(id: popularityRequestKey) {
             guard allowsRemoteActivity else { return }
-            ogs.subscribeToAutomatchAvailability()
+            ogs.subscribeToAutomatchAvailability(for: availabilityOwner)
             guard let userRank = popularityRequestKey.userRank else { return }
             ogs.refreshQuickMatchPopularityStats(
+                for: availabilityOwner,
                 userRank: userRank,
                 lowerRankDifference: popularityRequestKey.lowerRankDifference,
                 upperRankDifference: popularityRequestKey.upperRankDifference
@@ -798,7 +800,7 @@ struct QuickMatchForm<Header: View>: View {
         }
         .onDisappear {
             guard allowsRemoteActivity else { return }
-            ogs.unsubscribeFromAutomatchAvailability()
+            ogs.unsubscribeFromAutomatchAvailability(for: availabilityOwner)
         }
     }
 
