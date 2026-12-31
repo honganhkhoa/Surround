@@ -437,7 +437,10 @@ struct AnalyzeTreeView: View {
         // so scrolling cannot draw or receive taps beneath a side toolbar.
         .clipped()
         .contentShape(Rectangle())
-        .background { ChristmasKeepsakesSurfaceLighting() }
+        .background {
+            ChristmasKeepsakesSurfaceLighting()
+            KoiPondSheen(shape: RoundedRectangle(cornerRadius: 12))
+        }
         .background(GameDetailAppearance.panel, ignoresSafeAreaEdges: [])
     }
 

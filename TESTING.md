@@ -925,7 +925,50 @@ Garden additionally has these night/appearance selectors (prefix with `SurroundU
 - `ArtboardPhoneAuditTests/testRakedGardenNightThemeSmallPhone`: fixed dark SE-size Play, Analyze and scoring.
 - `GameDetailIPadArtboardAuditTests/testRakedGardenThemeAppearanceContinuity`: no fixed appearance override. Keeps Play mounted through day-to-night and native rotation, then retains the selected Analyze branch through night-to-day and returns to Home. It first confirms that Home follows a live appearance change, then checks rendered board brightness as well as position, clocks, selection and board geometry, and restores the original device appearance/orientation even after a failure. `XCUIDevice.appearance` reports a requested style even when the Simulator does not apply it: throughout a newly created device's first boot (seen on iOS 26.5 and 27.2), every request times out and Home stays unchanged. Boot such a device once and restart it before running this audit.
 
-Studio uses the same bounded fixture routes, with these additional selectors:
+Studio uses the same bounded fixture routes. Compare daylight and Moon Window
+in the same game. The window, maple shadows, mat joins and plants stay put
+when the appearance changes. The six 2:1 mats form a single 4:3 room. A narrow
+window crops the right side and a wide one crops the bottom. In a wide
+window, check that the two middle shoji sit in front of the outer panels.
+Their lower rails meet at a fine vertical seam. The groove in the sill
+should be visible to the left and right and disappear under both doors.
+At each overlap, look for a strip of the rear upright behind the front one.
+In phone portrait, check the left overlap and the open stretch of track.
+The thin lattice ends on each rail, with a wooden face above its narrow
+contact shadow.
+
+The two top mats should meet at a plain seam. Look for single cloth along a
+long-to-short join and two strips of cloth where long edges meet. The ridges
+should remain visible under the window and vary between the two central
+mats. On the side mats the ribs run vertically. Inspect them at native
+scale for diagonal scratches or overly prominent crosswise stitches. The
+maple shadows should have soft tips even just below the sill above Black's
+clock. Check that the lobes remain distinct and the long shadows fade
+smoothly across the sill and floor.
+
+Inspect the soft reflections on the shoji sill and both lossless plant
+cutouts, including the gaps between leaves, fine twigs and bark in the
+lower-left corner and the leaf tips over the upper rail. At phone size,
+check the short kaya fibers, straight dark grid, slate rims and shell bands
+around the last-move ring. The four daylight slate variants have soft,
+broad highlights over distinct mineral grain. On a full-width 13-inch
+iPad, compare 7×7 with 9×9. The former uses 384 px faces, the latter 256 px.
+Look for short shell markings that taper into the longer bands without
+square ends, especially on the larger stones. As the board resizes,
+each point should retain its variant, lighting and transparent margin.
+In Dark, the window lights the upper-left edge of the warm wood,
+the grid gets slightly heavier and both clocks use light digits.
+White's clock and name chip remain lighter
+than Black's. Check both the normal and urgent clocks, including the leading
+edge of the running clock. In the 17 pt dense marker fixture, inspect the
+coordinates against both the lit corner and the darker grain. Daylight
+uses dark ink and Moon Window uses pale ink. In Moon Window, compare the
+wood behind 19 and 18 with the rim on an unlabeled board. The texture
+under the labels keeps its natural brightness even near the bevel.
+At 13 and 7 pt the board and stones stay solid.
+Regenerate the two picker previews after changes to the Studio drawing code.
+
+Additional Studio selectors include the following tests.
 
 - `ArtboardPhoneAuditTests/testSurroundStudioNightThemeStates`: eight fixed-dark captures covering Play, Chat, Analyze and Zen in both full-size phone orientations.
 - `ArtboardPhoneAuditTests/testSurroundStudioNightThemeScoring`: two fixed-dark captures for stone removal and score details.
@@ -982,13 +1025,25 @@ opacity/contrast, accessibility fallbacks, bounded geometry and cached assets.
 
 Koi Pond is available in Debug with `--surround-ui-theme koiPond`. Its phone, iPad and Duo `testKoiPondTheme…` artboard audits use the existing offline journeys above. In the Play, Chat, Analyze and Zen snapshots, check the school against the horizontal size class. Compact has two koi beneath the detailed board and three outside it. Regular has three beneath the board and four outside. Compare against the 13 pt and 7 pt marker gallery boards, which use solid colors. Reduce Transparency gives the full-size board an opaque face.
 
+With Koi Pond set to Whole app, check Home, Welcome, Settings, Public games and Game history in both appearances. For offline motion checks add `--surround-koi-swim-preview` to the launch arguments. Look for koi swimming behind the scrolling cards and keeping their red or gold markings as they cross the center. On Home, compare them with the still silhouettes inside a large game preview. Switch tabs or push a game, then return. A page kept in the stack should resume its school where it paused. With Reduce Motion on, both fish and reflections should hold still.
+
+For memory comparisons, use the same physical device, display, orientation and appearance for both builds. Launch compact Home and the active game board separately with `--surround-koi-swim-preview` and Reduce Motion off. Let each scene settle for 7 seconds, then record the app’s physical footprint once a second for 16 seconds. Compare the median for each run, repeat with fresh launches and check that the pond still draws about 20 times per second. Run the same fixtures without the preview flag for a still reference. A separate full-screen canvas for the bed or bank can raise the steady footprint even when its artwork never moves.
+
+In Light, compare the open water with the shallows below the lilies. The rocks should still catch the sun without outshining the koi. Check that headings directly over water use light lettering, including the large title on a closed Duo. Cards and the collapsed navigation title should keep dark lettering.
+
 In live Game Detail, open the same game twice. Once the board appears, look for one koi already swimming beneath the glass and one at the surface, or two at the surface in regular width. With enough clear water the opening school favors different markings, often including gold. A crowded layout can leave fewer fish in view. The other koi should enter nose-first at varied angles. The opening positions and courses should vary between visits.
+
+Check Deep Swim in Light and Blue Hour in Dark. The dark grooves in teal glass turn silver on slate blue. At detailed sizes, both pebbles should keep their photographed reflections, mineral grain and contact shadows. White should keep its cream color. Follow a fish across the board edge. Its markings should disappear under the glass while the same head, fins and tail continue as a muted silhouette. Watch the last-move ring and nearby empty intersections through a crossing. Switching appearances during a game should leave the shoreline and swimming paths in place.
 
 Check the glass rim in both reading directions. The glint should remain toward the lilies at the upper left, with a darker lower lip and a thin line of reflected light inside it. Check that the bevel stays outside the first grid line and that the glass remains opaque with Reduce Transparency.
 
-In both appearances, watch the water near the bank for at least 16 seconds. Reflections should move gently over the fish, loop smoothly and stay behind the shoreline. Watch a surface koi push off. A faint curved ripple should spread where its tail changed direction and fade within 1.25 seconds. The deeper koi should leave no trail. The submerged rocks, lilies and grid should stay still. Background and resume the app to check that fish and light pause together. Reduce Motion should hold the scene still. Increase Contrast and Reduce Transparency should each suppress the ripples. Picker thumbnails and fixed captures use the same continuous pond bed without animated highlights.
+In Blue Hour, follow the crescent from Play into Chat, Analyze and Zen, then back to Play. Its reflection ripples in the same spot in the window, even if Chat hides the board or Zen moves the background. Controls can cover it and the glass can dim it beneath the grid. Rotating or resizing the window gives it a new place. Look for a silver glint on the glass edge nearest the crescent. On nearby black and white stones, a faint cool tint should fade from the moon-facing edge toward the center without adding a second bright spot. Clock and player faces, app controls, Chat and Analyze should catch the same light behind their labels. The lighting should stay still while the water ripples. Check that small boards remain solid and that the extra light disappears in daylight, with Increase Contrast or with Reduce Transparency. The opt-in `ArtboardPhoneAuditTests/testKoiPondMoonAcrossPanelsAndZen` captures this sequence in both phone orientations with live motion.
 
-Watch one koi at normal speed. A few tail strokes should carry it into a glide where its tail settles and it continues to drift. Follow two koi across the glass to compare their turns and the timing of their strokes. Follow a visible koi from Play into Chat or Analyze, then rotate or resize the window. Its position, heading and size should stay continuous until its tail clears the window. Toggle Zen while the koi is near the board edge and check that it follows the same path. With Reduce Motion enabled before opening the game, the pond should open with visible koi and their positions should stay fixed as you switch panels. Offline UI tests use the fixed composition by default. Add `--surround-koi-swim-preview` to a Debug offline Game Detail fixture to review live motion. Watch for a crossing through the gap between the two clock faces or below a bamboo ledge. On spectator artboard 46, check the open water beside More where artboard 1 shows Next. App Store captures and theme thumbnails keep the fixed composition.
+In both appearances, watch the water near the bank for at least 16 seconds. The app generates the reflections on the swim clock. They should move gently over the fish, remain visible across white scales, loop smoothly and stay behind the shoreline. Watch a surface koi push off. A faint curved ripple should spread where its tail changed direction and fade within 1.25 seconds. If a fish crosses the ripple, the ripple should stay visible over it. The deeper koi should leave no trail. The submerged rocks, lilies and grid should stay still. Background and resume the app to check that fish and light pause together. Reduce Motion should hold the scene still. Increase Contrast and Reduce Transparency should each suppress the ripples and crescent. Picker thumbnails and fixed captures use the first frame of the reflections.
+
+On Home and in Game Detail, follow a koi for about half a minute. Watch for a steady cruise with shallow beats, a slow drift with a small correction, a single flick followed by a long glide, two kicks separated by a short pause, and a stronger run of several strokes. Koi choose the order independently. Check that the nose leads through straight runs, broad turns and gentle S-curves. The first kick's ripple should fade naturally if the fish kicks again before it disappears.
+
+Follow a visible koi from Play into Chat or Analyze, then rotate or resize the window. Its position, heading and size should stay continuous until its tail clears the window. Toggle Zen while the koi is near the board edge and check that it follows the same path. With Reduce Motion enabled before opening the game, the pond should open with visible koi and their positions should stay fixed as you switch panels. Offline UI tests use the fixed composition by default. Add `--surround-koi-swim-preview` to a Debug offline Game Detail fixture to review live motion. Watch for a crossing through the gap between the two clock faces or below a bamboo ledge. On spectator artboard 46, check the open water beside More where artboard 1 shows Next. App Store captures and theme thumbnails keep the fixed composition.
 
 Koi Pond clocks use the player chips’ charcoal and cream stone faces. Each rests on a fixed bamboo ledge in the gap below the face. Check that the running ledge is honey-colored and the waiting ledge is smoked. Pausing the clocks leaves both ledges smoked. Check full, compact and inline layouts for stationary faces and countdown positions when the turn changes, and for warning-colored time in sudden death. `testKoiPondClockAndPlayerInteractions` checks the full and inline ledges, clock details and both profile entry points on the player chip.
 

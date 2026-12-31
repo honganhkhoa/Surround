@@ -15,32 +15,37 @@ final class KoiPondBoard {
 
     static func appearance(for scheme: ColorScheme) -> BoardAppearance {
         let night = scheme == .dark
-        let pond = Color(themeHex: night ? 0x769295 : 0x77A2A0)
-        let ink = Color(themeHex: 0x071D20)
-        let lettering = Color(themeHex: 0x00080A)
-        let cream = Color(themeHex: 0xFFF7E8)
-        let leaves = Color(themeHex: 0x133A29)
-        let vermilion = Color(themeHex: 0x612222)
-        let deepWater = Color(themeHex: 0x102F40)
-        var stones = pebbles
-        if night { stones?.tint = Color(themeHex: 0xD9E3E5) }
+        let pond = Color(themeHex: night ? 0x466886 : 0x508284)
+        let ink = Color(themeHex: night ? 0x081126 : 0x071D20)
+        let cream = Color(themeHex: night ? 0xF7FCFF : 0xFFF7E8)
+        let lettering = night ? cream : Color(themeHex: 0x00080A)
+        let line = night ? Color(themeHex: 0xB9D3EA) : ink
+        let leaves = Color(themeHex: night ? 0x86FBC1 : 0x082D17)
+        let vermilion = Color(themeHex: night ? 0xFFC6B3 : 0x531017)
+        let highlight = Color(themeHex: night ? 0xFFE2B4 : 0x031E2F)
+        let casing = night ? ink : cream
         return BoardAppearance(
             boardColor: pond,
-            waterGlass: Color(themeHex: night ? 0x93B6B7 : 0xA8CFCA).opacity(night ? 0.63 : 0.49),
-            castsBoardShadow: false, gridLineScale: 1.2, stoneImages: stones,
-            gridColor: ink, coordinateColor: lettering,
+            // Compensate for the deeper water visible beneath the pane so its
+            // overall color stays close to the solid board at small sizes.
+            waterGlass: Color(themeHex: night ? 0x517495 : 0x5B8B8B).opacity(0.85),
+            castsBoardShadow: false, gridLineScale: 1.2, gridStyle: .incised,
+            gridLipColor: ink.opacity(night ? 0.60 : 0.36),
+            stoneImages: pebbles, imageStoneShadow: .contact,
+            gridColor: line, coordinateColor: lettering,
             black: StonePalette(
-                highlight: Color(themeHex: 0x68675E), shade: Color(themeHex: 0x161F22),
-                flat: Color(themeHex: 0x262E2F), lastMove: cream, label: cream, detailedMarkerCasing: ink),
+                highlight: Color(themeHex: night ? 0x50688A : 0x445559), shade: ink,
+                flat: Color(themeHex: night ? 0x101623 : 0x181E22),
+                lastMove: cream, label: cream, detailedMarkerCasing: ink),
             white: StonePalette(
-                highlight: cream, shade: Color(themeHex: 0xAE9980),
-                flat: Color(themeHex: 0xF0E3CA), outline: Color(themeHex: 0x344542),
+                highlight: cream, shade: Color(themeHex: night ? 0x94A1AD : 0xAE9980),
+                flat: Color(themeHex: night ? 0xEDF0F4 : 0xF6EFDD), outline: ink,
                 lastMove: ink, label: ink, detailedMarkerCasing: cream),
-            emptyPointMarker: lettering, markOutline: ink, dameColor: Color(themeHex: 0x35283C),
-            highlightColor: deepWater, highlightCasing: cream,
-            crosshair: .init(valid: leaves, invalid: vermilion, removal: deepWater),
+            emptyPointMarker: lettering, markOutline: line, dameColor: Color(themeHex: night ? 0xF4D5FF : 0x291433),
+            highlightColor: highlight, highlightCasing: casing,
+            crosshair: .init(valid: leaves, invalid: vermilion, removal: highlight),
             crosshairWidth: 1.5, removeMark: vermilion, restoreMark: leaves,
-            removalMarkCasing: cream, removedStoneOutline: ink)
+            removalMarkCasing: casing, removedStoneOutline: line)
     }
 }
 
@@ -56,12 +61,12 @@ struct KoiPondPebbleChip: View {
     var body: some View {
         let dark = color == .black
         let night = scheme == .dark
-        let face = dark ? Color(themeHex: night ? 0x282F30 : 0x303636)
-                        : Color(themeHex: night ? 0xDCD8CA : 0xF3E5CD)
-        let light = dark ? Color(themeHex: night ? 0x88918B : 0x96958A)
-                         : Color(themeHex: night ? 0xF8FAF0 : 0xFFFCED)
+        let face = dark ? Color(themeHex: night ? 0x1A2B3C : 0x303636)
+                        : Color(themeHex: night ? 0xB5C8D8 : 0xF3E5CD)
+        let light = dark ? Color(themeHex: night ? 0x859FB5 : 0x96958A)
+                         : Color(themeHex: night ? 0xF3FAFF : 0xFFFCED)
         let shade = dark ? Color(themeHex: 0x080F13)
-                         : Color(themeHex: night ? 0x959991 : 0xAD9981)
+                         : Color(themeHex: night ? 0x8199B0 : 0xAD9981)
         let highContrast = contrast == .increased
         GeometryReader { geometry in
             let side = min(geometry.size.width, geometry.size.height)
@@ -90,6 +95,9 @@ struct KoiPondPebbleChip: View {
                 shape.strokeBorder(LinearGradient(colors: [light, shade],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing),
                                    lineWidth: highContrast ? 1.5 : max(0.65, 1 / displayScale))
+                if night && !highContrast {
+                    KoiPondSheen(shape: shape)
+                }
             }
         }
         .environment(\.layoutDirection, .leftToRight)
@@ -114,19 +122,21 @@ struct KoiPondGlassFace: View {
         // sits half a cell in, well beyond the polished edge.
         let rim = min(1.35, cellSize * 0.05)
         let bevel = 2 * rim
-        let glint = Color(themeHex: 0xE1FFFA)
+        let night = scheme == .dark
+        let glint = Color(themeHex: night ? 0xD5F0FF : 0xE1FFFA)
         let shape = RoundedRectangle(cornerRadius: max(cornerRadius, min(4, cellSize * 0.14)),
                                      style: .continuous)
         ZStack {
             if !surfaceIsInScene && !reduceTransparency {
                 KoiPondSubmergedView(scheme: scheme)
             }
-            // The cut edge sees the same pond through a deeper green tint.
+            // The cut edge sees the same pond through a deeper tint.
             // Keep the opaque backing under the entire cut for Reduce Transparency.
             shape.inset(by: reduceTransparency ? 0 : bevel)
                 .fill(reduceTransparency ? opaqueColor : tint)
             shape.strokeBorder(LinearGradient(colors: [
-                Color(themeHex: 0x428F8C).opacity(0.46), Color(themeHex: 0x073940).opacity(0.72)
+                Color(themeHex: night ? 0x598DBB : 0x428F8C).opacity(0.46),
+                Color(themeHex: night ? 0x0C243D : 0x073940).opacity(0.72)
             ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: bevel)
 
             // Sun catches the outer cut by the lilies, then reappears along
@@ -141,6 +151,9 @@ struct KoiPondGlassFace: View {
             shape.inset(by: bevel).strokeBorder(LinearGradient(colors: [
                 glint.opacity(0.21), glint.opacity(0.08), glint.opacity(0.58)
             ], startPoint: .top, endPoint: .bottom), lineWidth: rim)
+            if surfaceIsInScene && night && !reduceTransparency {
+                KoiPondSheen(shape: shape, boardRim: bevel)
+            }
         }
         .clipShape(shape)
         .environment(\.layoutDirection, .leftToRight)

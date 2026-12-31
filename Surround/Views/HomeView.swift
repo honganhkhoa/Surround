@@ -1360,15 +1360,37 @@ private struct HomeSkeletonEntry: Identifiable {
     let id: Int
 }
 
-/// The fixed scene behind Home, Settings, Public games and Game history.
+/// The scene stays anchored to the page as its content scrolls.
 /// Titles carry their own local backing, leaving the artwork exposed.
 struct ThemeSceneBackdrop: View {
+    @Environment(\.surroundTheme) private var theme
+
     var body: some View {
-        GameDetailBackdrop()
-            .overlay { ThemeStatusBarContrast() }
-            .ignoresSafeArea(.container)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        Group {
+            if theme == .koiPond && !SurroundUITestContract.freezesKoiPond {
+                KoiPondPage()
+            } else {
+                GameDetailBackdrop()
+            }
+        }
+        .overlay { ThemeStatusBarContrast() }
+        .ignoresSafeArea(.container)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One school per page. A tab can remain mounted behind the current tab,
+/// and a game pushed over Home has a swimming session of its own.
+private struct KoiPondPage: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.owningStackRoute) private var route
+    @EnvironmentObject private var navigation: StackRouter
+    @StateObject private var session = KoiPondSwimSession(isBoardlessPage: true)
+
+    var body: some View {
+        KoiPondScene(scheme: scheme, boards: [], swimSession: session,
+                     isActive: navigation.isActive && navigation.isOnTop(route))
     }
 }
 
@@ -1477,9 +1499,7 @@ struct ThemeSceneNavigationTitle: ViewModifier {
             .background {
                 if #available(iOS 26.0, *) {
                     ThemeNativeTitleStyle(
-                        enabled: theme.showsSceneArt,
-                        foreground: theme.foreground,
-                        backdrop: theme.pageBackground,
+                        theme: theme,
                         colorScheme: theme.colorScheme ?? colorScheme,
                         stylesLargeTitle: !drawsOwnLargeTitle
                     )
@@ -1493,29 +1513,34 @@ struct ThemeSceneNavigationTitle: ViewModifier {
 /// A custom inline toolbar title can remain visible beside the expanded title.
 /// Keep UIKit's native fade and style only its text with a local
 /// shadow; the expanded SwiftUI title retains HomeSceneLegibility's backing.
-/// Where the system draws the large title too, that title and the line
-/// under it get the same ink over a wider halo.
+/// Where the system draws the large title too, it sits over the scene,
+/// while the inline title sits on the navigation bar.
 private struct ThemeNativeTitleStyle: UIViewControllerRepresentable {
-    let enabled: Bool
-    let foreground: Color
-    let backdrop: Color
+    let theme: SurroundTheme
     let colorScheme: ColorScheme
     let stylesLargeTitle: Bool
 
-    struct Style: Equatable {
+    struct Ink: Equatable {
         let foreground: UIColor
         let backdrop: UIColor
-        let stylesLargeTitle: Bool
+    }
+
+    struct Style: Equatable {
+        let inline: Ink
+        let large: Ink?
     }
 
     func makeUIViewController(context: Context) -> Controller { Controller() }
 
     func updateUIViewController(_ controller: Controller, context: Context) {
-        let traits = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
-        controller.style = enabled ? Style(
-            foreground: UIColor(foreground).resolvedColor(with: traits),
-            backdrop: UIColor(backdrop).resolvedColor(with: traits),
-            stylesLargeTitle: stylesLargeTitle
+        func ink(_ scheme: ColorScheme) -> Ink {
+            let traits = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
+            return Ink(foreground: UIColor(theme.foreground).resolvedColor(with: traits),
+                       backdrop: UIColor(theme.pageBackground).resolvedColor(with: traits))
+        }
+        controller.style = theme.showsSceneArt ? Style(
+            inline: ink(colorScheme),
+            large: stylesLargeTitle ? ink(theme.sceneTextScheme(in: colorScheme)) : nil
         ) : nil
     }
 
@@ -1607,25 +1632,25 @@ private struct ThemeNativeTitleStyle: UIViewControllerRepresentable {
                 }
                 let appearance = source.copy()
                 let shadow = NSShadow()
-                shadow.shadowColor = style.backdrop.withAlphaComponent(0.95)
+                shadow.shadowColor = style.inline.backdrop.withAlphaComponent(0.95)
                 shadow.shadowBlurRadius = 3
                 shadow.shadowOffset = .zero
-                appearance.titleTextAttributes[.foregroundColor] = style.foreground
+                appearance.titleTextAttributes[.foregroundColor] = style.inline.foreground
                 appearance.titleTextAttributes[.shadow] = shadow
-                if style.stylesLargeTitle {
+                if let large = style.large {
                     let halo = NSShadow()
-                    halo.shadowColor = style.backdrop
+                    halo.shadowColor = large.backdrop
                     halo.shadowBlurRadius = Self.largeTitleHaloRadius
                     halo.shadowOffset = .zero
-                    appearance.largeTitleTextAttributes[.foregroundColor] = style.foreground
+                    appearance.largeTitleTextAttributes[.foregroundColor] = large.foreground
                     appearance.largeTitleTextAttributes[.shadow] = halo
                     if #available(iOS 26.0, *) {
                         // The root's line. Without the patch behind the
                         // scene's own line, it keeps the title's full ink
                         // and a heavier weight to stay readable on the art.
-                        appearance.subtitleTextAttributes[.foregroundColor] = style.foreground
+                        appearance.subtitleTextAttributes[.foregroundColor] = style.inline.foreground
                         appearance.subtitleTextAttributes[.shadow] = shadow
-                        appearance.largeSubtitleTextAttributes[.foregroundColor] = style.foreground
+                        appearance.largeSubtitleTextAttributes[.foregroundColor] = large.foreground
                         appearance.largeSubtitleTextAttributes[.shadow] = halo
                         appearance.largeSubtitleTextAttributes[.font] = Self.lineFont(for: sizeCategory)
                     }
@@ -1659,40 +1684,6 @@ private struct ThemeNativeTitleStyle: UIViewControllerRepresentable {
             inherited = []
             appliedStyle = nil
             appliedSizeCategory = nil
-        }
-    }
-}
-
-/// Text set on a theme's scene rather than on a card: a thin halo in the
-/// page color edges the glyphs, and a feathered patch of it, sized to the
-/// words, quiets the art just behind them. It keeps text readable over the
-/// scene's brightest and darkest details. Use a solid backing for higher
-/// contrast or reduced transparency. Plain pages need neither.
-struct HomeSceneLegibility: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.surroundTheme) private var theme
-
-    func body(content: Content) -> some View {
-        if theme.showsSceneArt && (reduceTransparency || contrast == .increased) {
-            content
-                .background {
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(theme.pageBackground)
-                        .padding(-4)
-                        .allowsHitTesting(false)
-                }
-        } else if theme.showsSceneArt {
-            content
-                .shadow(color: theme.pageBackground.opacity(0.9), radius: 1)
-                .background {
-                    Capsule()
-                        .fill(theme.pageBackground.opacity(0.65))
-                        .padding(-8)
-                        .blur(radius: 10)
-                }
-        } else {
-            content
         }
     }
 }

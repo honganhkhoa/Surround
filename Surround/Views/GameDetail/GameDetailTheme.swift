@@ -343,52 +343,7 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
             night.removedStoneOutline = Color(themeHex: 0x1B2719)
             return night
         }
-        if self == .surroundStudio, scheme == .dark {
-            var night = board
-            night.boardColor = Color(themeHex: 0xA58A5A)
-            // Compact boards use this solid pigment, without the detailed
-            // texture, tint or bevel. Shared rendering retains the 14 pt cutoff.
-            night.compactBoardColor = Color(themeHex: 0xA58A5A)
-            night.boardEdge = Color(themeHex: 0xC6BA9C).opacity(0.65)
-            night.boardDepth = BoardDepth(
-                upperFace: Color(themeHex: 0x756043), lowerFace: Color(themeHex: 0x423623),
-                highlight: Color(themeHex: 0xD8C6A3).opacity(0.3),
-                shade: Color(themeHex: 0x30271E).opacity(0.7), shadow: .black.opacity(0.4),
-                thicknessRatio: 0.012, maximumThickness: 8)
-            night.boardTexture?.tint = Color(themeHex: 0xB2B6C1)
-            // Keep slate neutral and shell ivory: the warm kaya and the
-            // moonlit room must not give the stones a green-blue cast.
-            night.stoneImages?.tint = Color(themeHex: 0xE4E5E6)
-            night.gridColor = Color(themeHex: 0x30383C)
-            night.coordinateColor = Color(themeHex: 0x171E22)
-            night.black = StonePalette(
-                highlight: Color(themeHex: 0x5C6265), shade: Color(themeHex: 0x151B1F),
-                flat: Color(themeHex: 0x22282B), outline: Color(themeHex: 0x12171A),
-                rim: Color(themeHex: 0x85929A).opacity(0.4),
-                lastMove: Color(themeHex: 0xF4F0E6), label: Color(themeHex: 0xF4F0E6),
-                territory: Color(themeHex: 0x181D20)
-            )
-            night.white = StonePalette(
-                highlight: Color(themeHex: 0xEAE9E1), shade: Color(themeHex: 0xA9A596),
-                flat: Color(themeHex: 0xDCDACF), outline: Color(themeHex: 0x30383C),
-                rim: Color(themeHex: 0x566068).opacity(0.5),
-                lastMove: Color(themeHex: 0x222C30), label: Color(themeHex: 0x222C30),
-                territory: Color(themeHex: 0xFFF9ED)
-            )
-            night.emptyPointMarker = Color(themeHex: 0x171E22)
-            night.markOutline = Color(themeHex: 0x30383C)
-            night.dameColor = Color(themeHex: 0x50351D)
-            night.highlightColor = Color(themeHex: 0x193D4A)
-            night.highlightCasing = Color(themeHex: 0xF4F0E6)
-            night.crosshair = .init(valid: Color(themeHex: 0x253D31),
-                                   invalid: Color(themeHex: 0x5E2828),
-                                   removal: Color(themeHex: 0x193D4A))
-            night.removeMark = Color(themeHex: 0x5E2828)
-            night.restoreMark = Color(themeHex: 0x253D31)
-            night.removalMarkCasing = Color(themeHex: 0xF4F0E6)
-            night.removedStoneOutline = Color(themeHex: 0x30383C)
-            return night
-        }
+        if self == .surroundStudio { return Self.studioBoard(for: scheme) }
         guard self == .rakedGarden, scheme == .dark else { return board }
         var night = board
         night.boardColor = Color(themeHex: 0x7F8586)
@@ -424,6 +379,83 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
         night.removalMarkCasing = Color(themeHex: 0xF2F0DF)
         night.removedStoneOutline = Color(themeHex: 0x152328)
         return night
+    }
+
+    private static let studioDay = studioBoard(dark: false)
+    private static let studioNight = studioBoard(dark: true)
+
+    private static func studioBoard(for scheme: ColorScheme) -> BoardAppearance {
+        scheme == .dark ? studioNight : studioDay
+    }
+
+    private static func studioBoard(dark: Bool) -> BoardAppearance {
+        // Moon Window uses pale type on walnut-toned kaya. Keep the playing
+        // grid in dark ink and use a solid matching surface in thumbnails.
+        let paper = Color(themeHex: 0xFFF9ED)
+        let green = Color(themeHex: dark ? 0x02190B : 0x3D634B)
+        let red = Color(themeHex: dark ? 0x300409 : 0x963C32)
+        let teal = Color(themeHex: dark ? 0x00121A : 0x2A5C68)
+        var board = BoardAppearance(
+            boardColor: Color(themeHex: dark ? 0x71624E : 0xD8B27A),
+            boardEdge: Color(themeHex: dark ? 0xB2BCCD : 0x80613E).opacity(0.65),
+            boardBevel: true,
+            boardDepth: BoardDepth(
+                upperFace: Color(themeHex: dark ? 0x473B2B : 0xB68D59), lowerFace: Color(themeHex: dark ? 0x292116 : 0x785733),
+                highlight: Color(themeHex: dark ? 0x96A9C3 : 0xF4DEBA).opacity(0.45),
+                shade: Color(themeHex: dark ? 0x30271E : 0x634C33).opacity(0.7), shadow: Color(themeHex: dark ? 0x080E16 : 0x342B22).opacity(0.35),
+                thicknessRatio: 0.012, maximumThickness: 8),
+            // The kaya grain stays quiet; exact charcoal lines and all
+            // game marks are drawn above it by the shared native board.
+            gridLineScale: dark ? 1.45 : 1.2,
+            stoneLightDirection: .upperLeft,
+            imageStoneShadow: .raised,
+            imageStoneShading: .clamshellShoulder,
+            gridColor: Color(themeHex: dark ? 0x050505 : 0x3E382E),
+            coordinateColor: Color(themeHex: dark ? 0xFFFCF4 : 0x433528),
+            black: StonePalette(
+                highlight: Color(themeHex: dark ? 0x495769 : 0x6C7070),
+                shade: Color(themeHex: dark ? 0x10151E : 0x1D2223),
+                flat: Color(themeHex: dark ? 0x0C131D : 0x282D2E),
+                outline: Color(themeHex: dark ? 0x10151E : 0x1C2021),
+                rim: Color(themeHex: dark ? 0x9CAEC6 : 0x7C8280).opacity(0.4),
+                lastMove: Color(themeHex: 0xFFF9ED),
+                label: Color(themeHex: 0xFFF9ED),
+                territory: Color(themeHex: dark ? 0x080E14 : 0x181D20)
+            ),
+            white: StonePalette(
+                highlight: Color(themeHex: dark ? 0xE6E5E4 : 0xFFFEFB),
+                shade: Color(themeHex: dark ? 0x969396 : 0xD8D4CD),
+                flat: Color(themeHex: dark ? 0xBCBDC2 : 0xF5F3EF),
+                outline: Color(themeHex: dark ? 0x120F0A : 0x6B5C45),
+                rim: Color(themeHex: dark ? 0x435065 : 0x776B58).opacity(0.5),
+                lastMove: Color(themeHex: dark ? 0x15110D : 0x343B38),
+                label: Color(themeHex: dark ? 0x15110D : 0x303631),
+                // A shell fill distinguishes ownership from black;
+                // the dark score outline separates it from honey kaya.
+                territory: Color(themeHex: 0xFFF9ED)
+            ),
+            emptyPointMarker: dark ? paper : Color(themeHex: 0x282D2E),
+            markOutline: Color(themeHex: dark ? 0x100F0A : 0x64543B),
+            dameColor: Color(themeHex: dark ? 0x220F00 : 0x80511F),
+            highlightColor: teal,
+            // Dark teal needs a light edge over slate stones.
+            highlightCasing: paper,
+            crosshair: .init(valid: dark ? Color(themeHex: 0x88EDB2) : green,
+                             invalid: dark ? Color(themeHex: 0xFFB9AD) : red,
+                             removal: dark ? Color(themeHex: 0x9EDFFF) : teal),
+            crosshairWidth: 1.5,
+            removeMark: red,
+            restoreMark: green,
+            removalMarkCasing: paper,
+            removedStoneOutline: Color(themeHex: dark ? 0x100F0A : 0x64543B)
+        )
+        board.$boardTexture = .generated(.init(
+            compact: BoardTexture(image: UIImage(), mapping: .board, brightensCoordinateMargins: !dark)
+        ) { StudioRoom.kaya(dark: dark) })
+        board.$stoneImages = .generated(.init(compact: StoneImages(black: [], white: [])) {
+            dark ? StudioStones.night : StudioStones.day
+        })
+        return board
     }
 
     var board: BoardAppearance {
@@ -651,63 +683,7 @@ enum SurroundTheme: String, CaseIterable, Identifiable {
                 removalMarkCasing: Color(themeHex: 0xFFF8E6),
                 removedStoneOutline: Color(themeHex: 0x303927)
             )
-        case .surroundStudio:
-            return BoardAppearance(
-                boardColor: Color(themeHex: 0xD8B27A),
-                boardEdge: Color(themeHex: 0x80613E).opacity(0.65),
-                boardTexture: SurroundStudioAssets.board,
-                boardBevel: true,
-                boardDepth: BoardDepth(
-                    upperFace: Color(themeHex: 0xB68D59), lowerFace: Color(themeHex: 0x785733),
-                    highlight: Color(themeHex: 0xF4DEBA).opacity(0.45),
-                    shade: Color(themeHex: 0x634C33).opacity(0.7), shadow: Color(themeHex: 0x342B22).opacity(0.35),
-                    thicknessRatio: 0.012, maximumThickness: 8),
-                // The kaya grain stays quiet; exact charcoal lines and all
-                // game marks are drawn above it by the shared native board.
-                gridLineScale: 1.2,
-                stoneImages: SurroundStudioAssets.stones,
-                stoneLightDirection: .upperLeft,
-                imageStoneShadow: .raised,
-                imageStoneShading: .clamshellShoulder,
-                gridColor: Color(themeHex: 0x3E382E),
-                coordinateColor: Color(themeHex: 0x4B3D2C),
-                black: StonePalette(
-                    highlight: Color(themeHex: 0x6C7070),
-                    shade: Color(themeHex: 0x1D2223),
-                    flat: Color(themeHex: 0x282D2E),
-                    outline: Color(themeHex: 0x1C2021),
-                    rim: Color(themeHex: 0x7C8280).opacity(0.4),
-                    lastMove: Color(themeHex: 0xFFF9ED),
-                    label: Color(themeHex: 0xFFF9ED),
-                    territory: Color(themeHex: 0x181D20)
-                ),
-                white: StonePalette(
-                    highlight: Color(themeHex: 0xFFFEFB),
-                    shade: Color(themeHex: 0xD8D4CD),
-                    flat: Color(themeHex: 0xF5F3EF),
-                    outline: Color(themeHex: 0x6B5C45),
-                    rim: Color(themeHex: 0x776B58).opacity(0.5),
-                    lastMove: Color(themeHex: 0x343B38),
-                    label: Color(themeHex: 0x303631),
-                    // A shell fill distinguishes ownership from black;
-                    // the dark score outline separates it from honey kaya.
-                    territory: Color(themeHex: 0xFFF9ED)
-                ),
-                emptyPointMarker: Color(themeHex: 0x282D2E),
-                markOutline: Color(themeHex: 0x64543B),
-                dameColor: Color(themeHex: 0x80511F),
-                highlightColor: Color(themeHex: 0x2A5C68),
-                // Dark teal needs a light edge over slate stones.
-                highlightCasing: Color(themeHex: 0xFFF9ED),
-                crosshair: .init(valid: Color(themeHex: 0x3D634B),
-                                 invalid: Color(themeHex: 0x963C32),
-                                 removal: Color(themeHex: 0x2A5C68)),
-                crosshairWidth: 1.5,
-                removeMark: Color(themeHex: 0x963C32),
-                restoreMark: Color(themeHex: 0x3D634B),
-                removalMarkCasing: Color(themeHex: 0xFFF9ED),
-                removedStoneOutline: Color(themeHex: 0x64543B)
-            )
+        case .surroundStudio: return Self.studioBoard(for: .light)
         case .nightGarden:
             return BoardAppearance(
                 boardColor: Color(themeHex: 0x98A78E),
@@ -1175,18 +1151,6 @@ private enum RakedGardenAssets {
     static let board = UIImage(named: "RakedGardenBoard").map { BoardTexture(image: $0, mapping: .board) }
 }
 
-private enum SurroundStudioAssets {
-    static let stones: StoneImages? = {
-        let black = (0..<4).compactMap { UIImage(named: "SurroundStudioSlate\($0)") }
-        let white = (0..<4).compactMap { UIImage(named: "SurroundStudioClamshell\($0)") }
-        guard black.count == 4, white.count == 4 else { return nil }
-        return StoneImages(black: black, white: white)
-    }()
-
-    /// One continuous kaya surface; the grain follows the board at every size.
-    static let board = UIImage(named: "SurroundStudioBoard").map { BoardTexture(image: $0, mapping: .board) }
-}
-
 private final class FrostPineAssets {
     private init() {}
     private static let bundle = Bundle(for: FrostPineAssets.self)
@@ -1370,44 +1334,48 @@ private enum SurroundStudioColors {
         })
     }
 
-    static let page = adaptive(0xE5DED4, 0x121B24)
-    static let panel = adaptive(0xF5F2ED, 0x1C2932)
-    static let foreground = adaptive(0x293036, 0xE7E7DD)
+    static let page = adaptive(0xE5DED4, 0x101B2B)
+    static let panel = adaptive(0xF5F2ED, 0x182334)
+    static let foreground = adaptive(0x293036, 0xF2EFE9)
     static let panelBorder = adaptive(0x7C7060, 0x9BA7A8)
-    static let blackGlass = adaptive(0x34393C, 0x252D35)
-    static let whiteGlass = adaptive(0xF1EEE8, 0xCECEC3)
-    static let whiteIdentityGlass = adaptive(0xF5F2ED, 0xD5D4C8)
+    static let blackGlass = adaptive(0x3F342D, 0x101B2D)
+    static let whiteGlass = adaptive(0xF2E5D1, 0x475361)
+    static let whiteIdentityGlass = adaptive(0xF4E8D5, 0x485564)
     // A deeper honey pigment keeps the native white action glyph readable.
-    static let action = adaptive(0x86613E, 0x775838)
-    static let chatBubble = adaptive(0xE1DBD2, 0x2D3B43)
-    static let selection = adaptive(0x805B35, 0xDDC39D)
-    static let conditional = adaptive(0x8A531D, 0xE4BD82)
+    static let action = adaptive(0x86613E, 0x3F5578)
+    static let chatBubble = adaptive(0xE1DBD2, 0x28384F)
+    static let selection = adaptive(0x754F2B, 0xB8D1F8)
+    static let conditional = adaptive(0x8A531D, 0xE4C299)
     static let cream = adaptive(0xFCFAF7, 0xF0EEE5)
-    static let keyline = adaptive(0xFCFAF7, 0x17222B)
-    static let treeGuide = adaptive(0x7C7060, 0xA7AAA1)
-    static let idle = adaptive(0xD7D0C6, 0x303E47)
-    static let blackSurfaceTop = adaptive(0x404548, 0x343F47)
-    static let blackSurfaceBottom = adaptive(0x22272A, 0x171F27)
-    static let whiteSurfaceTop = adaptive(0xE6E0D8, 0xBDBFB7)
-    static let whiteSurfaceBottom = adaptive(0xFCFAF7, 0xD8D8CE)
-    static let blackSolid = adaptive(0x2B3033, 0x222D34)
-    static let whiteForeground = adaptive(0x293036, 0x222C30)
-    static let blackAccent = adaptive(0xE3C89F, 0xE3C89F)
-    static let whiteAccent = adaptive(0x795530, 0x604321)
-    static let turnOutline = adaptive(0x967247, 0xD0B48A)
-    static let turnGlow = adaptive(0xC5A474, 0xC5AB85)
-    static let blackBorder = adaptive(0xBBB8B0, 0x9AA7AC)
-    static let whiteBorder = adaptive(0x7C7060, 0x566064)
+    static let keyline = adaptive(0xFCFAF7, 0x121F32)
+    static let treeGuide = adaptive(0x7C7060, 0xABB9CC)
+    static let idle = adaptive(0xD7D0C6, 0x324258)
+    static let blackSurfaceTop = adaptive(0x4A3F36, 0x19263A)
+    static let blackSurfaceBottom = adaptive(0x332921, 0x111B2C)
+    static let whiteSurfaceTop = adaptive(0xECDEC8, 0x4D5966)
+    static let whiteSurfaceBottom = adaptive(0xF9F0DF, 0x424C58)
+    static let blackSolid = adaptive(0x3A3027, 0x131E30)
+    static let whiteForeground = adaptive(0x293036, 0xFAF7F2)
+    static let blackAccent = adaptive(0xE3C89F, 0xC1D8FA)
+    static let whiteAccent = adaptive(0x795530, 0xF2F5FF)
+    static let turnOutline = adaptive(0x967247, 0xD2E2F5)
+    static let turnGlow = adaptive(0xC5A474, 0x9EBCDA)
+    static let blackBorder = adaptive(0xBBB8B0, 0x98ABC0)
+    static let whiteBorder = adaptive(0x7C7060, 0xD7DFE7)
     static let blackSecondary = adaptive(0xD9D7D2, 0xCFD4D0)
-    static let whiteSecondary = adaptive(0x5C5B58, 0x3B4444)
-    static let darkModerator = adaptive(0xDDC4F4, 0xDDC4F4)
-    static let lightModerator = adaptive(0x633889, 0x4E2D67)
-    static let darkProfessional = adaptive(0xBCE6B3, 0xBCE6B3)
-    static let lightProfessional = adaptive(0x245925, 0x1E472C)
-    static let darkSupporter = adaptive(0xF3D69A, 0xF3D69A)
-    static let lightSupporter = adaptive(0x854416, 0x633818)
-    static let darkOrdinary = adaptive(0xB5D7FF, 0xB5D7FF)
-    static let lightOrdinary = adaptive(0x20518B, 0x1C3D62)
+    static let whiteSecondary = adaptive(0x5C5B58, 0xE4E8EF)
+    // Other themes also use these role colors on their pale White chips.
+    // Only Studio changes White to a dark surface under the moon.
+    struct RoleColors {
+        let moderator, professional, supporter, ordinary: Color
+    }
+
+    static let dark = RoleColors(moderator: Color(themeHex: 0xDDC4F4), professional: Color(themeHex: 0xBCE6B3),
+                                 supporter: Color(themeHex: 0xF3D69A), ordinary: Color(themeHex: 0xB5D7FF))
+    static let pale = RoleColors(moderator: adaptive(0x633889, 0x4E2D67), professional: adaptive(0x245925, 0x1E472C),
+                                 supporter: adaptive(0x854416, 0x633818), ordinary: adaptive(0x20518B, 0x1C3D62))
+    static let shell = RoleColors(moderator: adaptive(0x633889, 0xF1DCFF), professional: adaptive(0x245925, 0xC9F8CF),
+                                  supporter: adaptive(0x854416, 0xFFE4B3), ordinary: adaptive(0x20518B, 0xD8E9FF))
 }
 
 /// Snow, clear ice and pine retain their material families in moonlight.
@@ -1692,8 +1660,8 @@ final class GoldenCrumb {
     static let turnGlow = adaptive(0xCA854D, 0xBA8A66)
 }
 
-/// Open Water takes its dark and pale player surfaces from the two pebble
-/// stones. The golden koi supplies the running-clock accent against the teal.
+/// Deep Swim and Blue Hour borrow their player surfaces from the two pebbles.
+/// The golden koi supplies the running-clock accent in both appearances.
 final class KoiPond {
     private init() {}
     static let bundle = Bundle(for: KoiPond.self)
@@ -1704,29 +1672,29 @@ final class KoiPond {
         })
     }
 
-    static let page = adaptive(0xCFDFD9, 0x102B31)
-    static let panel = adaptive(0xEFF4EE, 0x203A40)
-    static let foreground = adaptive(0x142D31, 0xEEF5ED)
-    static let detailSecondary = adaptive(0x415E60, 0xBCD0CD)
-    static let panelBorder = adaptive(0x54787B, 0x98B5B2)
-    static let deepGlass = adaptive(0x263B3E, 0x223235)
-    static let paleGlass = adaptive(0xEFE7D5, 0xDBD4C4)
-    static let blackSurfaceTop = adaptive(0x344746, 0x2E3C3E)
-    static let blackSurfaceBottom = adaptive(0x192A2C, 0x152527)
-    static let whiteSurfaceTop = adaptive(0xE9DFCA, 0xCFC8B8)
-    static let whiteSurfaceBottom = adaptive(0xFFF8E9, 0xE6DFCD)
-    static let blackForeground = adaptive(0xFFFBED, 0xFFFBEF)
-    static let whiteForeground = adaptive(0x29312E, 0x1D2B28)
+    static let page = adaptive(0xCFDFD9, 0x0D263D)
+    static let panel = adaptive(0xEFF4EE, 0x13283D)
+    static let foreground = adaptive(0x142D31, 0xEDF6FF)
+    static let detailSecondary = adaptive(0x415E60, 0xB9D1E2)
+    static let panelBorder = adaptive(0x54787B, 0x99B9D2)
+    static let deepGlass = adaptive(0x263B3E, 0x192C40)
+    static let paleGlass = adaptive(0xEFE7D5, 0xB5C8D8)
+    static let blackSurfaceTop = adaptive(0x344746, 0x233B51)
+    static let blackSurfaceBottom = adaptive(0x192A2C, 0x102031)
+    static let whiteSurfaceTop = adaptive(0xE9DFCA, 0xB8CAD9)
+    static let whiteSurfaceBottom = adaptive(0xFFF8E9, 0xD9E6F0)
+    static let blackForeground = adaptive(0xFFFBED, 0xEEF7FF)
+    static let whiteForeground = adaptive(0x29312E, 0x132635)
     static let blackAccent = adaptive(0xF6D39B, 0xECD0A2)
     static let whiteAccent = adaptive(0x6B4921, 0x5C381B)
-    static let blackSecondary = adaptive(0xD0E0DB, 0xC7D9D4)
-    static let whiteSecondary = adaptive(0x495853, 0x394A47)
-    static let action = adaptive(0x215F63, 0x24595E)
-    static let selection = adaptive(0x1B5D64, 0xADDFD8)
+    static let blackSecondary = adaptive(0xD0E0DB, 0xC0D6E8)
+    static let whiteSecondary = adaptive(0x495853, 0x354858)
+    static let action = adaptive(0x215F63, 0x233F5A)
+    static let selection = adaptive(0x1B5D64, 0xB7E2FE)
     static let conditional = adaptive(0x934834, 0xF2B89A)
-    static let chatBubble = adaptive(0xDCE8DF, 0x2D484A)
-    static let keyline = adaptive(0xFFFFF2, 0x142B2E)
-    static let idle = adaptive(0xC3D6CE, 0x3E595B)
+    static let chatBubble = adaptive(0xDCE8DF, 0x29445F)
+    static let keyline = adaptive(0xFFFFF2, 0x10283D)
+    static let idle = adaptive(0xC3D6CE, 0x3B556F)
     static let turnOutline = adaptive(0x8E5D24, 0xE6BE7E)
     static let turnGlow = adaptive(0xDAA453, 0xD8A65D)
 }
@@ -2088,6 +2056,12 @@ extension SurroundTheme {
     /// Whether the scene includes decorative artwork behind its surfaces.
     var showsSceneArt: Bool { hasScene && self != .flowingInkJadePlain && self != .flowingInkPlain }
 
+    /// Even in daylight the pond is dark. Use its night lettering and halo
+    /// only where words sit directly over water, leaving cards and bars alone.
+    func sceneTextScheme(in scheme: ColorScheme) -> ColorScheme {
+        self == .koiPond ? .dark : scheme
+    }
+
     /// Whether a screen that wears the theme draws its own large title over
     /// the scene art, from iOS 26 (`ThemeSceneNavigationTitle`). Where the
     /// bars are vertical, as on the closed Duo, the system draws the title:
@@ -2249,6 +2223,7 @@ extension SurroundTheme {
         switch self {
         case .flowingInk, .flowingInkJade, .flowingInkJadePlain, .flowingInkPlain:
             flowingInkSelection
+        case .surroundStudio: SurroundStudioColors.selection
         case .nightGarden: NightGardenColors.selection
         case .sakuraStream: SakuraStreamColors.selection
         case .christmasKeepsakes: ChristmasKeepsakesColors.selection
@@ -2723,6 +2698,7 @@ extension SurroundTheme {
         #if targetEnvironment(macCatalyst)
         if self == .standard { return Color(themeHex: color == .white ? 0x851820 : 0xFFC9C4) }
         #endif
+        if self == .surroundStudio, scheme == .dark { return Color(themeHex: 0xFFD2CF) }
         if usesTintedClockShoulder || self == .koiPond {
             return Color(themeHex: color == .white ? 0x611520 : 0xFFD5C9)
         }
@@ -2782,8 +2758,8 @@ extension SurroundTheme {
         if self == .feltMeadow {
             return Color(themeHex: color == .black ? 0xB8D9A4 : 0x294D2B)
         }
-        if self == .surroundStudio, scheme == .dark, color == .white {
-            return Color(themeHex: 0x244B2F)
+        if self == .surroundStudio, scheme == .dark {
+            return Color(themeHex: 0xC5F3BF)
         }
         return color == .black ? Color(red: 125 / 255, green: 210 / 255, blue: 141 / 255)
             : Color(red: 30 / 255, green: 122 / 255, blue: 52 / 255)
@@ -2806,8 +2782,8 @@ extension SurroundTheme {
         if self == .feltMeadow {
             return Color(themeHex: color == .black ? 0xECD293 : 0x664516)
         }
-        if self == .surroundStudio, scheme == .dark, color == .white {
-            return Color(themeHex: 0x6C3D15)
+        if self == .surroundStudio, scheme == .dark {
+            return Color(themeHex: 0xFFE0AB)
         }
         return color == .black ? Color(red: 1, green: 159 / 255, blue: 10 / 255)
             : Color(red: 160 / 255, green: 72 / 255, blue: 0)
@@ -2826,7 +2802,7 @@ extension SurroundTheme {
             return Color(themeHex: color == .black ? 0xECD293 : 0x664516)
         }
         if self == .surroundStudio, scheme == .dark {
-            return Color(themeHex: color == .black ? 0xE8C186 : 0x6C3D15)
+            return Color(themeHex: 0xFFE0AB)
         }
         return Color(red: 196 / 255, green: 106 / 255, blue: 0)
     }
@@ -3248,22 +3224,24 @@ extension SurroundTheme {
             }
             return darkSurface ? PaperBlossomsColors.darkOrdinary : PaperBlossomsColors.lightOrdinary
         }
+        let colors = darkSurface ? SurroundStudioColors.dark
+            : self == .surroundStudio ? SurroundStudioColors.shell : SurroundStudioColors.pale
         // Match OGSUser.uiColor's priority, including lightweight ui_class
         // payloads: moderator/admin, professional, supporter, then bot.
         if player.isOGSModerator || player.isOGSAdmin {
-            return darkSurface ? SurroundStudioColors.darkModerator : SurroundStudioColors.lightModerator
+            return colors.moderator
         }
         if player.isOGSProfessional {
-            return darkSurface ? SurroundStudioColors.darkProfessional : SurroundStudioColors.lightProfessional
+            return colors.professional
         }
         if player.isOGSSupporter {
-            return darkSurface ? SurroundStudioColors.darkSupporter : SurroundStudioColors.lightSupporter
+            return colors.supporter
         }
         if player.isBot == true || player.uiClass?.contains("bot") == true {
             return identitySecondary(color)
         }
         if self == .festivalDeck { return identityForeground(color) }
-        return darkSurface ? SurroundStudioColors.darkOrdinary : SurroundStudioColors.lightOrdinary
+        return colors.ordinary
     }
 
     /// The running hourglass on a Home clock chip. Standard's indigo is too
@@ -3286,6 +3264,7 @@ extension SurroundTheme {
         switch self {
         case .flowingInk, .flowingInkJade, .flowingInkJadePlain, .flowingInkPlain:
             flowingInkSelection
+        case .surroundStudio: SurroundStudioColors.selection
         case .nightGarden: NightGardenColors.conditional
         case .sakuraStream: SakuraStreamColors.conditional
         case .christmasKeepsakes: ChristmasKeepsakesColors.conditional
@@ -4086,11 +4065,12 @@ private struct GameDetailThemeModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let appearance = setsAppearance ? theme.colorScheme : nil
+        if theme == .surroundStudio { StudioRoom.prepare() }
         // The window's override also reaches the status bar and the bars,
         // which belong to controllers outside this view; the environment
         // covers the first frame, before it applies. Neither changes the
         // view's identity between themes.
-        content
+        return content
             .environment(\.surroundTheme, theme)
             .environment(\.boardAppearance, theme.board(for: theme.colorScheme ?? systemColorScheme))
             .environment(\.colorScheme, appearance ?? systemColorScheme)
@@ -4741,12 +4721,14 @@ struct TintedClockShoulder: View {
     let color: StoneColor
     let isWarning: Bool
     let shape: RoundedRectangle
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         if let pigments = theme.clockShoulderPigments {
-            let turnPigment = color == .black ? pigments.black : pigments.white
-            let warningPigment: UInt32 = color == .black ? 0xAD5355 : 0xD88180
+            let moonlit = theme == .surroundStudio && scheme == .dark
+            let turnPigment = moonlit ? 0x6584AB : (color == .black ? pigments.black : pigments.white)
+            let warningPigment: UInt32 = moonlit ? 0x9B3840 : (color == .black ? 0xAD5355 : 0xD88180)
             let tint = Color(themeHex: isWarning ? warningPigment : turnPigment)
             GeometryReader { geometry in
                 // Bound the pool on wide cards, and scale it with narrow toolbar chips.
@@ -4862,6 +4844,50 @@ extension View {
 }
 
 // MARK: - Scene
+
+/// Text set on a theme's scene rather than on a card: a thin halo in the
+/// page color edges the glyphs, and a feathered patch of it, sized to the
+/// words, quiets the art just behind them. It keeps text readable over the
+/// scene's brightest and darkest details without hiding the art. Plain
+/// pages need neither.
+struct HomeSceneLegibility: ViewModifier {
+    @Environment(\.surroundTheme) private var theme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        if theme.showsSceneArt {
+            sceneText(content)
+                .transformEnvironment(\.colorScheme) { scheme in
+                    scheme = theme.sceneTextScheme(in: scheme)
+                }
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
+    private func sceneText(_ content: Content) -> some View {
+        if reduceTransparency || contrast == .increased {
+            content
+                .background {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(theme.pageBackground)
+                        .padding(-4)
+                        .allowsHitTesting(false)
+                }
+        } else {
+            content
+                .shadow(color: theme.pageBackground.opacity(0.9), radius: 1)
+                .background {
+                    Capsule()
+                        .fill(theme.pageBackground.opacity(0.65))
+                        .padding(-8)
+                        .blur(radius: 10)
+                }
+        }
+    }
+}
 
 /// Scene art behind bare system status text sometimes needs a narrow
 /// contrast margin. Read the owning window's actual status frame: there is no
@@ -5949,7 +5975,7 @@ private struct SurroundStudioScene: View {
 }
 
 /// The room and its decorations depend only on the viewport. Opening a
-/// panel never rearranges the room. Top-leading alignment retains timber.
+/// panel never rearranges the room or its projection.
 private struct SurroundStudioSceneContent: View, Equatable {
     let size: CGSize
     let scheme: ColorScheme
@@ -5967,21 +5993,14 @@ private struct SurroundStudioSceneContent: View, Equatable {
         let tree = SurroundStudioDecorationLayout(size: size).tree
         ZStack {
             chrome
-            Image("SurroundStudioScene")
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-                // The same shoji light and mat seams become moonlit. Grade
-                // the artwork only, keeping the kaya and native UI independent.
-                .saturation(scheme == .dark ? 0.28 : 1)
-                .colorMultiply(scheme == .dark ? Color(themeHex: 0x495C7C) : .white)
-                .frame(width: size.width, height: size.height, alignment: .topLeading)
-                .clipped()
+            StudioRoom(scheme: scheme)
+                .frame(width: size.width, height: size.height)
             // This lower canopy belongs to the room: boards and panels
             // naturally cover it, while the native preview includes it too.
             Image("SurroundStudioTree")
                 .resizable()
                 .saturation(scheme == .dark ? 0.42 : 1)
-                .colorMultiply(scheme == .dark ? Color(themeHex: 0x6C7D99) : .white)
+                .colorMultiply(scheme == .dark ? Color(themeHex: 0x607599) : .white)
                 .frame(width: tree.width, height: tree.height)
                 .shadow(color: Color(themeHex: scheme == .dark ? 0x070D16 : 0x342F21)
                     .opacity(scheme == .dark ? 0.22 : 0.12), radius: 3, x: 3, y: 4)
@@ -7030,7 +7049,7 @@ private struct SurroundStudioFoliageContent: View, Equatable {
         Image("SurroundStudioFoliage")
             .resizable()
             .saturation(scheme == .dark ? 0.42 : 1)
-            .colorMultiply(scheme == .dark ? Color(themeHex: 0x6C7D99) : .white)
+            .colorMultiply(scheme == .dark ? Color(themeHex: 0x607599) : .white)
             .frame(width: layout.foliage.width, height: layout.foliage.height)
             .shadow(color: Color(themeHex: scheme == .dark ? 0x070D16 : 0x342F21)
                 .opacity(scheme == .dark ? 0.3 : 0.16), radius: 3, x: 3, y: 5)

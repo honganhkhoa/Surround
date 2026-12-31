@@ -371,13 +371,13 @@ struct Goban: View {
                     ).equatable()
                 }
                 if appearance.gridStyle == .incised {
-                    // The far wall of a knife-cut groove catches the light.
-                    // Its dark core and hoshi use the exact native paths below.
+                    // A wood cut catches light and an etching in glass casts a shadow.
+                    // The core and hoshi use the exact native paths below.
                     Canvas { context, _ in
                         guard usesDetailedStoneRendering(at: size) else { return }
                         let grid = EngravedGridGeometry(width: width, height: height, cellSize: size)
                         let offset = min(0.8, size * 0.024)
-                        let lip = appearance.boardDepth?.highlight ?? .white
+                        let lip = appearance.gridLipColor ?? appearance.boardDepth?.highlight ?? .white
                         context.translateBy(x: offset, y: offset)
                         context.stroke(grid.innerPath, with: .color(lip), lineWidth: 0.72 * appearance.gridLineScale)
                         context.stroke(grid.outlinePath, with: .color(lip), lineWidth: appearance.gridLineScale)
@@ -663,23 +663,16 @@ private struct BoardTextureImage: View {
 /// filters computed on every frame.
 @MainActor
 private enum BoardTextureImages {
-    private struct Key: Hashable {
-        let source: ObjectIdentifier
-        let lifted: Bool
-        let tileSize: CGFloat?
-    }
-
-    private static var cache: [Key: (source: UIImage, image: UIImage)] = [:]
-
     static func image(for texture: BoardTexture, lifted: Bool) -> UIImage {
         let tileSize = texture.mapping == .tiled ? texture.tileSize : nil
-        let key = Key(source: ObjectIdentifier(texture.image), lifted: lifted, tileSize: tileSize)
-        if let entry = cache[key], entry.source === texture.image { return entry.image }
+        if !lifted, tileSize == nil, texture.image.imageOrientation == .up { return texture.image }
+        let key = BoardTexture.Source.Key(lifted: lifted, tileSize: tileSize)
+        if let image = texture.source.prepared[key] { return image }
         guard let source = texture.image.cgImage else { return texture.image }
         let pixels = lifted ? liftedCopy(of: source) ?? source : source
         let scale = tileSize.map { CGFloat(source.width) / max(1, $0) } ?? texture.image.scale
         let image = UIImage(cgImage: pixels, scale: scale, orientation: .up)
-        cache[key] = (texture.image, image)
+        texture.source.prepared[key] = image
         return image
     }
 
@@ -1172,6 +1165,7 @@ private struct ImageStoneCanvas: View, Equatable {
     var stones: [ImageStone]
     var images: StoneImages?
     var cellSize: CGFloat
+    var displayScale: CGFloat
     var lightDirection: StoneLightDirection
     var shadowStyle: ImageStoneShadowStyle
     var shading: ImageStoneShading
@@ -1179,16 +1173,25 @@ private struct ImageStoneCanvas: View, Equatable {
     var lanternGrid: EngravedGridGeometry?
     var blackPalette: StonePalette
     var whitePalette: StonePalette
+    #if MAIN_APP || TESTING
+    var moonlight: KoiPondMoonlight?
+    #endif
     // The raised profile is capped at a 3 pt blur and 3 pt offset; allow
     // three blur radii beyond that offset, including edge intersections.
     private var overhang: CGFloat { shadowStyle == .contact ? 6 : 12 }
 
     var body: some View {
         Canvas(rendersAsynchronously: false) { context, _ in
-            guard let images, !stones.isEmpty else { return }
+            guard let images, let diameter = stones.first?.rect.width else { return }
             context.translateBy(x: overhang, y: overhang)
-            let black = images.variants(.black, at: cellSize).map { context.resolve(Image(uiImage: $0).interpolation(.high)) }
-            let white = images.variants(.white, at: cellSize).map { context.resolve(Image(uiImage: $0).interpolation(.high)) }
+            func resolve(_ color: StoneColor) -> [GraphicsContext.ResolvedImage] {
+                let artwork = images.artwork(color, at: cellSize, diameter: diameter, displayScale: displayScale) { index in
+                    stones.contains { $0.color == color && $0.variant == index }
+                }
+                return artwork.map { context.resolve(Image(uiImage: $0).interpolation(.high)) }
+            }
+            let black = resolve(.black)
+            let white = resolve(.white)
             let backingOffset = IvoryPaperBacking.offset(forCellSize: cellSize)
 
             // Long casts shift the apparent center of a tiny stone. Keep
@@ -1288,6 +1291,9 @@ private struct ImageStoneCanvas: View, Equatable {
                 if !stone.isRemoved {
                     shading.draw(in: stoneContext, rect: stone.rect, color: stone.color,
                                  cellSize: cellSize, lightDirection: lightDirection, outline: images.outline)
+                    #if MAIN_APP || TESTING
+                    moonlight?.drawStoneTint(in: stoneContext, rect: stone.rect, color: stone.color)
+                    #endif
                 }
                 if let contour = images.fiberContour(stone.color, variant: stone.variant) {
                     // Eight stable tuft patterns per artwork keep a dense
@@ -1439,6 +1445,9 @@ private struct ImageStoneCanvas: View, Equatable {
 struct Stones: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.boardAppearance) private var appearance
+    #if MAIN_APP || TESTING
+    @Environment(\.koiPondMoonlight) private var moonlight
+    #endif
     @ObservedObject var boardPosition: BoardPosition
     var variation: Variation?
     var geometry: GeometryProxy
@@ -1446,6 +1455,7 @@ struct Stones: View {
     var indicators: BoardIndicatorPlan
     /// Whether the position's score estimate is drawn (`BoardView.showsEstimate`).
     var showsEstimate = true
+    var surfaceIsInScene = false
 
     var body: some View {
         let width = boardPosition.width
@@ -1470,7 +1480,10 @@ struct Stones: View {
         let shadowXSign = appearance.stoneLightDirection.shadowXSign
         let shadowScale = min(1, max(0.35, (size - 10) / 30))
         let shadowOffset = min(2, max(1, size / 30)) * shadowScale
-        let stoneImages = drawsShadow ? appearance.stoneImages : nil
+        // A detailed empty board needs its wood but has no faces to paint.
+        // Resolve the set once, when we encounter the first occupied point.
+        var needsImages = drawsShadow && appearance.$stoneImages.compact != nil
+        var stoneImages: StoneImages?
         let padding = appearance.stonePadding(at: size)
         var imageStones = [ImageStone]()
         
@@ -1482,6 +1495,10 @@ struct Stones: View {
         for row in 0..<height {
             for column in 0..<width {
                 if case .hasStone(let stoneColor) = boardPosition[row, column] {
+                    if needsImages {
+                        stoneImages = appearance.stoneImages
+                        needsImages = false
+                    }
                     let nominalRect = CGRect(x: CGFloat(column) * size + padding, y: CGFloat(row) * size + padding, width: size - padding * 2, height: size - padding * 2)
                     let stoneRect = stoneImages?.displayRect(in: nominalRect, cellSize: size) ?? nominalRect
                     let isRemoved = boardPosition.removedStones?.contains([row, column]) ?? false
@@ -1574,6 +1591,23 @@ struct Stones: View {
         let edge = { (palette: StonePalette) in
             drawsPaths ? (drawsShadow ? palette.rim : palette.outline) ?? .clear : .clear
         }
+        var canvas = ImageStoneCanvas(stones: imageStones, images: stoneImages, cellSize: size,
+                                      displayScale: displayScale,
+                                      lightDirection: appearance.stoneLightDirection,
+                                      shadowStyle: appearance.imageStoneShadow,
+                                      shading: appearance.imageStoneShading,
+                                      hasIvoryPaperBacking: appearance.hasIvoryPaperBacking,
+                                      lanternGrid: appearance.gridStyle == .satinBrass
+                                          ? EngravedGridGeometry(width: width, height: height, cellSize: size) : nil,
+                                      blackPalette: black, whitePalette: white)
+        #if MAIN_APP || TESTING
+        if surfaceIsInScene, appearance.waterGlass != nil, !imageStones.isEmpty, let moonlight {
+            // The pixel-rounded stone grid is centered inside the coordinate margins.
+            let frame = geometry.frame(in: .global)
+            canvas.moonlight = moonlight.local(to: frame.insetBy(
+                dx: (frame.width - size * CGFloat(width)) / 2, dy: (frame.height - size * CGFloat(height)) / 2))
+        }
+        #endif
         return ZStack {
             ForEach(whitePaths.indices, id: \.self) { index in
                 Path(whitePaths[index]).fill(fill(white))
@@ -1589,16 +1623,8 @@ struct Stones: View {
             // overhang widens the board's accessibility frame. Mount it only
             // for themes with image stones; the choice follows the theme, not
             // the cell size, so a resizing board never mounts or removes it.
-            if appearance.stoneImages != nil {
-                ImageStoneCanvas(stones: imageStones, images: stoneImages, cellSize: size,
-                                 lightDirection: appearance.stoneLightDirection,
-                                 shadowStyle: appearance.imageStoneShadow,
-                                 shading: appearance.imageStoneShading,
-                                 hasIvoryPaperBacking: appearance.hasIvoryPaperBacking,
-                                 lanternGrid: appearance.gridStyle == .satinBrass
-                                     ? EngravedGridGeometry(width: width, height: height, cellSize: size) : nil,
-                                 blackPalette: black, whitePalette: white)
-                .equatable()
+            if appearance.$stoneImages.compact != nil {
+                canvas.equatable()
             }
             
             if boardPosition.removedStones != nil {
@@ -2183,7 +2209,8 @@ struct BoardView: View {
                     variation: variation,
                     geometry: boardGeometry,
                     indicators: indicators,
-                    showsEstimate: showsEstimate
+                    showsEstimate: showsEstimate,
+                    surfaceIsInScene: surfaceIsInScene
                 )
                 BoardMarkupOverlay(
                     boardPosition: displayedPosition,
@@ -2251,10 +2278,11 @@ struct BoardView: View {
                     #endif
                     appearance.surfaceColor(detailed: detailed)
                         .overlay {
-                            if let texture = appearance.boardTexture {
+                            if let texture = detailed ? appearance.boardTexture : appearance.$boardTexture.compact {
                                 BoardTextureImage(texture: texture, lifted: false, boardSize: geometry.size)
                                     .overlay {
-                                        if appearance.boardBevel && appearance.boardDepth?.edgeStyle != .rolledTin
+                                        if appearance.boardBevel && (!showsCoordinate || texture.brightensCoordinateMargins)
+                                            && appearance.boardDepth?.edgeStyle != .rolledTin
                                             && appearance.boardDepth?.edgeStyle != .whittled {
                                             // Lift the existing mineral detail only in the margin,
                                             // fading before the outer grid line half a cell in.

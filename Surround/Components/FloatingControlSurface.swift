@@ -27,10 +27,13 @@ struct FloatingControlSurface<Surface: InsettableShape>: ViewModifier {
                         .allowsHitTesting(false)
                 }
                 .environment(\.colorScheme, theme.colorScheme ?? colorScheme)
-        } else if #available(iOS 26.0, macCatalyst 26.0, *) {
-            content.glassEffect(reduceMotion ? .regular : .regular.interactive(), in: shape)
         } else {
-            content.background(.regularMaterial, in: shape)
+            let lit = content.background { KoiPondSheen(shape: shape) }
+            if #available(iOS 26.0, macCatalyst 26.0, *) {
+                lit.glassEffect(reduceMotion ? .regular : .regular.interactive(), in: shape)
+            } else {
+                lit.background(.regularMaterial, in: shape)
+            }
         }
     }
 }

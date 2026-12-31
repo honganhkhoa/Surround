@@ -472,7 +472,7 @@ enum SurroundUITestContract {
     }
 
     /// Ordinary offline captures retain the composed artwork. The motion
-    /// review uses the same game fixture with the live swimming layer.
+    /// review enables live swimming in games and on boardless pages.
     static let freezesKoiPond = isEnabled && (isCapturingAppStoreScreenshots
         || !ProcessInfo.processInfo.arguments.contains("--surround-koi-swim-preview"))
 

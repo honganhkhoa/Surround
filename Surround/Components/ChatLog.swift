@@ -727,7 +727,10 @@ struct ChatLog: View {
                     .id(session.composerPresentationID)
             }
         }
-        .background { ChristmasKeepsakesSurfaceLighting() }
+        .background {
+            ChristmasKeepsakesSurfaceLighting()
+            KoiPondSheen(shape: UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
+        }
         .background(GameDetailAppearance.panel)
         .onChange(of: game.ID) { _, _ in
             clearSelection()
@@ -1163,7 +1166,10 @@ struct NewChatInput: View {
             .frame(minHeight: GameChatMetrics.minimumComposerHeight)
             #endif
         }
-        .background { ChristmasKeepsakesSurfaceLighting() }
+        .background {
+            ChristmasKeepsakesSurfaceLighting()
+            KoiPondSheen(shape: UnevenRoundedRectangle(bottomLeadingRadius: 12, bottomTrailingRadius: 12))
+        }
         .background(backgroundColor)
         .onAppear {
             session.composerAppeared(

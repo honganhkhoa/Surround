@@ -49,6 +49,7 @@ struct GameDetailView: View {
     private var gameThemeID = SurroundTheme.standard.rawValue
     @State private var flowingInkCycleRevision = 0
     @StateObject private var koiPondVisit = KoiPondSwimSession()
+    @State private var moonlight: KoiPondMoonlight?
 
     @Binding var currentGame: Game?
     /// Back clears the game as the slide-out begins. The screen keeps drawing
@@ -1202,7 +1203,7 @@ struct GameDetailView: View {
                                                                    divided: SingleGameView.activeDivision(in: geometry) != nil,
                                                                    hidesChatBoard: interaction.isChatVisible && !showsCompactChatBoard),
                                          boardIsHidden: layout?.showsBoard == false,
-                                         swimSession: SurroundUITestContract.freezesKoiPond ? nil : koiPondVisit,
+                                         swimSession: koiPondVisit, freezesSchool: SurroundUITestContract.freezesKoiPond,
                                          gameID: currentGame.ID)
                         }
                     }
@@ -1388,6 +1389,8 @@ struct GameDetailView: View {
                 exitZenMode: exitZenMode,
                 restoresChatPanel: restoresChatPanel
             ))
+            .onPreferenceChange(KoiPondMoonlightKey.self) { moonlight = $0 }
+            .environment(\.koiPondMoonlight, theme == .koiPond && colorScheme == .dark ? moonlight : nil)
             #if !targetEnvironment(macCatalyst)
             // Catalyst controls its tiled sidebar through the game window.
             .appTabBarHidden(true)

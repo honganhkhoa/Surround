@@ -161,9 +161,31 @@ struct StoneImages: Equatable {
         var below: CGFloat
     }
 
+    /// An optional second resolution for generated artwork. Keep one
+    /// evictable copy per variant, independent of the exact window size.
+    final class LargeArtwork: Equatable {
+        private let cache = NSCache<NSNumber, UIImage>()
+        private let draw: (StoneColor, Int) -> UIImage
+
+        init(draw: @escaping (StoneColor, Int) -> UIImage) {
+            self.draw = draw
+        }
+
+        static func == (lhs: LargeArtwork, rhs: LargeArtwork) -> Bool { lhs === rhs }
+
+        fileprivate func image(_ color: StoneColor, variant: Int) -> UIImage {
+            let key = NSNumber(value: variant * 2 + (color == .white ? 1 : 0))
+            if let image = cache.object(forKey: key) { return image }
+            let image = draw(color, variant)
+            cache.setObject(image, forKey: key)
+            return image
+        }
+    }
+
     var black: [UIImage]
     var white: [UIImage]
     var smallArtwork: SmallArtwork? = nil
+    var largeArtwork: LargeArtwork? = nil
     var footprint: CGFloat = 0.94
     var outline: StoneOutline = .circle
     /// Extra breathing room for detailed phone stones, independent of the
@@ -205,6 +227,28 @@ struct StoneImages: Equatable {
             return color == .black ? smallArtwork.black : smallArtwork.white
         }
         return color == .black ? black : white
+    }
+
+    /// Compare the full destination, including the transparent margin,
+    /// with the source pixels. Keep variant selection independent of scale.
+    func artwork(_ color: StoneColor, at size: CGFloat, diameter: CGFloat, displayScale: CGFloat,
+                 isVisible: @escaping (Int) -> Bool = { _ in true }) -> some Collection<UIImage> {
+        let faces = variants(color, at: size)
+        let pixels = diameter * displayScale / footprint
+        let large: LargeArtwork?
+        if let largeArtwork, let width = faces.first?.cgImage?.width,
+           pixels.isFinite, pixels > CGFloat(width), size.isFinite, usesDetailedStoneRendering(at: size),
+           !usesSmallArtwork(at: size) {
+            large = largeArtwork
+        } else {
+            large = nil
+        }
+        // Standalone stones request only the first face. On a sparse
+        // board, keep the indices but skip enlarging unused variants.
+        return faces.indices.lazy.map { index in
+            guard let large, isVisible(index) else { return faces[index] }
+            return large.image(color, variant: index)
+        }
     }
 
     func displayRect(in rect: CGRect, cellSize: CGFloat) -> CGRect {
@@ -449,18 +493,53 @@ struct BoardTexture: Equatable {
         case tiled, board, framed
     }
 
-    var image: UIImage
+    /// A texture and all its palette copies share one set of prepared
+    /// images. Changing the source or dropping the last copy frees the rim.
+    final class Source: Equatable {
+        struct Key: Hashable {
+            let lifted: Bool
+            let tileSize: CGFloat?
+        }
+
+        let image: UIImage
+        @MainActor var prepared: [Key: UIImage] = [:]
+
+        init(_ image: UIImage) { self.image = image }
+
+        static func == (lhs: Source, rhs: Source) -> Bool { lhs.image == rhs.image }
+    }
+
+    private(set) var source: Source
+    var image: UIImage {
+        get { source.image }
+        set { source = Source(newValue) }
+    }
     /// Unrolled front-wall material, with the same horizontal registration as the face.
-    var frontSurface: UIImage? = nil
+    var frontSurface: UIImage?
     /// The tile's width in points; unused for a board-wide composition.
-    var tileSize: CGFloat = 320
-    var mapping: Mapping = .tiled
+    var tileSize: CGFloat
+    var mapping: Mapping
     /// Applied after image preparation, so changing appearance reuses the
     /// original texture and its cached margin without baking in old traits.
-    var tint: Color = .white
+    var tint: Color
     /// Blend busy material grain with the board's base pigment while keeping
     /// the original artwork and its separate surface deposits intact.
-    var opacity: Double = 1
+    var opacity: Double
+    /// The raised rim normally brightens the outer half-cell. Pale labels
+    /// can use the unmodified texture beneath them instead.
+    var brightensCoordinateMargins: Bool
+
+    init(image: UIImage, frontSurface: UIImage? = nil, tileSize: CGFloat = 320,
+         mapping: Mapping = .tiled, tint: Color = .white, opacity: Double = 1,
+         brightensCoordinateMargins: Bool = true) {
+        source = Source(image)
+        self.frontSurface = frontSurface
+        self.tileSize = tileSize
+        self.mapping = mapping
+        self.tint = tint
+        self.opacity = opacity
+        self.brightensCoordinateMargins = brightensCoordinateMargins
+    }
 
     func paintScale(in size: CGSize) -> CGFloat {
         switch mapping {
@@ -1447,6 +1526,51 @@ struct RaggedGridGeometry: Equatable {
     }
 }
 
+/// A theme can describe its artwork without rasterizing it when SwiftUI
+/// reads or compares the palette. Compact boards keep the same layers, with
+/// just enough metadata for layout while those layers are transparent.
+@propertyWrapper
+enum BoardArtwork<Value: Equatable>: Equatable {
+    case fixed(Value?)
+    case generated(Generator)
+
+    final class Generator: Equatable {
+        let compact: Value
+        let render: () -> Value
+
+        init(compact: Value, render: @escaping () -> Value) {
+            self.compact = compact
+            self.render = render
+        }
+
+        static func == (lhs: Generator, rhs: Generator) -> Bool { lhs === rhs }
+    }
+
+    init(wrappedValue: Value?) { self = .fixed(wrappedValue) }
+
+    var wrappedValue: Value? {
+        get {
+            switch self {
+            case .fixed(let value): value
+            case .generated(let generator): generator.render()
+            }
+        }
+        set { self = .fixed(newValue) }
+    }
+
+    var projectedValue: Self {
+        get { self }
+        set { self = newValue }
+    }
+
+    var compact: Value? {
+        switch self {
+        case .fixed(let value): value
+        case .generated(let generator): generator.compact
+        }
+    }
+}
+
 /// The board and stone colors shared by full boards and standalone stones.
 /// A theme supplies its own; everything else keeps `.standard`.
 struct BoardAppearance: Equatable {
@@ -1462,7 +1586,7 @@ struct BoardAppearance: Equatable {
     /// Ink drawings stay flat at every size, including standalone previews.
     var usesShadedStones = true
     var castsBoardShadow = true
-    var boardTexture: BoardTexture? = nil
+    @BoardArtwork var boardTexture: BoardTexture? = nil
     /// A raised slab: light on the top-left edge, shade on the bottom-right.
     var boardBevel = false
     var boardDepth: BoardDepth? = nil
@@ -1473,10 +1597,12 @@ struct BoardAppearance: Equatable {
     var gridLineScale: CGFloat = 1
     /// Detailed grid treatment; intersections stay on the same grid.
     var gridStyle: BoardGridStyle = .straight
+    /// Light or shadow on the far wall of an incised line.
+    var gridLipColor: Color? = nil
     var gridStitchColor: Color = .clear
     /// Rendered stones for detailed sizes; the palettes still draw small
     /// boards, widgets and markers.
-    var stoneImages: StoneImages? = nil
+    @BoardArtwork var stoneImages: StoneImages? = nil
     var stoneLightDirection: StoneLightDirection = .upperLeft
     var imageStoneShadow: ImageStoneShadowStyle = .contact
     var imageStoneShading: ImageStoneShading = .artwork
@@ -1599,6 +1725,7 @@ extension EnvironmentValues {
 
 struct Stone: View {
     @Environment(\.boardAppearance) private var appearance
+    @Environment(\.displayScale) private var displayScale
     var color: StoneColor?
     var shadowRadius: CGFloat = 0.0
 
@@ -1613,7 +1740,7 @@ struct Stone: View {
                     let palette = appearance.stones(color)
                     if appearance.usesShadedStones, shadowRadius > 0, usesDetailedStoneRendering(at: size),
                        let images = appearance.stoneImages,
-                       let image = images.variants(color, at: size).first {
+                       let image = images.artwork(color, at: size, diameter: size, displayScale: displayScale).first {
                         let faceGain = images.faceGain(for: color)
                         let imageSize = images.displayRect(in: CGRect(x: 0, y: 0, width: size, height: size),
                                                            cellSize: size).width
@@ -1696,7 +1823,7 @@ struct Stone: View {
                 }
             }.aspectRatio(1, contentMode: .fit)
                 .overlay {
-                    if let color, let images = appearance.stoneImages,
+                    if let color, let images = appearance.$stoneImages.compact,
                        let contour = images.fiberContour(color) {
                         FeltStoneFringe(contour: contour, footprint: images.footprint,
                                         palette: appearance.stones(color))
