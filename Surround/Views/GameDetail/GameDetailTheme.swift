@@ -2734,9 +2734,11 @@ extension SurroundTheme {
     #if targetEnvironment(macCatalyst)
     /// The toolbar uses the same status text on solid faces and gradients.
     /// Check both ends of each gradient when changing these colours.
-    private var usesMacClockAccents: Bool {
+    private func usesMacClockAccents(in scheme: ColorScheme) -> Bool {
         switch self {
-        case .standard, .nebulaPearl, .rakedGarden, .surroundStudio: true
+        case .standard, .nebulaPearl, .rakedGarden: true
+        // Studio darkens both clock faces at night. Use its light status text for both.
+        case .surroundStudio: scheme == .light
         default: false
         }
     }
@@ -2745,7 +2747,7 @@ extension SurroundTheme {
     /// Scoring acceptance remains green, with a deeper pigment on night ivory.
     func clockAgreementAccent(_ color: StoneColor, scheme: ColorScheme) -> Color {
         #if targetEnvironment(macCatalyst)
-        if usesMacClockAccents {
+        if usesMacClockAccents(in: scheme) {
             if color == .black { return Color(themeHex: 0xC2EFC6) }
             return Color(themeHex: self == .rakedGarden ? 0x14381F : 0x1B4C2A)
         }
@@ -2768,7 +2770,7 @@ extension SurroundTheme {
     /// The auto-resign countdown and disconnected label share an amber accent.
     func clockDisconnectedAccent(_ color: StoneColor, scheme: ColorScheme) -> Color {
         #if targetEnvironment(macCatalyst)
-        if usesMacClockAccents {
+        if usesMacClockAccents(in: scheme) {
             if color == .black { return Color(themeHex: 0xFFD39C) }
             return Color(themeHex: self == .rakedGarden ? 0x4D2709 : 0x63310A)
         }
