@@ -2274,6 +2274,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertEqual(board.value as? String, "move 10, black to play")
         click(submit, name: "Play the waiting stone in the local demo")
         XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == "move 11, white to play" })
+        // After the window moves, the pointer can be over the green button.
+        // Keep its Move & Resize menu from taking Command-W during capture.
+        center(of: board).hover()
         keepWindowScreenshots("Demo in a dedicated window", in: app)
         app.typeKey("w", modifierFlags: [.command])
         XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && source.exists && !demo.exists })
@@ -3213,6 +3216,22 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 5) { chat.isSelected && (chat.value as? String ?? "").isEmpty })
     }
 
+    /// The app itself has no hit point on Mac. Scroll inside Home's window,
+    /// then click the visible board or its Conditional moves button.
+    private func macHomeRowButton(_ identifier: String, in app: XCUIApplication,
+                                  file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let window = mainWindow(app)
+        let button = app.buttons.matching(identifier: identifier).firstMatch
+        for _ in 0..<5 {
+            if button.exists && !button.frame.isEmpty && window.frame.contains(button.frame) { return button }
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.6))
+                .scroll(byDeltaX: 0, deltaY: -200)
+        }
+        XCTAssertTrue(button.exists && !button.frame.isEmpty && window.frame.contains(button.frame),
+                      "Expected the Home button inside its window", file: file, line: line)
+        return button
+    }
+
     func testMacGameModeButtons() {
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
@@ -3224,12 +3243,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             Contract.themeLaunchArgument, "flowingInk",
         ], size: CGSize(width: 900, height: 600))
         let window = mainWindow(app)
-        let game = app.buttons.matching(identifier: id.homeGame(gameID)).firstMatch
-        for _ in 0..<5 {
-            if game.exists && !game.frame.isEmpty && window.frame.contains(game.frame) { break }
-            window.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.6))
-                .scroll(byDeltaX: 0, deltaY: -200)
-        }
+        let game = macHomeRowButton(id.homeGame(gameID), in: app)
         click(game, name: "Open the game with conditional moves")
         element(id.gameDetail(gameID), in: app)
         let chat = element(id.gameChatLog, in: app)
@@ -5045,20 +5059,27 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.liveGameBannerNavigationLaunchArgument,
         ], orientation: .portrait)
         let gameIDs = SurroundUITestContract.liveBannerCorrespondenceGameIDs
+        #if targetEnvironment(macCatalyst)
+        element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
+        let firstGame = macHomeRowButton(SurroundUITestContract.AccessibilityID.homeGame(gameIDs[0]), in: app)
+        click(firstGame, name: "Open the first correspondence game")
+        #else
         let firstGame = elementAfterScrolling(SurroundUITestContract.AccessibilityID.homeGame(gameIDs[0]), in: app)
         scrollIntoTappableArea(firstGame, in: app)
         tap(firstGame, description: "Open the first correspondence game", in: app)
+        #endif
         element(SurroundUITestContract.AccessibilityID.gameDetail(gameIDs[0]), in: app)
         let carousel = app.descendants(matching: .any)
             .matching(identifier: SurroundUITestContract.AccessibilityID.gameActiveGamesCarousel).firstMatch
         XCTAssertFalse(carousel.exists, "Game thumbnails must not occupy the game screen by default.")
 
-        // The control here is the chip for the live game on your move, whose
-        // tap would switch to it: a touch and hold opens the popover.
         func openActiveGames() {
-            let identifier = SurroundUITestContract.AccessibilityID
-                .gameActiveGamesButton
-            #if !targetEnvironment(macCatalyst)
+            let identifier = SurroundUITestContract.AccessibilityID.gameActiveGamesButton
+            #if targetEnvironment(macCatalyst)
+            // Catalyst can expose the native item by its live game's label alone.
+            let control = macToolbarItem("OrbitFox, your move", identifier: identifier, in: mainWindow(app))
+            click(control, name: "Active games")
+            #else
             if UIDevice.current.userInterfaceIdiom == .pad {
                 XCTAssertFalse(
                     app.toolbars.buttons.matching(identifier: identifier)
@@ -5092,8 +5113,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                     )
                 }
             }
-            #endif
+            // On touch screens a tap switches games and a hold opens the list.
             openGameControlPopover(in: app)
+            #endif
         }
 
         openActiveGames()
@@ -7744,15 +7766,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let id = SurroundUITestContract.AccessibilityID.self
         #if targetEnvironment(macCatalyst)
         let window = mainWindow(app)
-        // A larger board can put its plan below the fold. Scroll inside
-        // the Home pane and click the visible button at its centre.
-        let homeButton = app.buttons.matching(identifier: id.homeConditionalButton(gameID)).firstMatch
-        for _ in 0..<5 {
-            if homeButton.exists && !homeButton.frame.isEmpty && window.frame.contains(homeButton.frame) { break }
-            window.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.6))
-                .scroll(byDeltaX: 0, deltaY: -200)
-        }
-        XCTAssertTrue(window.frame.contains(homeButton.frame))
+        let homeButton = macHomeRowButton(id.homeConditionalButton(gameID), in: app)
         let homeDismissalPoint = window.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.1))
         #else
         let homeButton = elementAfterScrolling(id.homeConditionalButton(gameID), in: app, matching: .button)
