@@ -3085,6 +3085,12 @@ class OGSService: ObservableObject {
             ?? publicGames[gameID]
     }
 
+    /// Both a biography link and a restored window can show the shared
+    /// board before the socket or a new REST request has answered.
+    func gameAtHand(gameID: Int) -> Game? {
+        knownProfileGame(gameID: gameID) ?? cachedOverviewGame(gameID: gameID)
+    }
+
     func fetchPlayerInfo(userIds: [Int]) -> AnyPublisher<[OGSUser], Error> {
         guard userIds.count > 0 else {
             return Just([OGSUser]()).setFailureType(to: Error.self).eraseToAnyPublisher()

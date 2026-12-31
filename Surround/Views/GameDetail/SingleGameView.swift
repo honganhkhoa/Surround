@@ -285,16 +285,18 @@ struct SingleGameView: View {
         )
     }
 
-    private func pruneAnalyzeMarkups() {
-        let registeredPositions = Set(game.moveTree.indexByBoardPosition.keys)
-        let retainedMarkups = analyzeMarkupsByPosition.filter {
-            registeredPositions.contains($0.key)
+    private func reconcileStudy() {
+        let retained = windowStudy.reconciled(in: game.moveTree, live: game.currentPosition)
+        if retained.markups.count != analyzeMarkupsByPosition.count { analyzeMarkupsByPosition = retained.markups }
+        if retained.preferred.count != preferredNextPositionByPosition.count {
+            preferredNextPositionByPosition = retained.preferred
         }
-        if retainedMarkups.count != analyzeMarkupsByPosition.count {
-            analyzeMarkupsByPosition = retainedMarkups
+        if retained.position !== analyticsPosition {
+            analyticsPendingMove = nil
+            analyticsPendingPosition = nil
+            analyticsPosition = retained.position
         }
     }
-
     private var reviewGamePhase: AppReviewGamePhase? {
         AppReviewGameActivity.phase(
             game.gamePhase,
@@ -898,8 +900,8 @@ struct SingleGameView: View {
                 }
                 return
             }
-            pruneAnalyzeMarkups()
             analyticsPosition = destination
+            reconcileStudy()
         } else if game.moveTree.contains(parentPosition) {
             analyticsPosition = parentPosition
         }
@@ -1575,11 +1577,14 @@ struct SingleGameView: View {
             tellChatWhetherItShows()
             isVisibleForAppReview = true
             stoneSoundPlayer.prepare(theme: theme, enabled: soundOnStonePlacement)
-            if let study = initialWindowStudy.wrappedValue {
+            if let incoming = initialWindowStudy.wrappedValue {
+                let study = incoming.reconciled(in: game.moveTree, live: game.currentPosition)
                 analyticsPosition = study.position
                 preferredNextPositionByPosition = study.preferred
                 analyzeMarkupsByPosition = study.markups
                 initialWindowStudy.wrappedValue = nil
+            } else {
+                reconcileStudy()
             }
             #if DEBUG && MAIN_APP
             if !hasAppliedUITestScene, navigation.gameWindow == nil {
@@ -1645,8 +1650,11 @@ struct SingleGameView: View {
             #endif
         }
         .onReceive(game.moveTree.objectWillChange) {
+            // The tree publishes before removing nodes. Wait for the edit,
+            // leaving a later selection or a different game alone.
+            let selected = analyticsPosition
             DispatchQueue.main.async {
-                pruneAnalyzeMarkups()
+                if analyticsPosition === selected { reconcileStudy() }
             }
         }
     }
@@ -1797,11 +1805,7 @@ struct SingleGameView: View {
             }
         }
         .onChange(of: game.conditionalMoveBranches.map(\.id)) {
-            pruneAnalyzeMarkups()
-            if let analyticsPosition,
-               !game.moveTree.contains(analyticsPosition) {
-                self.analyticsPosition = game.currentPosition
-            }
+            reconcileStudy()
         }
         .alert(
             "Couldn’t update conditional moves",

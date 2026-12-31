@@ -565,10 +565,14 @@ final class AppWindowCoordinatorTests: XCTestCase {
         windows.connect(main, owner: UUID()) { activations.append("main") }
         windows.connect(detached, owner: UUID()) { activations.append("game") }
         main.home.showingNewGameView = true
+        var reveals = 0
+        let subscription = detached.dedicatedGameRevealed.sink { reveals += 1 }
         let game = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 22))
         windows.open(game)
         XCTAssertTrue(windows.handle(url: try XCTUnwrap(game.url()), from: main))
         XCTAssertEqual(activations, ["game", "game"])
+        XCTAssertEqual(reveals, 2, "A previously failed game gets a new chance on each open")
+        subscription.cancel()
         XCTAssertNil(main.pendingGameOpen)
         XCTAssertTrue(main.home.showingNewGameView)
         XCTAssertNil(detached.pendingGameOpen)
@@ -660,6 +664,28 @@ final class AppWindowCoordinatorTests: XCTestCase {
         XCTAssertNil(released)
         windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 51)))
         XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 51)
+    }
+
+    func testAnotherWindowDeletingAVariationReturnsItsReaderToTheNearestSurvivingMove() throws {
+        let game = Game(width: 9, height: 9, blackName: "Black", whiteName: "White", gameId: .OGS(20))
+        let fork = try game.makeMove(move: .placeStone(1, 1))
+        let live = try game.makeMove(move: .placeStone(1, 2))
+        let branch = try game.makeMove(move: .placeStone(2, 2), fromAnalyticsPosition: fork)
+        let leaf = try game.makeMove(move: .placeStone(2, 3), fromAnalyticsPosition: branch)
+        let marks = [BoardPoint(row: 0, column: 0): BoardMarkup(label: "A")]
+        let reader = GameWindowStudy(position: leaf, preferred: [ObjectIdentifier(fork): branch],
+                                     markups: [ObjectIdentifier(fork): marks, ObjectIdentifier(leaf): marks])
+        let tree = game.moveTree
+        XCTAssertEqual(reader.reconciled(in: tree, live: live), reader)
+        XCTAssertTrue(tree.removeBranch(startingAt: branch) === fork)
+        let recovered = reader.reconciled(in: tree, live: live)
+        XCTAssertTrue(recovered.position === fork)
+        XCTAssertTrue(recovered.preferred.isEmpty)
+        XCTAssertEqual(recovered.markups, [ObjectIdentifier(fork): marks])
+        let next = try game.makeMove(move: .placeStone(3, 3), fromAnalyticsPosition: try XCTUnwrap(recovered.position))
+        XCTAssertTrue(tree.contains(next))
+        let replacement = MoveTree(position: live)
+        XCTAssertTrue(reader.reconciled(in: replacement, live: live).position === live)
     }
 
     func testAnAnalysisBranchOrMarksOffScreenNeedProtectionButPlaybackDoesNot() throws {

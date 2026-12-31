@@ -236,7 +236,7 @@ private struct DetachedBoard: View {
         if let savedMode {
             initialMode = try? JSONDecoder().decode(GameWindowMode.self, from: savedMode)
         }
-        if let cached = ogs.activeGames[number] ?? ogs.publicGames[number] {
+        if let cached = ogs.gameAtHand(gameID: number) {
             game = cached
             return
         }
@@ -278,16 +278,25 @@ private struct DetachedBoard: View {
                 } description: {
                     Text("Game \(number, format: .number.grouping(.never))")
                 } actions: {
-                    Button("Try again") {
-                        failed = false
-                        attempt += 1
-                    }
+                    Button("Try again", action: retry)
                 }
             } else {
                 ProgressView("Loading game…")
             }
         }
         .task(id: attempt) { await load() }
+        .onReceive(nav.dedicatedGameRevealed) {
+            if failed { retry() }
+        }
+        .onChange(of: ogs.activeGames[number] != nil || ogs.publicGames[number] != nil) { _, available in
+            if available, game == nil { retry() }
+        }
+    }
+
+    private func retry() {
+        guard game == nil, account == ogs.user?.id else { return }
+        failed = false
+        attempt += 1
     }
 }
 

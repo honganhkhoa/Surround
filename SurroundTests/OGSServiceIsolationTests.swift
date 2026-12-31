@@ -3497,6 +3497,8 @@ final class OGSServiceIsolationTests: XCTestCase {
         XCTAssertEqual(game.ogsID, gameID)
         XCTAssertTrue(game.ogs === service)
         XCTAssertNil(service.cachedOverviewGame(gameID: gameID + 1))
+        XCTAssertEqual(service.gameAtHand(gameID: gameID)?.ogsID, gameID)
+        XCTAssertNil(service.gameAtHand(gameID: gameID + 1))
 
         // A biography's link to it shows it at once, and loads nothing.
         let navigation = NavigationService()

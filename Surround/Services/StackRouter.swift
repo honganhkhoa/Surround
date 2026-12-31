@@ -609,7 +609,7 @@ final class StackRouter: ObservableObject {
     func openGame(gameID: Int, using navigation: NavigationService, service: OGSService) {
         guard gameID > 0 else { return }
         openGame(gameID, using: navigation) {
-            service.knownProfileGame(gameID: gameID) ?? service.cachedOverviewGame(gameID: gameID)
+            service.gameAtHand(gameID: gameID)
         }
     }
 

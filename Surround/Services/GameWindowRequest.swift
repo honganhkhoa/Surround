@@ -67,6 +67,19 @@ struct GameWindowStudy: Equatable {
         return (tree.indexByBoardPosition[ObjectIdentifier(position)] ?? 0) > 0
     }
 
+    /// Another window can remove an entire variation. Keep this window's
+    /// closest surviving position and its own annotations on the remaining tree.
+    func reconciled(in tree: MoveTree, live: BoardPosition) -> GameWindowStudy {
+        var selected = position
+        while let node = selected, !tree.contains(node) { selected = node.previousPosition }
+        if position != nil, selected == nil { selected = live }
+        return GameWindowStudy(
+            position: selected,
+            preferred: preferred.filter { tree.indexByBoardPosition[$0.key] != nil && tree.contains($0.value) },
+            markups: markups.filter { tree.indexByBoardPosition[$0.key] != nil }
+        )
+    }
+
     /// Identical stones in two branches do not make them interchangeable.
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.position === rhs.position && lhs.markups == rhs.markups

@@ -377,12 +377,16 @@ class NavigationService: ObservableObject {
             && windowPresentations?.isMoving != true && windowPresentations?.names.isEmpty != false
     }
 
+    /// A window that previously failed to load can retry on a new open.
+    let dedicatedGameRevealed = PassthroughSubject<Void, Never>()
+
     /// A link or notification can target a game whose window is showing
     /// one of the players. Return to the same board and its study. A form,
     /// conversation or presentation stays exactly where the user left it.
     @MainActor
     func revealDedicatedGame() {
         guard case .game = gameWindow, canRevealGame else { return }
+        dedicatedGameRevealed.send()
         let boards = presentedStacks.allObjects.filter { $0.isActive && $0.openRelatedGame != nil }
         guard boards.count == 1, let board = boards.first,
               board.path.allSatisfy({ route in
