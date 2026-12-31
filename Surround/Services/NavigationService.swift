@@ -458,12 +458,11 @@ class NavigationService: ObservableObject {
     /// The one way a load's answer reaches its page: with its game it fills
     /// the page that `ticket` names, without it it fails the page, and it
     /// does nothing else (`StackRouter.fill(_:with:by:)`,
-    /// `StackRouter.fail(_:by:)`). Off the Mac it first waits while a
-    /// presentation is on its way in or out, as an open waits for the window:
-    /// SwiftUI can make the bar items of a game put in place then more than
-    /// once (`waitsForTheWindow`).
+    /// `StackRouter.fail(_:by:)`). It first waits while a presentation is on
+    /// its way in or out, as an open waits for the window: SwiftUI can make the
+    /// bar items of a game put in place then more than once
+    /// (`waitsForTheWindow`).
     private func answer(_ game: Game?, for ticket: LoadTicket, in stack: StackRouter, look: Int = 1) {
-        #if !targetEnvironment(macCatalyst)
         let isMoving = MainActor.assumeIsolated { windowPresentations?.isMoving == true }
         if isMoving, look < Self.longestClearing {
             looksAgain { [weak self, weak stack] in
@@ -472,7 +471,6 @@ class NavigationService: ObservableObject {
             }
             return
         }
-        #endif
         // A game that is not the page's, which the service never gives,
         // fails the page as no game does.
         if let game, stack.fill(ticket, with: game, by: .window) { return }
@@ -492,7 +490,7 @@ class NavigationService: ObservableObject {
     /// window is covered or being cleared for it.
     enum Open {
         case route(AppRoute)
-        case gameOpen(AppRoute, closesNewGame: Bool)
+        case gameOpen(AppRoute)
         case activeGame(Game)
         case messagesInbox
     }
@@ -533,16 +531,16 @@ class NavigationService: ObservableObject {
             heldInternalNavigation = navigation
             return true
         }
-        #if targetEnvironment(macCatalyst)
-        return false
-        #else
         return MainActor.assumeIsolated { waitsForTheWindow(navigation) }
-        #endif
     }
 
     /// Every open comes to the front: it first takes away whatever covers the
     /// window's screens, and runs once nothing is left. Says whether it waits
     /// for that.
+    ///
+    /// On the Mac a question such as whether to resign stays in front as its
+    /// flag goes, and as its game's page goes. UIKit's dismissal takes it away
+    /// there too (macOS 27.2).
     ///
     /// SwiftUI can make the bar items of a game that is pushed while a sheet
     /// or a popover opens or closes more than once, and an earlier set stays,
@@ -550,8 +548,7 @@ class NavigationService: ObservableObject {
     /// popover whenever the bar's own does: UIKit throws as it starts the one
     /// that hangs from a button with no view, or the two popovers close each
     /// other and the window can present nothing more. Seen on every iPhone,
-    /// where the control is a bottom bar item; the Mac, where it never is,
-    /// runs every open at once.
+    /// where the control is a bottom bar item.
     @MainActor
     private func waitsForTheWindow(_ navigation: Open) -> Bool {
         // It pushes and pops no screen, so it runs at once, while the window
@@ -620,7 +617,7 @@ class NavigationService: ObservableObject {
     private func changesHomesGameInPlace(_ navigation: Open) -> Bool {
         guard rootView == .home, stack(for: .home).isOnTop(.homeGame) else { return false }
         switch navigation {
-        case .gameOpen(let route, _), .route(let route):
+        case .gameOpen(let route), .route(let route):
             return route.rootView == .home && route.ogsGameID != nil
         case .activeGame:
             return true
@@ -771,11 +768,10 @@ class NavigationService: ObservableObject {
     /// Opens a game, as Activity's rows and Accept do, and leaves every other
     /// tab's stack as it is. The open's own tab returns to the game it shows,
     /// if it shows one, and keeps its other screens until the game is there
-    /// (`finishGameOpen(_:with:)`). On an iPhone or an iPad whatever covers
-    /// the window has gone by then. The Mac takes nothing away, so there
-    /// `closesNewGame` says whether New game closes with the open.
-    func requestGameOpen(_ route: AppRoute, closesNewGame: Bool = false) {
-        begin(.gameOpen(route, closesNewGame: closesNewGame))
+    /// (`finishGameOpen(_:with:)`). The window's sheets, New game and the
+    /// Activity list close.
+    func requestGameOpen(_ route: AppRoute) {
+        begin(.gameOpen(route))
     }
 
     /// Shows `game` on Home's route with the picker of the user's games, as
@@ -817,13 +813,9 @@ class NavigationService: ObservableObject {
             } else {
                 select(route.rootView)
             }
-        case .gameOpen(let route, let closesNewGame):
+        case .gameOpen(let route):
             guard let gameID = route.ogsGameID else { return }
-            // The game opens in the window, so the Activity list over it goes
-            // with the open, and waited with it while the window was covered.
-            if main.activity != nil { main.activity = nil }
-            closeDemoGame()
-            if closesNewGame { home.showingNewGameView = false }
+            closeTrackedPresentations()
             startGameOpen(gameID, in: route.rootView, clearsItsTab: false)
         case .activeGame(let game):
             closeTrackedPresentations()
@@ -882,10 +874,9 @@ class NavigationService: ObservableObject {
         }
     }
 
-    /// The presentations an open closes besides. Off the Mac UIKit has
-    /// usually taken them away by now, or is doing so for an open that only
-    /// changes Home's game, and this keeps their state in step. The demo
-    /// game goes too.
+    /// The presentations an open closes besides. UIKit has usually taken them
+    /// away by now, or is doing so for an open that only changes Home's game,
+    /// and this keeps their state in step. The demo game goes too.
     private func closeTrackedPresentations() {
         main.activity = nil
         closeDemoGame()
@@ -1317,9 +1308,9 @@ extension NavigationService {
     /// Opens a game from Activity on Home's route: a live Accept, the
     /// correspondence row, Open game, and a game opened from a profile the
     /// list pushed.
-    func openGame(_ gameID: Int, closesNewGame: Bool) {
+    func openGame(_ gameID: Int) {
         guard let route = AppRoute(rootView: .home, ogsGameID: gameID) else { return }
-        requestGameOpen(route, closesNewGame: closesNewGame)
+        requestGameOpen(route)
     }
 }
 

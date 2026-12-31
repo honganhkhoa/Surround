@@ -427,7 +427,6 @@ final class AppRouteTests: XCTestCase {
     /// runs at once while Home's game is on top, and starts the clearing.
     @MainActor
     func testAGameThatArrivesAsTheWindowIsClearedLeavesTheOpenHeldUnderTheCover() throws {
-        try skipOnTheMac()
         let cover = Cover(isRaised: false)
         let navigation = window(store: SuperchatStore(preferences: nil), cover: cover)
         let covering = Covering()
@@ -776,9 +775,8 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 42)
     }
 
-    /// A game open resets no tab. What covers the window is not its business:
-    /// on an iPhone or an iPad the window has been cleared by then, and the
-    /// Mac leaves it.
+    /// A game open resets no tab. It closes the window's sheets, whose flags
+    /// UIKit's clearing has usually reset by then.
     @MainActor
     func testAGameOpenLeavesTheTabsAsTheyAre() throws {
         let navigation = NavigationService()
@@ -793,6 +791,9 @@ final class AppRouteTests: XCTestCase {
         navigation.stack(for: .publicGames).openProfile(playerID: 7)
         navigation.home.showingNewGameView = true
         navigation.home.showingSettings = true
+        navigation.home.showingPreferredSettings = true
+        navigation.home.showingSupporterTiers = true
+        navigation.main.accountSheet = .profile
         let stackChanges = countStackChanges(of: navigation)
 
         navigation.requestGameOpen(
@@ -804,8 +805,11 @@ final class AppRouteTests: XCTestCase {
         XCTAssertTrue(navigation.homesGame === currentGame)
         XCTAssertEqual(stackChanges.value, 0, "Home's game was on top already, and no other stack changes.")
         XCTAssertEqual(navigation.stack(for: .publicGames).path.count, 1)
-        XCTAssertTrue(navigation.home.showingNewGameView, "The Mac keeps New game unless the open closes it.")
-        XCTAssertTrue(navigation.home.showingSettings)
+        XCTAssertFalse(navigation.home.showingNewGameView)
+        XCTAssertFalse(navigation.home.showingSettings)
+        XCTAssertFalse(navigation.home.showingPreferredSettings)
+        XCTAssertFalse(navigation.home.showingSupporterTiers)
+        XCTAssertNil(navigation.main.accountSheet)
         XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 42)
         XCTAssertEqual(navigation.pendingGameOpen?.clearsItsTab, false, "Home keeps its screens until the game is there.")
     }
@@ -1041,7 +1045,7 @@ final class AppRouteTests: XCTestCase {
         XCTAssertTrue(navigation.handle(appURL: try link(.settings)))
         XCTAssertFalse(navigation.handle(appURL: URL(string: "surround://home/0")!))
         navigation.handle(route: try route(.home, game: 43))
-        navigation.requestGameOpen(try route(.home, game: 44), closesNewGame: true)
+        navigation.requestGameOpen(try route(.home, game: 44))
         navigation.openMessagesInbox()
         navigation.goToActiveGame(game: makeGame(45))
 
@@ -1127,7 +1131,7 @@ final class AppRouteTests: XCTestCase {
              { $0.pendingGameOpen?.ogsGameID == 44 }),
             ("An accepted challenge's game", { $0.requestGameOpen(try self.route(.home, game: 45)) },
              { $0.pendingGameOpen?.ogsGameID == 45 }),
-            ("A row of the list", { $0.openGame(46, closesNewGame: true) },
+            ("A row of the list", { $0.openGame(46) },
              { $0.pendingGameOpen?.ogsGameID == 46 }),
             ("The bar's game", { $0.goToActiveGame(game: self.makeGame(47)) },
              { $0.homesGame?.ogsID == 47 }),
@@ -1142,7 +1146,6 @@ final class AppRouteTests: XCTestCase {
     /// the game's control asks for its popover too.
     @MainActor
     func testEveryOpenFirstClearsTheWindow() throws {
-        try skipOnTheMac()
         for (name, open, hasRun) in everyOpen {
             let (navigation, covering) = coveredWindow()
             navigation.select(.publicGames)
@@ -1170,23 +1173,9 @@ final class AppRouteTests: XCTestCase {
         }
     }
 
-    /// New game goes with whatever else covers the window, also when the
-    /// open does not ask for it: that flag is for the Mac.
-    @MainActor
-    func testEveryOpenClosesNewGameOnAnIPhoneOrAnIPad() throws {
-        try skipOnTheMac()
-        let (navigation, covering) = coveredWindow()
-        navigation.openGame(46, closesNewGame: false)
-        XCTAssertEqual(covering.dismissals, [true])
-        XCTAssertNil(navigation.pendingGameOpen)
-        covering.goes()
-        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 46)
-    }
-
     /// The demo game is the window's: kept, its request would have another
     /// screen present the demo again, over what the open shows. It ends as
-    /// the window starts to be cleared, and a later one as the open runs. On
-    /// the Mac the open runs at once, and ends it too.
+    /// the window starts to be cleared, and a later one as the open runs.
     @MainActor
     func testEveryOpenEndsTheDemoGame() throws {
         for (name, open, hasRun) in everyOpen {
@@ -1194,11 +1183,9 @@ final class AppRouteTests: XCTestCase {
             navigation.demoGames.open(NSObject())
             try open(navigation)
             XCTAssertNil(navigation.demoGames.presentation, "\(name) ends the demo")
-            #if !targetEnvironment(macCatalyst)
             navigation.demoGames.open(NSObject())
             covering.goes()
             XCTAssertNil(navigation.demoGames.presentation, "\(name): and one that opened meanwhile")
-            #endif
             XCTAssertTrue(hasRun(navigation), name)
         }
     }
@@ -1220,7 +1207,6 @@ final class AppRouteTests: XCTestCase {
     /// once, and the latest open runs.
     @MainActor
     func testTheLatestOpenRunsOnceTheWindowIsClear() throws {
-        try skipOnTheMac()
         for (name, open, hasRun) in everyOpen {
             let (navigation, covering) = coveredWindow()
             navigation.select(.publicGames)
@@ -1244,7 +1230,6 @@ final class AppRouteTests: XCTestCase {
     /// the list is still closing.
     @MainActor
     func testAnOpenThatWaitsEndsTheOpenThatWasOnItsWay() throws {
-        try skipOnTheMac()
         for (name, open, hasRun) in everyOpen {
             let (navigation, covering) = coveredWindow()
             covering.goes()
@@ -1265,7 +1250,6 @@ final class AppRouteTests: XCTestCase {
     /// so a link to the game you are in closes that game's Settings.
     @MainActor
     func testAnOpenThatChangesHomesGameInPlaceRunsAtOnce() throws {
-        try skipOnTheMac()
         let opens: [(String, @MainActor (NavigationService) throws -> Void, Int)] = [
             ("A link", { XCTAssertTrue($0.handle(appURL: try self.link(.home, game: 43))) }, 43),
             ("An accepted challenge's game", { $0.requestGameOpen(try self.route(.home, game: 45)) }, 45),
@@ -1308,7 +1292,6 @@ final class AppRouteTests: XCTestCase {
     /// top.
     @MainActor
     func testAHomeGameThatIsNotOnTopDoesNotChangeInPlace() throws {
-        try skipOnTheMac()
         let (navigation, covering) = coveredWindow()
         showHomesGame(41, in: navigation)
         navigation.stack(for: .home).openProfile(playerID: 7)
@@ -1336,7 +1319,6 @@ final class AppRouteTests: XCTestCase {
     /// once, after the longest clearing, and the next one asks again.
     @MainActor
     func testAnOpenRunsAnywayWhenSomethingWouldNotGo() throws {
-        try skipOnTheMac()
         for (name, open, hasRun) in everyOpen {
             let (navigation, covering) = coveredWindow()
             navigation.select(.publicGames)
@@ -1361,7 +1343,6 @@ final class AppRouteTests: XCTestCase {
     /// has come up: from the fourth time on without the animation.
     @MainActor
     func testUIKitIsAskedOnceNothingMoves() throws {
-        try skipOnTheMac()
         let (navigation, covering) = coveredWindow()
         covering.isMoving = true
         navigation.openMessagesInbox()
@@ -1381,7 +1362,6 @@ final class AppRouteTests: XCTestCase {
     /// moment would have the sheet open over it.
     @MainActor
     func testASheetThatWaitedUnderAnotherGoesToo() throws {
-        try skipOnTheMac()
         let (navigation, covering) = coveredWindow()
         navigation.openMessagesInbox()
         covering.goes(looks: NavigationService.emptyLooksInARow - 1)
@@ -1402,7 +1382,6 @@ final class AppRouteTests: XCTestCase {
     /// the message came up while the window was being cleared.
     @MainActor
     func testAnOpenHeldUnderTheCoverThenClearsTheWindow() throws {
-        try skipOnTheMac()
         let cover = Cover(isRaised: true)
         let navigation = window(store: SuperchatStore(preferences: nil), cover: cover)
         let covering = Covering()
@@ -1427,7 +1406,6 @@ final class AppRouteTests: XCTestCase {
     /// A window that closes drops the open that waited, and looks no more.
     @MainActor
     func testAWindowThatClosesRunsNothing() throws {
-        try skipOnTheMac()
         let (navigation, covering) = coveredWindow()
         navigation.goToActiveGame(game: makeGame(45))
         navigation.windowClosed()
@@ -1495,7 +1473,6 @@ final class AppRouteTests: XCTestCase {
     /// window to another.
     @MainActor
     func testAPickWhileTheWindowIsClearedEndsTheOpenThatWaits() throws {
-        try skipOnTheMac()
         let picks: [(name: String, rootView: RootView,
                      pick: @MainActor (NavigationService, StackRouter, Game) -> Void,
                      shown: @MainActor (NavigationService, StackRouter) -> Game?)] = [
@@ -1539,7 +1516,6 @@ final class AppRouteTests: XCTestCase {
     /// open to Home only changes it, and runs at once.
     @MainActor
     func testAnOpenAfterAPickWaitsAndRuns() throws {
-        try skipOnTheMac()
         let (navigation, covering) = coveredWindow()
         navigation.select(.publicGames)
         navigation.goToActiveGame(game: makeGame(45))
@@ -1547,7 +1523,7 @@ final class AppRouteTests: XCTestCase {
         // would leave nothing for the next open to wait for.
         covering.goes(looks: NavigationService.emptyLooksInARow - 1)
         navigation.showPublicGame(makeGame(41))
-        navigation.openGame(46, closesNewGame: true)
+        navigation.openGame(46)
         XCTAssertNil(navigation.pendingGameOpen, "It waits for the clearing under way")
         XCTAssertEqual(covering.dismissals, [true], "UIKit is asked once")
 
@@ -1563,7 +1539,6 @@ final class AppRouteTests: XCTestCase {
     /// open that leaves the game waits; one that changes it runs at once.
     @MainActor
     func testASwitchByHomesGameControlEndsTheOpenThatWaits() throws {
-        try skipOnTheMac()
         let opens: [(name: String, open: @MainActor (NavigationService) throws -> Void,
                      hasRun: @MainActor (NavigationService) -> Bool)] = [
             ("A link to Home", { XCTAssertTrue($0.handle(appURL: try self.link(.home))) },
@@ -1596,7 +1571,6 @@ final class AppRouteTests: XCTestCase {
     /// with it as the window is cleared, so the open that waits still runs.
     @MainActor
     func testAPickInASheetLeavesTheOpenThatWaits() throws {
-        try skipOnTheMac()
         let (navigation, covering) = coveredWindow()
         navigation.goToActiveGame(game: makeGame(45))
         stackWithAProfile(on: nil, in: navigation).openGame(makeGame(41), using: navigation)
@@ -1634,7 +1608,6 @@ final class AppRouteTests: XCTestCase {
     /// tell it as they appeared.
     @MainActor
     func testAPickOfTheGameBelowAProfileEndsTheOpenThatWaits() throws {
-        try skipOnTheMac()
         let (navigation, covering) = coveredWindow()
         let stack = navigation.stack(for: .home)
         let picked = makeGame(41)
@@ -1742,7 +1715,6 @@ final class AppRouteTests: XCTestCase {
     /// of the window, as an open does, and then fills the page.
     @MainActor
     func testAGamePagesAnswerWaitsWhileAPresentationMoves() throws {
-        try skipOnTheMac()
         let (navigation, covering) = coveredWindow()
         let loads = ControlledGameLoads()
         navigation.gameLoader = loads.loader
@@ -1767,7 +1739,6 @@ final class AppRouteTests: XCTestCase {
     /// it stands, under whatever was pushed over it.
     @MainActor
     func testAWaitingAnswerFillsNoPageThatTookItsPlace() throws {
-        try skipOnTheMac()
         let gameID = 90_301
         for change in ["Back, then the same link", "A new account"] {
             let (navigation, covering) = coveredWindow()
@@ -2053,13 +2024,6 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(tab.wrappedValue, .settings, "It shows the tab the window selects, however it does")
     }
 
-    /// The Mac runs every open at once (`NavigationService.holdsInternal`).
-    private func skipOnTheMac() throws {
-        #if targetEnvironment(macCatalyst)
-        throw XCTSkip("The Mac's opens wait for nothing.")
-        #endif
-    }
-
     @MainActor
     func testOnlyTheAppsLatestHeldTapRuns() throws {
         let store = SuperchatStore(preferences: nil)
@@ -2157,7 +2121,7 @@ final class AppRouteTests: XCTestCase {
         navigation.main.activity = activity
 
         // An open challenge's accept, still in flight when the cover rose.
-        navigation.requestGameOpen(try route(.home, game: 71), closesNewGame: true)
+        navigation.requestGameOpen(try route(.home, game: 71))
         XCTAssertTrue(navigation.home.showingNewGameView, "New game stays open under the cover.")
         XCTAssertEqual(navigation.main.activity, activity, "So does the Activity list.")
         XCTAssertEqual(navigation.rootView, .publicGames)
@@ -2340,8 +2304,7 @@ final class AppRouteTests: XCTestCase {
     /// same as before step 1.4: every other tab for a link to a game, a found
     /// match, the bar's game and All messages, where Home keeps its game;
     /// every tab for a link with no game; none for an accepted challenge or a
-    /// row. With nothing over the window's screens each runs at once, which
-    /// is how the Mac runs every open (`holdsInternal`).
+    /// row. With nothing over the window's screens each runs at once.
     @MainActor
     func testEveryOpenWritesEachStackOnce() throws {
         let shown: [RootView: [StackRoute]] = [
@@ -2366,7 +2329,7 @@ final class AppRouteTests: XCTestCase {
             ("A found match", { $0.handle(route: try self.route(.home, game: 44)) }, rootsButHome, 40, .home),
             ("An accepted challenge's game", { $0.requestGameOpen(try self.route(.home, game: 45)) }, onlyHome, 40,
              .home),
-            ("A row of the list", { $0.openGame(46, closesNewGame: true) }, onlyHome, 40, .home),
+            ("A row of the list", { $0.openGame(46) }, onlyHome, 40, .home),
             ("The bar's game", { $0.goToActiveGame(game: self.makeGame(47)) }, rootsButHome, 47, .home),
             ("All messages", { $0.openMessagesInbox() }, rootsButHome, 40, .privateMessages),
         ]
@@ -2415,11 +2378,7 @@ final class AppRouteTests: XCTestCase {
             ("A link to Home", { $0.handle(route: try self.route(.home)) }, nil, .home, { _ in nil }),
             ("All messages", { $0.openMessagesInbox() }, nil, .privateMessages, { $0 == .shown ? 40 : nil }),
         ]
-        var stages = Stage.allCases
-        #if targetEnvironment(macCatalyst)
-        stages.removeAll { $0 == .waiting }   // The Mac runs every open at once.
-        #endif
-        for stage in stages {
+        for stage in Stage.allCases {
             for later in laters {
                 let context = "\(later.name), the earlier \(stage.rawValue)"
                 let cover = Cover(isRaised: stage == .held)
@@ -2599,7 +2558,6 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(paths.value, pushes, "Only the profile's push")
         XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 99, "The open on its way to Home stays")
 
-        #if !targetEnvironment(macCatalyst)
         let (covered, covering) = coveredWindow()
         showHomesGame(40, in: covered)
         covered.stack(for: .home).openProfile(playerID: 7)
@@ -2609,7 +2567,6 @@ final class AppRouteTests: XCTestCase {
         covering.goes()
         XCTAssertEqual(covered.pendingGameOpen?.ogsGameID, 98, "The open that waited runs")
         XCTAssertEqual(covered.homesGame?.ogsID, 40)
-        #endif
     }
 
     /// Whether Home's game or Game history covers Home's list, for the

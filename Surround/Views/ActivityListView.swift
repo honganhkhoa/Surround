@@ -359,7 +359,7 @@ private struct ActivityListContent: View {
                 let nav = nav
                 navigation.gameOpenOverride = { [weak nav] gameID in
                     nav?.closeActivity()
-                    nav?.openGame(gameID, closesNewGame: true)
+                    nav?.openGame(gameID)
                 }
             }
         }
@@ -755,7 +755,7 @@ private struct ActivityListContent: View {
 
     private func openGame(_ gameID: Int) {
         closeList()
-        nav.openGame(gameID, closesNewGame: true)
+        nav.openGame(gameID)
     }
 
     /// The inbox's route closes the list, and New game in its stack.

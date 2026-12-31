@@ -294,9 +294,6 @@ final class NavigationTwinTests: XCTestCase {
     /// held since the window keeps each tab's stack).
     @MainActor
     func testHomesGameUnderAProfileWaitsWithoutHomesViews() throws {
-        #if targetEnvironment(macCatalyst)
-        throw XCTSkip("The Mac runs every open at once (NavigationService.holdsInternal).")
-        #else
         let probe = NavigationProbe(covered: true)
         probe.pick(90_011)
         probe.openProfile(7, in: .home)
@@ -307,7 +304,6 @@ final class NavigationTwinTests: XCTestCase {
         probe.coverGoes()
         XCTAssertFalse(probe.anOpenWaits, "Nothing waits any more")
         XCTAssertEqual(probe.shows(.home), .game(90_012), "The open ran")
-        #endif
     }
 
     /// A game the person picks on Home takes the place of a link's game

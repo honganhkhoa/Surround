@@ -976,8 +976,10 @@ struct HomeView: View {
         }
         .onDisappear {
             isVisible = false
-            // A route can push a game (a match found, a notification) while
-            // Appearance is open; it should not reappear on Back.
+            // An open (a match found, a notification) closes Appearance before
+            // it pushes its game, or pushes it all the same after ten seconds
+            // (`NavigationService.clear`). Appearance should not reappear on
+            // Back then.
             showingAppearance = false
             historyPreviewLoader.cancel()
         }

@@ -1022,11 +1022,10 @@ final class StackRouterTests: XCTestCase {
 
     /// Every tab's stack that no game opens in goes back to its root at once,
     /// or to the game that stays open in it: the window writes each one. An
-    /// open writes no presented stack, a sheet's or a popover's. Off the
-    /// Mac an open takes it away with its presentation, unless the open runs
-    /// as the presentation leaves (an open that only changes Home's game) or
-    /// over a presentation that outlasted the longest clearing. On the Mac
-    /// it stays as it was. Only journeys can show these.
+    /// open writes no presented stack, a sheet's or a popover's. It takes it
+    /// away with its presentation, unless the open runs as the presentation
+    /// leaves (an open that only changes Home's game) or over a presentation
+    /// that outlasted the longest clearing. Only journeys can show these.
     @MainActor
     func testAResetClearsEveryStackThatNoGameOpensIn() throws {
         let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(41))
