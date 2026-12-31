@@ -3003,6 +3003,48 @@ final class OGSServiceIsolationTests: XCTestCase {
         XCTAssertEqual(unloaded.currentPosition.lastMoveNumber, detail.ogsGame.moves.count)
     }
 
+    /// The user's own game can come by the socket before its page's load
+    /// answers, or after that failed. Each page that waits for it shows it as
+    /// soon as it has its data.
+    func testAPageShowsItsGameAsSoonAsTheSocketBringsIt() throws {
+        let (loading, failed, inASheet) = (845_010, 845_011, 845_012)
+        let entries = try [loading, failed, inASheet].map { try overviewEntryInPlay(gameID: $0) }
+        let socket = StubWebsocket()
+        socket.opened = true
+        let service = makeService(
+            environment: .production,
+            httpClient: makeHTTPClient(responseUsername: "arrivals"),
+            socket: socket,
+            label: "arrivals"
+        )
+        let navigation = NavigationService(), loads = ControlledGameLoads()
+        navigation.attach(service)
+        navigation.gameLoader = loads.loader
+        let home = navigation.stack(for: .home), sheet = StackRouter()
+        navigation.hostAppeared(UUID(), of: sheet, inSelectedTab: true)
+        navigation.requestGameOpen(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: failed)))
+        loads.fail(failed)
+        sheet.openGame(gameID: inASheet, using: navigation)
+        let publicGames = navigation.stack(for: .publicGames)
+        publicGames.openGame(gameID: loading, using: navigation)
+        let pages = { [home.pages[.homeGame], publicGames.pages[.game(loading)], sheet.pages[.game(inASheet)]] }
+
+        // OGS says that the games started. Their data comes later.
+        for entry in entries { socket.serverEventCallback?("active_game", entry.merging(["json": [:]]) { $1 }) }
+        XCTAssertEqual(service.activeGames.count, 3)
+        XCTAssertEqual(pages().map { $0?.isLoading }, [false, true, true])
+
+        for (entry, gameID) in zip(entries, [loading, failed, inASheet]) {
+            socket.serverEventCallback?("game/\(gameID)/gamedata", entry["json"])
+        }
+        for (page, gameID) in zip(pages(), [failed, loading, inASheet]) {
+            XCTAssertNotNil(page?.game)
+            XCTAssertTrue(page?.game === service.activeGames[gameID])
+        }
+        XCTAssertEqual(loads.started, [failed, inASheet, loading], "Nothing is asked again")
+        XCTAssertEqual(Set(loads.cancelled), [loading, inASheet])
+    }
+
     /// The stores don't say whose games they hold, and the notification's
     /// extension or the widget can write an account's there after it signed
     /// out. A copy counts only for a player of that game.

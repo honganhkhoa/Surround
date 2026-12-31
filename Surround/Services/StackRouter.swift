@@ -624,8 +624,9 @@ final class StackRouter: ObservableObject {
 
     /// The page at `route`, a game's route on the stack whose game has not
     /// come, shows loading again with a new ticket, for the window to load
-    /// (`NavigationService.retryPage(at:in:)`). A page that shows its game
-    /// stays. Says whether it starts again.
+    /// (`NavigationService.retryPage(at:in:)`) or to fill with a game that
+    /// has come. A page that shows its game stays. Says whether it starts
+    /// again.
     func startPageAgain(at route: StackRoute, by _: PageWriter) -> Bool {
         guard path.contains(route), pages[route]?.game == nil,
               let gameID = pages[route]?.gameID ?? route.ownGameID else { return false }
@@ -1890,10 +1891,12 @@ private struct ChallengeRouteScreen: View {
 /// hides this one, and appearing again starts no second one. A page that
 /// failed loads once more by Try again, as its stack comes on screen again
 /// while it is on top (`NavigationService.hostAppeared`), as when its tab is
-/// shown, or for a new account. A list's route whose page has gone names no
-/// game: it says it failed, with no Try again. As the route leaves, its page
-/// goes at once, and the screen keeps what the page showed until it has gone,
-/// or until the next game comes to the same route, which it then shows too.
+/// shown, or for a new account. The user's own game can also come by the
+/// socket, to a page that loads it or failed. A list's route whose page has
+/// gone names no game: it says it failed, with no Try again. As the route
+/// leaves, its page goes at once, and the screen keeps what the page showed
+/// until it has gone, or until the next game comes to the same route, which
+/// it then shows too.
 private struct GameRouteScreen: View {
     @EnvironmentObject private var nav: NavigationService
     @EnvironmentObject private var navigation: StackRouter

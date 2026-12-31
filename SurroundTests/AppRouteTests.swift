@@ -174,7 +174,7 @@ final class AppRouteTests: XCTestCase {
         // navigation. Only the page of Home's route changes.
         let homePaths = Count(navigation.stack(for: .home).$path.dropFirst())
         var publishedHomeGameIDs = [Int?]()
-        let observation = navigation.homesGameIDs.dropFirst().sink {
+        let observation = navigation.gameIDInFront.dropFirst().sink {
             publishedHomeGameIDs.append($0)
         }
         defer { observation.cancel() }

@@ -1358,10 +1358,11 @@ private struct GameDetailNotificationRegistration: ViewModifier {
     @EnvironmentObject private var nav: NavigationService
     // Whether the user plays this game follows the signed-in account.
     @EnvironmentObject private var ogs: OGSService
+    @Environment(\.owningTabRoot) private var owningTabRoot
     @StateObject private var lifetime = ViewLifetime()
 
     private var context: GameDetailNotificationContext {
-        GameDetailNotificationContext(showing: game)
+        GameDetailNotificationContext(showing: game, in: owningTabRoot)
     }
 
     func body(content: Content) -> some View {

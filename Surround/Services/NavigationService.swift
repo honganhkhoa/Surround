@@ -99,10 +99,14 @@ struct GameDetailNotificationContext: Equatable {
     /// An unfinished live game is on screen, played or watched: its window
     /// keeps the display awake until the game ends.
     var showsLiveGameInPlay = false
+    /// The tab whose own stack shows it, nil in a sheet, a cover or a
+    /// popover. A tab keeps its views for a moment after it was left, and a
+    /// Game Detail can still appear there.
+    var tab: RootView?
 }
 
 extension GameDetailNotificationContext {
-    init(showing game: Game) {
+    init(showing game: Game, in tab: RootView? = nil) {
         let timeControl = game.gameData?.timeControl
         // Like the service's live list, a game without a speed tag counts
         // by its clock.
@@ -111,7 +115,7 @@ extension GameDetailNotificationContext {
         let ended = game.gamePhase == .finished
             || !(game.gameData?.outcome?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let inPlay = speed?.isRealtime == true && !ended
-        self.init(ownLiveGame: inPlay && game.isUserPlaying ? game.ID : nil, showsLiveGameInPlay: inPlay)
+        self.init(ownLiveGame: inPlay && game.isUserPlaying ? game.ID : nil, showsLiveGameInPlay: inPlay, tab: tab)
     }
 }
 
@@ -275,8 +279,8 @@ class NavigationService: ObservableObject {
     /// request row that shows the result, or else the window, once.
     let friendshipConfirmations = FriendshipConfirmations()
     /// The live games that started while this window was open, until it
-    /// shows them. A constant, so its changes never publish through this
-    /// service.
+    /// has had them in front. A constant, so its changes never publish
+    /// through this service.
     let startedGamesRecorder = StartedGamesRecorder()
     /// This window's warning haptic for another live game's last seconds.
     let lowTimeHapticWatcher = LowTimeHapticWatcher()
@@ -341,6 +345,9 @@ class NavigationService: ObservableObject {
     /// changes, and loads again each page whose game has not come
     /// (`attach(_:)`).
     private var accountChanges: AnyCancellable?
+    /// Shows a game that the socket brings on the page that waits for it
+    /// (`attach(_:)`).
+    private var gameArrivals: AnyCancellable?
 
     /// Ties the window to its account, once. Messages and Profile show the
     /// signed-in account's screens, so their stacks go back to their roots
@@ -368,6 +375,7 @@ class NavigationService: ObservableObject {
                 self.stack(for: .profile).reset()
                 self.loadPagesAgain()
             }
+        gameArrivals = ogs.$activeGames.sink { [weak self] in self?.showArrivals(in: $0) }
     }
 
     /// Where this window's game pages get their games; `attach(_:)` gives it
@@ -428,6 +436,20 @@ class NavigationService: ObservableObject {
     private func loadPagesAgain() {
         for stack in stacks {
             for route in stack.pages.keys { retryPage(at: route, in: stack) }
+        }
+    }
+
+    /// The user's own game can come by the socket before its page's load
+    /// answers, or after that failed: one that an accepted challenge starts,
+    /// or Quick match finds. The page shows it as soon as its data is there.
+    private func showArrivals(in activeGames: [Int: Game]) {
+        for stack in stacks {
+            for (route, page) in stack.pages where page.game == nil {
+                guard let game = page.gameID.flatMap({ activeGames[$0] }), game.gameData != nil,
+                      page.isLoading || stack.startPageAgain(at: route, by: .window),
+                      let ticket = stack.pages[route]?.ticket else { continue }
+                answer(game, for: ticket, in: stack)
+            }
         }
     }
 
@@ -813,6 +835,8 @@ class NavigationService: ObservableObject {
     /// game that has to be fetched has its page at once, and only that page
     /// changes as it comes.
     private func run(_ open: Open) {
+        isOpening.send(true)
+        defer { isOpening.send(false) }
         switch open {
         case .route(let route):
             closeTrackedPresentations()
@@ -964,20 +988,49 @@ class NavigationService: ObservableObject {
 
     // MARK: What views read
 
-    /// The game Home's route shows, by its id, as it changes: Home's game
-    /// counts as shown for the started games' recorder. Made once, as each
-    /// publisher a view hands SwiftUI anew is subscribed to anew.
-    private(set) lazy var homesGameIDs: AnyPublisher<Int?, Never> = stack(for: .home).$pages
-        .map { $0[.homeGame]?.gameID }
-        .removeDuplicates()
-        .eraseToAnyPublisher()
+    /// Whether an open is between its two steps, the choice of its tab and
+    /// the write of that tab's stack (`run(_:)`).
+    private let isOpening = CurrentValueSubject<Bool, Never>(false)
 
-    /// The game that Public games' page is loading, by its id, as it
-    /// changes: about to be shown, it counts for the same recorder.
-    private(set) lazy var publicGameOnItsWayIDs: AnyPublisher<Int?, Never> = stack(for: .publicGames).$pages
-        .map { pages in pages[.publicGame].flatMap { $0.isLoading ? $0.gameID : nil } }
-        .removeDuplicates()
-        .eraseToAnyPublisher()
+    /// The selected tab, as it changes. One that an open chooses comes in
+    /// front once the open has also written its stack, which until then
+    /// holds what the open replaces.
+    private var tabInFront: AnyPublisher<RootView, Never> {
+        $rootView.combineLatest(isOpening)
+            .filter { _, isOpening in !isOpening }
+            .map { tab, _ in tab }
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
+
+    /// The game on the page in front, Home's or Public games', by its id, as
+    /// it changes. The started games' recorder takes it for opened, whether
+    /// the page shows it, loads it or could not load it: the page shows it as
+    /// soon as it comes (`showArrivals(in:)`). A page left behind another tab
+    /// doesn't count, as nobody sees its game start there.
+    var gameIDInFront: AnyPublisher<Int?, Never> {
+        tabInFront.combineLatest(stack(for: .home).$pages, stack(for: .publicGames).$pages)
+            .map { tab, home, publicGames in
+                switch tab {
+                case .home: home[.homeGame]?.gameID
+                case .publicGames: publicGames[.publicGame]?.gameID
+                default: nil
+                }
+            }
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
+
+    /// The user's own live games that a Game Detail shows in front, as they
+    /// change: in the selected tab, or in a sheet, a cover or a popover.
+    var ownLiveGameIDsInFront: AnyPublisher<Set<Int>, Never> {
+        tabInFront.combineLatest($gameDetailNotificationContexts)
+            .map { tab, contexts in
+                Self.ownLiveGameIDs(in: contexts.filter { $0.value.tab == nil || $0.value.tab == tab })
+            }
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
 
     /// Whether Home's game or Game history covers Home's list.
     var homesListIsCovered: Bool {

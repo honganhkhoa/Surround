@@ -102,8 +102,8 @@ enum ActivityModel {
         var challengesReceived: [Challenge] = []
         var waiting: [Waiting] = []
         var conversations: [Conversation] = []
-        /// Live games that started without the user opening them, by start
-        /// time. The caller drops a game once the user opens it.
+        /// Live games that started without their page in front, by start
+        /// time. The caller drops a game once its page is in front.
         var startedGames: [Int: TimeInterval] = [:]
         /// Read conversations with no message since then don't count as
         /// this session's recent ones. The app passes 0: every read
@@ -623,8 +623,8 @@ extension ActivityModel.Place {
 extension ActivityModel.Input {
     /// Reads one window's state.
     /// - Parameters:
-    ///   - startedGames: Live games that started without the user opening
-    ///     them, by start time.
+    ///   - startedGames: Live games that started without their page in
+    ///     front, by start time.
     ///   - firstSeen: When each waiting item without a creation time was
     ///     first seen, keyed by `ActivityModel.Waiting.id`; unseen ones count
     ///     as seen now.
