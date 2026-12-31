@@ -2880,6 +2880,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         goBack(in: app)
         element(id.screenHome, in: app)
         resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
+        XCTAssertTrue(macToolbarItem("Themes", identifier: id.homeThemes, in: window).exists(within: 5),
+                      "Home gets its own title bar controls back after leaving the game.")
     }
 
     /// The Window menu also offers Left and Bottom, and both panel
