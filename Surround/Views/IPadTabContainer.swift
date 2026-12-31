@@ -50,11 +50,11 @@ final class IPadTabContext {
 
     func removeTabBarHiddenRequest(owner: UUID) { setTabBarHidden(false, owner: owner) }
 
-    /// From the tab's StackRouter, as its top route changes; nil is the root.
+    /// From the tab's own stack, as its top route changes; nil is the root.
     /// That a game is asked for goes to the coordinator at once. What the
     /// route means for the tab bar before iPadOS 26 (`IPadTabBarRequests`)
     /// counts a main-queue turn later, outside SwiftUI's update.
-    func setTopRoute(_ route: StackRoute?) {
+    fileprivate func setTopRoute(_ route: StackRoute?) {
         if #unavailable(iOS 26) {
             requests.setTopRoute(route)
             DispatchQueue.main.async { [weak self] in
@@ -107,9 +107,53 @@ private struct IPadTabContextKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    /// The window's native tabs; nil outside `IPadTabContainer`, and in a
+    /// presented stack.
     var iPadTabContext: IPadTabContext? {
         get { self[IPadTabContextKey.self] }
         set { self[IPadTabContextKey.self] = newValue }
+    }
+}
+
+extension IPadTabContext {
+    /// Before iPadOS 27 the sidebar's toggle lives in the tab bar, so a
+    /// screen that hides the tab bar draws its own; iPadOS 27 adds one to
+    /// the navigation bar instead.
+    fileprivate var screensDrawSidebarToggle: Bool {
+        guard sidebarAvailable else { return false }
+        if #available(iOS 27.0, *) { return false }
+        return true
+    }
+}
+
+extension View {
+    /// The sidebar's toggle, for a screen that hides iPad's tab bar
+    /// (`appTabBarHidden(_:)`): a game's page, with Game Detail or without.
+    /// Drawn only where the system draws none, and `isShown` says the screen
+    /// has its bar's items. `tap` runs the toggle's action, or keeps it from
+    /// running.
+    func iPadSidebarToggle(isShown: Bool = true, tap: @escaping (() -> Void) -> Void = { $0() }) -> some View {
+        modifier(IPadSidebarToggle(isShown: isShown, tap: tap))
+    }
+}
+
+private struct IPadSidebarToggle: ViewModifier {
+    @Environment(\.iPadTabContext) private var tabs
+    let isShown: Bool
+    let tap: (() -> Void) -> Void
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            if isShown, let tabs, tabs.screensDrawSidebarToggle {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { tap { tabs.toggleSidebar() } } label: {
+                        Label("Toggle sidebar", systemImage: "sidebar.left")
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameSidebarToggle)
+                }
+            }
+        }
     }
 }
 
@@ -125,6 +169,9 @@ struct IPadTabContainer: UIViewControllerRepresentable {
     let isLoggedIn: Bool
     var messagesBadgeCount = 0
     let onAccountSheet: (AccountSheet) -> Void
+    /// Reports a tab's top route from now on
+    /// (`NavigationService.reportTopRoute(of:to:)`).
+    let reportTopRoute: (RootView, @escaping (StackRoute?) -> Void) -> Void
     let content: (RootView) -> AnyView
     /// The window's registry: its settled place for the selected tab hides
     /// the Activity bar.
@@ -282,6 +329,14 @@ struct IPadTabContainer: UIViewControllerRepresentable {
                 .sink { [weak self] notification in self?.keyboardDidChange(notification) }
             for root in RootView.allCases {
                 let tabContext = IPadTabContext()
+                // From the stack itself, as soon as the container is made. A
+                // link can open a game in a tab that was never shown: the
+                // Activity bar then goes before the tab comes. When the
+                // tab's first view told the container, the bar went inside
+                // that view's first layout, and on iPadOS 27.2 SwiftUI took
+                // the root it had just laid out for the way back from the
+                // game: the tab showed its list, without the link's game.
+                parent.reportTopRoute(root) { [weak tabContext] in tabContext?.setTopRoute($0) }
                 tabContext.onTabBarVisibilityChange = { [weak self] in self?.applyTabBarVisibility() }
                 tabContext.onToggleSidebar = { [weak self] in self?.toggleSidebar() }
                 tabContext.onGameAskedForChange = { [weak self] in self?.gameAskedForDidChange(root) }

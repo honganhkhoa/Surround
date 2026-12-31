@@ -2593,6 +2593,60 @@ final class OGSServiceEventTests: XCTestCase {
         XCTAssertFalse(socket.emissions.contains { $0.command == "game/connect" || $0.command == "chat/join" })
     }
 
+    /// An open whose game has to be fetched puts a page that loads it at the
+    /// route of the game on screen: that game lets go of its connection at
+    /// once, though its views may be kept for a while, and takes it no more.
+    func testAGameWhosePageLoadsAnotherLetsGoOfItsConnection() throws {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        let game = Game(ogsGame: try makeEmptyGameData(id: 64))
+        let router = StackRouter()
+        router.push(.homeGame, showing: game)
+        router.setActive(true)
+        let coordinator = GameDetailConnectionCoordinator()
+        coordinator.observeLifetime(in: router, route: .homeGame) { _ in }
+        coordinator.connect(to: game, using: service)
+        XCTAssertEqual(coordinator.connectedGameID, 64)
+        socket.emissions.removeAll()
+
+        router.put(.loading(gameID: 65), showsCarousel: false, at: .homeGame, .alone, by: .test)
+
+        XCTAssertNil(coordinator.connectedGameID)
+        XCTAssertEqual(socket.emissions.map(\.command), ["game/disconnect", "chat/part"])
+        socket.emissions.removeAll()
+        let ticket = try XCTUnwrap(router.pages[.homeGame]?.ticket)
+        XCTAssertTrue(router.fill(ticket, with: Game(ogsGame: try makeEmptyGameData(id: 65)), by: .test))
+        router.setActive(false)
+        router.setActive(true)
+        XCTAssertTrue(socket.emissions.isEmpty, "Its views have no route any more, also once the other game came")
+        XCTAssertNil(coordinator.connectedGameID)
+    }
+
+    /// Connecting a game can answer with the service's own copy of it, which
+    /// takes the place of the page's copy: that is no news for the
+    /// connection, which is asked for once.
+    func testTheServicesCopyTakesThePagesPlaceWithoutConnectingAgain() throws {
+        let service = makeService(socket: FakeWebsocket())
+        let gameData = try makeEmptyGameData(id: 66)
+        let connected = Game(ogsGame: gameData), opened = Game(ogsGame: gameData)
+        service.connect(to: connected, owner: .publicGames)
+        let router = StackRouter()
+        router.push(.homeGame, showing: opened)
+        router.setActive(true)
+        let coordinator = GameDetailConnectionCoordinator()
+        var answers: [Game] = []
+        coordinator.observeLifetime(in: router, route: .homeGame) { game in
+            answers.append(game)
+            router.updateShownGame(game, at: .homeGame)
+        }
+
+        XCTAssertTrue(coordinator.connect(to: opened, using: service) === connected)
+
+        XCTAssertTrue(router.pages[.homeGame]?.game === connected)
+        XCTAssertEqual(answers.count, 1)
+        XCTAssertEqual(coordinator.connectedGameID, 66)
+    }
+
     /// A closed window's screens can outlive it, and a window that comes back
     /// uses the same stacks. The old ones never connect their games there again.
     func testAClosedWindowsScreenNeverConnectsItsGameAgain() throws {
@@ -2600,7 +2654,7 @@ final class OGSServiceEventTests: XCTestCase {
         let service = makeService(socket: socket)
         let game = Game(ogsGame: try makeEmptyGameData(id: 64))
         let router = StackRouter(tab: .home)
-        router.push(.homeGame)
+        router.push(.homeGame, showing: game)
         router.hostAppeared(UUID(), inSelectedTab: true)
         let old = GameDetailConnectionCoordinator()
         old.observeLifetime(in: router, route: .homeGame) { _ in }

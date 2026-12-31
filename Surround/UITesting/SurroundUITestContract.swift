@@ -166,11 +166,18 @@ enum SurroundUITestContract {
     /// `ConnectionCommand.passUnreachableDelay` passes the wait at once. The
     /// 2 s rules keep real time. The iOS journeys launch with it.
     static let connectionOutageHeldLaunchArgument = "--surround-connection-outage-held"
-    /// DEBUG: for links to games that have to be fetched. The missing game's
-    /// fails after a second. A finished game's comes half a second after
-    /// another tab was chosen, and not while Home stays (`HomeView`).
     static let widgetDeepLinkRoutingLaunchArgument =
         "--surround-widget-deep-link-routing"
+    /// A game page's fetch, which otherwise fails at once offline, stays on
+    /// its way until `ConnectionCommand.answerGameFetches`. Then a finished
+    /// fixture game comes, or the game an accepted challenge started, and
+    /// any other fails. In such a run that started game isn't in the app
+    /// when Accept answers, as on OGS, where its next update brings it.
+    static let heldGameFetchesLaunchArgument = "--surround-held-game-fetches"
+    /// With `heldGameFetchesLaunchArgument`, and followed by a number of
+    /// seconds: each fetch also ends by itself that long after it began, so
+    /// a game can come while its page is still on its way in.
+    static let gameFetchAnswerDelayLaunchArgument = "--surround-game-fetch-answer-delay"
     static let liveGameBannerNavigationLaunchArgument =
         "--surround-live-game-banner-navigation"
     static let automatchRestorationLaunchArgument =
@@ -226,7 +233,6 @@ enum SurroundUITestContract {
     static let liveBannerHistoryGameID = 26_268_397
     static let restorationLiveChallengeID = 94_001
     static let widgetRoutingMissingGameID = 999_999_999
-    static let widgetRoutingRESTDelayNanoseconds: UInt64 = 1_000_000_000
     static let homeHistoryRetryFixtureGameID = 18_759_438
     static let homeStatesLowTimeGameID = 91_003_001
     static let homeStatesPausedGameID = 91_003_002
@@ -426,6 +432,9 @@ enum SurroundUITestContract {
         /// "Reconnecting…" says "Can't reach OGS". One begun afterwards, by a
         /// Retry too, is held again. Without the argument it does nothing.
         case passUnreachableDelay = "com.honganhkhoa.Surround.debug.connection.pass-unreachable-delay"
+        /// With `heldGameFetchesLaunchArgument`: every game a page is loading
+        /// comes, or fails, at once. A fetch begun afterwards is held again.
+        case answerGameFetches = "com.honganhkhoa.Surround.debug.connection.answer-game-fetches"
         /// With `messagesLoadingLaunchArgument`: every held player search
         /// answers, as with the Search button of that fixture's row, which
         /// lies at the window's bottom, under a docked keyboard. A search
@@ -664,6 +673,24 @@ enum SurroundUITestContract {
             && ProcessInfo.processInfo.arguments.contains(
                 widgetDeepLinkRoutingLaunchArgument
             )
+    }
+
+    /// Whether this offline run's game pages wait for a journey to let their
+    /// games come (`heldGameFetchesLaunchArgument`).
+    static var holdsGameFetches: Bool {
+        isEnabled
+            && ProcessInfo.processInfo.arguments.contains(
+                heldGameFetchesLaunchArgument
+            )
+    }
+
+    /// How long each held fetch waits before it ends by itself; nil where
+    /// only a journey ends it (`gameFetchAnswerDelayLaunchArgument`).
+    static var gameFetchAnswerDelay: TimeInterval? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard holdsGameFetches, let index = arguments.firstIndex(of: gameFetchAnswerDelayLaunchArgument),
+              arguments.indices.contains(index + 1) else { return nil }
+        return TimeInterval(arguments[index + 1])
     }
 
     static var simulatesLiveGameBannerNavigation: Bool {
@@ -1281,8 +1308,14 @@ enum SurroundUITestContract {
         static let homeHistoryRetry = "home.history.retry"
         static let homeHistoryEmpty = "home.history.empty"
         static let homeHistoryViewAll = "home.history.viewAll"
-        static let openingGame = "home.openingGame"
-        static let openGameRetry = "home.openGame.retry"
+
+        /// A game's page while its game loads, and once it could not.
+        static let gamePageLoading = "gamePage.loading"
+        static let gamePageError = "gamePage.error"
+        static let gamePageRetry = "gamePage.retry"
+        /// The connection's status on a game's page that shows no game.
+        static let gamePageStatus = "gamePage.status"
+        static let gamePageStatusRetry = "gamePage.status.retry"
 
         static let gameHistoryLoading = "gameHistory.loading"
         static let gameHistoryError = "gameHistory.error"

@@ -115,14 +115,15 @@ final class StartedGamesRecorder {
     }
 
     /// The games a window shows or is about to open: the user's own live
-    /// games a visible Game Detail shows, a pending open, and Home's game.
+    /// games a visible Game Detail shows, Home's game, and the one Public
+    /// games is loading.
     static func openedGameIDs(in navigation: NavigationService) -> AnyPublisher<Set<Int>, Never> {
         Publishers.CombineLatest3(
             navigation.$gameDetailNotificationContexts.map(NavigationService.ownLiveGameIDs(in:)),
-            navigation.$pendingGameOpen.map { $0?.ogsGameID },
+            navigation.publicGameOnItsWayIDs,
             navigation.homesGameIDs
         )
-        .map { shown, pending, home in shown.union([pending, home].compactMap { $0 }) }
+        .map { shown, onItsWay, home in shown.union([onItsWay, home].compactMap { $0 }) }
         .removeDuplicates()
         .eraseToAnyPublisher()
     }

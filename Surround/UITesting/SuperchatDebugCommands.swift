@@ -6,8 +6,8 @@
 //  runs: Darwin notifications, a launch-time script and the Superchat
 //  (Debug) menu, which every window's service hears (TESTING.md). Two more
 //  Darwin notifications take the sockets down and bring them back, a third
-//  passes a held outage's 30 s, and a fourth lets held player searches answer.
-//  Every string is verbatim: no localization keys.
+//  passes a held outage's 30 s, and two more let held game fetches and held
+//  player searches answer. Every string is verbatim: no localization keys.
 //
 
 #if DEBUG && MAIN_APP
@@ -92,7 +92,7 @@ enum SuperchatDebugCommands {
     /// Every live registered service's socket goes down, as a lost
     /// connection takes it, which freezes the clocks its games show, or
     /// comes back. Or a held outage's wait passes at once, in every window
-    /// on the held clock, or every held player search answers.
+    /// on the held clock, or every held game fetch or player search answers.
     static func perform(_ command: SurroundUITestContract.ConnectionCommand) {
         let services = registeredServices
         switch command {
@@ -102,6 +102,8 @@ enum SuperchatDebugCommands {
             }
         case .passUnreachableDelay:
             HeldOutageClock.shared.passUnreachableDelay()
+        case .answerGameFetches:
+            services.forEach { $0.answerHeldFetchesForUITests() }
         case .answerPlayerSearches:
             MainActor.assumeIsolated { answerHeldPlayerSearchesForUITests() }
         }

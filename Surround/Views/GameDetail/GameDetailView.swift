@@ -1579,7 +1579,6 @@ private struct GameToolbarLayout: ViewModifier {
     private var gameThemeID = SurroundTheme.standard.rawValue
     @EnvironmentObject private var ogs: OGSService
     @EnvironmentObject private var nav: NavigationService
-    @Environment(\.iPadTabContext) private var iPadTabContext
     @Environment(\.isVerticalToolbar) private var isVerticalToolbar
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.dismiss) private var dismiss
@@ -1938,26 +1937,6 @@ private struct GameToolbarLayout: ViewModifier {
         return .none
     }
 
-    /// The game hides iPad's tab bar, which holds the sidebar toggle before
-    /// iPadOS 27; iPadOS 27 adds its own to the navigation bar instead.
-    private var showsIPadSidebarButton: Bool {
-        guard !zenMode, iPadTabContext?.sidebarAvailable == true else { return false }
-        if #available(iOS 27.0, *) { return false }
-        return true
-    }
-
-    @ToolbarContentBuilder private var iPadSidebarItems: some ToolbarContent {
-        if showsIPadSidebarButton, let iPadTabContext {
-            ToolbarItem(placement: .topBarLeading) {
-                Button { gameControl.toolbarAction { iPadTabContext.toggleSidebar() } } label: {
-                    Label("Toggle sidebar", systemImage: "sidebar.left")
-                        .modifier(GameToolbarMinimumTouchTarget())
-                }
-                .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameSidebarToggle)
-            }
-        }
-    }
-
     @ToolbarContentBuilder private var principalItems: some ToolbarContent {
         // Independent conditions (one is true at most): Xcode 26.2 cannot
         // type-check nested conditions inside an else-if chain here.
@@ -2271,7 +2250,7 @@ private struct GameToolbarLayout: ViewModifier {
                     controlItems(control.slot)
                 }
             }
-            .toolbar { iPadSidebarItems }
+            .iPadSidebarToggle(isShown: !zenMode, tap: gameControl.toolbarAction)
             .overlay {
                 GameControlPopoverPresenter(
                     placement: control.slot.placement, form: control.form, anchors: gameControlAnchors,

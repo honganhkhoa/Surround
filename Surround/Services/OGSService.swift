@@ -1202,6 +1202,30 @@ class OGSService: ObservableObject {
             with: finishedGamesByPlayerId?.values.flatMap { $0 } ?? []
         )
     }
+
+    /// Lets the fetches held for a UI test answer.
+    private let heldFetchesAnswer = PassthroughSubject<Void, Never>()
+    /// Games that accepted challenges started, which only such a fetch finds.
+    private var gamesToFetchForUITests = [Int: Game]()
+
+    /// The offline stand-in for a game's REST detail while a UI test holds
+    /// it (`SurroundUITestContract.holdsGameFetches`): one of the fixture's
+    /// finished games, the game an accepted challenge started, or an error.
+    /// It ends as the test says, or by itself after the launch's delay.
+    func heldFetchForUITests(gameID: Int) -> AnyPublisher<Game, Error> {
+        let byItself = SurroundUITestContract.gameFetchAnswerDelay.map {
+            Just(()).delay(for: .seconds($0), scheduler: DispatchQueue.main).eraseToAnyPublisher()
+        } ?? Empty(completeImmediately: false).eraseToAnyPublisher()
+        return heldFetchesAnswer.merge(with: byItself).first().tryMap { [weak self] _ in
+            guard let self, let game = gamesToFetchForUITests[gameID]
+                ?? offlineUITestFinishedGames.first(where: { $0.ogsID == gameID }) else {
+                throw OGSServiceError.invalidJSON
+            }
+            return game
+        }.eraseToAnyPublisher()
+    }
+
+    func answerHeldFetchesForUITests() { heldFetchesAnswer.send() }
     #endif
     private var activeGamesSortingCancellable: AnyCancellable?
     
@@ -1344,16 +1368,26 @@ class OGSService: ObservableObject {
         countWaitingLiveGamesForActivityFixture()
     }
 
-    /// The game an accepted challenge starts joins the active games, and the
-    /// challenge goes, but under `succeed-listed`; the game's id answers.
+    /// The game an accepted challenge starts joins the active games, or waits
+    /// to be fetched (`SurroundUITestContract.heldGameFetchesLaunchArgument`),
+    /// and the challenge goes, but under `succeed-listed`; the game's id
+    /// answers.
     private func startGameForActivityFixture(from challenge: any OGSSubmittedChallenge,
                                              actions: ActivityFixtures.Actions) -> Int? {
         guard let user, let template = activeGames[SurroundUITestContract.fixtureGameID],
               let game = ActivityFixtures.acceptedGame(challenge, user: user, template: template, clock: actions.clock),
               let gameID = game.ogsID else { return nil }
         game.ogs = self
-        activeGames[gameID] = game
-        sortActiveGames(activeGames: activeGames.values)
+        #if MAIN_APP
+        let isFetched = SurroundUITestContract.holdsGameFetches
+        if isFetched { gamesToFetchForUITests[gameID] = game }
+        #else
+        let isFetched = false
+        #endif
+        if !isFetched {
+            activeGames[gameID] = game
+            sortActiveGames(activeGames: activeGames.values)
+        }
         removeChallengeForActivityFixture(challenge.id, actions: actions)
         return gameID
     }
@@ -2671,6 +2705,13 @@ class OGSService: ObservableObject {
     #endif
 
     func logout() {
+        // The account's stored games go first: as the account goes, this
+        // window loads its unfilled game pages again, and looks for a copy
+        // there.
+        preferences.reset(.latestOGSOverview)
+        preferences.reset(.latestOGSOverviewTime)
+        preferences.reset(.latestOGSOverviewOutdated)
+        preferences.reset(.cachedOGSGames)
         self.ogsUIConfig = nil
         if enablesAppSideEffects {
             SurroundService.shared.unregisterDevice()
@@ -2681,10 +2722,6 @@ class OGSService: ObservableObject {
         
         preferences.reset(.ogsSessionId)
         preferences.reset(.ogsCsrfCookie)
-        preferences.reset(.latestOGSOverview)
-        preferences.reset(.latestOGSOverviewTime)
-        preferences.reset(.latestOGSOverviewOutdated)
-        preferences.reset(.cachedOGSGames)
         preferences.reset(.lastSeenChatIdByOGSGameId)
         preferences.reset(.lastAutomatchEntry)
         preferences.reset(.lastQuickMatchDraft)
@@ -2874,6 +2911,14 @@ class OGSService: ObservableObject {
             ?? connectedGames[gameID]
             ?? activeGames[gameID]
             ?? publicGames[gameID]
+    }
+
+    /// The app's own copy of a game, with its data, for a page that opens it
+    /// by its number: the known model (`knownProfileGame(gameID:)`), or else
+    /// the stored overview's. Nil where OGS has to be asked.
+    func gameAtHand(gameID: Int) -> Game? {
+        if let known = knownProfileGame(gameID: gameID), known.gameData != nil { return known }
+        return cachedOverviewGame(gameID: gameID)
     }
 
     func fetchPlayerInfo(userIds: [Int]) -> AnyPublisher<[OGSUser], Error> {
@@ -3118,11 +3163,11 @@ class OGSService: ObservableObject {
 
         for activeGame in activeGames {
             guard let gameJSON = activeGame["json"] as? [String: Any],
+                  gameJSON["game_id"] as? Int == gameID,
                   let ogsGame = try? dictionaryDecoder.decode(
                     OGSGame.self,
                     from: gameJSON
-                  ),
-                  ogsGame.gameId == gameID else {
+                  ) else {
                 continue
             }
             let game = Game(ogsGame: ogsGame)

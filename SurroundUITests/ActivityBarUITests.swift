@@ -425,6 +425,27 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    /// `several` on Home, with the bar: a link to a public game, in a tab
+    /// that the window has not shown yet. The tab comes with the game, no bar
+    /// shows, and Back brings the list and the bar. On iPadOS 27.2 the bar
+    /// once went inside the tab's first layout. SwiftUI then took the list it
+    /// had just laid out for the way back from the game, and the list showed
+    /// without it.
+    func testALinksGameShowsInATabNotShownBefore() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip(Self.iOSOnly)
+        #else
+        let app = launch(.several)
+        barLead(in: app)
+        let gameID = SurroundUITestContract.screenshotPublicGameID
+        XCUIDevice.shared.system.open(URL(string: "surround://publicGames/\(gameID)")!)
+        element(ID.gameDetail(gameID), in: app)
+        assertNoBar("A link's game", in: app)
+        backFromGame(gameID, to: ID.screenPublicGames, titled: "Public live games", in: app)
+        barLead(in: app)
+        #endif
+    }
+
     /// `several`: New game's sheet covers Home, and the bar waits under it,
     /// listed but not hittable, until Close. Phones and the Duo: the bar.
     /// An iPad, in portrait with its sidebar hidden: the floating bar, under
@@ -2132,7 +2153,8 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         let board = readBoard(of: historyGameID, withAccessory: withAccessory, in: app, file: file, line: line) {
             self.tap(gameRow, description: "The finished game in its opponent's history", in: app, file: file, line: line)
         }
-        backFromGame(historyGameID, to: ID.screenPlayerProfile, in: app, file: file, line: line)
+        backFromGame(historyGameID, to: ID.screenPlayerProfile, titled: historyOpponentName, in: app,
+                     file: file, line: line)
         navigateBackFromPlayerProfile(in: app, file: file, line: line)
         element(ID.screenHome, in: app, file: file, line: line)
         if withAccessory { barLead(in: app, file: file, line: line) }
@@ -2185,12 +2207,13 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         return row
     }
 
-    /// Back from a game to the screen under it.
-    private func backFromGame(_ gameID: Int, to screen: String, in app: XCUIApplication,
+    /// Back from a game to the screen under it. iOS 18 names Back after that
+    /// screen's title.
+    private func backFromGame(_ gameID: Int, to screen: String, titled title: String, in app: XCUIApplication,
                               file: StaticString = #filePath, line: UInt = #line) {
         let backs = app.buttons.matching(NSPredicate(
-            format: "identifier IN %@ OR (identifier != %@ AND label == %@)",
-            ["BackButton", ID.gameBack], ID.gameActiveGamesButton, "Back"
+            format: "identifier IN %@ OR (identifier != %@ AND (label == %@ OR label == %@))",
+            ["BackButton", ID.gameBack], ID.gameActiveGamesButton, title, "Back"
         ))
         var back: XCUIElement?
         XCTAssertTrue(pollUntil(timeout: 10) {

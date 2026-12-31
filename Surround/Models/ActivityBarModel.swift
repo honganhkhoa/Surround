@@ -697,8 +697,8 @@ struct ActivityBarHostState: Equatable {
     /// completion; for the custom bar the observable copy.
     var facts: ActivityHostPolicy.Facts
     var overrides = ActivityHostPolicy.Overrides()
-    /// The registry's settled place for the selected tab hides the bar: Game
-    /// Detail, or a conversation, pushed or in Messages' side pane.
+    /// The registry's settled place for the selected tab hides the bar: a
+    /// game's page, or a conversation, pushed or in Messages' side pane.
     var placeHidesBar = false
     /// The window's bar content isn't nil (`ActivityBarContent`).
     var hasContent = false

@@ -10,7 +10,9 @@ import Combine
 ///
 /// SwiftUI retains this owner in `@State` while a pushed destination covers the
 /// game. Destroying the host route releases its claim even when the game does
-/// not appear again. The service remains the source of truth for the game.
+/// not appear again, and so does a page put at that route that has to load
+/// another game: Game Detail goes then, but UIKit's caches can keep it for a
+/// while. The service remains the source of truth for the game.
 final class GameDetailConnectionCoordinator {
     let ownerID: UUID
     private(set) var connectedGameID: Int?
@@ -49,16 +51,21 @@ final class GameDetailConnectionCoordinator {
         lifetimeObservation?.cancel()
         observedRouter = router
         owningRoute = route
-        lifetimeObservation = Publishers.CombineLatest(router.$isActive, router.$path)
+        // Whether the page has a game at all: another copy of the same game,
+        // which this object's own answer may put there, is no news.
+        let hasGame = router.$pages
+            .map { pages in route.map { !$0.showsGameDetail || pages[$0]?.game != nil } ?? true }
+            .removeDuplicates()
+        lifetimeObservation = Publishers.CombineLatest3(router.$isActive, router.$path, hasGame)
             // A window that comes back shows its games on the same stacks, in
             // screens of its own. This one can outlive the window that closed,
             // and would connect its game again beside theirs.
             .prefix(untilOutputFrom: router.windowCloses)
             .sink { [weak self] _ in
                 self?.release()
-            } receiveValue: { [weak self] isActive, path in
+            } receiveValue: { [weak self] isActive, path, hasGame in
                 guard let self else { return }
-                if let route, !path.contains(route) {
+                guard hasGame, route.map({ path.contains($0) }) ?? true else {
                     self.release()
                     return
                 }

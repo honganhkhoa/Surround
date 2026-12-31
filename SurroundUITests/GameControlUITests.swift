@@ -300,6 +300,27 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    /// A linked game that comes from OGS soon after its page, as most do,
+    /// shows with its control, whose popover opens, stays, closes and opens
+    /// again, and Back leads to Home's list. The game is asked to come 0.2 s
+    /// after its page was put, usually while the page still slides in, when
+    /// SwiftUI makes the game's bar items in the middle of the push. The
+    /// journey does not check the moment.
+    func testTheControlOpensInAGameThatComesAsItsPageSlidesIn() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip(Self.iOSOnly)
+        #else
+        let gameID = SurroundUITestContract.liveBannerHistoryGameID
+        let app = launchLiveBanner([SurroundUITestContract.heldGameFetchesLaunchArgument,
+                                    SurroundUITestContract.gameFetchAnswerDelayLaunchArgument, "0.2"])
+        XCUIDevice.shared.system.open(URL(string: "surround://home/\(gameID)")!)
+        assertTheControlOpens(in: [gameID], opened: "as its page slid in", context: "A game that came during the push",
+                              in: app)
+        XCTAssertFalse(query(ID.gamePageLoading, in: app).exists)
+        backToHome(from: gameID, in: app)
+        #endif
+    }
+
     /// In the public game: the control's popover, Activity's correspondence
     /// row, then the control of the game the row opened, twice.
     private func assertTheControlOpensAfterActivitysRow(
@@ -358,11 +379,6 @@ final class GameControlUITests: SurroundJourneyUITestCase {
                       file: file, line: line)
         XCTAssertFalse(pollUntil(timeout: 2) { tabBarShows(in: app) }, "\(context): the tab bar stays away",
                        file: file, line: line)
-    }
-
-    /// Whether a tab of the tab bar takes a touch.
-    private func tabBarShows(in app: XCUIApplication) -> Bool {
-        app.tabBars.buttons.allElementsBoundByIndex.contains { $0.isHittable }
     }
 
     /// The tab that the link left kept asking for no tab bar while the

@@ -89,6 +89,11 @@ enum ActivityModel {
         case conversation
         /// Game Detail. `isOwnGame` means the user plays in it.
         case game(id: Int, isOwnGame: Bool, isLive: Bool, isOver: Bool)
+        /// A game's page without Game Detail: the game is loading, or could
+        /// not be loaded. It hides the bar as Game Detail does, but shows no
+        /// game, so Activity still lists that game, and it says the status
+        /// itself only where no Now section beside it does.
+        case unloadedGame
     }
 
     struct Input: Equatable {
@@ -532,7 +537,7 @@ extension ActivityModel.Place {
         return nil
     }
 
-    /// Game Detail and conversations hide the bar; root screens don't.
+    /// A game's page and conversations hide the bar; root screens don't.
     var hidesBar: Bool {
         if case .root = self { return false }
         return true

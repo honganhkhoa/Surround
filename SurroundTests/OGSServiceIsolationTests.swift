@@ -543,11 +543,12 @@ final class OGSServiceIsolationTests: XCTestCase {
         canonicalGame.$ogsRawData.dropFirst().sink { _ in lateModelMutation.fulfill() }
             .store(in: &cancellables)
 
-        // The service already has the game, so a link would open it at once.
-        // Here the page has no game, and loads it as after Retry, through the
-        // service that the window is attached to.
+        // The service already has the game, so a link would open it at once,
+        // and so would Retry. Here the window finds no copy, and the page
+        // loads the game through the service that the window is attached to.
         let navigation = NavigationService()
         navigation.attach(service)
+        navigation.gameLoader.atHand = { _ in nil }
         let router = StackRouter()
         router.present(.playerAbout(101))
         router.put(.failed(gameID: gameID), at: .game(gameID), .onTop, by: .test)
@@ -2837,12 +2838,71 @@ final class OGSServiceIsolationTests: XCTestCase {
         // A biography's link to it shows it at once, and loads nothing.
         let navigation = NavigationService()
         let loads = ControlledGameLoads()
-        navigation.gameLoader = loads.loader
+        navigation.gameLoader = GameLoader(atHand: GameLoader.service(service).atHand, fetch: loads.loader.fetch)
         let stack = StackRouter()
-        stack.openGame(gameID: gameID, using: navigation, service: service)
+        stack.openGame(gameID: gameID, using: navigation)
         XCTAssertEqual(stack.path, [.game(gameID)])
         XCTAssertEqual(stack.pages[.game(gameID)]?.game?.ogsID, gameID)
         XCTAssertEqual(loads.started, [])
+    }
+
+    /// The app's own copy of a game, for a page that opens it by its number:
+    /// a model it knows comes before the stored overview's copy, but only
+    /// with its data, since a page can't show a game without it.
+    func testTheAppsOwnCopyIsAKnownGameWithDataAndThenTheStoredOverviews() throws {
+        let gameID = 845_002
+        let detail = try makeFinishedGameDetail(gameID: gameID)
+        let gameJSON = try XCTUnwrap(detail.rawData["gamedata"] as? [String: Any])
+        let service = makeService(
+            environment: .production,
+            httpClient: makeHTTPClient(responseUsername: "own-copy"),
+            label: "own-copy"
+        )
+        let atHand = GameLoader.service(service).atHand
+        XCTAssertNil(atHand(gameID))
+        service.preferences[.latestOGSOverview] = try JSONSerialization.data(
+            withJSONObject: ["active_games": [["json": gameJSON]]]
+        )
+        let known = try XCTUnwrap(atHand(gameID), "The stored overview's copy, with no other")
+
+        let owner = OGSService.GameConnectionOwner.explicit(UUID())
+        XCTAssertTrue(service.connect(to: known, owner: owner) === known)
+        XCTAssertTrue(atHand(gameID) === known, "The model the app knows comes first")
+        known.gameData = nil
+        let copy = try XCTUnwrap(atHand(gameID))
+        XCTAssertFalse(copy === known, "A model without its data is no copy to show")
+        XCTAssertNotNil(copy.gameData)
+        service.releaseConnection(gameID: gameID, owner: owner)
+    }
+
+    /// Signing out loads each game page whose game has not come once more. It
+    /// must not fill one with the copy that the account's overview left.
+    func testSigningOutShowsNoGameFromTheAccountsStoredCopies() throws {
+        let gameID = 845_004
+        let detail = try makeFinishedGameDetail(gameID: gameID)
+        let gameJSON = try XCTUnwrap(detail.rawData["gamedata"] as? [String: Any])
+        let service = makeService(
+            environment: .production,
+            httpClient: makeHTTPClient(responseUsername: "signed-out-copies"),
+            label: "signed-out-copies"
+        )
+        try signInForPrivateMessageTest(service, userID: 101)
+        let navigation = NavigationService(), loads = ControlledGameLoads()
+        navigation.attach(service)
+        navigation.gameLoader = GameLoader(atHand: GameLoader.service(service).atHand, fetch: loads.loader.fetch)
+        let stack = navigation.stack(for: .home)
+        stack.openGame(gameID: gameID, using: navigation)
+        loads.fail(gameID)
+        // The overview came after the page had failed.
+        service.preferences[.latestOGSOverview] = try JSONSerialization.data(
+            withJSONObject: ["active_games": [["json": gameJSON]]]
+        )
+        XCTAssertNotNil(service.gameAtHand(gameID: gameID))
+
+        service.logout()
+        XCTAssertNil(service.gameAtHand(gameID: gameID))
+        XCTAssertEqual(stack.pages[.game(gameID)]?.isLoading, true, "The page asks OGS again, now signed out")
+        XCTAssertEqual(loads.loads(of: gameID), 2)
     }
 
     func testCachedOverviewGameRejectsMalformedOrNonpositiveRequests() {

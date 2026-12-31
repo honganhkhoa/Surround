@@ -243,6 +243,7 @@ struct MainView: View {
                 isLoggedIn: ogs.isLoggedIn,
                 messagesBadgeCount: messagesBadgeCount,
                 onAccountSheet: { nav.main.accountSheet = $0 },
+                reportTopRoute: nav.reportTopRoute(of:to:),
                 content: { hostedTabContent($0, in: window) },
                 activityPlaces: nav.activityPlaces,
                 activityBar: nav.activityBar,

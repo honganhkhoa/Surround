@@ -21,59 +21,6 @@ struct PublicGamesList: View {
         SurroundTheme.current(storedID: gameThemeID, appliesToWholeApp: themeAppliesToWholeApp)
     }
 
-    /// Resolves the window's pending game open while it is Public games',
-    /// with the request it resolves.
-    @State private var pendingGameOpenTask: (requestID: UUID, task: Task<Void, Never>)?
-
-    @MainActor
-    private func resolvePendingGameOpen(_ request: PendingGameOpen) async {
-        guard request.rootView == .publicGames,
-              nav.pendingGameOpen?.id == request.id else {
-            return
-        }
-
-        do {
-            let resolver = GameOpenResolver<Game>(
-                activeGame: { gameID in
-                    if let game = ogs.activeGames[gameID],
-                       game.gameData != nil {
-                        return game
-                    }
-                    if let game = ogs.sortedPublicGames.first(where: {
-                        $0.ogsID == gameID
-                    }), game.gameData != nil {
-                        return game
-                    }
-                    return nil
-                },
-                sharedOverviewGame: { _ in nil },
-                restGame: { gameID in
-                    for try await game in ogs.getGameDetail(
-                        gameID: gameID
-                    ).values {
-                        return game
-                    }
-                    throw OGSServiceError.invalidJSON
-                }
-            )
-            let resolution = try await resolver.resolve(
-                gameID: request.ogsGameID,
-                onRESTRequired: { stackRouter.clearTab(for: request) }
-            )
-            guard !Task.isCancelled,
-                  nav.pendingGameOpen?.id == request.id else {
-                return
-            }
-            nav.finishGameOpen(request, with: resolution.game)
-        } catch {
-            guard !Task.isCancelled,
-                  nav.pendingGameOpen?.id == request.id else {
-                return
-            }
-            nav.clearPendingGameOpen(id: request.id)
-        }
-    }
-    
     var body: some View {
         Group {
             ScrollView {
@@ -102,22 +49,6 @@ struct PublicGamesList: View {
         .onAppear {
 //            print("Appeared \(self)")
             ogs.fetchPublicGames()
-        }
-        // A Task, not a task(id:): a task(id:) doesn't run while a public
-        // game covers the list, so a game requested then, such as a link's,
-        // would wait for Back. The list's reappearance runs this again, and
-        // an open still under way carries on.
-        .onChange(of: nav.gameOpenToFetch(in: .publicGames)?.id, initial: true) {
-            let request = nav.gameOpenToFetch(in: .publicGames)
-            if let request, request.id == pendingGameOpenTask?.requestID { return }
-            pendingGameOpenTask?.task.cancel()
-            pendingGameOpenTask = nil
-            guard let request else { return }
-            let task = Task {
-                await resolvePendingGameOpen(request)
-                if pendingGameOpenTask?.requestID == request.id { pendingGameOpenTask = nil }
-            }
-            pendingGameOpenTask = (request.id, task)
         }
         .modifier(ThemeSceneNavigationTitle(title: Text("Public live games"), theme: theme))
     }

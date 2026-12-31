@@ -2,15 +2,15 @@
 //  ActivityPlaceRegistry.swift
 //  Surround
 //
-//  The window-level "Activity hidden" signal. Game Detail and conversations,
-//  pushed or selected in Messages' side pane, register here, and Activity's
-//  root hosts read the settled state, so the bar never shows over the game
-//  or conversation on top of the selected tab: each host's decision that the
-//  bar exists (the accessories and the custom bar), and the window's bar
-//  state, which the bar and the iPad and Mac Now sections draw. Activity's
-//  list reads it too, so over a game it opens as the game's popover and
-//  leaves that game out, and so does the window's connection host, for
-//  where it speaks.
+//  The window-level "Activity hidden" signal. Game Detail, a game's page
+//  without it, and conversations, pushed or selected in Messages' side pane,
+//  register here, and Activity's root hosts read the settled state, so the
+//  bar never shows over the game or conversation on top of the selected tab:
+//  each host's decision that the bar exists (the accessories and the custom
+//  bar), and the window's bar state, which the bar and the iPad and Mac Now
+//  sections draw. Activity's list reads it too, so over a game it opens as
+//  the game's popover and leaves that game out, and so does the window's
+//  connection host, for where it speaks.
 //
 
 import Foundation
@@ -23,7 +23,8 @@ import OSLog
 final class ActivityPlaceRegistry: ObservableObject {
     /// What one screen reports.
     struct Registration: Equatable {
-        /// `.game` or `.conversation`. A `.root` place hides nothing.
+        /// `.game`, `.unloadedGame` or `.conversation`. A `.root` place hides
+        /// nothing.
         var place: ActivityModel.Place
         /// The tab whose stack shows the screen. Nil in a presented stack (a
         /// sheet or popover) and in roots without tabs, which never hide a

@@ -139,6 +139,25 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         keepScreenshot("Activity – the accepted live game opened", in: app)
     }
 
+    /// OGS answers Accept before its next update brings the game, so the app
+    /// has to ask for it: its page opens at once, over Home here, and the
+    /// game comes there.
+    func testAnAcceptedGameThatMustBeFetchedLoadsOnItsPage() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("iOS only: a journey can't let the Mac app's held fetches answer.")
+        #else
+        let usualID = "challenge-\(FixtureID.usualChallengeID)"
+        let app = launch(.challengeReceived, open: .sheet, actions: .succeed, holdsGameFetches: true)
+        tap(ID.activityRow(usualID, .accept), in: app, matching: .button)
+        XCTAssertTrue(waitForAbsence(query(ID.activityList, in: app), timeout: stateSettleTimeout),
+                      "A live Accept closes the list")
+        element(ID.gamePageLoading, in: app)
+        keepScreenshot("Activity – the accepted live game's page while it loads", in: app)
+        post(.answerGameFetches)
+        element(ID.gameDetail(FixtureID.acceptedGameID(FixtureID.usualChallengeID)), in: app)
+        #endif
+    }
+
     /// From the bar's "3 waiting" on Public games, or the Now section's row
     /// on an iPad with its sidebar shown: CedarWave's correspondence
     /// challenge and two unread conversations. Its Accept keeps the list,
@@ -361,6 +380,7 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
     /// The state's launch on the frozen fixture clock, at Home or with the
     /// list the Debug opener shows.
     private func launch(_ state: State, open: Open? = nil, actions: Actions? = nil, offline: Bool = false,
+                        holdsGameFetches: Bool = false,
                         file: StaticString = #filePath, line: UInt = #line) -> XCUIApplication {
         var arguments = [SurroundUITestContract.activityStateLaunchArgument, state.rawValue]
         if offline {
@@ -369,6 +389,7 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         }
         if let open { arguments += [SurroundUITestContract.activityOpenLaunchArgument, open.rawValue] }
         if let actions { arguments += [SurroundUITestContract.activityActionsLaunchArgument, actions.rawValue] }
+        if holdsGameFetches { arguments.append(SurroundUITestContract.heldGameFetchesLaunchArgument) }
         let app = launchApp(additionalLaunchArguments: arguments, orientation: preferredOrientation)
         element(open == nil ? ID.screenHome : ID.activityList, in: app, file: file, line: line)
         return app

@@ -153,8 +153,8 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     /// Posts a Debug connection command the same way: every offline
     /// window's socket goes down, as a lost connection takes it, or comes
     /// back; an outage's 30 s, which a journey's launch holds, pass at once
-    /// (pass them once the outage shows); or every player search that a
-    /// launch argument holds back answers.
+    /// (pass them once the outage shows); or what a launch argument holds
+    /// back, a game or a player search, comes.
     func post(_ command: SurroundUITestContract.ConnectionCommand) {
         CFNotificationCenterPostNotification(
             CFNotificationCenterGetDarwinNotifyCenter(),
@@ -162,6 +162,11 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         )
     }
     #endif
+
+    /// Whether a tab of the tab bar takes a touch.
+    func tabBarShows(in app: XCUIApplication) -> Bool {
+        app.tabBars.buttons.allElementsBoundByIndex.contains { $0.isHittable }
+    }
 
     @discardableResult
     func element(

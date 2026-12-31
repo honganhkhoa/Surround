@@ -125,6 +125,8 @@ final class ActivityBarModelTests: XCTestCase {
             XCTAssertEqual(NowStatusRow(words, place: root)?.words, words, "\(words)")
             XCTAssertEqual(NowStatusRow(words, place: .root(isMessagesTab: true))?.words, words, "\(words)")
             XCTAssertEqual(NowStatusRow(words, place: .conversation)?.words, words, "Beside a conversation: \(words)")
+            XCTAssertEqual(NowStatusRow(words, place: .unloadedGame)?.words, words,
+                           "Beside a game's page without its game, which leaves it to the section: \(words)")
             for place: Model.Place in [.game(id: 3, isOwnGame: true, isLive: true, isOver: false),
                                        .game(id: 500, isOwnGame: false, isLive: true, isOver: false)] {
                 XCTAssertNil(NowStatusRow(words, place: place), "A game says its status itself: \(words)")

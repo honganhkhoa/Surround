@@ -66,11 +66,7 @@ final class StackRouterTests: XCTestCase {
         var reports: [StackRoute?] = []
         router.reportTopRoute { reports.append($0) }
         router.push(.game(41))
-        let link = PendingGameOpen(rootView: .home, ogsGameID: 42, clearsItsTab: true)
-        router.clearTab(for: link)
         router.openProfile(firstPlayer)
-        router.clearTab(for: link)
-        XCTAssertEqual(router.path.count, 1, "An open clears its tab once")
         // The tab hid the tab bar while selected, then was left, and its
         // screens asked for something else: it follows the selected tab.
         let screen = UUID()
@@ -81,7 +77,7 @@ final class StackRouterTests: XCTestCase {
         XCTAssertTrue(router.hidesTabBar(tabIsSelected: false, selectedTabHidesTabBar: true))
 
         router.hostDisappeared(old)
-        XCTAssertEqual(router.path.count, 1, "The window is there, and keeps the tab's screens")
+        XCTAssertEqual(router.path.count, 2, "The window is there, and keeps the tab's screens")
         router.hostAppeared(new, inSelectedTab: true)
 
         router.windowClosed()
@@ -90,11 +86,8 @@ final class StackRouterTests: XCTestCase {
         router.tabChanged(for: new, isSelected: true)
         XCTAssertFalse(router.isActive, "A view that has outlived its window has no say")
         router.push(.game(43))
-        XCTAssertEqual(reports, [nil, .game(41), nil, .profile(playerID: firstPlayer.id, selectionID: nil)],
+        XCTAssertEqual(reports, [nil, .game(41), .profile(playerID: firstPlayer.id, selectionID: nil)],
                        "The old views' container hears nothing more")
-        router.openProfile(firstPlayer)
-        router.clearTab(for: link)
-        XCTAssertEqual(router.path, [], "A new stack clears its tab for the same open")
         XCTAssertFalse(router.hidesTabBar(tabIsSelected: false, selectedTabHidesTabBar: true),
                        "A new stack does not follow the selected tab")
 
@@ -145,6 +138,8 @@ final class StackRouterTests: XCTestCase {
         publicGames.push(.publicGame)
         publicGames.openProfile(firstPlayer)
         let homesGame = withGame.pages[.homeGame]?.game
+        var closed: [StackRoute?] = [], back: [StackRoute?] = []
+        withGame.reportTopRoute { closed.append($0) }
 
         [withGame, withHistory, publicGames].forEach { $0.windowClosed() }
 
@@ -157,6 +152,15 @@ final class StackRouterTests: XCTestCase {
         XCTAssertTrue(withHistory.users.isEmpty, "The profile went")
         XCTAssertEqual(publicGames.path, [.publicGame])
         XCTAssertNotNil(publicGames.pages[.publicGame]?.game)
+
+        // A window that comes back has a new container, which installs its
+        // own report.
+        withGame.reportTopRoute { back.append($0) }
+        XCTAssertEqual(back, [.homeGame], "It is told at once that Home shows its game")
+        withGame.openProfile(firstPlayer)
+        let profile = StackRoute.profile(playerID: firstPlayer.id, selectionID: nil)
+        XCTAssertEqual(back, [.homeGame, profile])
+        XCTAssertEqual(closed, [profile], "The container that went hears nothing more")
     }
 
     func testSidebarOcclusionExcludesClosedNavigationChromeAndKeepsPhysicalEdges() {
@@ -288,13 +292,12 @@ final class StackRouterTests: XCTestCase {
     func testBiographyGameIDLinkReusesOriginalGameAncestor() {
         let router = Router()
         let nav = NavigationService()
-        let service = OGSService.previewInstance(user: firstPlayer)
         let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(123))
         router.push(.homeGame, showing: game)
         router.openProfile(firstPlayer)
         router.openAbout(OGSPlayerProfile(user: firstPlayer, about: "Original game"))
 
-        router.openGame(gameID: 123, using: nav, service: service)
+        router.openGame(gameID: 123, using: nav)
 
         XCTAssertEqual(router.path, [.homeGame])
         XCTAssertTrue(router.pages[.homeGame]?.game === game)
@@ -310,15 +313,15 @@ final class StackRouterTests: XCTestCase {
         let loads = ControlledGameLoads()
         nav.gameLoader = loads.loader
         let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(123))
-        let service = OGSService.previewInstance(user: firstPlayer, activeGames: [game])
+        loads.atHand = [123: game]
         router.openAbout(OGSPlayerProfile(user: firstPlayer, about: "Game link"))
-        router.openGame(gameID: 123, using: nav, service: service)
+        router.openGame(gameID: 123, using: nav)
         XCTAssertEqual(router.path, [.playerAbout(firstPlayer.id), .game(123)])
         XCTAssertTrue(router.pages[.game(123)]?.game === game)
         XCTAssertEqual(loads.started, [])
     }
 
-    /// A biography's link to a game the service has no copy of opens the
+    /// A biography's link to a game the app has no copy of opens the
     /// game's page at once, and the window loads the game into it. Another
     /// game fails the page, which stays failed as a second link returns to
     /// it; Retry loads once more, a second link returns to the page, and
@@ -328,11 +331,10 @@ final class StackRouterTests: XCTestCase {
         let nav = NavigationService()
         let loads = ControlledGameLoads()
         nav.gameLoader = loads.loader
-        let service = OGSService.previewInstance(user: firstPlayer)
         let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(123))
         let wrongGame = Game(width: 9, height: 9, blackName: "Other Black", whiteName: "Other White", gameId: .OGS(124))
         router.openAbout(OGSPlayerProfile(user: firstPlayer, about: "Game link"))
-        router.openGame(gameID: 123, using: nav, service: service)
+        router.openGame(gameID: 123, using: nav)
 
         XCTAssertEqual(router.path, [.playerAbout(firstPlayer.id), .game(123)])
         XCTAssertEqual(form(of: router.pages[.game(123)]), "loading 123")
@@ -340,7 +342,7 @@ final class StackRouterTests: XCTestCase {
         loads.answer(123, with: wrongGame)
         XCTAssertEqual(form(of: router.pages[.game(123)]), "failed 123", "Another game fills no page")
         router.openProfile(secondPlayer)
-        router.openGame(gameID: 123, using: nav, service: service)
+        router.openGame(gameID: 123, using: nav)
         XCTAssertEqual(router.path, [.playerAbout(firstPlayer.id), .game(123)], "A second link returns to the page")
         XCTAssertEqual(form(of: router.pages[.game(123)]), "failed 123", "which stays failed until Retry")
         XCTAssertEqual(loads.started, [123])
@@ -350,12 +352,12 @@ final class StackRouterTests: XCTestCase {
         XCTAssertTrue(router.pages[.game(123)]?.game === game)
         XCTAssertEqual(loads.started, [123, 123], "Retry loads once more")
         router.openProfile(secondPlayer)
-        router.openGame(gameID: 123, using: nav, service: service)
+        router.openGame(gameID: 123, using: nav)
         XCTAssertEqual(router.path, [.playerAbout(firstPlayer.id), .game(123)])
         XCTAssertEqual(loads.started.count, 2, "The page already open is returned to, not loaded again")
         router.back()
         XCTAssertTrue(router.pages.isEmpty)
-        router.openGame(gameID: 123, using: nav, service: service)
+        router.openGame(gameID: 123, using: nav)
         let popped = try XCTUnwrap(router.pages[.game(123)]?.ticket)
         router.back()
         XCTAssertEqual(loads.cancelled, [123], "Back ends the page's load")
@@ -376,9 +378,8 @@ final class StackRouterTests: XCTestCase {
         let nav = NavigationService()
         let loads = ControlledGameLoads()
         nav.gameLoader = loads.loader
-        let service = OGSService.previewInstance(user: firstPlayer)
         router.openAbout(OGSPlayerProfile(user: firstPlayer, about: "Game link"))
-        router.openGame(gameID: 123, using: nav, service: service)
+        router.openGame(gameID: 123, using: nav)
         nav.loadPage(at: .game(123), in: router)
         XCTAssertEqual(loads.started, [123])
         XCTAssertEqual(loads.cancelled, [], "The load under way goes on")
@@ -422,13 +423,12 @@ final class StackRouterTests: XCTestCase {
     func testAnAnswerFillsOnlyThePageItsLoadWasFor() throws {
         let router = Router()
         let nav = NavigationService()
-        let service = OGSService.previewInstance(user: firstPlayer)
         let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(123))
         router.openProfile(firstPlayer)
-        router.openGame(gameID: 123, using: nav, service: service)
+        router.openGame(gameID: 123, using: nav)
         let first = try XCTUnwrap(router.pages[.game(123)]?.ticket)
         router.back()
-        router.openGame(gameID: 123, using: nav, service: service)
+        router.openGame(gameID: 123, using: nav)
         let second = try XCTUnwrap(router.pages[.game(123)]?.ticket)
         XCTAssertNotEqual(first, second)
         XCTAssertFalse(router.fill(first, with: game, by: .test), "A page that went is not filled at its route again")
@@ -460,11 +460,10 @@ final class StackRouterTests: XCTestCase {
     func testInvalidBiographyIDsLeaveNavigationUntouched() {
         let router = Router()
         let nav = NavigationService()
-        let service = OGSService.previewInstance(user: firstPlayer)
         router.openAbout(OGSPlayerProfile(user: firstPlayer, about: "Biography"))
         for invalidID in [0, -1] {
             router.openProfile(playerID: invalidID)
-            router.openGame(gameID: invalidID, using: nav, service: service)
+            router.openGame(gameID: invalidID, using: nav)
         }
         XCTAssertEqual(router.path, [.playerAbout(firstPlayer.id)])
         XCTAssertTrue(router.pages.isEmpty)
@@ -504,15 +503,14 @@ final class StackRouterTests: XCTestCase {
     func testAStackWhoseGamesOpenElsewherePushesNoGame() {
         let router = Router()
         let nav = NavigationService()
-        let service = OGSService.previewInstance(user: firstPlayer)
         let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(123))
         var opened = [Int]()
         router.gameOpenOverride = { opened.append($0) }
         router.openProfile(firstPlayer)
         router.openGame(game, using: nav)
         router.openAbout(OGSPlayerProfile(user: firstPlayer, about: "Game link"))
-        router.openGame(gameID: 124, using: nav, service: service)
-        router.openGame(gameID: 0, using: nav, service: service)
+        router.openGame(gameID: 124, using: nav)
+        router.openGame(gameID: 0, using: nav)
 
         XCTAssertEqual(opened, [123, 124], "Each game opens outside the stack; an invalid id opens nothing.")
         XCTAssertEqual(router.path, [.profile(playerID: firstPlayer.id, selectionID: nil), .playerAbout(firstPlayer.id)])
@@ -968,11 +966,9 @@ final class StackRouterTests: XCTestCase {
 
     /// A game that opens in a tab takes the place of the tab's screens in one
     /// change of the path. Two changes close together, to the root and then
-    /// to the game, can leave a game's page with no game in it. Where the tab
-    /// shows no game of its own, as here, the window takes none of its screens
-    /// away for a link until the game comes. For a game that has to be fetched
-    /// the tab's list does, first (`testALinksFetchClearsItsTabOnce`); no list
-    /// is here to do it.
+    /// to the game, can leave a game's page with no game in it. A game that
+    /// has to be fetched has its page there at once, and coming later it
+    /// changes that page alone.
     @MainActor
     func testAGameTakesThePlaceOfItsTabsScreensInOneChange() throws {
         let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(42))
@@ -988,33 +984,31 @@ final class StackRouterTests: XCTestCase {
                 nav.showHistoryGame(other, in: router)
             }),
         ]
-        let opens: [(name: String, rootView: RootView, route: StackRoute, waits: Bool,
-                     ask: (NavigationService) throws -> Void, show: (NavigationService) throws -> Void)] = [
+        let opens: [(name: String, rootView: RootView, route: StackRoute, loads: Bool,
+                     ask: (NavigationService) throws -> Void)] = [
             ("A link to a game on Home", .home, .homeGame, true,
-             { $0.handle(route: try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 42))) },
-             { $0.finishGameOpen(try XCTUnwrap($0.pendingGameOpen), with: game) }),
+             { $0.handle(route: try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 42))) }),
             ("A link to a public game", .publicGames, .publicGame, true,
-             { $0.handle(route: try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 42))) },
-             { $0.finishGameOpen(try XCTUnwrap($0.pendingGameOpen), with: game) }),
-            ("A live game's chip or banner", .home, .homeGame, false,
-             { $0.goToActiveGame(game: game) }, { _ in }),
+             { $0.handle(route: try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 42))) }),
+            ("A live game's chip or banner", .home, .homeGame, false, { $0.goToActiveGame(game: game) }),
         ]
         for open in opens {
             // Game history is Home's.
             for screen in screens where open.rootView == .home || screen.name != "Game history and its game" {
                 let context = "\(open.name) over \(screen.name)"
                 let nav = NavigationService(), router = nav.stack(for: open.rootView)
+                let loads = ControlledGameLoads()
+                nav.gameLoader = loads.loader
                 screen.push(nav, router)
-                let before = router.path
                 var paths: [[StackRoute]] = []
                 let changes = router.$path.dropFirst().sink { paths.append($0) }
                 defer { changes.cancel() }
 
                 try open.ask(nav)
-                if open.waits { XCTAssertEqual(router.path, before, "\(context): the screens stay for the game.") }
-                try open.show(nav)
-
                 XCTAssertEqual(paths, [[open.route]], context)
+                XCTAssertEqual(router.pages[open.route]?.isLoading, open.loads, context)
+                loads.answer(42, with: game)
+                XCTAssertEqual(paths.count, 1, "\(context): a game that comes moves nothing")
                 XCTAssertTrue(router.pages[open.route]?.game === game, context)
             }
         }
@@ -1050,31 +1044,6 @@ final class StackRouterTests: XCTestCase {
         let home = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: nil))
         XCTAssertEqual(path(in: .home, pushed: [.homeGame], after: { $0.handle(route: home) }), [],
                        "A link to Home itself")
-    }
-
-    /// A link's game that has to be fetched clears its tab first, once, and
-    /// leaves the tab's own game up while there is one.
-    func testALinksFetchClearsItsTabOnce() {
-        for (rootView, route) in [(RootView.home, StackRoute.homeGame), (.publicGames, .publicGame)] {
-            for hasGame in [true, false] {
-                let context = "\(rootView.rawValue), \(hasGame ? "with its game" : "with no game")"
-                let router = Router(tab: rootView)
-                if hasGame { router.push(route) }
-                router.openProfile(firstPlayer)
-                let pushed = router.path
-
-                router.clearTab(for: PendingGameOpen(rootView: rootView, ogsGameID: 42))
-                XCTAssertEqual(router.path, pushed, "\(context): only a link's open clears its tab.")
-                let link = PendingGameOpen(rootView: rootView, ogsGameID: 42, clearsItsTab: true)
-                router.clearTab(for: link)
-                XCTAssertEqual(router.path, hasGame ? [route] : [], context)
-
-                router.openProfile(firstPlayer)
-                let path = router.path
-                router.clearTab(for: link)
-                XCTAssertEqual(router.path, path, "\(context): an open that starts over takes no screens away again.")
-            }
-        }
     }
 
     func testSystemPathPopReleasesChallengeAndPickerState() throws {
@@ -1226,7 +1195,7 @@ extension StackRouterTests {
         XCTAssertEqual(reports, [nil, .homeGame], "Before the game's first layout: the path's own change.")
         router.openProfile(firstPlayer)
         XCTAssertEqual(reports, [nil, .homeGame, profile], "A profile pushed over the game.")
-        router.openGame(gameID: 77, using: NavigationService(), service: OGSService.previewInstance())
+        router.openGame(gameID: 77, using: NavigationService())
         XCTAssertEqual(reports, [nil, .homeGame, profile, .game(77)], "A linked game from a pushed profile.")
         router.remove(.game(77))
         XCTAssertEqual(reports, [nil, .homeGame, profile, .game(77), profile], "As it is popped, not once it has gone.")
@@ -1242,19 +1211,17 @@ extension StackRouterTests {
 
     /// An open that replaces a tab's screens says so in one report, so the
     /// iPad's tab bar has no moment to come back between two games of one
-    /// tab. A linked game that has to be fetched is the exception: its tab is
-    /// cleared first. An open that goes to another tab still shows the bar for
-    /// a moment.
+    /// tab. So does one whose game has to be fetched: its page takes the
+    /// screens' place. An open that goes to another tab still shows the bar
+    /// for a moment.
     func testAnOpenOverAGameIsReportedOnce() {
         let router = Router()
         router.push(.homeGame)
         router.openProfile(firstPlayer)
         var reports = [StackRoute?]()
         router.reportTopRoute { reports.append($0) }
-        for id in [78, 79] {
-            let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(id))
-            router.put(.shown(game), at: .homeGame, .alone, by: .test)
-        }
+        router.put(.loading(gameID: 78), at: .homeGame, .alone, by: .test)
+        router.put(.loading(gameID: 79), at: .homeGame, .alone, by: .test)
         XCTAssertEqual(reports, [.profile(playerID: firstPlayer.id, selectionID: nil), .homeGame])
     }
 }
@@ -1615,7 +1582,7 @@ extension StackRouterTests {
                        "Nothing changes as Public games is selected again.")
     }
 
-    /// The same when the link's game is not there yet: Home is left from a
+    /// The same when the link's game appears later: Home is left from a
     /// profile over its game, and a link opens a public game. Whether
     /// Home's screens have gone before that game appears or after, the tab
     /// bar hides once and stays hidden.
@@ -1718,7 +1685,7 @@ final class IPadTabBarRequestsTests: XCTestCase {
         window.updateEnds(&requests)
         XCTAssertTrue(requests.hideTabBar, "\(route) is on top; \(window)", line: line)
         window.updateEnds(&appearedLater)
-        XCTAssertFalse(appearedLater.hideTabBar, "No screen asks yet, as while a linked game loads; \(window)", line: line)
+        XCTAssertFalse(appearedLater.hideTabBar, "No screen asks yet: the page has not appeared; \(window)", line: line)
         appearedLater.setTabBarHidden(true, by: game)
         XCTAssertTrue(appearedLater.hideTabBar, "\(route) is on top, and appeared later; \(window)", line: line)
         return requests

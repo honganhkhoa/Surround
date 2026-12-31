@@ -8,10 +8,6 @@ import SwiftUI
 import XCTest
 
 final class AppRouteTests: XCTestCase {
-    private enum ResolverError: Error {
-        case failed
-    }
-
     func testProductionAndBetaRoundTrips() throws {
         for scheme in AppURLScheme.allCases {
             let home = try XCTUnwrap(
@@ -85,7 +81,7 @@ final class AppRouteTests: XCTestCase {
     }
 
     @MainActor
-    func testFoundGameRouteDismissesTrackedSheetsAndRemainsPending() throws {
+    func testFoundGameRouteDismissesTrackedSheetsAndLoadsOnItsPage() throws {
         let navigation = NavigationService()
         let currentHomeGame = Game(
             width: 19,
@@ -121,15 +117,12 @@ final class AppRouteTests: XCTestCase {
         XCTAssertFalse(navigation.home.showingNewGameView)
         XCTAssertFalse(navigation.home.showingPreferredSettings)
         XCTAssertFalse(navigation.home.showingSettings)
-        XCTAssertEqual(navigation.stack(for: .home).path, [.homeGame], "Home returns to its game.")
-        XCTAssertTrue(navigation.homesGame === currentHomeGame)
+        XCTAssertEqual(navigation.stack(for: .home).path, [.homeGame])
+        XCTAssertEqual(navigation.gameLoading(in: .home), 42, "The link's page takes the place of Home's game at once.")
+        XCTAssertNil(navigation.homesGame, "Home keeps no other record of its game.")
         XCTAssertEqual(navigation.homesGameShowsCarousel, false)
         XCTAssertEqual(navigation.stack(for: .publicGames).path, [], "Every other tab goes back to its root.")
         XCTAssertNil(navigation.publicGamesGame)
-        XCTAssertEqual(navigation.pendingGameOpen?.rootView, .home)
-        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 42)
-        XCTAssertEqual(navigation.pendingGameOpen?.clearsItsTab, true,
-                       "The screens over Home's list go if a link's game has to be fetched.")
     }
 
     @MainActor
@@ -150,12 +143,12 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(navigation.rootView, .home)
         XCTAssertEqual(navigation.stack(for: .home).path, [])
         XCTAssertNil(navigation.homesGame)
-        XCTAssertNil(navigation.pendingGameOpen)
     }
 
     @MainActor
-    func testActiveGameTapReplacesHomeDetailWithoutPoppingAndSupersedesPendingRoute() throws {
-        let navigation = NavigationService()
+    func testActiveGameTapReplacesHomesPageWithoutPoppingAndEndsItsLoad() throws {
+        let navigation = NavigationService(), loads = ControlledGameLoads()
+        navigation.gameLoader = loads.loader
         let currentGame = Game(
             width: 19,
             height: 19,
@@ -174,7 +167,7 @@ final class AppRouteTests: XCTestCase {
         navigation.requestGameOpen(
             try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 99))
         )
-        XCTAssertNotNil(navigation.pendingGameOpen)
+        XCTAssertEqual(navigation.gameLoading(in: .home), 99)
 
         // The current Home destination must remain presented throughout the
         // replacement; a path without it would start a competing back
@@ -191,14 +184,15 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(navigation.rootView, .home)
         XCTAssertTrue(navigation.homesGame === liveGame)
         XCTAssertEqual(navigation.homesGameShowsCarousel, true)
-        XCTAssertNil(navigation.pendingGameOpen)
+        XCTAssertEqual(loads.cancelled, [99], "The load goes with the page it was for")
         XCTAssertEqual(homePaths.value, 0, "Home's path is never written")
         XCTAssertEqual(publishedHomeGameIDs, [liveGame.ogsID])
     }
 
     @MainActor
-    func testAGamePickedOnHomeTakesThePlaceOfAnOpenOnItsWay() throws {
-        let navigation = NavigationService()
+    func testAGamePickedOnHomeTakesThePlaceOfOneThatLoads() throws {
+        let navigation = NavigationService(), loads = ControlledGameLoads()
+        navigation.gameLoader = loads.loader
         let picked = Game(
             width: 19,
             height: 19,
@@ -209,19 +203,18 @@ final class AppRouteTests: XCTestCase {
         navigation.requestGameOpen(
             try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 99))
         )
-        XCTAssertNotNil(navigation.pendingGameOpen)
+        XCTAssertEqual(navigation.gameLoading(in: .home), 99)
 
         navigation.showHomeGame(picked, showsCarousel: false)
 
-        XCTAssertNil(navigation.pendingGameOpen,
-                     "The open on its way must not replace the picked game when it arrives.")
+        XCTAssertEqual(loads.cancelled, [99], "The load must not replace the picked game when it would end.")
         XCTAssertTrue(navigation.homesGame === picked)
         XCTAssertEqual(navigation.homesGameShowsCarousel, false)
         XCTAssertEqual(navigation.stack(for: .home).path, [.homeGame])
     }
 
     @MainActor
-    func testAGamePickedOnHomeKeepsAnOpenOnItsWayToPublicGames() throws {
+    func testAGamePickedOnHomeLeavesOneThatLoadsInPublicGames() throws {
         let navigation = NavigationService()
         let picked = Game(
             width: 19,
@@ -236,14 +229,14 @@ final class AppRouteTests: XCTestCase {
 
         navigation.showHomeGame(picked)
 
-        XCTAssertEqual(navigation.pendingGameOpen?.rootView, .publicGames)
-        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 99)
+        XCTAssertEqual(navigation.gameLoading(in: .publicGames), 99)
         XCTAssertTrue(navigation.homesGame === picked)
     }
 
     @MainActor
-    func testAGamePickedInPublicGamesTakesThePlaceOfAnOpenOnItsWay() throws {
-        let navigation = NavigationService()
+    func testAGamePickedInPublicGamesTakesThePlaceOfOneThatLoads() throws {
+        let navigation = NavigationService(), loads = ControlledGameLoads()
+        navigation.gameLoader = loads.loader
         let picked = Game(
             width: 19,
             height: 19,
@@ -255,198 +248,156 @@ final class AppRouteTests: XCTestCase {
             try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 98))
         )
         navigation.showPublicGame(picked)
-        XCTAssertEqual(navigation.pendingGameOpen?.rootView, .home,
-                       "A pick in Public games leaves an open on its way to Home.")
+        XCTAssertEqual(navigation.gameLoading(in: .home), 98,
+                       "A pick in Public games leaves the game that loads on Home.")
 
         navigation.requestGameOpen(
             try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 99))
         )
         navigation.showPublicGame(picked)
 
-        XCTAssertNil(navigation.pendingGameOpen,
-                     "The open on its way must not replace the picked game when it arrives.")
+        XCTAssertEqual(loads.cancelled, [99], "The load must not replace the picked game when it would end.")
         XCTAssertTrue(navigation.publicGamesGame === picked)
         XCTAssertEqual(navigation.stack(for: .publicGames).path, [.publicGame])
     }
 
+    /// An open's game takes the place of Home's screens at once, Game
+    /// history's too, and a game picked in Game history afterwards stays:
+    /// the open's page went with Back, and its load with it.
     @MainActor
-    func testAGamePickedInGameHistoryTakesThePlaceOfAnOpenOnItsWayToHome() throws {
-        let navigation = NavigationService()
-        let picked = makeGame(41)
-        navigation.stack(for: .home).present(.gameHistory)
+    func testAGamePickedInGameHistoryStaysAfterAnOpenToHome() throws {
+        let navigation = NavigationService(), loads = ControlledGameLoads()
+        navigation.gameLoader = loads.loader
+        let home = navigation.stack(for: .home)
+        home.present(.gameHistory)
         navigation.requestGameOpen(try route(.publicGames, game: 98))
-        navigation.showHistoryGame(picked)
-        XCTAssertEqual(navigation.pendingGameOpen?.rootView, .publicGames,
-                       "A pick in Game history leaves an open on its way to Public games.")
-
+        XCTAssertEqual(home.path, [.gameHistory], "An open to Public games leaves Game history")
         navigation.requestGameOpen(try route(.home, game: 99))
-        navigation.showHistoryGame(picked)
+        XCTAssertEqual(home.path, [.homeGame])
+        home.back()
+        XCTAssertEqual(loads.cancelled, [99], "Back ends the load")
 
-        XCTAssertNil(navigation.pendingGameOpen,
-                     "Game history is Home's: the open's game would take its place when it arrived.")
+        let picked = makeGame(41)
+        home.present(.gameHistory)
+        navigation.showHistoryGame(picked)
+        loads.answer(99, with: makeGame(99))
         XCTAssertTrue(navigation.historysGame === picked)
-        XCTAssertEqual(navigation.stack(for: .home).path, [.gameHistory, .historyGame], "Over Game history")
+        XCTAssertEqual(home.path, [.gameHistory, .historyGame], "Over Game history")
+        XCTAssertEqual(navigation.gameLoading(in: .publicGames), 98, "Public games' page loads on")
     }
 
-    /// An open's game shows in the open's tab when it comes, unless another
-    /// open took the open's place meanwhile.
+    /// An open's game shows on the page its open put in the open's tab,
+    /// unless another open's page took that page's place meanwhile. Only
+    /// then is it known whether Home's game offers the picker.
     @MainActor
-    func testAnOpensGameShowsInItsTabWhenItArrives() throws {
-        let navigation = NavigationService()
+    func testAnOpensGameShowsOnItsPageWhenItComes() throws {
+        let navigation = NavigationService(), loads = ControlledGameLoads()
+        navigation.gameLoader = loads.loader
         navigation.requestGameOpen(try route(.home, game: 40))
-        let replaced = try XCTUnwrap(navigation.pendingGameOpen)
         navigation.requestGameOpen(try route(.home, game: 41))
-        let latest = try XCTUnwrap(navigation.pendingGameOpen)
-
-        navigation.finishGameOpen(replaced, with: makeGame(40))
+        XCTAssertEqual(loads.cancelled, [40], "The second open's page took the first's place")
+        loads.answer(40, with: makeGame(40))
         XCTAssertNil(navigation.homesGame, "An open whose place another took shows nothing")
-        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 41)
+        XCTAssertEqual(navigation.gameLoading(in: .home), 41)
+        XCTAssertEqual(navigation.homesGameShowsCarousel, false, "No picker while the game loads")
 
-        navigation.finishGameOpen(latest, with: makeGame(41))
+        loads.answer(41, with: makeGame(41))
         XCTAssertEqual(navigation.homesGame?.ogsID, 41)
         XCTAssertEqual(navigation.homesGameShowsCarousel, true, "A game that has not finished shows its carousel")
-        XCTAssertNil(navigation.pendingGameOpen)
 
         navigation.requestGameOpen(try route(.publicGames, game: 42))
-        navigation.finishGameOpen(try XCTUnwrap(navigation.pendingGameOpen), with: makeGame(42))
+        loads.answer(42, with: makeGame(42))
         XCTAssertEqual(navigation.publicGamesGame?.ogsID, 42)
+        XCTAssertEqual(navigation.stack(for: .publicGames).pages[.publicGame]?.showsCarousel, true)
         XCTAssertEqual(navigation.homesGame?.ogsID, 41, "Home keeps its game")
         XCTAssertEqual(navigation.stack(for: .publicGames).path, [.publicGame])
-        XCTAssertNil(navigation.pendingGameOpen)
 
         navigation.requestGameOpen(try route(.home, game: 43))
         let finished = makeGame(43)
         finished.gamePhase = .finished
-        navigation.finishGameOpen(try XCTUnwrap(navigation.pendingGameOpen), with: finished)
+        loads.answer(43, with: finished)
         XCTAssertEqual(navigation.homesGame?.ogsID, 43)
         XCTAssertEqual(navigation.homesGameShowsCarousel, false, "A finished game shows none")
+        XCTAssertEqual(loads.started, [40, 41, 42, 43], "Each game is fetched once")
     }
 
-    /// A tab that is left stays on screen for about a second. An open's game
-    /// that comes meanwhile waits until it has gone, or until the person is
-    /// back in it, and the window stays in the tab that the person chose.
+    /// A game the app has a copy of shows at once and is not fetched, with
+    /// the picker as when it is fetched. A link to the game a tab shows takes
+    /// the app's own copy, or keeps the one on screen where the app has none,
+    /// and pops what was pushed over it.
     @MainActor
-    func testAGameThatArrivesAsItsTabIsLeftWaitsUntilTheTabHasGone() throws {
-        for comesBack in [false, true] {
-            let context = comesBack ? "Back in the tab" : "Once the tab has gone"
-            let navigation = NavigationService()
-            var looks: [() -> Void] = []
-            navigation.looksAgain = { looks.append($0) }
-            func look() {
-                let next = looks
-                looks = []
-                next.forEach { $0() }
-            }
-            let home = navigation.stack(for: .home)
-            let host = UUID()
-            home.hostAppeared(host, inSelectedTab: true)
-            navigation.requestGameOpen(try route(.home, game: 40))
-            let request = try XCTUnwrap(navigation.pendingGameOpen)
-            navigation.select(.publicGames)
-            home.tabChanged(for: host, isSelected: false)
+    func testAnOpensGameThatIsAtHandShowsAtOnce() throws {
+        let navigation = NavigationService(), loads = ControlledGameLoads()
+        navigation.gameLoader = loads.loader
+        let finished = makeGame(43)
+        finished.gamePhase = .finished
+        loads.atHand = [42: makeGame(42), 43: finished]
+        navigation.handle(route: try route(.home, game: 42))
+        XCTAssertTrue(navigation.homesGame === loads.atHand[42])
+        XCTAssertEqual(navigation.homesGameShowsCarousel, true)
+        navigation.handle(route: try route(.home, game: 43))
+        XCTAssertTrue(navigation.homesGame === finished)
+        XCTAssertEqual(navigation.homesGameShowsCarousel, false, "A finished game shows none")
 
-            navigation.finishGameOpen(request, with: makeGame(40))
-            look()
-            XCTAssertNil(navigation.homesGame, "Home is still on screen, on its way out")
-            XCTAssertEqual(navigation.pendingGameOpen?.id, request.id, "The open is still on its way")
-
-            if comesBack { navigation.select(.home) } else { home.hostDisappeared(host) }
-            look()
-            XCTAssertEqual(navigation.homesGame?.ogsID, 40, context)
-            XCTAssertNil(navigation.pendingGameOpen, context)
-            XCTAssertEqual(navigation.rootView, comesBack ? .home : .publicGames, context)
-            XCTAssertTrue(looks.isEmpty, "\(context): it looks no more")
-        }
-    }
-
-    /// While it waits another open can take its place, as before it came. It
-    /// waits for ten seconds of looks at most, and not at all for a tab that
-    /// is not on screen.
-    @MainActor
-    func testAGameWaitsForItsTabToGoOnlyWhileItsOpenIsTheLatestAndNotForEver() throws {
-        let navigation = NavigationService()
-        let home = navigation.stack(for: .home)
-        let host = UUID()
-        var next: (() -> Void)?
-        var looks = 0
-        navigation.looksAgain = { next = $0; looks += 1 }
-        func leaveHome() throws -> PendingGameOpen {
-            home.hostAppeared(host, inSelectedTab: true)
-            navigation.requestGameOpen(try route(.home, game: 40))
-            navigation.select(.publicGames)
-            home.tabChanged(for: host, isSelected: false)
-            return try XCTUnwrap(navigation.pendingGameOpen)
-        }
-
-        navigation.finishGameOpen(try leaveHome(), with: makeGame(40))
-        navigation.requestGameOpen(try route(.publicGames, game: 98))
-        next?()
-        XCTAssertNil(navigation.homesGame, "Another open took its place")
-        XCTAssertEqual(looks, 1)
-
-        looks = 0
-        navigation.finishGameOpen(try leaveHome(), with: makeGame(40))
-        for _ in 2..<NavigationService.longestClearing { next?() }
-        XCTAssertNil(navigation.homesGame, "It waits until the last look")
-        next?()
-        XCTAssertEqual(navigation.homesGame?.ogsID, 40, "The tab never goes")
-        XCTAssertEqual(looks, NavigationService.longestClearing - 1)
-
-        looks = 0
-        home.reset(preserving: nil)
-        let request = try leaveHome()
-        home.hostDisappeared(host)
-        navigation.finishGameOpen(request, with: makeGame(40))
-        XCTAssertEqual(navigation.homesGame?.ogsID, 40, "Home has gone already")
-        XCTAssertEqual(looks, 0)
+        let watched = makeGame(44)
+        showPublicGamesGame(watched, in: navigation)
+        navigation.stack(for: .publicGames).openProfile(playerID: 7)
+        loads.atHand[44] = makeGame(44)
+        navigation.handle(route: try route(.publicGames, game: 44))
+        XCTAssertTrue(navigation.publicGamesGame === loads.atHand[44],
+                      "The app's own copy comes first: the one on screen may no longer be connected")
+        XCTAssertEqual(navigation.stack(for: .publicGames).path, [.publicGame])
+        loads.atHand = [:]
+        let shown = try XCTUnwrap(navigation.publicGamesGame)
+        navigation.handle(route: try route(.publicGames, game: 44))
+        XCTAssertTrue(navigation.publicGamesGame === shown, "With none, the copy on screen stays")
+        XCTAssertEqual(loads.started, [], "Nothing is fetched")
     }
 
     /// An open's game that comes while the window's account is covered by a
-    /// superchat shows, and an open held under the cover, which came later,
-    /// still runs once the cover lowers: an arrival ends no open but its own.
+    /// superchat fills its page, and an open held under the cover, which
+    /// came later, still runs once the cover lowers: a game that comes ends
+    /// no open.
     @MainActor
-    func testAGameThatArrivesLeavesTheOpenHeldUnderTheCover() throws {
-        let cover = Cover(isRaised: false)
+    func testAGameThatComesLeavesTheOpenHeldUnderTheCover() throws {
+        let cover = Cover(isRaised: false), loads = ControlledGameLoads()
         let navigation = window(store: SuperchatStore(preferences: nil), cover: cover)
+        navigation.gameLoader = loads.loader
         navigation.requestGameOpen(try route(.home, game: 40))
-        let request = try XCTUnwrap(navigation.pendingGameOpen)
         cover.isRaised = true
         navigation.goToActiveGame(game: makeGame(45))
 
-        navigation.finishGameOpen(request, with: makeGame(40))
+        loads.answer(40, with: makeGame(40))
         XCTAssertEqual(navigation.homesGame?.ogsID, 40)
-        XCTAssertNil(navigation.pendingGameOpen)
 
         cover.isRaised = false
         navigation.replayHeldNavigation()
         XCTAssertEqual(navigation.homesGame?.ogsID, 45, "The open held under the cover runs")
     }
 
-    /// The same while the window is being cleared, where a pick would end
-    /// the open held under the cover. An open of another of Home's games
-    /// runs at once while Home's game is on top, and starts the clearing.
+    /// The same while the window is being cleared for a later open: the game
+    /// waits until that open has run, though nothing moves any more, and
+    /// comes too late, as the open's page takes the place of its own.
+    /// Without that wait it would show for the last looks of the clearing.
     @MainActor
-    func testAGameThatArrivesAsTheWindowIsClearedLeavesTheOpenHeldUnderTheCover() throws {
-        let cover = Cover(isRaised: false)
-        let navigation = window(store: SuperchatStore(preferences: nil), cover: cover)
-        let covering = Covering()
-        navigation.windowPresentations = covering
-        navigation.looksAgain = covering.looksAgain
-        showHomesGame(39, in: navigation)
-        navigation.requestGameOpen(try route(.home, game: 40))
-        let request = try XCTUnwrap(navigation.pendingGameOpen)
-        XCTAssertTrue(navigation.isClearingTheWindow)
-        cover.isRaised = true
-        navigation.goToActiveGame(game: makeGame(45))
-
-        navigation.finishGameOpen(request, with: makeGame(40))
-        XCTAssertEqual(navigation.homesGame?.ogsID, 40)
+    func testAGameThatComesAsTheWindowIsClearedLeavesTheOpenThatWaits() throws {
+        let (navigation, covering) = coveredWindow(), loads = ControlledGameLoads()
+        navigation.gameLoader = loads.loader
         covering.goes()
-        XCTAssertFalse(navigation.isClearingTheWindow)
+        navigation.requestGameOpen(try route(.home, game: 40))
+        covering.comesUp()
+        navigation.goToActiveGame(game: makeGame(45))
+        XCTAssertTrue(navigation.isClearingTheWindow, "Home's page shows no game yet, so nothing changes in place")
+        XCTAssertTrue(covering.isMoving)
 
-        cover.isRaised = false
-        navigation.replayHeldNavigation()
-        XCTAssertEqual(navigation.homesGame?.ogsID, 45, "The open held under the cover runs")
+        loads.answer(40, with: makeGame(40))
+        XCTAssertEqual(navigation.gameLoading(in: .home), 40, "The page loads on while the sheet moves")
+        covering.goes(looks: 1)
+        XCTAssertEqual(navigation.gameLoading(in: .home), 40, "and once it has gone, until the open runs")
+        covering.goes()
+        XCTAssertEqual(navigation.homesGame?.ogsID, 45, "The open that waited runs")
+        while covering.isLookedAt() {}
+        XCTAssertEqual(navigation.homesGame?.ogsID, 45, "and the game that came shows nowhere")
     }
 
     @MainActor
@@ -479,8 +430,7 @@ final class AppRouteTests: XCTestCase {
             XCTAssertTrue(navigation.homesGame === liveGame, section.rawValue)
             XCTAssertEqual(navigation.homesGameShowsCarousel, true, section.rawValue)
             XCTAssertEqual(navigation.stack(for: .publicGames).path, [], section.rawValue)
-            XCTAssertNil(navigation.publicGamesGame, section.rawValue)
-            XCTAssertNil(navigation.pendingGameOpen, section.rawValue)
+            XCTAssertNil(navigation.stack(for: .publicGames).pages[.publicGame], section.rawValue)
         }
     }
 
@@ -583,8 +533,8 @@ final class AppRouteTests: XCTestCase {
     func testCrossingTheSpeedBoundaryRestoresDisplayDefaults() {
         // The in-game control's chip, its Zen circle and its popover's live
         // rows switch between speed classes in place, as the Activity bar's
-        // live game and resolved routes jump between them; each starts again
-        // from the full game view.
+        // live game and a link to a game the app has jump between them; each
+        // starts again from the full game view.
         XCTAssertTrue(
             GameDetailDisplayReset.restoresDisplayDefaults(
                 from: .correspondence,
@@ -750,7 +700,7 @@ final class AppRouteTests: XCTestCase {
     }
 
     @MainActor
-    func testPublicGameRoutePreservesCurrentPublicDetail() throws {
+    func testAPublicGameRouteTakesThePlaceOfThePublicGame() throws {
         let navigation = NavigationService()
         let currentPublicGame = Game(
             width: 19,
@@ -768,15 +718,13 @@ final class AppRouteTests: XCTestCase {
         )
 
         XCTAssertEqual(navigation.rootView, .publicGames)
-        XCTAssertTrue(
-            navigation.publicGamesGame === currentPublicGame
-        )
+        XCTAssertNil(navigation.publicGamesGame, "The link's page takes the place of the game shown.")
         XCTAssertEqual(navigation.stack(for: .publicGames).path, [.publicGame])
-        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 42)
+        XCTAssertEqual(navigation.gameLoading(in: .publicGames), 42)
     }
 
-    /// A game open resets no tab. It closes the window's sheets, whose flags
-    /// UIKit's clearing has usually reset by then.
+    /// A game open resets no other tab. It closes the window's sheets, whose
+    /// flags UIKit's clearing has usually reset by then.
     @MainActor
     func testAGameOpenLeavesTheTabsAsTheyAre() throws {
         let navigation = NavigationService()
@@ -802,16 +750,14 @@ final class AppRouteTests: XCTestCase {
             )
         )
 
-        XCTAssertTrue(navigation.homesGame === currentGame)
-        XCTAssertEqual(stackChanges.value, 0, "Home's game was on top already, and no other stack changes.")
+        XCTAssertEqual(navigation.gameLoading(in: .home), 42)
+        XCTAssertEqual(stackChanges.value, 1, "Only the page of Home's game changes.")
         XCTAssertEqual(navigation.stack(for: .publicGames).path.count, 1)
         XCTAssertFalse(navigation.home.showingNewGameView)
         XCTAssertFalse(navigation.home.showingSettings)
         XCTAssertFalse(navigation.home.showingPreferredSettings)
         XCTAssertFalse(navigation.home.showingSupporterTiers)
         XCTAssertNil(navigation.main.accountSheet)
-        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 42)
-        XCTAssertEqual(navigation.pendingGameOpen?.clearsItsTab, false, "Home keeps its screens until the game is there.")
     }
 
     @MainActor
@@ -825,145 +771,211 @@ final class AppRouteTests: XCTestCase {
         navigation.requestGameOpen(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 42)))
 
         XCTAssertNil(navigation.main.activity, "The game opens in the window, so the list over it closes.")
-        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 42)
+        XCTAssertEqual(navigation.gameLoading(in: .home), 42)
     }
 
+    /// A link followed again while its game loads, or after it could not be
+    /// loaded, loads it anew on a page of its own.
     @MainActor
-    func testRepeatedGameRouteCreatesUniqueRetryToken() throws {
-        let navigation = NavigationService()
-        let route = try XCTUnwrap(
-            AppRoute(rootView: .home, ogsGameID: 42)
-        )
-
-        navigation.handle(route: route)
-        let firstID = try XCTUnwrap(navigation.pendingGameOpen?.id)
-        navigation.handle(route: route)
-        let secondID = try XCTUnwrap(navigation.pendingGameOpen?.id)
-
-        XCTAssertNotEqual(firstID, secondID)
+    func testARepeatedLinkGivesThePageANewTicket() throws {
+        let navigation = NavigationService(), loads = ControlledGameLoads()
+        navigation.gameLoader = loads.loader
+        let home = navigation.stack(for: .home), link = try route(.home, game: 42)
+        navigation.handle(route: link)
+        let first = try XCTUnwrap(home.pages[.homeGame]?.ticket)
+        navigation.handle(route: link)
+        let second = try XCTUnwrap(home.pages[.homeGame]?.ticket)
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(loads.cancelled, [42], "The first load ends")
+        loads.fail(42)
+        XCTAssertEqual(home.pages[.homeGame]?.isLoading, false)
+        navigation.handle(route: link)
+        XCTAssertEqual(navigation.gameLoading(in: .home), 42, "A link to a page that failed loads it again")
+        XCTAssertEqual(loads.started, [42, 42, 42])
+        loads.answer(42, with: makeGame(42))
+        XCTAssertEqual(navigation.homesGame?.ogsID, 42)
     }
 
+    // MARK: A list's page and its load
+
+    /// The two lists whose games an open puts on a page of its own.
+    private static let lists: [(tab: RootView, route: StackRoute)] = [(.home, .homeGame), (.publicGames, .publicGame)]
+
+    /// Try again on a list's page whose game could not be loaded: a new
+    /// ticket and one more load, or the app's own copy, if there is one by
+    /// now, with the picker as the open would have shown it.
     @MainActor
-    func testGameResolverPrefersActiveThenSharedOverview() async throws {
-        var requestedREST = false
-        var restRequired = false
-        let activeResolver = GameOpenResolver<String>(
-            activeGame: { _ in "active" },
-            sharedOverviewGame: { _ in "overview" },
-            restGame: { _ in
-                requestedREST = true
-                return "rest"
-            }
-        )
-        let active = try await activeResolver.resolve(
-            gameID: 1,
-            onRESTRequired: { restRequired = true }
-        )
-        XCTAssertEqual(active.game, "active")
-        XCTAssertEqual(active.source, .activeGame)
-        XCTAssertFalse(requestedREST)
-        XCTAssertFalse(restRequired)
+    func testTryAgainOnAListsPageLoadsItAgain() throws {
+        for (tab, route) in Self.lists {
+            let navigation = NavigationService(), loads = ControlledGameLoads()
+            navigation.gameLoader = loads.loader
+            let stack = navigation.stack(for: tab)
+            navigation.handle(route: try self.route(tab, game: 42))
+            loads.fail(42)
+            let failed = try XCTUnwrap(stack.pages[route])
+            XCTAssertFalse(failed.isLoading, "\(tab)")
+            XCTAssertEqual(failed.gameID, 42, "\(tab)")
 
-        let overviewResolver = GameOpenResolver<String>(
-            activeGame: { _ in nil },
-            sharedOverviewGame: { _ in "overview" },
-            restGame: { _ in
-                requestedREST = true
-                return "rest"
-            }
-        )
-        let overview = try await overviewResolver.resolve(gameID: 1)
-        XCTAssertEqual(overview.game, "overview")
-        XCTAssertEqual(overview.source, .sharedOverview)
-        XCTAssertFalse(requestedREST)
-    }
-
-    @MainActor
-    func testGameResolverUsesRESTAndAllowsFinishedValue() async throws {
-        var restRequired = false
-        let resolver = GameOpenResolver<String>(
-            activeGame: { _ in nil },
-            sharedOverviewGame: { _ in nil },
-            restGame: { gameID in "finished-\(gameID)" }
-        )
-
-        let resolution = try await resolver.resolve(
-            gameID: 42,
-            onRESTRequired: { restRequired = true }
-        )
-
-        XCTAssertTrue(restRequired)
-        XCTAssertEqual(resolution.game, "finished-42")
-        XCTAssertEqual(resolution.source, .rest)
-    }
-
-    @MainActor
-    func testGameResolverPropagatesRESTFailure() async {
-        let resolver = GameOpenResolver<String>(
-            activeGame: { _ in nil },
-            sharedOverviewGame: { _ in nil },
-            restGame: { _ in throw ResolverError.failed }
-        )
-
-        do {
-            _ = try await resolver.resolve(gameID: 42)
-            XCTFail("Expected REST failure")
-        } catch {
-            XCTAssertTrue(error is ResolverError)
+            navigation.retryPage(at: route, in: stack)
+            XCTAssertEqual(navigation.gameLoading(in: tab), 42, "\(tab)")
+            XCTAssertNotEqual(stack.pages[route]?.ticket, failed.ticket, "\(tab)")
+            XCTAssertEqual(loads.started, [42, 42], "\(tab)")
+            loads.fail(42)
+            loads.atHand = [42: makeGame(42)]
+            navigation.retryPage(at: route, in: stack)
+            XCTAssertTrue(stack.pages[route]?.game === loads.atHand[42], "\(tab): the app has a copy by now")
+            XCTAssertEqual(stack.pages[route]?.showsCarousel, true, "\(tab)")
+            XCTAssertEqual(loads.started, [42, 42], "\(tab): and fetches nothing")
+            XCTAssertEqual(stack.path, [route], "\(tab)")
         }
     }
 
+    /// A load that failed shows the game all the same where the app has it by
+    /// then, as the socket can bring it while the request runs.
     @MainActor
-    func testGameResolverHonorsCancellation() async {
-        let resolver = GameOpenResolver<String>(
-            activeGame: { _ in nil },
-            sharedOverviewGame: { _ in nil },
-            restGame: { _ in
-                try await Task.sleep(for: .seconds(5))
-                return "late"
-            }
-        )
-        let task = Task { try await resolver.resolve(gameID: 42) }
-        task.cancel()
-
-        do {
-            _ = try await task.value
-            XCTFail("Expected cancellation")
-        } catch is CancellationError {
-            // Expected.
-        } catch {
-            XCTFail("Unexpected error: \(error)")
+    func testALoadThatFailsShowsTheGameTheAppHasByThen() throws {
+        for (tab, route) in Self.lists {
+            let navigation = NavigationService(), loads = ControlledGameLoads()
+            navigation.gameLoader = loads.loader
+            navigation.handle(route: try self.route(tab, game: 42))
+            loads.atHand = [42: makeGame(42)]
+            loads.fail(42)
+            let page = navigation.stack(for: tab).pages[route]
+            XCTAssertTrue(page?.game === loads.atHand[42], "\(tab)")
+            XCTAssertEqual(page?.showsCarousel, true, "\(tab): with the picker, as the open would have shown it")
         }
     }
 
+    /// VoiceOver hears how the load of a page ended, every time, while the
+    /// person is on that page: not under another screen, nor on another tab.
     @MainActor
-    func testGameResolverCallbacksStayOnMainActor() async throws {
-        var didRequireREST = false
-        let resolver = GameOpenResolver<String>(
-            activeGame: { _ in
-                XCTAssertTrue(Thread.isMainThread)
-                return nil
-            },
-            sharedOverviewGame: { _ in
-                XCTAssertTrue(Thread.isMainThread)
-                return nil
-            },
-            restGame: { _ in
-                XCTAssertTrue(Thread.isMainThread)
-                return "rest"
-            }
-        )
+    func testVoiceOverHearsHowTheLoadOfThePageOnScreenEnded() throws {
+        let navigation = NavigationService(), loads = ControlledGameLoads()
+        navigation.gameLoader = loads.loader
+        var heard: [NavigationService.PageEnding] = []
+        navigation.saysHowAPageEnded = { _, ending in heard.append(ending) }
+        let home = navigation.stack(for: .home), view = UUID()
+        home.hostAppeared(view, inSelectedTab: true)
 
-        let resolution = try await resolver.resolve(
-            gameID: 42,
-            onRESTRequired: {
-                XCTAssertTrue(Thread.isMainThread)
-                didRequireREST = true
-            }
-        )
+        navigation.handle(route: try route(.home, game: 42))
+        XCTAssertEqual(heard, [], "The push says that a page came")
+        loads.fail(42)
+        navigation.retryPage(at: .homeGame, in: home)
+        loads.fail(42)
+        XCTAssertEqual(heard, [.failed, .failed], "Try again that fails again is said again")
+        navigation.retryPage(at: .homeGame, in: home)
+        loads.answer(42, with: makeGame(42))
+        XCTAssertEqual(heard, [.failed, .failed, .shown])
 
-        XCTAssertTrue(didRequireREST)
-        XCTAssertEqual(resolution.game, "rest")
+        navigation.handle(route: try route(.home, game: 43))
+        home.openProfile(playerID: 7)
+        loads.answer(43, with: makeGame(43))
+        XCTAssertEqual(navigation.homesGame?.ogsID, 43)
+        navigation.handle(route: try route(.home, game: 44))
+        home.tabChanged(for: view, isSelected: false)
+        loads.fail(44)
+        home.tabChanged(for: view, isSelected: true)
+        navigation.handle(route: try route(.home, game: 45))
+        home.back()
+        loads.fail(45)
+        XCTAssertEqual(heard.count, 3, "Nobody is on these pages")
+    }
+
+    /// What covers a page keeps its ending from VoiceOver: a sheet over a
+    /// tab's page, and a superchat's cover over any. A sheet does not cover
+    /// the page on its own stack.
+    @MainActor
+    func testVoiceOverHearsNothingOfAPageThatIsCovered() throws {
+        for (what, isTabs, hasSheet, isRaised, isHeard) in [
+            ("A tab's page", true, false, false, true), ("A tab's page under a sheet", true, true, false, false),
+            ("A sheet's own page", false, true, false, true), ("A tab's page under a superchat", true, false, true, false),
+            ("A sheet's own page under a superchat", false, true, true, false),
+        ] {
+            let navigation = NavigationService(), loads = ControlledGameLoads()
+            let covering = Covering(), cover = Cover(isRaised: isRaised)
+            if hasSheet { navigation.windowPresentations = covering }
+            navigation.navigationHold = NavigationHold(store: SuperchatStore(preferences: nil),
+                                                       isCovered: { cover.isRaised })
+            navigation.gameLoader = loads.loader
+            var heard: [NavigationService.PageEnding] = []
+            navigation.saysHowAPageEnded = { _, ending in heard.append(ending) }
+            let stack = isTabs ? navigation.stack(for: .home) : StackRouter()
+            navigation.hostAppeared(UUID(), of: stack, inSelectedTab: true)
+            stack.put(.loading(gameID: 42), at: .game(42), .onTop, by: .test)
+
+            navigation.loadPage(at: .game(42), in: stack)
+            loads.fail(42)
+            navigation.retryPage(at: .game(42), in: stack)
+            loads.answer(42, with: makeGame(42))
+
+            XCTAssertNotNil(stack.pages[.game(42)]?.game, "\(what): the page has its game all the same")
+            XCTAssertEqual(heard, isHeard ? [.failed, .shown] : [], what)
+        }
+    }
+
+    /// A load can end while the person closes a sheet over its page.
+    /// VoiceOver hears it once the sheet has gone.
+    @MainActor
+    func testAnEndingIsSaidOnceTheSheetHasGone() throws {
+        let navigation = NavigationService(), covering = Covering(), loads = ControlledGameLoads()
+        navigation.gameLoader = loads.loader
+        var heard: [NavigationService.PageEnding] = []
+        navigation.saysHowAPageEnded = { _, ending in heard.append(ending) }
+        navigation.hostAppeared(UUID(), of: navigation.stack(for: .home), inSelectedTab: true)
+
+        navigation.handle(route: try route(.home, game: 42))
+        navigation.windowPresentations = covering
+        navigation.looksAgain = covering.looksAgain
+        covering.isMoving = true
+        loads.fail(42)
+        XCTAssertEqual(heard, [], "The sheet is still going")
+        covering.goes(looks: 1)
+        XCTAssertEqual(heard, [.failed])
+    }
+
+    /// Back from a page that loads ends its load, and a game that comes
+    /// after all shows nowhere. So does a link to another tab, which sends
+    /// this one back to its root.
+    @MainActor
+    func testBackFromALoadingPageEndsItsLoad() throws {
+        for (tab, _) in Self.lists {
+            let navigation = NavigationService(), loads = ControlledGameLoads()
+            navigation.gameLoader = loads.loader
+            navigation.handle(route: try route(tab, game: 42))
+            navigation.stack(for: tab).back()
+            XCTAssertEqual(loads.cancelled, [42], "\(tab)")
+            loads.answer(42, with: makeGame(42))
+            XCTAssertEqual(navigation.stack(for: tab).path, [], "\(tab)")
+            XCTAssertTrue(navigation.stack(for: tab).pages.isEmpty, "\(tab)")
+
+            navigation.handle(route: try route(tab, game: 43))
+            navigation.handle(route: try route(.settings))
+            XCTAssertEqual(loads.cancelled, [42, 43], "\(tab): a link elsewhere sends the tab back, and ends its load")
+        }
+    }
+
+    /// An open whose game has to be fetched never changes Home's game in
+    /// place: its page would take the place of Game Detail, and of the
+    /// control that a closing popover hangs from. It waits for the window to
+    /// be cleared, as an open to another screen does.
+    @MainActor
+    func testAFetchedGameNeverChangesHomesGameInPlaceDuringAClear() throws {
+        let (navigation, covering) = coveredWindow(), loads = ControlledGameLoads()
+        navigation.gameLoader = loads.loader
+        showHomesGame(41, in: navigation)
+        navigation.handle(route: try route(.home, game: 43))
+        XCTAssertEqual(navigation.homesGame?.ogsID, 41, "Home's game stays while the window is cleared")
+        XCTAssertEqual(loads.started, [])
+        covering.goes()
+        XCTAssertEqual(navigation.gameLoading(in: .home), 43)
+
+        let (shown, underway) = coveredWindow()
+        showHomesGame(41, in: shown)
+        shown.gameLoader = loads.loader
+        shown.handle(route: try route(.home, game: 41))
+        XCTAssertNil(shown.heldInternalNavigation, "A link to the game on screen changes nothing, so it runs at once")
+        XCTAssertEqual(shown.homesGame?.ogsID, 41)
+        XCTAssertEqual(underway.dismissals, [true], "and clears the window all the same")
     }
 
     // MARK: - Held navigation under a moderator superchat cover
@@ -992,11 +1004,13 @@ final class AppRouteTests: XCTestCase {
         return navigation
     }
 
-    /// Each game open that runs starts a request of its own, with an id of
-    /// its own (`PendingGameOpen`), however its tab's stack stands.
+    /// Each game open that runs puts a page of its own, with a ticket of its
+    /// own, in its tab's list, however the tab's stack stands.
     @MainActor
     private func countGameOpens(of navigation: NavigationService) -> Count {
-        Count(navigation.$pendingGameOpen.dropFirst().compactMap { $0?.id }.removeDuplicates())
+        Count(Publishers.MergeMany(Self.lists.map { tab, route in
+            navigation.stack(for: tab).$pages.map { $0[route]?.ticket }.removeDuplicates().dropFirst().compactMap { $0 }
+        }))
     }
 
     /// Every change of the window's stacks: of a path, or of a page.
@@ -1025,10 +1039,9 @@ final class AppRouteTests: XCTestCase {
     func testRoutesWaitWhileCovered() throws {
         let cover = Cover(isRaised: false)
         let navigation = window(store: SuperchatStore(preferences: nil), cover: cover)
-        // What the window shows when the cover rises: an open in flight,
-        // a Home game and tracked sheets.
+        // What the window shows when the cover rises: a public game that
+        // loads, a Home game and tracked sheets.
         navigation.requestGameOpen(try route(.publicGames, game: 40))
-        let pending = try XCTUnwrap(navigation.pendingGameOpen)
         let homeGame = makeGame(41)
         showHomesGame(homeGame, in: navigation)
         navigation.home.showingNewGameView = true
@@ -1050,7 +1063,7 @@ final class AppRouteTests: XCTestCase {
         navigation.goToActiveGame(game: makeGame(45))
 
         XCTAssertEqual(navigation.rootView, .publicGames)
-        XCTAssertEqual(navigation.pendingGameOpen, pending)
+        XCTAssertEqual(navigation.gameLoading(in: .publicGames), 40)
         XCTAssertTrue(navigation.homesGame === homeGame)
         XCTAssertTrue(navigation.home.showingNewGameView)
         XCTAssertTrue(navigation.home.showingSettings)
@@ -1128,13 +1141,13 @@ final class AppRouteTests: XCTestCase {
                              hasRun: @MainActor (NavigationService) -> Bool)] {
         [
             ("A link", { XCTAssertTrue($0.handle(appURL: try self.link(.home, game: 43))) },
-             { $0.pendingGameOpen?.ogsGameID == 43 }),
+             { $0.gameLoading(in: .home) == 43 }),
             ("A found match", { $0.handle(route: try self.route(.home, game: 44)) },
-             { $0.pendingGameOpen?.ogsGameID == 44 }),
+             { $0.gameLoading(in: .home) == 44 }),
             ("An accepted challenge's game", { $0.requestGameOpen(try self.route(.home, game: 45)) },
-             { $0.pendingGameOpen?.ogsGameID == 45 }),
+             { $0.gameLoading(in: .home) == 45 }),
             ("A row of the list", { $0.openGame(46) },
-             { $0.pendingGameOpen?.ogsGameID == 46 }),
+             { $0.gameLoading(in: .home) == 46 }),
             ("The bar's game", { $0.goToActiveGame(game: self.makeGame(47)) },
              { $0.homesGame?.ogsID == 47 }),
             ("All messages", { $0.openMessagesInbox() },
@@ -1269,33 +1282,42 @@ final class AppRouteTests: XCTestCase {
         }
     }
 
-    /// An open that waits takes the place of one still on its way, such as a
-    /// game that was being fetched when the user picked another from
-    /// Activity. The earlier request ends as the later open starts to wait:
-    /// left alone, its fetch could finish meanwhile and push that game while
-    /// the list is still closing.
+    /// An open that waits leaves the page of the one before it as it is, a
+    /// game that still loads too, until it runs. That game, coming
+    /// meanwhile, changes neither the clearing nor the open that waits: it
+    /// waits itself while the list is closing, and then fills its own page,
+    /// if that is still there.
     @MainActor
-    func testAnOpenThatWaitsEndsTheOpenThatWasOnItsWay() throws {
+    func testAnOpenThatWaitsTakesThePlaceOfAPageThatLoads() throws {
         for (name, open, hasRun) in everyOpen {
-            let (navigation, covering) = coveredWindow()
+            let (navigation, covering) = coveredWindow(), loads = ControlledGameLoads()
+            navigation.gameLoader = loads.loader
             covering.goes()
             navigation.requestGameOpen(try route(.home, game: 40))
-            XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 40, "\(name): game 40 is being fetched")
             covering.comesUp()
 
             try open(navigation)
-            XCTAssertNil(navigation.pendingGameOpen, "\(name): game 40's request ends as the open starts to wait")
+            XCTAssertEqual(navigation.gameLoading(in: .home), 40, "\(name): game 40's page loads on")
+            loads.answer(40, with: makeGame(40))
+            XCTAssertEqual(navigation.gameLoading(in: .home), 40, "\(name): its game waits while the list closes")
             covering.goes()
-            XCTAssertTrue(hasRun(navigation), "\(name) ran in its place")
+            XCTAssertTrue(hasRun(navigation), "\(name) ran in its turn")
+            while covering.isLookedAt() {}
+            XCTAssertTrue(hasRun(navigation), "\(name): game 40, coming after all, takes no place")
+            if navigation.rootView == .home { XCTAssertNotEqual(navigation.homesGame?.ogsID, 40, name) }
         }
     }
 
     /// An open that only changes the game Home's route already shows pushes
     /// no screen, so it runs at once: a row of that game's control's popover
     /// changes the game as the popover closes. It still clears the window,
-    /// so a link to the game you are in closes that game's Settings.
+    /// so a link to the game you are in closes that game's Settings. The
+    /// app has a copy of each game here: one it has to fetch waits
+    /// (`testAFetchedGameNeverChangesHomesGameInPlaceDuringAClear`).
     @MainActor
     func testAnOpenThatChangesHomesGameInPlaceRunsAtOnce() throws {
+        let loads = ControlledGameLoads()
+        loads.atHand = [43: makeGame(43), 45: makeGame(45)]
         let opens: [(String, @MainActor (NavigationService) throws -> Void, Int)] = [
             ("A link", { XCTAssertTrue($0.handle(appURL: try self.link(.home, game: 43))) }, 43),
             ("An accepted challenge's game", { $0.requestGameOpen(try self.route(.home, game: 45)) }, 45),
@@ -1303,21 +1325,23 @@ final class AppRouteTests: XCTestCase {
         ]
         for (name, open, game) in opens {
             let (navigation, covering) = coveredWindow()
+            navigation.gameLoader = loads.loader
             showHomesGame(41, in: navigation)
             let stackChanges = countStackChanges(of: navigation), opens = countGameOpens(of: navigation)
 
             try open(navigation)
             XCTAssertEqual(covering.dismissals, [true], name)
-            let opened = navigation.pendingGameOpen?.ogsGameID ?? navigation.homesGame?.ogsID
-            XCTAssertEqual(opened, game, "\(name) runs at once")
+            XCTAssertEqual(navigation.homesGame?.ogsID, game, "\(name) runs at once")
             XCTAssertNil(navigation.heldInternalNavigation, name)
-            let ran = stackChanges.value, requests = opens.value
+            let ran = stackChanges.value
+            XCTAssertEqual(opens.value, 1, name)
 
             covering.goes()
             XCTAssertEqual(stackChanges.value, ran, "\(name): nothing is left to run")
-            XCTAssertEqual(opens.value, requests, "\(name) does not run again")
-            XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID ?? navigation.homesGame?.ogsID, game, name)
+            XCTAssertEqual(opens.value, 1, "\(name) does not run again")
+            XCTAssertEqual(navigation.homesGame?.ogsID, game, name)
         }
+        XCTAssertEqual(loads.started, [], "Nothing is fetched")
 
         // It takes the place of one that waits.
         let (navigation, covering) = coveredWindow()
@@ -1559,7 +1583,8 @@ final class AppRouteTests: XCTestCase {
     /// An open that comes after the pick is later still: it waits for the
     /// clearing under way, and runs once the window is clear. The pick is in
     /// Public games: after one on Home, once Home's stack shows the game, an
-    /// open to Home only changes it, and runs at once.
+    /// open to Home of a game that the app has at hand would only change it,
+    /// and run at once.
     @MainActor
     func testAnOpenAfterAPickWaitsAndRuns() throws {
         let (navigation, covering) = coveredWindow()
@@ -1570,19 +1595,19 @@ final class AppRouteTests: XCTestCase {
         covering.goes(looks: NavigationService.emptyLooksInARow - 1)
         navigation.showPublicGame(makeGame(41))
         navigation.openGame(46)
-        XCTAssertNil(navigation.pendingGameOpen, "It waits for the clearing under way")
+        XCTAssertNil(navigation.gameLoading(in: .home), "It waits for the clearing under way")
         XCTAssertEqual(covering.dismissals, [true], "UIKit is asked once")
 
         covering.goes()
         XCTAssertEqual(navigation.rootView, .home)
-        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 46)
-        XCTAssertNil(navigation.homesGame, "Only the latest open runs")
+        XCTAssertEqual(navigation.gameLoading(in: .home), 46, "Only the latest open runs")
         XCTAssertEqual(navigation.publicGamesGame?.ogsID, 41, "Public games keeps the pick")
     }
 
     /// The control of Home's game switches it in place, which is a pick on
-    /// Home: an open that waits never runs. With Home's game on top only an
-    /// open that leaves the game waits; one that changes it runs at once.
+    /// Home: an open that waits never runs. With Home's game on top an open
+    /// waits that leaves the game, or whose game has to be fetched; one that
+    /// only changes the game runs at once.
     @MainActor
     func testASwitchByHomesGameControlEndsTheOpenThatWaits() throws {
         let opens: [(name: String, open: @MainActor (NavigationService) throws -> Void,
@@ -1590,7 +1615,7 @@ final class AppRouteTests: XCTestCase {
             ("A link to Home", { XCTAssertTrue($0.handle(appURL: try self.link(.home))) },
              { $0.homesGame == nil }),
             ("A link to a public game", { XCTAssertTrue($0.handle(appURL: try self.link(.publicGames, game: 43))) },
-             { $0.pendingGameOpen?.ogsGameID == 43 }),
+             { $0.gameLoading(in: .publicGames) == 43 }),
             ("All messages", { $0.openMessagesInbox() }, { $0.rootView == .privateMessages }),
         ]
         for (name, open, hasRun) in opens {
@@ -1624,28 +1649,32 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(navigation.homesGame?.ogsID, 45, "The open runs")
     }
 
-    /// A game picked on a profile on a tab's own stack takes the place of an
-    /// open on its way to that tab, as a pick in the tab's list does, and
-    /// leaves one on its way to another. One picked in a sheet ends nothing.
+    /// A game picked on a profile goes over the page that an open left
+    /// loading below it, which loads on: Back leads there. The game that
+    /// comes for that page moves nothing.
     @MainActor
-    func testAPickOnAProfileTakesThePlaceOfAnOpenOnItsWayToItsTab() throws {
-        let navigation = NavigationService()
+    func testAPickOnAProfileGoesOverAPageThatLoads() throws {
+        let navigation = NavigationService(), loads = ControlledGameLoads()
+        navigation.gameLoader = loads.loader
         navigation.requestGameOpen(try route(.home, game: 99))
         stackWithAProfile(on: nil, in: navigation).openGame(makeGame(41), using: navigation)
-        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 99, "A pick in a sheet ends nothing")
         stackWithAProfile(on: .publicGames, in: navigation).openGame(makeGame(41), using: navigation)
-        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 99, "A pick on another tab leaves it")
+        XCTAssertEqual(navigation.gameLoading(in: .home), 99, "A pick in a sheet, or on another tab, leaves it")
 
         let home = stackWithAProfile(on: .home, in: navigation)
         home.openGame(makeGame(41), using: navigation)
-        XCTAssertNil(navigation.pendingGameOpen, "Its game would replace the pick when it arrived")
+        XCTAssertEqual(topGame(of: home)?.ogsID, 41)
+        let path = home.path
+        XCTAssertEqual(path.first, .homeGame, "The page that loads is still below")
+        loads.answer(99, with: makeGame(99))
+        XCTAssertEqual(home.path, path, "Its game moves nothing")
+        XCTAssertEqual(navigation.homesGame?.ogsID, 99, "and fills the page below")
         XCTAssertEqual(topGame(of: home)?.ogsID, 41)
 
-        navigation.requestGameOpen(try route(.home, game: 98))
         let biography = stackWithAProfile(on: .home, in: navigation)
-        biography.openGame(gameID: 42, using: navigation, service: OGSService.previewInstance())
-        XCTAssertNil(navigation.pendingGameOpen, "A biography's game link is a pick too")
-        XCTAssertEqual(biography.path.last, .game(42))
+        biography.openGame(gameID: 42, using: navigation)
+        XCTAssertEqual(biography.path.last, .game(42), "A biography's game link is a pick too")
+        XCTAssertEqual(biography.pages[.game(42)]?.isLoading, true)
     }
 
     /// Picking the game below a profile again returns to it, and is a pick
@@ -1760,13 +1789,13 @@ final class AppRouteTests: XCTestCase {
     /// A game page's answer waits while something is on its way in or out
     /// of the window, as an open does, and then fills the page.
     @MainActor
-    func testAGamePagesAnswerWaitsWhileAPresentationMoves() throws {
+    func testAGamePagesAnswerWaitsWhileAPresentationMoves() {
         let (navigation, covering) = coveredWindow()
         let loads = ControlledGameLoads()
         navigation.gameLoader = loads.loader
         let stack = navigation.stack(for: .profile)
         stack.openProfile(playerID: 7)
-        stack.openGame(gameID: 90_101, using: navigation, service: .previewInstance())
+        stack.openGame(gameID: 90_101, using: navigation)
         covering.isMoving = true
         loads.answer(90_101, with: NavigationProbe.game(90_101))
         XCTAssertEqual(stack.pages[.game(90_101)]?.isLoading, true, "It waits while the sheet moves")
@@ -1784,7 +1813,7 @@ final class AppRouteTests: XCTestCase {
     /// again. It changes no stack either; the new load fills the page where
     /// it stands, under whatever was pushed over it.
     @MainActor
-    func testAWaitingAnswerFillsNoPageThatTookItsPlace() throws {
+    func testAWaitingAnswerFillsNoPageThatTookItsPlace() {
         let gameID = 90_301
         for change in ["Back, then the same link", "A new account"] {
             let (navigation, covering) = coveredWindow()
@@ -1795,7 +1824,7 @@ final class AppRouteTests: XCTestCase {
             navigation.gameLoader = loads.loader
             let stack = navigation.stack(for: .home)
             stack.openProfile(playerID: 7)
-            stack.openGame(gameID: gameID, using: navigation, service: ogs)
+            stack.openGame(gameID: gameID, using: navigation)
             covering.isMoving = true
             loads.answer(gameID, with: NavigationProbe.game(gameID))
             XCTAssertEqual(stack.pages[.game(gameID)]?.isLoading, true, "\(change): the answer waits")
@@ -1804,7 +1833,7 @@ final class AppRouteTests: XCTestCase {
                 ogs.user = OGSUser(username: "Second", id: 102)
             } else {
                 stack.remove(.game(gameID))
-                stack.openGame(gameID: gameID, using: navigation, service: ogs)
+                stack.openGame(gameID: gameID, using: navigation)
             }
             XCTAssertEqual(loads.started, [gameID, gameID], "\(change): the page loads again")
             let path = stack.path
@@ -1839,7 +1868,7 @@ final class AppRouteTests: XCTestCase {
         let (loading, failed, shown, inASheet, onProfile) = (90_201, 90_202, 90_203, 90_204, 90_205)
         for (stack, gameID) in [(home, loading), (home, failed), (home, shown), (sheet, inASheet), (profile, onProfile)] {
             stack.openProfile(playerID: gameID)
-            stack.openGame(gameID: gameID, using: navigation, service: ogs)
+            stack.openGame(gameID: gameID, using: navigation)
         }
         loads.fail(failed)
         loads.answer(shown, with: NavigationProbe.game(shown))
@@ -2091,10 +2120,9 @@ final class AppRouteTests: XCTestCase {
 
         XCTAssertEqual(opensA.value, 0, "Another window's later tap replaced this one.")
         XCTAssertEqual(windowA.rootView, .about)
-        XCTAssertNil(windowA.pendingGameOpen)
         XCTAssertEqual(opensB.value, 1)
         XCTAssertEqual(windowB.rootView, .publicGames)
-        XCTAssertEqual(windowB.pendingGameOpen?.ogsGameID, 52)
+        XCTAssertEqual(windowB.gameLoading(in: .publicGames), 52)
 
         windowA.replayHeldNavigation()
         windowB.replayHeldNavigation()
@@ -2113,9 +2141,8 @@ final class AppRouteTests: XCTestCase {
         windowA.replayHeldNavigation()
         XCTAssertEqual(opensA.value, 0, "The latest tap's replay leaves the earlier one dropped.")
         XCTAssertEqual(windowA.rootView, .about)
-        XCTAssertNil(windowA.pendingGameOpen)
         XCTAssertEqual(opensB.value, 2)
-        XCTAssertEqual(windowB.pendingGameOpen?.ogsGameID, 54)
+        XCTAssertEqual(windowB.gameLoading(in: .publicGames), 54)
     }
 
     @MainActor
@@ -2132,7 +2159,7 @@ final class AppRouteTests: XCTestCase {
 
         XCTAssertEqual(opens.value, 1, "Only the tap ran.")
         XCTAssertEqual(navigation.rootView, .publicGames)
-        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 61)
+        XCTAssertEqual(navigation.gameLoading(in: .publicGames), 61)
         navigation.replayHeldNavigation()
         XCTAssertEqual(opens.value, 1, "The internal open was dropped, not kept for later.")
 
@@ -2150,7 +2177,7 @@ final class AppRouteTests: XCTestCase {
         coverB.isRaised = false
         windowA.replayHeldNavigation()
         XCTAssertEqual(windowA.rootView, .home)
-        XCTAssertEqual(windowA.pendingGameOpen?.ogsGameID, 64)
+        XCTAssertEqual(windowA.gameLoading(in: .home), 64)
     }
 
     @MainActor
@@ -2171,14 +2198,14 @@ final class AppRouteTests: XCTestCase {
         XCTAssertTrue(navigation.home.showingNewGameView, "New game stays open under the cover.")
         XCTAssertEqual(navigation.main.activity, activity, "So does the Activity list.")
         XCTAssertEqual(navigation.rootView, .publicGames)
-        XCTAssertNil(navigation.pendingGameOpen)
+        XCTAssertEqual(opens.value, 0)
 
         cover.isRaised = false
         navigation.replayHeldNavigation()
         XCTAssertFalse(navigation.home.showingNewGameView)
         XCTAssertNil(navigation.main.activity, "The list closes with the open it waited for.")
         XCTAssertEqual(navigation.rootView, .home)
-        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 71)
+        XCTAssertEqual(navigation.gameLoading(in: .home), 71)
         XCTAssertEqual(opens.value, 1)
         XCTAssertEqual(messages.path.count, 1, "As when unheld, the accept resets nothing else.")
 
@@ -2196,8 +2223,7 @@ final class AppRouteTests: XCTestCase {
         navigation.replayHeldNavigation()
         XCTAssertTrue(navigation.homesGame === game)
         XCTAssertEqual(navigation.rootView, .home)
-        XCTAssertNil(navigation.pendingGameOpen)
-        XCTAssertEqual(opens.value, 1, "Only the window's latest internal open ran: the link's never started.")
+        XCTAssertEqual(opens.value, 2, "Only the window's latest internal open ran: the link's never started.")
         XCTAssertEqual(messages.path, [], "The bar's game sends every other tab back to its root.")
     }
 
@@ -2224,7 +2250,7 @@ final class AppRouteTests: XCTestCase {
         XCTAssertFalse(navigation.home.showingNewGameView, "So does New game.")
         XCTAssertEqual(messages.path, [], "Every stack pops, Messages' own too, so the inbox is on top.")
         XCTAssertEqual(navigation.stack(for: .home).path, [.homeGame])
-        XCTAssertTrue(navigation.homesGame === homeGame, "Home keeps its game, as when a game opens there.")
+        XCTAssertTrue(navigation.homesGame === homeGame, "Home keeps its game.")
         XCTAssertEqual(navigation.stack(for: .publicGames).path, [])
         XCTAssertNil(navigation.publicGamesGame)
         let changed: Set<RootView> = [.home, .publicGames, .privateMessages]
@@ -2259,7 +2285,6 @@ final class AppRouteTests: XCTestCase {
         // The cover rose again before the lowering's next main turn.
         navigation.replayHeldNavigation()
         XCTAssertEqual(opens.value, 0)
-        XCTAssertNil(navigation.pendingGameOpen)
         XCTAssertEqual(navigation.heldTap?.route, tap)
         guard case .route(let internalOpen)? = navigation.heldInternalNavigation else {
             return XCTFail("The internal open stays held.")
@@ -2269,7 +2294,7 @@ final class AppRouteTests: XCTestCase {
         cover.isRaised = false
         navigation.replayHeldNavigation()
         XCTAssertEqual(opens.value, 1)
-        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 81, "The kept tap still wins.")
+        XCTAssertEqual(navigation.gameLoading(in: .publicGames), 81, "The kept tap still wins.")
         XCTAssertNil(navigation.heldTap)
         XCTAssertNil(navigation.heldInternalNavigation)
     }
@@ -2301,14 +2326,12 @@ final class AppRouteTests: XCTestCase {
         windowA.replayHeldNavigation()
         XCTAssertEqual(opensA.value, 0)
         XCTAssertEqual(windowA.rootView, .about)
-        XCTAssertNil(windowA.pendingGameOpen)
 
         // B comes back, and its cover's next lowering replays nothing.
         coverB.isRaised = false
         windowB.replayHeldNavigation()
         XCTAssertEqual(opensB.value, 0)
         XCTAssertEqual(windowB.rootView, .settings)
-        XCTAssertNil(windowB.pendingGameOpen)
     }
 
     @MainActor
@@ -2318,12 +2341,11 @@ final class AppRouteTests: XCTestCase {
         let unheldOpens = countGameOpens(of: unheld)
         XCTAssertTrue(unheld.handle(appURL: try link(.home, game: 91)))
         XCTAssertEqual(unheldOpens.value, 1)
-        let pending = try XCTUnwrap(unheld.pendingGameOpen)
-        XCTAssertEqual(pending.ogsGameID, 91)
+        XCTAssertEqual(unheld.gameLoading(in: .home), 91)
         let unheldPublishes = Count(unheld.objectWillChange)
         unheld.replayHeldNavigation()
         XCTAssertEqual(unheldPublishes.value, 0)
-        XCTAssertEqual(unheld.pendingGameOpen, pending)
+        XCTAssertEqual(unheld.gameLoading(in: .home), 91)
         XCTAssertEqual(unheldOpens.value, 1)
 
         // Nor does a hold whose cover is down hold anything.
@@ -2333,6 +2355,7 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(opens.value, 1)
         navigation.goToActiveGame(game: makeGame(93))
         XCTAssertEqual(navigation.homesGame?.ogsID, 93, "Both ran at once.")
+        XCTAssertEqual(opens.value, 2)
         XCTAssertNil(navigation.heldTap)
         XCTAssertNil(navigation.heldInternalNavigation)
         let publishes = Count(navigation.objectWillChange)
@@ -2340,17 +2363,17 @@ final class AppRouteTests: XCTestCase {
         navigation.replayHeldNavigation()
         XCTAssertEqual(publishes.value, 0)
         XCTAssertEqual(stackChanges.value, 0)
-        XCTAssertEqual(opens.value, 1)
+        XCTAssertEqual(opens.value, 2)
     }
 
     // MARK: The window writes its stacks
 
     /// Each open writes each stack it changes once, in the turn it runs: its
-    /// own tab's, and the others it sends back to their roots. Those are the
-    /// same as before step 1.4: every other tab for a link to a game, a found
-    /// match, the bar's game and All messages, where Home keeps its game;
-    /// every tab for a link with no game; none for an accepted challenge or a
-    /// row. With nothing over the window's screens each runs at once.
+    /// own tab's, and the others it sends back to their roots. Those are every
+    /// other tab for a link to a game, a found match, the bar's game and All
+    /// messages, where Home keeps its game; every tab for a link with no
+    /// game; none for an accepted challenge or a row. With nothing over the
+    /// window's screens each runs at once.
     @MainActor
     func testEveryOpenWritesEachStackOnce() throws {
         let shown: [RootView: [StackRoute]] = [
@@ -2367,15 +2390,15 @@ final class AppRouteTests: XCTestCase {
         let roots: [RootView: [StackRoute]] = [.home: [], .publicGames: [], .privateMessages: [], .profile: []]
         let opens: [(name: String, open: @MainActor (NavigationService) throws -> Void,
                      paths: [RootView: [StackRoute]], homesGame: Int, tab: RootView)] = [
-            ("A link", { XCTAssertTrue($0.handle(appURL: try self.link(.home, game: 43))) }, rootsButHome, 40, .home),
+            ("A link", { XCTAssertTrue($0.handle(appURL: try self.link(.home, game: 43))) }, rootsButHome, 43, .home),
             ("A link to a public game", { XCTAssertTrue($0.handle(appURL: try self.link(.publicGames, game: 48))) },
              [.home: [], .publicGames: [.publicGame], .privateMessages: [], .profile: []], 0, .publicGames),
             ("A link to Home", { XCTAssertTrue($0.handle(appURL: try self.link(.home))) }, roots, 0, .home),
             ("A link to a tab", { XCTAssertTrue($0.handle(appURL: try self.link(.settings))) }, roots, 0, .settings),
-            ("A found match", { $0.handle(route: try self.route(.home, game: 44)) }, rootsButHome, 40, .home),
-            ("An accepted challenge's game", { $0.requestGameOpen(try self.route(.home, game: 45)) }, onlyHome, 40,
+            ("A found match", { $0.handle(route: try self.route(.home, game: 44)) }, rootsButHome, 44, .home),
+            ("An accepted challenge's game", { $0.requestGameOpen(try self.route(.home, game: 45)) }, onlyHome, 45,
              .home),
-            ("A row of the list", { $0.openGame(46) }, onlyHome, 40, .home),
+            ("A row of the list", { $0.openGame(46) }, onlyHome, 46, .home),
             ("The bar's game", { $0.goToActiveGame(game: self.makeGame(47)) }, rootsButHome, 47, .home),
             ("All messages", { $0.openMessagesInbox() }, rootsButHome, 40, .privateMessages),
         ]
@@ -2395,23 +2418,59 @@ final class AppRouteTests: XCTestCase {
                 XCTAssertEqual(path, expected[tab] ?? [], "\(name): \(tab)")
                 XCTAssertEqual(count.value, path == (shown[tab] ?? []) ? 0 : 1, "\(name) writes \(tab)'s stack once at most")
             }
-            XCTAssertEqual(navigation.homesGame?.ogsID ?? 0, homesGame, name)
+            XCTAssertEqual(navigation.stack(for: .home).pages[.homeGame]?.gameID ?? 0, homesGame, name)
             XCTAssertEqual(navigation.rootView, tab, name)
             XCTAssertNil(navigation.heldInternalNavigation, "\(name) is not kept to run again")
         }
     }
 
+    /// The iPad's tab container takes the Activity bar away as soon as the
+    /// chosen tab asks for a game, before that tab comes on screen
+    /// (`IPadTabContainer`). So an open chooses its tab first and writes the
+    /// tab's stack after it, also where the tab was never shown.
+    @MainActor
+    func testAnOpensGameIsReportedOnceItsTabIsChosen() throws {
+        let opens: [(name: String, open: @MainActor (NavigationService) throws -> Void, tab: RootView, route: StackRoute)] = [
+            ("A link", { XCTAssertTrue($0.handle(appURL: try self.link(.home, game: 43))) }, .home, .homeGame),
+            ("A link to a public game", { XCTAssertTrue($0.handle(appURL: try self.link(.publicGames, game: 48))) },
+             .publicGames, .publicGame),
+            ("A found match", { $0.handle(route: try self.route(.home, game: 44)) }, .home, .homeGame),
+            ("An accepted challenge's game", { $0.requestGameOpen(try self.route(.home, game: 45)) }, .home, .homeGame),
+            ("A row of the list", { $0.openGame(46) }, .home, .homeGame),
+            ("The bar's game", { $0.goToActiveGame(game: self.makeGame(47)) }, .home, .homeGame),
+        ]
+        for (name, open, tab, route) in opens {
+            let navigation = NavigationService()
+            navigation.select(.about)
+            var reports: [(tab: RootView, route: StackRoute?, chosen: RootView?)] = []
+            for tab in RootView.allCases {
+                navigation.reportTopRoute(of: tab) { [weak navigation] in reports.append((tab, $0, navigation?.rootView)) }
+            }
+            XCTAssertEqual(reports.map(\.tab), RootView.allCases, "Each tab's route is told at once")
+            XCTAssertTrue(reports.allSatisfy { $0.route == nil }, "Each shows its root")
+            reports = []
+
+            try open(navigation)
+
+            XCTAssertEqual(reports.count, 1, "\(name) is reported once")
+            XCTAssertEqual(reports.first?.tab, tab, name)
+            XCTAssertEqual(reports.first?.route, route, name)
+            XCTAssertEqual(reports.first?.chosen, tab, "\(name): its tab is chosen by then")
+        }
+    }
+
     /// A later open wins over an earlier one at every stage of the earlier:
     /// held under a superchat's cover, waiting for the window to be cleared,
-    /// with its game on its way, and shown. The earlier is a found match's
-    /// game, which has to be fetched; its game, coming after all, changes
+    /// with its page loading, and shown. The earlier is a found match's
+    /// game, which has to be fetched; its game, coming after all, moves
     /// nothing. The later is each kind of open. None is a tap, which would
-    /// win over an internal open held with it.
+    /// win over an internal open held with it. All messages opens in its
+    /// own tab, and Home keeps the earlier's page, which loads on.
     @MainActor
     func testALaterOpenWinsAtEveryStage() throws {
         enum Stage: String, CaseIterable {
             case held = "held under the cover", waiting = "waiting for the window to be cleared",
-                 onItsWay = "with its game on its way", shown = "shown"
+                 loading = "with its page loading", shown = "shown"
         }
         // Each later open: the game it fetches, if any, the tab it ends on,
         // and the game Home shows then.
@@ -2422,13 +2481,15 @@ final class AppRouteTests: XCTestCase {
             ("An accepted challenge's game", { $0.requestGameOpen(try self.route(.home, game: 47)) }, 47, .home,
              { _ in 47 }),
             ("A link to Home", { $0.handle(route: try self.route(.home)) }, nil, .home, { _ in nil }),
-            ("All messages", { $0.openMessagesInbox() }, nil, .privateMessages, { $0 == .shown ? 40 : nil }),
+            ("All messages", { $0.openMessagesInbox() }, nil, .privateMessages,
+             { [.loading, .shown].contains($0) ? 40 : nil }),
         ]
         for stage in Stage.allCases {
             for later in laters {
                 let context = "\(later.name), the earlier \(stage.rawValue)"
-                let cover = Cover(isRaised: stage == .held)
+                let cover = Cover(isRaised: stage == .held), loads = ControlledGameLoads()
                 let navigation = window(store: SuperchatStore(preferences: nil), cover: cover)
+                navigation.gameLoader = loads.loader
                 let covering = Covering()
                 if stage == .waiting {
                     navigation.windowPresentations = covering
@@ -2437,16 +2498,15 @@ final class AppRouteTests: XCTestCase {
                 let home = navigation.stack(for: .home)
 
                 navigation.handle(route: try route(.home, game: 40))
-                let earlier = navigation.pendingGameOpen
                 switch stage {
                 case .held, .waiting:
                     XCTAssertNotNil(navigation.heldInternalNavigation, "\(context): the earlier waits")
                     XCTAssertEqual(navigation.isClearingTheWindow, stage == .waiting, context)
-                    XCTAssertNil(earlier, context)
-                case .onItsWay:
-                    XCTAssertEqual(earlier?.ogsGameID, 40, "\(context): the earlier's game is fetched")
+                    XCTAssertEqual(loads.started, [], context)
+                case .loading:
+                    XCTAssertEqual(navigation.gameLoading(in: .home), 40, "\(context): the earlier's page loads")
                 case .shown:
-                    navigation.finishGameOpen(try XCTUnwrap(earlier, context), with: makeGame(40))
+                    loads.answer(40, with: makeGame(40))
                     XCTAssertEqual(navigation.homesGame?.ogsID, 40, "\(context): the earlier shows")
                 }
 
@@ -2457,26 +2517,22 @@ final class AppRouteTests: XCTestCase {
                     navigation.replayHeldNavigation()
                 case .waiting:
                     covering.goes()
-                case .onItsWay, .shown:
+                case .loading, .shown:
                     break
                 }
                 if let fetches = later.fetches {
-                    let request = try XCTUnwrap(navigation.pendingGameOpen, context)
-                    XCTAssertEqual(request.ogsGameID, fetches, context)
+                    XCTAssertEqual(navigation.gameLoading(in: .home), fetches, context)
                 }
-                let path = home.path, page = home.pages[.homeGame]?.game
-                if let earlier { navigation.finishGameOpen(earlier, with: makeGame(40)) }
+                let path = home.path
+                loads.answer(40, with: makeGame(40))
                 XCTAssertEqual(home.path, path, "\(context): the earlier's game, coming after all, moves nothing")
-                XCTAssertTrue(home.pages[.homeGame]?.game === page, "\(context): and shows nowhere")
-                if let fetches = later.fetches, let request = navigation.pendingGameOpen {
-                    navigation.finishGameOpen(request, with: makeGame(fetches))
-                }
+                if let fetches = later.fetches { loads.answer(fetches, with: makeGame(fetches)) }
 
                 let homesGame = later.homesGame(stage)
                 XCTAssertEqual(navigation.homesGame?.ogsID, homesGame, "\(context): the later open shows")
                 XCTAssertEqual(home.path, homesGame == nil ? [] : [.homeGame], context)
                 XCTAssertEqual(navigation.rootView, later.tab, context)
-                XCTAssertNil(navigation.pendingGameOpen, "\(context): no open is left on its way")
+                XCTAssertNil(navigation.gameLoading(in: .home), "\(context): nothing is left to load")
                 XCTAssertNil(navigation.heldInternalNavigation, context)
                 XCTAssertFalse(navigation.isClearingTheWindow, context)
             }
@@ -2575,9 +2631,9 @@ final class AppRouteTests: XCTestCase {
     /// The control of Home's game switches it in place: only the page of
     /// Home's route changes, with a new ticket, and keeps its picker flag;
     /// the path is never written, so nothing is pushed or popped. Where
-    /// Home's route is not on top, the switch changes nothing and ends no
-    /// open: neither one on its way to Home nor one that waits for the
-    /// window to be cleared.
+    /// Home's route is not on top, the switch changes nothing: neither a
+    /// page there that loads nor an open that waits for the window to be
+    /// cleared.
     @MainActor
     func testInPlaceSwitchReplacesHomesPageOnly() throws {
         let navigation = NavigationService()
@@ -2600,9 +2656,8 @@ final class AppRouteTests: XCTestCase {
         home.openProfile(playerID: 7)
         let pushes = paths.value
         navigation.switchHomesGame(to: makeGame(42))
-        XCTAssertTrue(navigation.homesGame === next, "Under a profile nothing changes")
+        XCTAssertEqual(navigation.gameLoading(in: .home), 99, "Under a profile Home's page loads on")
         XCTAssertEqual(paths.value, pushes, "Only the profile's push")
-        XCTAssertEqual(navigation.pendingGameOpen?.ogsGameID, 99, "The open on its way to Home stays")
 
         let (covered, covering) = coveredWindow()
         showHomesGame(40, in: covered)
@@ -2610,9 +2665,9 @@ final class AppRouteTests: XCTestCase {
         covered.requestGameOpen(try route(.home, game: 98))
         XCTAssertNotNil(covered.heldInternalNavigation, "The open waits for the window to be cleared")
         covered.switchHomesGame(to: makeGame(43))
-        covering.goes()
-        XCTAssertEqual(covered.pendingGameOpen?.ogsGameID, 98, "The open that waited runs")
         XCTAssertEqual(covered.homesGame?.ogsID, 40)
+        covering.goes()
+        XCTAssertEqual(covered.gameLoading(in: .home), 98, "The open that waited runs")
     }
 
     /// Whether Home's game or Game history covers Home's list, for the
