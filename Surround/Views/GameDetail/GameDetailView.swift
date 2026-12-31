@@ -1517,28 +1517,7 @@ private struct GameDetailWindowGeometryReader: UIViewControllerRepresentable {
             view = geometryView
         }
 
-        #if targetEnvironment(macCatalyst)
-        // Raising the minimum width for a second panel can make an automatic
-        // bar switch to iPad controls below the title bar. Keep the clocks
-        // in the Mac toolbar while this game owns the navigation stack.
-        private weak var gameBar: UINavigationBar?
-
-        override func viewWillAppear(_ animated: Bool) {
-            super.viewWillAppear(animated)
-            guard let bar = navigationController?.navigationBar,
-                  bar.preferredBehavioralStyle == .automatic else { return }
-            gameBar = bar
-            bar.preferredBehavioralStyle = .mac
-        }
-
-        override func viewWillDisappear(_ animated: Bool) {
-            if let gameBar, gameBar.preferredBehavioralStyle == .mac {
-                gameBar.preferredBehavioralStyle = .automatic
-            }
-            gameBar = nil
-            super.viewWillDisappear(animated)
-        }
-        #else
+        #if !targetEnvironment(macCatalyst)
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
             removeHostKeyboardRegion()

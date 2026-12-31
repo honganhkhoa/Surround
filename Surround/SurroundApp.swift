@@ -224,6 +224,9 @@ private struct CatalystMainWindow: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.catalystGameWindow, gameWindow)
+            // Keep the navigation stack inside the current window until
+            // Catalyst has applied the larger minimum for both panels.
+            .containerRelativeFrame(.horizontal)
             .frame(
                 minWidth: gameWindow.minimumWidth,
                 idealWidth: max(gameWindow.minimumWidth, idealWidth),
