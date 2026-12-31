@@ -361,17 +361,23 @@ class SurroundService: NSObject, ObservableObject {
         return productionPush(mac: entitlement("com.apple.developer.aps-environment"),
                               iOS: entitlement("aps-environment"))
         #else
-        if let provisionPath = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision") {
-            if let provisionData = try? Data(contentsOf: URL(fileURLWithPath: provisionPath)) {
-                if let provisionString = String(data: provisionData, encoding: .ascii) {
-                    let noBlankProvisionString = provisionString.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\t", with: "")
-//                    print(noBlankProvisionString)
-                    return !noBlankProvisionString.contains("<key>aps-environment</key><string>development</string>")
-                }
-            }
+        // An App Store or TestFlight build has no embedded profile.
+        guard let profileURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let profile = try? Data(contentsOf: profileURL) else {
+            return true
         }
-        return true
+        return !isForSandboxPushService(profile: profile)
         #endif
+    }
+
+    /// Whether a build signed with this provisioning profile gets its push
+    /// tokens from Apple's sandbox, as one that Xcode installs does.
+    static func isForSandboxPushService(profile: Data) -> Bool {
+        // The profile is a property list inside a binary signature. Latin-1 can
+        // read any byte. ASCII can't: since iOS 18 it gives no text at all.
+        guard let text = String(data: profile, encoding: .isoLatin1) else { return false }
+        return text.filter { !$0.isWhitespace }
+            .contains("<key>aps-environment</key><string>development</string>")
     }
     
     func deviceModelIdentifier() -> String {
