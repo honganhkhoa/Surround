@@ -17,11 +17,17 @@ enum GameWindowID: Codable, Hashable {
 }
 
 extension AppRoute {
-    /// The notification service and APNs sender both carry a numeric OGS ID.
     init?(notification: [AnyHashable: Any]) {
         guard let name = notification["rootView"] as? String,
-              let root = RootView(rawValue: name),
-              let number = notification["ogsGameId"] as? NSNumber,
+              let root = RootView(rawValue: name) else { return nil }
+        // A received challenge has no game yet. Only that specific push
+        // may open Home without a numeric game ID.
+        if notification["notificationCategory"] as? String == SettingKey<Bool>.notificationOnChallengeReceived.mainName {
+            guard root == .home, notification["ogsGameId"] == nil else { return nil }
+            self.init(rootView: .home)
+            return
+        }
+        guard let number = notification["ogsGameId"] as? NSNumber,
               CFGetTypeID(number) != CFBooleanGetTypeID(),
               let id = number as? Int else { return nil }
         self.init(rootView: root, ogsGameID: id)

@@ -26,6 +26,7 @@ final class LiveAccount {
     }
 
     func update(window: UUID, phase: ScenePhase?) {
+        let wasActive = session.hasActiveWindow
         switch session.update(window: window, phase: phase) {
         case .foreground(let firstLaunch):
             if !firstLaunch { session.ogs.refreshVisiblePublicGames() }
@@ -33,7 +34,39 @@ final class LiveAccount {
         case .background:
             enterBackground()
         case nil:
-            break
+            if !wasActive, session.hasActiveWindow { resumeVisibleAccount() }
+        }
+    }
+
+    /// A click can arrive without any background transition. A cold launch
+    /// gets its fresh overview from enterForeground instead.
+    func openedNotification() {
+        guard foreground != nil else { return }
+        session.ogs.refreshAfterNotification()
+    }
+
+    private func resumeVisibleAccount() {
+        SurroundService.shared.retryPendingPushUpdates()
+        let ogs = session.ogs
+        guard let visit = foreground, ogs.isLoggedIn, userDefaults[.notificationEnabled] == true else { return }
+        // A badge-only push leaves no item in Notification Center. A simple
+        // window handoff needs no new socket or network overview.
+        ogs.reapplyKnownBadge()
+        let generation = ogs.authenticationGeneration
+        let revision = ogs.appliedOverviewCount
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { [weak self] notifications in
+            let ids = notifications.compactMap { notification -> String? in
+                let request = notification.request
+                return AppRoute(notification: request.content.userInfo) == nil ? nil : request.identifier
+            }
+            guard !ids.isEmpty else { return }
+            DispatchQueue.main.async {
+                guard let self, self.foreground == visit, self.session.hasActiveWindow,
+                      ogs.authenticationGeneration == generation else { return }
+                center.removeDeliveredNotifications(withIdentifiers: ids)
+                if ogs.appliedOverviewCount == revision { ogs.refreshAfterNotification() }
+            }
         }
     }
 

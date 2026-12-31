@@ -106,6 +106,24 @@ final class AccountSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testAccountFocusReturnsWithoutAnotherForegroundTransition() {
+        let session = makeSession()
+        let first = UUID(), second = UUID()
+        XCTAssertEqual(session.update(window: first, phase: .active), .foreground(firstLaunch: true))
+        XCTAssertTrue(session.hasActiveWindow)
+        XCTAssertNil(session.update(window: second, phase: .active))
+        XCTAssertNil(session.update(window: first, phase: .inactive))
+        XCTAssertTrue(session.hasActiveWindow)
+        XCTAssertNil(session.update(window: second, phase: .inactive))
+        XCTAssertFalse(session.hasActiveWindow)
+        XCTAssertNil(session.update(window: first, phase: .active))
+        XCTAssertTrue(session.hasActiveWindow)
+        XCTAssertNil(session.update(window: first, phase: nil))
+        XCTAssertFalse(session.hasActiveWindow)
+        XCTAssertEqual(session.update(window: second, phase: .background), .background)
+    }
+
+    @MainActor
     func testDisconnectWithoutBackgroundAndDuplicateTeardown() {
         let session = makeSession()
         let a = UUID(), b = UUID()
@@ -208,7 +226,13 @@ final class AccountSessionTests: XCTestCase {
         func notice(_ window: NavigationService.WindowRole?, enabled: Bool = true) -> MacGameNotice {
             .init(route: turn, focusedWindow: window, notificationsEnabled: enabled)
         }
-        XCTAssertEqual(notice(nil), .quiet)
+        XCTAssertEqual(notice(nil), .quiet, "A visible window may still be attaching")
+        XCTAssertEqual(MacGameNotice(route: turn, focusedWindow: nil, notificationsEnabled: true,
+                                     hasVisibleScene: false), .banner)
+        XCTAssertEqual(MacGameNotice(route: turn, focusedWindow: nil, notificationsEnabled: false,
+                                     hasVisibleScene: false), .quiet)
+        XCTAssertEqual(MacGameNotice(route: nil, focusedWindow: nil, notificationsEnabled: true,
+                                     hasVisibleScene: false), .quiet)
         XCTAssertEqual(notice(.main), .quiet)
         XCTAssertEqual(notice(.game(.game(123))), .quiet)
         XCTAssertEqual(notice(.game(.game(124))), .banner)
@@ -217,6 +241,12 @@ final class AccountSessionTests: XCTestCase {
         XCTAssertEqual(notice(.settings), .banner)
         XCTAssertEqual(notice(.settings, enabled: false), .quiet)
         XCTAssertEqual(MacGameNotice(route: nil, focusedWindow: .settings, notificationsEnabled: true), .quiet)
+
+        let challenge = AppRoute(notification: ["rootView": "home", "notificationCategory": "onChallengeReceived"])
+        XCTAssertEqual(MacGameNotice(route: challenge, focusedWindow: .main, notificationsEnabled: true), .quiet)
+        XCTAssertEqual(MacGameNotice(route: challenge, focusedWindow: .game(.game(123)), notificationsEnabled: true), .banner)
+        XCTAssertEqual(MacGameNotice(route: challenge, focusedWindow: .settings, notificationsEnabled: true), .banner)
+        XCTAssertEqual(MacGameNotice(route: challenge, focusedWindow: .settings, notificationsEnabled: false), .quiet)
     }
 
     @MainActor

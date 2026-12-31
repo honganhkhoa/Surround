@@ -3395,6 +3395,7 @@ final class OGSServiceEventTests: XCTestCase {
         // Let the one-second sorting batch run with the overview still outstanding.
         await fulfillment(of: [beforeOverview], timeout: 1.5)
         waiting = false
+        service.reapplyKnownBadge()
         XCTAssertTrue(badges.isEmpty)
         service.processOverview(overview: ["active_games": [[String: Any]]()])
         XCTAssertEqual(badges, [0], "An empty response clears the badge.")
@@ -3418,8 +3419,10 @@ final class OGSServiceEventTests: XCTestCase {
         service.processOverview(overview: mixed)
         service.processOverview(overview: ["active_games": [live, theirs]])
         service.processOverview(overview: mixed)
+        service.reapplyKnownBadge()
         service.logout()
-        XCTAssertEqual(badges, [1, 1, 0, 1, 0])
+        service.reapplyKnownBadge()
+        XCTAssertEqual(badges, [1, 1, 0, 1, 1, 0])
     }
 
     func testApplicationBadgeUsesScoreAcceptanceEvenWhenTheClockPointsElsewhere() throws {

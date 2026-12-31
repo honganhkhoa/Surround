@@ -127,6 +127,29 @@ final class AppWindowCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testChallengeNotificationOpensHomeWithoutInventingAGame() throws {
+        let payload: [String: Any] = ["rootView": "home", "notificationCategory": "onChallengeReceived"]
+        let route = try XCTUnwrap(AppRoute(notification: payload))
+        XCTAssertEqual(route, AppRoute(rootView: .home))
+        for change in [["rootView": "profile"], ["notificationCategory": "onYourTurn"],
+                       ["ogsGameId": "9"], ["ogsGameId": 9], ["ogsGameId": NSNull()]] as [[String: Any]] {
+            XCTAssertNil(AppRoute(notification: payload.merging(change) { _, new in new }))
+        }
+
+        let windows = AppWindowCoordinator(focus: .init())
+        windows.open(route)
+        XCTAssertEqual(windows.waiting, route)
+        let main = NavigationService()
+        main.select(.publicGames)
+        windows.connect(main, owner: UUID()) {}
+        windows.deliverWaitingRoute()
+        XCTAssertTrue(main.hasReceivedExternalRoute)
+        XCTAssertEqual(main.rootView, .home)
+        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertNil(windows.waiting)
+    }
+
+    @MainActor
     func testOnlyTheLatestColdTapReachesTheFirstMainWindow() throws {
         var requests = 0
         let windows = AppWindowCoordinator(focus: .init()) { _ in requests += 1 }

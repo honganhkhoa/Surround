@@ -544,8 +544,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         let route = AppRoute(notification: notification.request.content.userInfo)
         DispatchQueue.main.async {
             let navigation = AppWindowCoordinator.shared.frontmostNavigation
+            let visible = UIApplication.shared.connectedScenes.contains {
+                $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive
+            }
             let notice = MacGameNotice(route: route, focusedWindow: navigation?.windowRole,
-                                       notificationsEnabled: userDefaults[.notificationEnabled] == true)
+                                       notificationsEnabled: userDefaults[.notificationEnabled] == true,
+                                       hasVisibleScene: visible)
             #if SURROUND_MAC_PUSH_TEST && MAIN_APP
             MacPushTest.report(notice == .banner ? "banner" : "quiet", number: route?.ogsGameID)
             #endif
@@ -569,6 +573,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         }
         DispatchQueue.main.async {
             AppWindowCoordinator.shared.open(route)
+            LiveAccount.shared.openedNotification()
             #if SURROUND_MAC_PUSH_TEST && MAIN_APP
             MacPushTest.report("opened", number: route.ogsGameID)
             #endif

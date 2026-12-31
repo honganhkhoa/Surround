@@ -38,6 +38,8 @@ final class AccountSession {
     }
 
     private var foregroundWindows: Set<UUID> = []
+    private var activeWindows: Set<UUID> = []
+    var hasActiveWindow: Bool { !activeWindows.isEmpty }
     private var hasLaunched = false
     private var isForeground = false
 
@@ -46,6 +48,8 @@ final class AccountSession {
     /// wind it down when the last visible scene leaves. A disconnected
     /// scene can leave without passing through the background.
     func update(window: UUID, phase: ScenePhase?) -> Change? {
+        if phase == .active { activeWindows.insert(window) }
+        else { activeWindows.remove(window) }
         if phase == .active || phase == .inactive {
             foregroundWindows.insert(window)
         } else {
@@ -71,15 +75,22 @@ enum MacGameNotice: Equatable {
     case quiet
     case banner
 
-    init(route: AppRoute?, focusedWindow: NavigationService.WindowRole?, notificationsEnabled: Bool) {
-        guard notificationsEnabled, let gameID = route?.ogsGameID, let focusedWindow else {
+    init(route: AppRoute?, focusedWindow: NavigationService.WindowRole?, notificationsEnabled: Bool,
+         hasVisibleScene: Bool = true) {
+        // A foreground app can have no open windows. A visible scene that
+        // is still attaching, in contrast, may already show this turn.
+        if focusedWindow == nil, !hasVisibleScene, notificationsEnabled, route != nil {
+            self = .banner
+            return
+        }
+        guard notificationsEnabled, let route, let focusedWindow else {
             self = .quiet
             return
         }
         switch focusedWindow {
         case .main: self = .quiet
         case .settings: self = .banner
-        case .game(let current): self = current == .game(gameID) ? .quiet : .banner
+        case .game(let current): self = route.ogsGameID.map(GameWindowID.game) == current ? .quiet : .banner
         }
     }
 }

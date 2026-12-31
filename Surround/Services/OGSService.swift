@@ -1181,6 +1181,19 @@ class OGSService: ObservableObject {
     private let usesSurroundOverviewService: Bool
     private let enablesAppSideEffects: Bool
     private let setApplicationBadge: (Int) -> Void
+    private var badgePlayerID: Int?
+
+    /// An inactive scene can return without loading an overview. Do not
+    /// replace a restored Dock badge with a launch-time placeholder zero.
+    func reapplyKnownBadge() {
+        guard let player = user?.id, player == badgePlayerID else { return }
+        setApplicationBadge(sortedActiveCorrespondenceGamesOnUserTurn.count)
+    }
+
+    func refreshAfterNotification() {
+        guard isLoggedIn, overviewRequestID == nil else { return }
+        loadOverview(allowsCache: false)
+    }
     private let startsTimers: Bool
 
     private let ogsWebsocket: OGSWebsocketProtocol
@@ -1793,6 +1806,7 @@ class OGSService: ObservableObject {
         
         // A push can change the Dock or Home Screen between refreshes,
         // even when our own count hasn't changed. Reapply it each time.
+        badgePlayerID = user?.id
         setApplicationBadge(sortedActiveCorrespondenceGamesOnUserTurn.count)
     }
     
@@ -2750,6 +2764,7 @@ class OGSService: ObservableObject {
                 invalidateAllGameConnections()
                 activeGames.removeAll()
                 sortActiveGames(activeGames: activeGames.values)
+                badgePlayerID = nil
                 #if MAIN_APP || TESTING
                 // The socket no longer speaks for the previous account, so its
                 // wait can't show that a superchat ended. Ended before the
