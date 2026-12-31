@@ -1970,6 +1970,27 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         element(id.screenHome, in: app)
     }
 
+    func testIPadNewWindowRestoresTheHostedGameAndItsAnalysisPanel() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.homeStatesLaunchArgument, Contract.replayMainWindowLaunchArgument,
+        ], language: "en")
+        tap(id.homeGame(Contract.fixtureGameID), in: app)
+        element(id.gameBoard, in: app)
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        let games = app.windows.containing(.any, identifier: id.gameDetail(Contract.fixtureGameID))
+        let studies = games.containing(.any, identifier: id.gameAnalyzeControlBar)
+        let before = studies.count
+        XCTAssertGreaterThan(before, 0)
+        app.typeKey("n", modifierFlags: [.command, .shift])
+        XCTAssertTrue(pollUntil(timeout: 12) { games.count > before }, "New Window restores the selected game.")
+        XCTAssertTrue(pollUntil(timeout: 6) { studies.count > before }, "Its hosted tab restores Analysis too.")
+        keepScreenshot("iPad restored game with Analysis", in: app)
+    }
+
     func testIPadGameShortcutsEnterAndLeaveZenInTheSelectedTab() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")
         typealias Contract = SurroundUITestContract

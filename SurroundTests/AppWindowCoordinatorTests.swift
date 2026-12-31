@@ -1081,6 +1081,26 @@ final class AppWindowCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testColdRouteCompletionReleasesOtherWindowsToRestoreTheirOwnBookmarks() throws {
+        let windows = AppWindowCoordinator(focus: .init())
+        let first = NavigationService(), second = NavigationService()
+        let saved = MainWindowBookmark(root: .home, accountID: 5, gameID: 24)
+        windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 42)))
+        var ready: [Bool] = []
+        let subscription = windows.$waiting.map { $0 == nil }.removeDuplicates().sink { ready.append($0) }
+        windows.connect(first, owner: UUID()) { XCTFail("The most recent main should receive the route") }
+        windows.connect(second, owner: UUID()) {}
+        XCTAssertEqual(ready, [false])
+        windows.deliverWaitingRoute()
+        XCTAssertEqual(ready, [false, true])
+        XCTAssertTrue(first.restoreMainWindow(saved, account: 5, hasWaitingRoute: windows.waiting != nil))
+        XCTAssertFalse(second.restoreMainWindow(saved, account: 5, hasWaitingRoute: windows.waiting != nil))
+        XCTAssertEqual(first.pendingGameOpen?.ogsGameID, 24)
+        XCTAssertEqual(second.pendingGameOpen?.ogsGameID, 42)
+        subscription.cancel()
+    }
+
+    @MainActor
     func testNoBookmarkCanOverruleAnIncomingRequestOrANewerPick() throws {
         let bookmark = MainWindowBookmark(root: .home, accountID: 1, gameID: 5)
         let main = NavigationService()

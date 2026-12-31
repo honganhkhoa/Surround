@@ -34,6 +34,7 @@ final class CommandWindow {
 /// open cannot be displaced by its launch state.
 private struct MainWindowRestoration: ViewModifier {
     @ObservedObject var stack: StackRouter
+    @ObservedObject var coordinator: AppWindowCoordinator
     @EnvironmentObject private var nav: NavigationService
     @EnvironmentObject private var ogs: OGSService
     @Environment(\.surroundAllowsRemoteActivity) private var live
@@ -107,11 +108,12 @@ private struct MainWindowRestoration: ViewModifier {
     }
 
     private func restore() {
-        guard !checkedLaunch else { return }
+        // During a cold open the intended window may still be attaching.
+        // Don't overwrite another window's bookmark with its initial Home.
+        guard !checkedLaunch, coordinator.waiting == nil else { return }
         checkedLaunch = true
         if let saved, let bookmark = try? JSONDecoder().decode(MainWindowBookmark.self, from: saved),
-           nav.restoreMainWindow(bookmark, account: ogs.user?.id,
-                                 hasWaitingRoute: AppWindowCoordinator.shared.waiting != nil) {
+           nav.restoreMainWindow(bookmark, account: ogs.user?.id, hasWaitingRoute: false) {
             last = bookmark
             if bookmark.gameID != nil { restoring = bookmark }
         } else if let current {
@@ -128,7 +130,7 @@ private struct MainWindowRestoration: ViewModifier {
                     restoring = nil
                     record(current, mode: mode)
                 })
-                .onAppear(perform: restore)
+                .onChange(of: coordinator.waiting == nil, initial: true) { _, _ in restore() }
                 .onChange(of: current) { _, location in
                     guard checkedLaunch, let location else { return }
                     if restoring?.gameID != location.gameID || restoring?.root != location.root { restoring = nil }
@@ -293,7 +295,7 @@ struct WindowCommandHost: ViewModifier {
     func body(content: Content) -> some View {
         if Self.isSupported {
             content
-                .modifier(MainWindowRestoration(stack: stack))
+                .modifier(MainWindowRestoration(stack: stack, coordinator: coordinator))
                 .modifier(GameLinkReceiver(window: window, presenter: window.gameLinks, stack: stack))
                 .environment(\.attachedGameWindows, coordinator.attachedGames)
                 .background { CommandWindowReader(target: window).frame(width: 0, height: 0) }

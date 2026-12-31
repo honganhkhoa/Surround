@@ -87,8 +87,17 @@ struct GameDetailView: View {
     @State var interaction = GameDetailInteraction.forGame()
     @State var hasRestoredChatPanel = false
     @Environment(\.saveGameWindowMode) private var saveWindowMode
-    private var windowMode: GameWindowMode {
-        GameWindowMode(chat: interaction.isChatVisible, analysis: interaction.isAnalyzing, zen: zenMode)
+    // Switching between two correspondence games can keep every panel
+    // unchanged. The bookmark still needs the layout of the second game.
+    private struct WindowDisplay: Equatable {
+        let gameID: Int
+        let mode: GameWindowMode
+    }
+
+    private var windowDisplay: WindowDisplay? {
+        guard saveWindowMode != nil, let id = currentGame?.ogsID else { return nil }
+        let mode = GameWindowMode(chat: interaction.isChatVisible, analysis: interaction.isAnalyzing, zen: zenMode)
+        return WindowDisplay(gameID: id, mode: mode)
     }
     @AppStorage(SettingKey<Bool>.regularGameChatVisible.name, store: userDefaults)
     private var regularGameChatVisible = SettingKey<Bool>.regularGameChatVisible.defaultValue
@@ -1047,8 +1056,8 @@ struct GameDetailView: View {
             contentWidth = width
             restoreChatPanelIfNeeded(contentWidth: width)
         }
-        .onChange(of: windowMode, initial: true) { _, mode in
-            if let id = currentGame?.ogsID { saveWindowMode?(id, mode) }
+        .onChange(of: windowDisplay, initial: true) { _, display in
+            if let display { saveWindowMode?(display.gameID, display.mode) }
         }
         .onChange(of: interaction) { oldValue, newValue in
             guard hasRestoredChatPanel, !compactLayout,

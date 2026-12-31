@@ -88,7 +88,7 @@ final class AppWindowCoordinator: ObservableObject {
         var handoff: GameWindowRequest?
     }
     private var openings: [GameWindowID: Launch] = [:]
-    private(set) var waiting: AppRoute?
+    @Published private(set) var waiting: AppRoute?
     @Published private(set) var attachedGames: [UUID: GameWindowID] = [:]
 
     /// A scene's SwiftUI content and its UIKit window can arrive in
@@ -269,7 +269,7 @@ final class AppWindowCoordinator: ObservableObject {
     }
 
     func open(_ route: AppRoute, from source: NavigationService? = nil) {
-        waiting = nil
+        if waiting != nil { waiting = nil }
         if let id = route.ogsGameID {
             if focusGame(.game(id)) { return }
             // A tap can arrive between Open in New Window and the first
