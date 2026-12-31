@@ -166,6 +166,12 @@ func awaitMessagesSearchUITestRelease() async throws {
     try await MessagesLoadingUITestSearchGate.shared.waitForRelease()
 }
 
+/// Every held player search answers, as with the row's Search button.
+@MainActor
+func answerHeldPlayerSearchesForUITests() {
+    MessagesLoadingUITestSearchGate.shared.release()
+}
+
 private struct MessagesLoadingUITestModifier: ViewModifier {
     @EnvironmentObject private var ogs: OGSService
     @ObservedObject private var gate = MessagesLoadingUITestSearchGate.shared
@@ -2131,7 +2137,8 @@ extension OGSService {
             state.blockedPlayers = SurroundUITestContract.blockedPlayerIDs.map {
                 OGSBlockedPlayer(playerID: $0, blockChat: true, blockGames: true)
             }
-            // Captures keep their own data: no Activity state, superchat or Debug commands.
+            // Captures keep their own data: no Activity state or superchat, and
+            // no Debug commands, unless player searches are held (below).
             let isCapture = SurroundUITestContract.isCapturingAppStoreScreenshots
                 || SurroundUITestContract.isCapturingCompatibilityScreenshots
             let startsOffline = !isCapture
@@ -2157,6 +2164,8 @@ extension OGSService {
                 // superchat store, and hears the Debug superchat commands.
                 service.superchatStore = .shared
                 SuperchatDebugCommands.register(service)
+            } else if SurroundUITestContract.includesMessagesLoading {
+                SuperchatDebugCommands.startListening()
             }
             if SurroundUITestContract.ticksFixtureClocks {
                 FixtureClockTicker.start(Array(state.activeGames.values) + Array(state.publicGames.values))

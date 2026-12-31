@@ -1475,11 +1475,7 @@ private struct GameDetailWindowGeometryReader: UIViewControllerRepresentable {
         /// view it hosts. Its other regions are kept, and Game Detail hosted
         /// any other way is left alone.
         private func removeHostKeyboardRegion() {
-            var ancestor = parent
-            while let controller = ancestor, !(controller is any SafeAreaRegionsHost) {
-                ancestor = controller.parent
-            }
-            guard let host = ancestor as? any SafeAreaRegionsHost,
+            guard let host = enclosingSwiftUIHost,
                   host.parent is UINavigationController,
                   host.safeAreaRegions.contains(.keyboard) else { return }
             host.safeAreaRegions.remove(.keyboard)
@@ -1546,11 +1542,22 @@ private struct GameDetailWindowGeometryReader: UIViewControllerRepresentable {
 /// A UIHostingController, whatever view it hosts: SwiftUI hosts each level of
 /// a navigation stack in a private subclass.
 @MainActor
-private protocol SafeAreaRegionsHost: UIViewController {
+protocol SafeAreaRegionsHost: UIViewController {
     var safeAreaRegions: SafeAreaRegions { get set }
 }
 
 extension UIHostingController: SafeAreaRegionsHost {}
+
+extension UIViewController {
+    /// The closest SwiftUI host above this controller.
+    var enclosingSwiftUIHost: (any SafeAreaRegionsHost)? {
+        var ancestor = parent
+        while let controller = ancestor, !(controller is any SafeAreaRegionsHost) {
+            ancestor = controller.parent
+        }
+        return ancestor as? any SafeAreaRegionsHost
+    }
+}
 #endif
 
 private struct CompactGameModesInToolbarKey: EnvironmentKey {

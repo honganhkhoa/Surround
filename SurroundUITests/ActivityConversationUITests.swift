@@ -7,9 +7,10 @@
 //  section's row on an iPad with its sidebar shown, opens the list, and a
 //  conversation read there leaves the count; a draft typed in the list is
 //  Messages' draft too. Messages' own conversations show the live game that
-//  needs you in their top bar, and go offline with their window. Offline UI
-//  tests can't send, so a reply is checked up to Send. CI runs the class
-//  with the list's journeys, in its Activity phase.
+//  needs you in their top bar, and go offline with their window. An iPad's
+//  sidebar comes back after a game that a link opens while a reply is typed.
+//  Offline UI tests can't send, so a reply is checked up to Send. CI runs
+//  the class with the list's journeys, in its Activity phase.
 //
 
 import XCTest
@@ -327,6 +328,40 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
         }
         assertComposerLine(in: app)
         keepScreenshot("An offline pushed conversation's status line above the composer", in: app)
+        #endif
+    }
+
+    /// An iPad's open sidebar comes back after a game, also after one that a
+    /// link opens while a reply is typed in Messages. On iPadOS 27.2 the
+    /// window's SwiftUI host took the keyboard's height from the tab
+    /// container for a moment as the keyboard left. The app noted that size
+    /// as the one with the sidebar beside content, and left the sidebar
+    /// closed in the window's own size.
+    func testTheSidebarComesBackAfterALinksGameOverATypedReply() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("The Mac sidebar is always shown.")
+        #else
+        try XCTSkipIf(isPhone, "The iPad tab sidebar only.")
+        let app = launch(.several)
+        let gameID = SurroundUITestContract.fixtureGameID
+        showIPadSidebar(true, in: app)
+        openConversation(tenukiTomID, in: app)
+        let field = element(ID.privateMessageComposer, in: app, matching: .textField)
+        focusReplyField(field, in: app)
+        field.typeText("Good")
+        // The fault was seen there with a docked keyboard only.
+        if #available(iOS 27.0, *) {
+            XCTAssertTrue(pollUntil(timeout: 10) { self.dockedKeyboardFrame(in: app) != nil },
+                          "The journey needs a docked software keyboard: disconnect the simulator's hardware keyboard")
+        }
+
+        XCUIDevice.shared.system.open(URL(string: "surround://home/\(gameID)")!)
+        element(ID.gameDetail(gameID), in: app)
+        XCTAssertTrue(pollUntil(timeout: stateSettleTimeout) { !self.iPadSidebarIsShown(in: app) },
+                      "The game has the window for itself")
+        backToHome(in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { self.iPadSidebarIsShown(in: app) },
+                      "Leaving the game brings the sidebar back")
         #endif
     }
 

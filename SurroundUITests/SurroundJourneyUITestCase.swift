@@ -152,8 +152,9 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
 
     /// Posts a Debug connection command the same way: every offline
     /// window's socket goes down, as a lost connection takes it, or comes
-    /// back, or an outage's 30 s, which a journey's launch holds, pass at
-    /// once. Pass them once the outage shows.
+    /// back; an outage's 30 s, which a journey's launch holds, pass at once
+    /// (pass them once the outage shows); or every player search that a
+    /// launch argument holds back answers.
     func post(_ command: SurroundUITestContract.ConnectionCommand) {
         CFNotificationCenterPostNotification(
             CFNotificationCenterGetDarwinNotifyCenter(),
@@ -409,6 +410,33 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     func listedSnapshot(of element: XCUIElement) -> XCUIElementSnapshot? {
         guard element.exists else { return nil }
         return try? element.snapshot()
+    }
+
+    /// Whether a docked software keyboard shows, from one snapshot of it:
+    /// more than 100 pt across its shorter side, which the shortcuts bar a
+    /// connected hardware keyboard leaves isn't. A keyboard that leaves as it
+    /// is read, after Cancel, reads as none. A snapshot gives the keyboard's
+    /// frame in its own window's coordinates, turned with a phone in
+    /// landscape, so only its size is read.
+    func showsDockedKeyboard(in app: XCUIApplication) -> Bool {
+        guard let size = listedSnapshot(of: app.keyboards.firstMatch)?.frame.size else { return false }
+        return min(size.width, size.height) > 100
+    }
+
+    /// The docked software keyboard's frame: taller than 100 pt, across most
+    /// of the window, along its bottom edge. XCTest reports the key grid,
+    /// without the home indicator's and dictation's strip on modern phones.
+    /// Nil for none, and for the shortcuts bar alone that a connected
+    /// hardware keyboard leaves. Read while the keyboard rises or stays,
+    /// once a snapshot has found it docked.
+    func dockedKeyboardFrame(in app: XCUIApplication) -> CGRect? {
+        guard showsDockedKeyboard(in: app) else { return nil }
+        let frame = app.keyboards.firstMatch.frame
+        let window = windowFrame(in: app)
+        guard frame.height > 100, frame.minX >= window.minX - 1, frame.maxX <= window.maxX + 1,
+              frame.width >= window.width * 0.6, window.maxY - frame.maxY >= -1,
+              window.maxY - frame.maxY <= 100 else { return nil }
+        return frame
     }
 
     @discardableResult

@@ -1156,6 +1156,20 @@ private final class IPadTabBarController: UITabBarController {
     /// `isTransitioningSize`.
     private var sizeTransitions = 0
 
+    /// The window's SwiftUI host, above this container, tracks no keyboard.
+    /// Each tab's own host keeps its screens clear of one, and so does each
+    /// sheet's and popover's. Beside the tabs the window's host holds only the
+    /// place that Activity's popover points at. On iPadOS 27.2, as the
+    /// keyboard left, it laid this container out without the keyboard's height
+    /// for a moment, though the container ignores the safe area. The app noted
+    /// that size as the one with the sidebar beside content, so the sidebar
+    /// stayed closed after a game that a link had opened. A page that comes
+    /// together with its tab would also slide in squeezed to that height.
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        enclosingSwiftUIHost?.safeAreaRegions.remove(.keyboard)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (controller: IPadTabBarController, _: UITraitCollection) in

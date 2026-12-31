@@ -426,6 +426,11 @@ enum SurroundUITestContract {
         /// "Reconnecting…" says "Can't reach OGS". One begun afterwards, by a
         /// Retry too, is held again. Without the argument it does nothing.
         case passUnreachableDelay = "com.honganhkhoa.Surround.debug.connection.pass-unreachable-delay"
+        /// With `messagesLoadingLaunchArgument`: every held player search
+        /// answers, as with the Search button of that fixture's row, which
+        /// lies at the window's bottom, under a docked keyboard. A search
+        /// begun afterwards is held again.
+        case answerPlayerSearches = "com.honganhkhoa.Surround.debug.connection.answer-player-searches"
     }
     /// Ticks every fixture game's clock each second, as OGSService's timer
     /// does for connected games, so performance runs see live clocks. With

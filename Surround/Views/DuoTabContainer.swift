@@ -1008,6 +1008,13 @@ private final class DuoTabBarController: UITabBarController {
     /// A size class or the vertical bar edge may have changed.
     var onBarTraitsChange: (() -> Void)?
 
+    /// The window's SwiftUI host tracks no keyboard, as with an iPad's tabs
+    /// (`IPadTabContainer`).
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        enclosingSwiftUIHost?.safeAreaRegions.remove(.keyboard)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (controller: DuoTabBarController, _: UITraitCollection) in
