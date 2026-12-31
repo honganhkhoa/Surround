@@ -203,8 +203,11 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
     ///   toolbar items carry no identifier. Each is clicked at its centre;
     ///   the icon's badge isn't checked, as the Mac's toolbar draws none
     ///   beside a title.
-    /// A tap shows the game on Home's route, and the draft typed first is
-    /// still in the composer back in Messages.
+    /// A tap shows the game on Home's route. Back in Messages the conversation
+    /// is still open, with the draft typed first in its composer. The side
+    /// pane keeps its conversation by itself, so an iPad and the Mac then push
+    /// one from the player's profile, on Messages' stack, and find that open
+    /// too.
     func testAConversationShowsTheControlWhileALiveGameNeedsYou() throws {
         #if targetEnvironment(macCatalyst)
         let draft = "Back soon"
@@ -246,6 +249,13 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
         element(ID.gameDetail(FixtureID.harborMistGameID), in: app)
         goBack(in: app)
         element(ID.screenHome, in: app)
+
+        selectSidebarEntry(ID.navigationMessages, in: app)
+        // The conversation beside the inbox has the same identifier.
+        let pushed = query("messages.conversation", in: app), pane = query("messages.detailPane", in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !pane.exists && pushed.exists },
+                      "The conversation pushed from the profile is still open")
+        keepWindowScreenshots("The conversation pushed from the profile again", in: app)
         #else
         let draft = "Back soon"
         let app = launch(.several)
@@ -270,10 +280,26 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
         backToHome(in: app)
 
         selectMainNavigation(ID.navigationMessages, in: app)
-        element(ID.screenMessages, in: app)
-        openConversation(tenukiTomID, in: app)
+        element(place == .pane ? "messages.conversation.heading" : "messages.conversation", in: app)
+        keepScreenshot("The conversation again", in: app)
         let kept = element(ID.privateMessageComposer, in: app, matching: .textField)
         XCTAssertTrue(waitForValue(draft, in: kept, timeout: stateSettleTimeout), "The draft is kept")
+
+        if place == .pane, !isPhone {
+            tap(ID.profileMessageToolbarEntry(tenukiTomID), in: app, matching: .button)
+            element(ID.screenPlayerProfile, in: app)
+            tap(ID.profileMessage, in: app, matching: .button)
+            element("messages.conversation", in: app)
+            tap(gameControl(in: app), description: "The pushed conversation's control", in: app)
+            element(ID.gameDetail(FixtureID.harborMistGameID), in: app)
+            backToHome(in: app)
+            selectMainNavigation(ID.navigationMessages, in: app)
+            // The conversation beside the inbox has the same identifier.
+            let pushed = query("messages.conversation", in: app), pane = query("messages.detailPane", in: app)
+            XCTAssertTrue(pollUntil(timeout: 10) { !pane.exists && pushed.exists },
+                          "The conversation pushed from the profile is still open")
+            keepScreenshot("The conversation pushed from the profile again", in: app)
+        }
 
         // A phone turned to landscape: Messages' two columns, the chip in the pane.
         guard isPhone, !isDuo, place == .pushed else { return }

@@ -364,8 +364,8 @@ class NavigationService: ObservableObject {
             .dropFirst()
             .sink { [weak self] _ in
                 guard let self else { return }
-                self.stack(for: .privateMessages).reset(preserving: nil)
-                self.stack(for: .profile).reset(preserving: nil)
+                self.stack(for: .privateMessages).reset()
+                self.stack(for: .profile).reset()
                 self.loadPagesAgain()
             }
     }
@@ -769,9 +769,9 @@ class NavigationService: ObservableObject {
         return true
     }
 
-    /// A link's, a notification's or a widget's route. Every tab goes back
-    /// to its root, or, for a game, every tab but the game's, where the game
-    /// takes the place of every screen (`openGame(_:in:)`).
+    /// A link's, a notification's or a widget's route. Its tab goes back to
+    /// its root, or, for a game, the game takes the place of every screen
+    /// there (`openGame(_:in:)`). The other tabs keep theirs.
     func handle(route: AppRoute) {
         begin(.route(route))
     }
@@ -786,15 +786,15 @@ class NavigationService: ObservableObject {
 
     /// Shows `game` on Home's route with the picker of the user's games, as
     /// the in-game control and Activity's live games do: the window's
-    /// sheets, New game and the Activity list close, and every other tab
-    /// goes back to its root. Waits while the window is covered.
+    /// sheets, New game and the Activity list close, and the other tabs keep
+    /// their screens. Waits while the window is covered.
     func goToActiveGame(game: Game) {
         begin(.activeGame(game))
     }
 
     /// Shows Messages' inbox, for Activity's All messages. The window's
-    /// sheets, New game and the Activity list close, and every tab's stack
-    /// pops, Messages' own too, so the inbox is on top; Home keeps its game.
+    /// sheets, New game and the Activity list close, and Messages' own stack
+    /// pops, so the inbox is on top. The other tabs keep their screens.
     /// Waits while the window is covered.
     func openMessagesInbox() {
         begin(.messagesInbox)
@@ -807,11 +807,11 @@ class NavigationService: ObservableObject {
         run(open)
     }
 
-    /// Runs `open` in this turn: it closes what it closes, selects its tab,
-    /// writes its tab's stack, and sends the stacks `tabsAnOpenResets(_:)`
-    /// names back, to their roots or to the game they keep. Each stack's
-    /// path changes once at most, and in this turn: a game that has to be
-    /// fetched has its page at once, and only that page changes as it comes.
+    /// Runs `open` in this turn: it closes what it closes, selects its tab
+    /// and writes its tab's stack. The other tabs keep theirs, as when a tab
+    /// is chosen. The stack's path changes once at most, and in this turn: a
+    /// game that has to be fetched has its page at once, and only that page
+    /// changes as it comes.
     private func run(_ open: Open) {
         switch open {
         case .route(let route):
@@ -820,6 +820,7 @@ class NavigationService: ObservableObject {
                 openGame(gameID, in: route.rootView)
             } else {
                 select(route.rootView)
+                stack(for: route.rootView).reset()
             }
         case .gameOpen(let route):
             guard let gameID = route.ogsGameID else { return }
@@ -833,9 +834,6 @@ class NavigationService: ObservableObject {
             closeTrackedPresentations()
             select(.privateMessages)
             stack(for: .privateMessages).openInbox(by: .window)
-        }
-        for (tab, keepsGame) in tabsAnOpenResets(open) {
-            stack(for: tab).reset(preserving: keepsGame ? Self.gameRoute(of: tab) : nil)
         }
     }
 
@@ -854,26 +852,6 @@ class NavigationService: ObservableObject {
                   showsCarousel: game.map { Self.offersPicker(for: $0, at: route) } ?? false,
                   at: route, .alone, by: .window)
         loadPage(at: route, in: stack)
-    }
-
-    /// The other tabs an open sends back to their roots, and whether each
-    /// keeps the game it shows. A link, a notification and a widget send
-    /// every tab but the game's, or every tab for no game; so do the
-    /// in-game control's and Activity's live games, and All messages, for
-    /// which Home keeps its game. Activity's rows and Accept send none.
-    private func tabsAnOpenResets(_ open: Open) -> [(tab: RootView, keepsGame: Bool)] {
-        switch open {
-        case .gameOpen:
-            return []
-        case .route(let route):
-            return RootView.allCases
-                .filter { route.ogsGameID == nil || $0 != route.rootView }
-                .map { ($0, false) }
-        case .activeGame:
-            return RootView.allCases.filter { $0 != .home }.map { ($0, false) }
-        case .messagesInbox:
-            return RootView.allCases.filter { $0 != .privateMessages }.map { ($0, $0 == .home) }
-        }
     }
 
     /// The route of `tab`'s own list's game: Home's and Public games'.

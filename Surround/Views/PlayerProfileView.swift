@@ -314,7 +314,7 @@ struct AccountProfileView: View {
             }
         }
         .onChange(of: ogs.user?.id) { _, _ in
-            navigation.reset(preserving: nil)
+            navigation.reset()
         }
     }
 }

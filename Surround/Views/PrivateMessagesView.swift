@@ -684,7 +684,8 @@ struct MessagesConversationView: View {
         guard let slot, let gameID = slot.gameID,
               let game = ogs.liveGames.first(where: { $0.ogsID == gameID }) else { return control }
         // Through Home, as every route but Home's own shows another game:
-        // the stacks pop, and the draft stays in the window's store.
+        // the conversation stays open in its tab. One on Home's stack goes
+        // with Home's other screens. The draft stays in the window's store.
         let show: (Int) -> Void = { [ogs, nav] id in
             guard let game = ogs.liveGames.first(where: { $0.ogsID == id }) else { return }
             GameControlSwitch.throughHome.perform(game, on: nil, in: nil, navigation: nav) { _ in }

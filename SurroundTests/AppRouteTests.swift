@@ -121,8 +121,8 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(navigation.gameLoading(in: .home), 42, "The link's page takes the place of Home's game at once.")
         XCTAssertNil(navigation.homesGame, "Home keeps no other record of its game.")
         XCTAssertEqual(navigation.homesGameShowsCarousel, false)
-        XCTAssertEqual(navigation.stack(for: .publicGames).path, [], "Every other tab goes back to its root.")
-        XCTAssertNil(navigation.publicGamesGame)
+        XCTAssertEqual(navigation.stack(for: .publicGames).path, [.publicGame], "Another tab keeps its screens.")
+        XCTAssertEqual(navigation.publicGamesGame?.ogsID, 40)
     }
 
     @MainActor
@@ -429,8 +429,8 @@ final class AppRouteTests: XCTestCase {
             XCTAssertEqual(navigation.rootView, .home, section.rawValue)
             XCTAssertTrue(navigation.homesGame === liveGame, section.rawValue)
             XCTAssertEqual(navigation.homesGameShowsCarousel, true, section.rawValue)
-            XCTAssertEqual(navigation.stack(for: .publicGames).path, [], section.rawValue)
-            XCTAssertNil(navigation.stack(for: .publicGames).pages[.publicGame], section.rawValue)
+            XCTAssertEqual(navigation.stack(for: .publicGames).path, [.publicGame], section.rawValue)
+            XCTAssertEqual(navigation.gameLoading(in: .publicGames), 99, "Its page loads on: \(section.rawValue)")
         }
     }
 
@@ -934,11 +934,11 @@ final class AppRouteTests: XCTestCase {
     }
 
     /// Back from a page that loads ends its load, and a game that comes
-    /// after all shows nowhere. So does a link to another tab, which sends
-    /// this one back to its root.
+    /// after all shows nowhere. A link to another tab leaves the page where
+    /// it is: it loads on, and its game comes to it.
     @MainActor
     func testBackFromALoadingPageEndsItsLoad() throws {
-        for (tab, _) in Self.lists {
+        for (tab, gameRoute) in Self.lists {
             let navigation = NavigationService(), loads = ControlledGameLoads()
             navigation.gameLoader = loads.loader
             navigation.handle(route: try route(tab, game: 42))
@@ -950,7 +950,11 @@ final class AppRouteTests: XCTestCase {
 
             navigation.handle(route: try route(tab, game: 43))
             navigation.handle(route: try route(.settings))
-            XCTAssertEqual(loads.cancelled, [42, 43], "\(tab): a link elsewhere sends the tab back, and ends its load")
+            XCTAssertEqual(loads.cancelled, [42], "\(tab): a link elsewhere")
+            XCTAssertEqual(navigation.gameLoading(in: tab), 43, "\(tab)")
+            loads.answer(43, with: makeGame(43))
+            XCTAssertEqual(navigation.stack(for: tab).pages[gameRoute]?.game?.ogsID, 43, "\(tab)")
+            XCTAssertEqual(navigation.rootView, .settings, "\(tab): the game that comes moves nothing")
         }
     }
 
@@ -2224,11 +2228,11 @@ final class AppRouteTests: XCTestCase {
         XCTAssertTrue(navigation.homesGame === game)
         XCTAssertEqual(navigation.rootView, .home)
         XCTAssertEqual(opens.value, 2, "Only the window's latest internal open ran: the link's never started.")
-        XCTAssertEqual(messages.path, [], "The bar's game sends every other tab back to its root.")
+        XCTAssertEqual(messages.path.count, 1, "The bar's game leaves the other tabs as they are.")
     }
 
     @MainActor
-    func testAllMessagesShowsTheInboxOnTopAndHomeKeepsItsGame() throws {
+    func testAllMessagesShowsTheInboxOnTopAndTheOtherTabsKeepTheirScreens() throws {
         let cover = Cover(isRaised: false)
         let navigation = window(store: SuperchatStore(preferences: nil), cover: cover)
         let homeGame = makeGame(46)
@@ -2248,14 +2252,12 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(navigation.rootView, .privateMessages)
         XCTAssertNil(navigation.main.activity, "The list closes.")
         XCTAssertFalse(navigation.home.showingNewGameView, "So does New game.")
-        XCTAssertEqual(messages.path, [], "Every stack pops, Messages' own too, so the inbox is on top.")
-        XCTAssertEqual(navigation.stack(for: .home).path, [.homeGame])
-        XCTAssertTrue(navigation.homesGame === homeGame, "Home keeps its game.")
-        XCTAssertEqual(navigation.stack(for: .publicGames).path, [])
-        XCTAssertNil(navigation.publicGamesGame)
-        let changed: Set<RootView> = [.home, .publicGames, .privateMessages]
-        XCTAssertEqual(paths.map(\.value), RootView.allCases.map { changed.contains($0) ? 1 : 0 },
-                       "Each stack with screens to pop changes once, and no other changes.")
+        XCTAssertEqual(messages.path, [], "Messages' own stack pops, so the inbox is on top.")
+        XCTAssertTrue(navigation.homesGame === homeGame, "Home keeps its game,")
+        XCTAssertEqual(navigation.stack(for: .home).path.count, 2, "and the profile over it.")
+        XCTAssertEqual(navigation.publicGamesGame?.ogsID, 47, "So does Public games.")
+        XCTAssertEqual(paths.map(\.value), RootView.allCases.map { $0 == .privateMessages ? 1 : 0 },
+                       "Messages' stack changes once, and no other changes.")
 
         // Under the cover it waits, then replays the same way.
         messages.openProfile(playerID: 8)
@@ -2368,41 +2370,32 @@ final class AppRouteTests: XCTestCase {
 
     // MARK: The window writes its stacks
 
-    /// Each open writes each stack it changes once, in the turn it runs: its
-    /// own tab's, and the others it sends back to their roots. Those are every
-    /// other tab for a link to a game, a found match, the bar's game and All
-    /// messages, where Home keeps its game; every tab for a link with no
-    /// game; none for an accepted challenge or a row. With nothing over the
-    /// window's screens each runs at once.
+    /// Each open writes its own tab's stack once, in the turn it runs, and
+    /// leaves the other tabs' as they are. With nothing over the window's
+    /// screens each runs at once.
     @MainActor
-    func testEveryOpenWritesEachStackOnce() throws {
+    func testEveryOpenWritesItsOwnTabsStackOnce() throws {
         let shown: [RootView: [StackRoute]] = [
             .home: [.homeGame, .profile(playerID: 7, selectionID: nil)],
             .publicGames: [.publicGame, .profile(playerID: 8, selectionID: nil)],
             .privateMessages: [.profile(playerID: 9, selectionID: nil)],
             .profile: [.profile(playerID: 10, selectionID: nil)],
         ]
-        let rootsButHome: [RootView: [StackRoute]] = [.home: [.homeGame], .publicGames: [], .privateMessages: [],
-                                                      .profile: []]
-        let onlyHome: [RootView: [StackRoute]] = [.home: [.homeGame], .publicGames: shown[.publicGames]!,
-                                                  .privateMessages: shown[.privateMessages]!,
-                                                  .profile: shown[.profile]!]
-        let roots: [RootView: [StackRoute]] = [.home: [], .publicGames: [], .privateMessages: [], .profile: []]
-        let opens: [(name: String, open: @MainActor (NavigationService) throws -> Void,
-                     paths: [RootView: [StackRoute]], homesGame: Int, tab: RootView)] = [
-            ("A link", { XCTAssertTrue($0.handle(appURL: try self.link(.home, game: 43))) }, rootsButHome, 43, .home),
+        let opens: [(name: String, open: @MainActor (NavigationService) throws -> Void, tab: RootView,
+                     path: [StackRoute], homesGame: Int)] = [
+            ("A link", { XCTAssertTrue($0.handle(appURL: try self.link(.home, game: 43))) }, .home, [.homeGame], 43),
             ("A link to a public game", { XCTAssertTrue($0.handle(appURL: try self.link(.publicGames, game: 48))) },
-             [.home: [], .publicGames: [.publicGame], .privateMessages: [], .profile: []], 0, .publicGames),
-            ("A link to Home", { XCTAssertTrue($0.handle(appURL: try self.link(.home))) }, roots, 0, .home),
-            ("A link to a tab", { XCTAssertTrue($0.handle(appURL: try self.link(.settings))) }, roots, 0, .settings),
-            ("A found match", { $0.handle(route: try self.route(.home, game: 44)) }, rootsButHome, 44, .home),
-            ("An accepted challenge's game", { $0.requestGameOpen(try self.route(.home, game: 45)) }, onlyHome, 45,
-             .home),
-            ("A row of the list", { $0.openGame(46) }, onlyHome, 46, .home),
-            ("The bar's game", { $0.goToActiveGame(game: self.makeGame(47)) }, rootsButHome, 47, .home),
-            ("All messages", { $0.openMessagesInbox() }, rootsButHome, 40, .privateMessages),
+             .publicGames, [.publicGame], 40),
+            ("A link to Home", { XCTAssertTrue($0.handle(appURL: try self.link(.home))) }, .home, [], 0),
+            ("A link to a tab", { XCTAssertTrue($0.handle(appURL: try self.link(.profile))) }, .profile, [], 40),
+            ("A found match", { $0.handle(route: try self.route(.home, game: 44)) }, .home, [.homeGame], 44),
+            ("An accepted challenge's game", { $0.requestGameOpen(try self.route(.home, game: 45)) }, .home,
+             [.homeGame], 45),
+            ("A row of the list", { $0.openGame(46) }, .home, [.homeGame], 46),
+            ("The bar's game", { $0.goToActiveGame(game: self.makeGame(47)) }, .home, [.homeGame], 47),
+            ("All messages", { $0.openMessagesInbox() }, .privateMessages, [], 40),
         ]
-        for (name, open, expected, homesGame, tab) in opens {
+        for (name, open, tab, ownPath, homesGame) in opens {
             let navigation = NavigationService()
             showHomesGame(40, in: navigation)
             showPublicGamesGame(makeGame(41), in: navigation)
@@ -2413,12 +2406,15 @@ final class AppRouteTests: XCTestCase {
 
             try open(navigation)
 
+            var expected = shown
+            expected[tab] = ownPath
             for (tab, count) in writes {
                 let path = navigation.stack(for: tab).path
                 XCTAssertEqual(path, expected[tab] ?? [], "\(name): \(tab)")
                 XCTAssertEqual(count.value, path == (shown[tab] ?? []) ? 0 : 1, "\(name) writes \(tab)'s stack once at most")
             }
-            XCTAssertEqual(navigation.stack(for: .home).pages[.homeGame]?.gameID ?? 0, homesGame, name)
+            XCTAssertEqual(navigation.stack(for: .home).pages[.homeGame]?.gameID ?? 0,
+                           expected[.home]?.contains(.homeGame) == true ? homesGame : 0, name)
             XCTAssertEqual(navigation.rootView, tab, name)
             XCTAssertNil(navigation.heldInternalNavigation, "\(name) is not kept to run again")
         }
@@ -2689,7 +2685,8 @@ final class AppRouteTests: XCTestCase {
             ("Game history", { home.present(.gameHistory) }, true),
             ("Its game", { navigation.showHistoryGame(self.makeGame(41)) }, true),
             ("Back to Game history", { home.back() }, true),
-            ("A link to Public games", { navigation.handle(route: try self.route(.publicGames)) }, false),
+            ("A link to Public games", { navigation.handle(route: try self.route(.publicGames)) }, true),
+            ("A link to Home", { navigation.handle(route: try self.route(.home)) }, false),
             ("The bar's game", { navigation.goToActiveGame(game: self.makeGame(42)) }, true),
         ]
         var expected = [false]

@@ -134,7 +134,7 @@ final class StackRouter: ObservableObject {
     /// conversation that stood beside the inbox over it.
     func openInbox(by _: PageWriter) {
         inboxIsOpening = !isActive
-        reset(preserving: nil)
+        reset()
     }
 
     /// Messages has been in front, or a tab was chosen before it was: from
@@ -359,10 +359,11 @@ final class StackRouter: ObservableObject {
     /// SwiftUI gives every tab's request to the one tab bar as the request
     /// changes, whether or not the tab is selected, and the latest wins. A
     /// tab's request used to be its top screen's own, so a tab that wasn't
-    /// selected changed it when that screen did: a link pops the game a tab
-    /// shows as it opens a game in another tab. That pop ends after the
-    /// other tab asked to hide the tab bar for its game, so the tab that was
-    /// left showed the tab bar again, over that game.
+    /// selected changed it when that screen did: a link used to pop the game
+    /// a tab showed as it opened a game in another tab. That pop ended after
+    /// the other tab asked to hide the tab bar for its game, so the tab that
+    /// was left showed the tab bar again, over that game. Screens of a tab
+    /// that isn't selected still go as the account changes.
     ///
     /// So only the selected tab asks for what its screens ask. A tab that
     /// isn't selected keeps the request it last made while it was, for as
@@ -415,11 +416,9 @@ final class StackRouter: ObservableObject {
         path = Array(path.prefix(through: index))
     }
 
-    /// Back to `route`, or else to the root. A stack already there is left
-    /// unwritten.
-    func reset(preserving route: StackRoute?) {
-        if let route, path.contains(route) { returnTo(route) }
-        else if !path.isEmpty { path = [] }
+    /// Back to the root. A stack already there is left unwritten.
+    func reset() {
+        if !path.isEmpty { path = [] }
     }
 
     /// Where `put(_:showsCarousel:at:_:by:)` puts a game's route.

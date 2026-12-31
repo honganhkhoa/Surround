@@ -6442,4 +6442,53 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(rule.exists(within: 10), "New game's form still has the chosen rules")
         #endif
     }
+
+    /// A link to a game of yours leaves the game you watch in Public games
+    /// open in its tab, and Back from each leads to its own list.
+    func testTheGameInAnotherTabStaysOpenAfterALink() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("iOS only: it hands a link over through the iOS system; on the Mac, links are checked by hand.")
+        #else
+        let app = launchApp(orientation: UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .landscapeLeft)
+        let id = SurroundUITestContract.AccessibilityID.self
+        let ownGameID = SurroundUITestContract.fixtureGameID
+
+        selectMainNavigation(id.navigationPublicGames, in: app)
+        element(id.screenPublicGames, in: app)
+        let prefix = String(id.publicGame(0).dropLast())   // publicGame(_:) ends with the game's id
+        let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).firstMatch
+        XCTAssertTrue(card.exists(within: 10), "Public games lists the fixture's public game.")
+        let watchedGameID = try XCTUnwrap(Int(card.identifier.dropFirst(prefix.count)))
+        tap(card, description: "Open the public game", in: app)
+        element(id.gameDetail(watchedGameID), in: app)
+
+        XCUIDevice.shared.system.open(URL(string: "surround://home/\(ownGameID)")!)
+        element(id.gameDetail(ownGameID), in: app)
+        keepScreenshot("Your game, by a link from another tab", in: app)
+        tapBackFromGame(to: "Active games", in: app)
+        element(id.screenHome, in: app)
+
+        selectMainNavigation(id.navigationPublicGames, in: app)
+        let watched = element(id.gameDetail(watchedGameID), in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { watched.isHittable }, "Public games still shows the watched game.")
+        // Where SwiftUI's TabView draws the tab bar, on an iPhone before iOS
+        // 27, the game shows none, and a tab bar that came back would stay.
+        var readsTheTabBar = UIDevice.current.userInterfaceIdiom == .phone
+        if #available(iOS 27.0, *) { readsTheTabBar = false }
+        if readsTheTabBar {
+            XCTAssertTrue(pollUntil(timeout: 5) { !tabBarShows(in: app) }, "The watched game shows no tab bar.")
+            XCTAssertFalse(pollUntil(timeout: 2) { tabBarShows(in: app) }, "The tab bar stays away.")
+        } else if UIDevice.current.userInterfaceIdiom == .phone {
+            // From iOS 27 on the app names the tabs itself (DuoTabContainer).
+            let tab = app.descendants(matching: .any).matching(identifier: id.navigationPublicGames).firstMatch
+            XCTAssertTrue(pollUntil(timeout: 10) { !tab.exists || !tab.isHittable }, "A game hides the tab bar.")
+        }
+        keepScreenshot("The watched game again", in: app)
+        tapBackFromGame(to: "Public live games", in: app)
+        element(id.screenPublicGames, in: app)
+        if readsTheTabBar {
+            XCTAssertTrue(pollUntil(timeout: 5) { tabBarShows(in: app) }, "Public games' list shows the tab bar again.")
+        }
+        #endif
+    }
 }

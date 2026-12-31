@@ -125,8 +125,7 @@ final class GameControlSwitchTests: XCTestCase {
 
     /// Next (N) follows the rule too: on Public games or a history game it
     /// would otherwise file the user's own game under that route, and on a
-    /// profile's game do nothing. Through Home, every other tab goes back to
-    /// its root.
+    /// profile's game do nothing. Public games keeps the game it shows.
     @MainActor
     func testEveryOtherRouteOpensTheGameOnHomesRoute() throws {
         for route: StackRoute in [.publicGame, .historyGame, .game(41)] {
@@ -148,8 +147,7 @@ final class GameControlSwitchTests: XCTestCase {
             XCTAssertTrue(navigation.homesGame === next, "\(route)")
             XCTAssertEqual(navigation.stack(for: .home).path, [.homeGame], "\(route)")
             XCTAssertEqual(navigation.homesGameShowsCarousel, true, "Home's route has the picker: \(route)")
-            XCTAssertNil(navigation.publicGamesGame, "Nothing is filed under Public games: \(route)")
-            XCTAssertEqual(navigation.stack(for: .publicGames).path, [], "Every other stack resets: \(route)")
+            XCTAssertEqual(navigation.publicGamesGame?.ogsID, 41, "Public games keeps the game it shows: \(route)")
             XCTAssertNil(navigation.main.accountSheet, "The account sheet closes: \(route)")
             XCTAssertNil(navigation.main.activity, "\(route)")
         }

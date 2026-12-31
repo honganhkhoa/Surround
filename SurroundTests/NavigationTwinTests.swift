@@ -251,8 +251,8 @@ final class NavigationTwinTests: XCTestCase {
                                "The window became narrow with Messages in front, All messages chosen there: \(choosesAllMessages)")
             }
 
-            // The in-game control's game has sent Messages back to its root
-            // in the meantime, or a link overtook All messages before
+            // The person comes back by the tab; also after the in-game
+            // control's game, or after a link that overtook All messages before
             // Messages was on screen.
             for before in ["nothing", "a game", "All messages and a link"] {
                 messages.showMessagesColumns(true, peer: peer)
