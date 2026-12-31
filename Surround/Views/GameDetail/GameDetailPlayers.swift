@@ -850,7 +850,12 @@ private struct GameDetailClockCard: View {
             }
             if state.isScoring && inlineDetail == .macToolbar {
                 scoreValue
-                clockIndicator.labelStyle(.titleAndIcon)
+                // A toolbar Label can shrink its title to half size even while
+                // the other clock has room. Fit the status before the points.
+                clockIndicator
+                    .labelStyle(.titleAndIcon)
+                    .minimumScaleFactor(0.85)
+                    .layoutPriority(1)
             } else if state.isScoring {
                 Image(systemName: state.accepted ? "checkmark.circle.fill" : "hourglass")
                     .foregroundStyle(state.accepted ? agreementColor : accent)
