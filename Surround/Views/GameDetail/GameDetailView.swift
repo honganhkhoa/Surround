@@ -1266,6 +1266,9 @@ struct GameDetailView: View {
             closeGameControlPopover()
             variationShareDraft = nil
             selectedChatChannel = .main
+            // The service let go of every game for the new account, and only
+            // asks for those that somebody wants.
+            updateDetailOfCurrentGameIfNecessary()
         }
         .onReceive(ogs.$sortedActiveCorrespondenceGames) { _ in
             DispatchQueue.main.async {

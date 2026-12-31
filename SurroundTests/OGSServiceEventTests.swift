@@ -2647,6 +2647,43 @@ final class OGSServiceEventTests: XCTestCase {
         XCTAssertEqual(coordinator.connectedGameID, 66)
     }
 
+    /// An account change lets go of every game, and the new account's socket
+    /// asks for none by itself. A game that stays on screen asks again
+    /// (`GameDetailView`, on a change of the account) while that socket is
+    /// still on its way, and has its connection back once it is there. The
+    /// test asks in the page's place: it checks the service and the page's
+    /// connection, not that Game Detail asks.
+    func testAGameOnScreenGetsItsConnectionBackAfterAnAccountChange() throws {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        service.ogsUIConfig = try makeUIConfig(jwt: "old", userID: 1)
+        socket.openSocket(authenticate: true)
+        let game = Game(ogsGame: try makeEmptyGameData(id: 67))
+        let router = StackRouter()
+        router.push(.homeGame, showing: game)
+        router.setActive(true)
+        let coordinator = GameDetailConnectionCoordinator()
+        coordinator.observeLifetime(in: router, route: .homeGame) { _ in }
+        coordinator.connect(to: game, using: service)
+
+        service.ogsUIConfig = try makeUIConfig(jwt: "new", userID: 2)
+        socket.emissions.removeAll()
+        socket.openSocket(authenticate: true)
+        func asked() -> [String] {
+            socket.emissions.map(\.command).filter { $0 == "game/connect" || $0 == "chat/join" }
+        }
+        XCTAssertEqual(asked(), [], "The service asks for no game by itself.")
+        socket.dropSocket()
+
+        XCTAssertTrue(coordinator.connect(to: game, using: service) === game, "The page keeps its copy of the game.")
+
+        XCTAssertEqual(asked(), [])
+        socket.openSocket(authenticate: true)
+        XCTAssertEqual(asked(), ["game/connect", "chat/join"])
+        router.setActive(false)
+        XCTAssertNil(coordinator.connectedGameID)
+    }
+
     /// A closed window's screens can outlive it, and a window that comes back
     /// uses the same stacks. The old ones never connect their games there again.
     func testAClosedWindowsScreenNeverConnectsItsGameAgain() throws {
