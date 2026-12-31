@@ -2295,9 +2295,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertEqual(board.value as? String, "move 10, black to play")
         click(submit, name: "Play the waiting stone in the local demo")
         XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == "move 11, white to play" })
-        // After the window moves, the pointer can be over the green button.
-        // Keep its Move & Resize menu from taking Command-W during capture.
+        // Moving the window can open the green button's Move & Resize menu.
+        // Hovering away leaves an open menu able to consume Command-W.
         center(of: board).hover()
+        app.typeKey(.escape, modifierFlags: [])
         keepWindowScreenshots("Demo in a dedicated window", in: app)
         app.typeKey("w", modifierFlags: [.command])
         XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && source.exists && !demo.exists })
