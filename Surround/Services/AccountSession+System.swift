@@ -54,17 +54,17 @@ final class LiveAccount {
         ogs.reapplyKnownBadge()
         let generation = ogs.authenticationGeneration
         let revision = ogs.appliedOverviewCount
-        let center = UNUserNotificationCenter.current()
-        center.getDeliveredNotifications { [weak self] notifications in
+        UNUserNotificationCenter.current().getDeliveredNotifications { [weak self] notifications in
             let ids = notifications.compactMap { notification -> String? in
                 let request = notification.request
                 return AppRoute(notification: request.content.userInfo) == nil ? nil : request.identifier
             }
             guard !ids.isEmpty else { return }
             DispatchQueue.main.async {
-                guard let self, self.foreground == visit, self.session.hasActiveWindow,
-                      ogs.authenticationGeneration == generation else { return }
-                center.removeDeliveredNotifications(withIdentifiers: ids)
+                guard let self, self.foreground == visit, self.session.hasActiveWindow else { return }
+                let ogs = self.session.ogs
+                guard ogs.authenticationGeneration == generation else { return }
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
                 if ogs.appliedOverviewCount == revision { ogs.refreshAfterNotification() }
             }
         }
