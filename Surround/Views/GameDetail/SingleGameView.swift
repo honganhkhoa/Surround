@@ -756,6 +756,10 @@ struct SingleGameView: View {
         _ plan: ConditionalMovePlan,
         onSuccess: (() -> Void)? = nil
     ) {
+        // From iOS 26 on, SwiftUI doesn't show an alert that is asked for
+        // while a bar button's popover is open, such as Conditional moves,
+        // and leaves its flag on. Off again, it can show the next failure.
+        showingConditionalMoveSubmissionError = false
         conditionalMoveRequest.performRequest(
             gameID: game.ID,
             accountID: ogs.user?.id,
