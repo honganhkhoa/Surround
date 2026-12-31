@@ -198,22 +198,15 @@ class Provider: TimelineProvider {
             ))
         }
 
-        if !(userDefaults[.latestOGSOverviewOutdated] ?? false) {
-            if let lastOverviewUpdate = userDefaults[.latestOGSOverviewTime] {
-                let currentDate = Date()
-                if currentDate.timeIntervalSince(lastOverviewUpdate) < 60 && isLoggedIn {
-                    if let overviewData = userDefaults[.latestOGSOverview] {
-                        if let data = try? JSONSerialization.jsonObject(with: overviewData) as? [String: Any] {
-                            if let entry = getEntry(fromOverviewJSON: data, userID: account.playerID) {
-                                deliver(entry)
-                                return
-                            }
-                        }
-                    }
-                }
-            }
+        func cachedEntry(allowStale: Bool) -> CorrespondenceGamesEntry? {
+            guard let data = account.cachedOverview(in: userDefaults, allowStale: allowStale) else { return nil }
+            return self.getEntry(fromOverviewJSON: data, userID: account.playerID)
         }
-        
+        if let entry = cachedEntry(allowStale: false) {
+            deliver(entry)
+            return
+        }
+
         overviewLoadingCancellable = SurroundService.shared.getOGSOverview().catch { error in
             return Future<[String: Any], Error> { promise in
                 guard OverviewAccount(userDefaults) == account else {
@@ -228,18 +221,16 @@ class Provider: TimelineProvider {
                         Session.default.sessionConfiguration.httpCookieStorage?.setCookie(csrfCookie)
                         Session.default.sessionConfiguration.httpCookieStorage?.setCookie(sessionIdCookie)
                         AF.request("\(OGSService.ogsRoot)/api/v1/ui/overview").validate().responseData { response in
-                            var overviewData = response.value
-                            if case .failure = response.result {
-                                overviewData = userDefaults[.latestOGSOverview]
-                            }
-                            
-                            if let overviewData = overviewData {
-                                if let overviewValue = try? JSONSerialization.jsonObject(with: overviewData) as? [String: Any] {
-                                    promise(.success(overviewValue))
+                            switch response.result {
+                            case .failure(let error):
+                                promise(.failure(error))
+                            case .success(let data):
+                                guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                                    promise(.failure(OGSServiceError.invalidJSON))
                                     return
                                 }
+                                promise(.success(value))
                             }
-                            promise(.failure(OGSServiceError.invalidJSON))
                         }
                     } else {
                         promise(.failure(OGSServiceError.notLoggedIn))
@@ -252,6 +243,10 @@ class Provider: TimelineProvider {
             if case .failure(let error) = result {
                 if case OGSServiceError.notLoggedIn = error {
                     deliver(self.notLoggedInEntry)
+                } else if let cached = cachedEntry(allowStale: true) {
+                    // A fallback can render, but must never update freshness
+                    // or serve as the new side of a notification comparison.
+                    deliver(cached)
                 } else {
                     deliverFailure()
                 }
@@ -270,9 +265,10 @@ class Provider: TimelineProvider {
             }
             let oldSnapshot = userDefaults[.latestOGSOverview]
             if let oldSnapshot {
-                SurroundNotificationService.shared.scheduleNotificationsIfNecessary(
+                let notifications = SurroundNotificationService(account: account, preferences: userDefaults)
+                notifications.scheduleNotificationsIfNecessary(
                     withOldOverviewData: oldSnapshot, newOverviewData: overviewData
-                ) { _ in deliver(entry) }
+                ) { deliver(entry) }
             }
             if OverviewAccount(userDefaults) == account {
                 userDefaults.updateLatestOGSOverview(overviewData: overviewData)

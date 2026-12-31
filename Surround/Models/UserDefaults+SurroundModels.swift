@@ -259,6 +259,17 @@ struct OverviewAccount: Equatable {
         playerID = config.user.id
         generation = preferences[.overviewLogin]
     }
+
+    func cachedOverview(in preferences: UserDefaults, allowStale: Bool) -> [String: Any]? {
+        guard OverviewAccount(preferences) == self else { return nil }
+        if !allowStale {
+            guard preferences[.latestOGSOverviewOutdated] != true,
+                  let updated = preferences[.latestOGSOverviewTime],
+                  Date().timeIntervalSince(updated) < 60 else { return nil }
+        }
+        guard let data = preferences[.latestOGSOverview] else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
 }
 
 extension SettingKey {

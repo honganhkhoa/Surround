@@ -521,6 +521,62 @@ final class OGSServiceIsolationTests: XCTestCase {
         XCTAssertEqual(service.remoteSettings[.preferredGameSettings]?.map(\.game.name), ["one", "another"])
     }
 
+    @MainActor
+    func testWidgetChecksFinishOnceAfterSynchronousAndDelayedCompletionsDuringLogout() throws {
+        let service = makeService(
+            environment: OGSEnvironment(rootURL: URL(string: "https://ogs.test")!),
+            httpClient: makeHTTPClient(responseUsername: "unused"),
+            label: "widget-checks"
+        )
+        try signInForPrivateMessageTest(service, userID: 14)
+        let account = try XCTUnwrap(OverviewAccount(service.preferences))
+        let batch = SurroundNotificationService(account: account, preferences: service.preferences)
+        let games = [1: NavigationProbe.game(1), 2: NavigationProbe.game(2), 3: NavigationProbe.game(3)]
+        var delayed: (() -> Void)?
+        var count = 0
+        var finished = false
+        let done = expectation(description: "All missing games checked")
+        done.assertForOverFulfill = true
+        batch.compareGames(previous: games, current: [:]) { _, complete in
+            count += 1
+            if count == 1 { service.logout() }
+            if count == 2 { delayed = complete } else { complete() }
+        } completion: {
+            finished = true
+            done.fulfill()
+        }
+        XCTAssertEqual(count, 3)
+        XCTAssertFalse(finished)
+        try XCTUnwrap(delayed)()
+        wait(for: [done], timeout: 2)
+        XCTAssertTrue(finished)
+    }
+
+    func testFailedWidgetRefreshCanDisplayAnOlderSnapshotWithoutMakingItFresh() throws {
+        let service = makeService(
+            environment: OGSEnvironment(rootURL: URL(string: "https://ogs.test")!),
+            httpClient: makeHTTPClient(responseUsername: "unused"),
+            label: "widget-stale"
+        )
+        try signInForPrivateMessageTest(service, userID: 14)
+        let preferences = service.preferences
+        let account = try XCTUnwrap(OverviewAccount(preferences))
+        let data = Data(#"{"active_games":[]}"#.utf8)
+        preferences.updateLatestOGSOverview(overviewData: data)
+        XCTAssertNotNil(account.cachedOverview(in: preferences, allowStale: false))
+        let previous = Date(timeIntervalSince1970: 123456)
+        preferences[.latestOGSOverviewTime] = previous
+        XCTAssertNil(account.cachedOverview(in: preferences, allowStale: false))
+        preferences[.latestOGSOverviewOutdated] = true
+        XCTAssertNotNil(account.cachedOverview(in: preferences, allowStale: true))
+        XCTAssertEqual(preferences[.latestOGSOverviewTime], previous)
+        XCTAssertEqual(preferences[.latestOGSOverviewOutdated], true)
+        service.logout()
+        try signInForPrivateMessageTest(service, userID: 14)
+        preferences.updateLatestOGSOverview(overviewData: data)
+        XCTAssertNil(account.cachedOverview(in: preferences, allowStale: true))
+    }
+
     func testWidgetLoginSurvivesConfigRefreshButNotLogoutOrAnotherSignIn() throws {
         let service = makeService(
             environment: OGSEnvironment(rootURL: URL(string: "https://ogs.test")!),

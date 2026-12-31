@@ -343,6 +343,7 @@
 		BC285B912557FD5C005378F9 /* SurroundService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7407DA25493B71001D5581 /* SurroundService.swift */; };
 		BC285B9E2557FE7E005378F9 /* se_wrapper.cpp in Sources */ = {isa = PBXBuildFile; fileRef = BCAE413924D1234500B5DB74 /* se_wrapper.cpp */; };
 		BC285BA42557FE8F005378F9 /* Goban.cc in Sources */ = {isa = PBXBuildFile; fileRef = BCAE413624D1213100B5DB74 /* Goban.cc */; };
+		9C34F33C7A87428A8798F518 /* SurroundNotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC649413253DA44C002B2200 /* SurroundNotificationService.swift */; };
 		BC285BB4255908CB005378F9 /* SurroundNotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC649413253DA44C002B2200 /* SurroundNotificationService.swift */; };
 		BC285BBA25590AFA005378F9 /* NavigationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC649426253FF940002B2200 /* NavigationService.swift */; };
 		BC28A918277ACDDD007A417E /* game-beta-11359.json in Resources */ = {isa = PBXBuildFile; fileRef = BC28A917277ACDDD007A417E /* game-beta-11359.json */; };
@@ -2506,6 +2507,7 @@
 				BC8CE88A2657B2E100E4BE1A /* OGSChallenge.swift in Sources */,
 				BC463AFF26624B6100D40D3A /* OGSPuzzle.swift in Sources */,
 				BC8CE8902657B34200E4BE1A /* SurroundService.swift in Sources */,
+				9C34F33C7A87428A8798F518 /* SurroundNotificationService.swift in Sources */,
 				BC463AF6265B70FA00D40D3A /* se_wrapper.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
