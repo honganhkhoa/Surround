@@ -375,6 +375,9 @@ struct ChatLog: View {
         // Sent to a line, SwiftUI can go to where it was before others joined
         // above it. So they wait until the list is there.
         guard !placeKeeper.isSettling else { return }
+        // The next near-top check can run before the last batch grows the
+        // list. Let the list move by that batch's height before adding more.
+        guard !placeKeeper.expectsEarlierLines else { return }
         // A chat that still loads brings the lines the reader had by itself,
         // so the window stays as it was.
         guard !window.isWaiting(in: game.visibleChatLog) else { return }
