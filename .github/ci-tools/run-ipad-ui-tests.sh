@@ -332,8 +332,12 @@ run_supervised_tests() {
 # rather than pass when none shows. CI prefers a connected hardware keyboard
 # (configure-ios-simulator-hardware-keyboard.sh), and iPadOS 18.6 keeps it
 # through XCTest's typing, so no software keyboard shows there. The
-# activity-bar phase therefore detaches the hardware keyboard for itself
-# alone, on every iPadOS: it sets the booted simulator's
+# activity-bar phase detaches the hardware keyboard on every iPadOS.
+# The main and game-control phases also need one consistent source of
+# keyboard events. With Simulator.app's keyboard attached on the hosted
+# iPad, the first test using Command worked. Even Command-W then stopped
+# reaching the app. Let XCTest supply the keyboard for those phases too.
+# Detaching sets the booted simulator's
 # GSEventHardwareKeyboardAttached notify state, whose low byte says that a
 # hardware keyboard is attached, to 13369344, which clears that byte, and
 # posts it. When the phase ends, whatever its tests did, it sets back the
@@ -371,17 +375,23 @@ detach_hardware_keyboard() {
   local found
   found="$(hardware_keyboard_state || true)"
   if [[ -z "$found" ]]; then
-    echo "Warning: could not read the simulator's hardware keyboard state, so it stays as found; the keyboard journeys fail if no docked software keyboard shows." >&2
+    echo "Warning: could not read the simulator's hardware keyboard state, so it stays as found for ${phase}." >&2
     return 0
   fi
   hardware_keyboard_found="$found"
   trap restore_hardware_keyboard EXIT
   if set_hardware_keyboard_state "$detached_hardware_keyboard_state" >/dev/null 2>&1; then
-    echo "Detached the hardware keyboard for the Activity bar journeys: found ${found}, set to ${detached_hardware_keyboard_state}, now $(hardware_keyboard_state || true)."
+    echo "Detached the hardware keyboard for ${phase}: found ${found}, set to ${detached_hardware_keyboard_state}, now $(hardware_keyboard_state || true)."
   else
-    echo "Warning: could not detach the simulator's hardware keyboard (found ${found}); the keyboard journeys fail if no docked software keyboard shows." >&2
+    echo "Warning: could not detach the simulator's hardware keyboard (found ${found}) for ${phase}." >&2
   fi
 }
+
+case "$phase" in
+  main|main-1|main-2|main-3|game-control|activity-bar)
+    detach_hardware_keyboard
+    ;;
+esac
 
 case "$phase" in
   build)
@@ -554,7 +564,6 @@ case "$phase" in
       selection_arguments+=("-only-testing:${test_target}/${test_class_name}")
     done
 
-    detach_hardware_keyboard
     echo "Running the iPad Activity bar and root status UI tests."
     run_supervised_tests "$isolated_phase_deadline_seconds" \
       "TestResults/SurroundUITests-${result_label}-ActivityBar.xcresult" \
