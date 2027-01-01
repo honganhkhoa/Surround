@@ -593,6 +593,7 @@ struct CustomGameForm: View {
         #endif
         .frame(maxWidth: 720)
         .padding()
+        .frame(maxWidth: .infinity)
     }
 
     #if targetEnvironment(macCatalyst)
