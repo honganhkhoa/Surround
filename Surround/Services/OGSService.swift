@@ -2325,7 +2325,8 @@ class OGSService: ObservableObject {
                         pauseControl: ogsGame.pauseControl
                     )
                 }
-                if gamesAwaitingAutoResignReset.remove(ogsGameId) != nil {
+                let connectionWasAway = gamesAwaitingAutoResignReset.remove(ogsGameId) != nil
+                if connectionWasAway {
                     connectedGame.clearAllAutoResign()
                 }
                 connectedGame.gameData = ogsGame
@@ -2339,7 +2340,12 @@ class OGSService: ObservableObject {
                 if self.activeGames[ogsGameId] != nil {
                     preferences[.latestOGSOverviewOutdated] = true
                 }
-                republishActiveGame(connectedGame, id: ogsGameId)
+                if connectionWasAway, ogsGame.phase == .finished {
+                    // It ended meanwhile, perhaps without an `active_game` event.
+                    endActiveGame(ogsGameId)
+                } else {
+                    republishActiveGame(connectedGame, id: ogsGameId)
+                }
                 failConditionalMoveSubmissionIfStale(
                     gameID: ogsGameId,
                     game: connectedGame
@@ -2970,7 +2976,11 @@ class OGSService: ObservableObject {
         }
         known.gameData = gameData
         if stored.historyAnnulled == true { known.historyAnnulled = true }
-        republishActiveGame(known, id: gameID)
+        if gameData.phase == .finished {
+            endActiveGame(gameID)
+        } else {
+            republishActiveGame(known, id: gameID)
+        }
     }
 
     func fetchPlayerInfo(userIds: [Int]) -> AnyPublisher<[OGSUser], Error> {
@@ -3784,6 +3794,19 @@ class OGSService: ObservableObject {
         )
     }
     
+    /// One of the user's games is over: it leaves the active games. A page
+    /// that shows it keeps it, by a connection of its own.
+    private func endActiveGame(_ gameID: Int) {
+        guard activeGames[gameID] != nil else { return }
+        activeGames.removeValue(forKey: gameID)
+        releaseConnection(gameID: gameID, owner: .activeGames)
+        // Keep the presentation projections in lockstep with the source
+        // dictionary. History reloads as soon as `activeGames` changes;
+        // waiting for the one-second batching observer would leave the
+        // finished game in an active section during that handoff.
+        sortActiveGames(activeGames: activeGames.values)
+    }
+
     func updateActiveGames(withShortGameData gameData: [String: Any]) {
         if let gameId = gameData["id"] as? Int {
             if gameData["phase"] as? String == OGSGamePhase.finished.rawValue {
@@ -3795,13 +3818,7 @@ class OGSService: ObservableObject {
                     with: OGSServiceError.conditionalMovesUpdateInterrupted
                 )
                 finishingGame?.gamePhase = .finished
-                self.activeGames.removeValue(forKey: gameId)
-                releaseConnection(gameID: gameId, owner: .activeGames)
-                // Keep the presentation projections in lockstep with the source
-                // dictionary. History reloads as soon as `activeGames` changes;
-                // waiting for the one-second batching observer would leave the
-                // finished game in an active section during that handoff.
-                sortActiveGames(activeGames: activeGames.values)
+                endActiveGame(gameId)
                 return
             }
             if let game = self.activeGames[gameId] {

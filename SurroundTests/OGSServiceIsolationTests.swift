@@ -2964,6 +2964,8 @@ final class OGSServiceIsolationTests: XCTestCase {
         }
         service.processOverview(overview: ["active_games": [try overviewEntryInPlay(gameID: gameID)]])
         let known = try XCTUnwrap(service.activeGames[gameID])
+        let listed = { service.sortedActiveCorrespondenceGames + service.liveGames + service.unclassifiedActiveGames }
+        XCTAssertEqual(listed().map(\.ogsID), [gameID])
         XCTAssertTrue(service.gameAtHand(gameID: gameID) === known)
         XCTAssertEqual(known.gamePhase, .play, "Nothing was saved")
 
@@ -2982,10 +2984,15 @@ final class OGSServiceIsolationTests: XCTestCase {
         XCTAssertEqual(known.gameData?.outcome, detail.ogsGame.outcome)
         XCTAssertEqual(known.currentPosition.lastMoveNumber, detail.ogsGame.moves.count)
         XCTAssertEqual(known.historyAnnulled, true)
-        XCTAssertEqual(changes, 1, "The lists sort again, and what reads who must act reads it anew")
+        XCTAssertNil(service.activeGames[gameID], "It is over, as when the socket says so")
+        XCTAssertEqual(listed().map(\.ogsID), [], "Back finds it in no list")
+        XCTAssertEqual(changes, 1, "What reads who must act reads it anew")
 
         // A model that has the end already keeps it: the copy would add
-        // nothing to the board.
+        // nothing to the board. Only its page's connection knows it now.
+        let page = OGSService.GameConnectionOwner.detail(UUID())
+        XCTAssertTrue(service.connect(to: known, owner: page) === known)
+        defer { service.releaseConnection(gameID: gameID, owner: page) }
         try save(ended.merging(["game_name": "Saved later"]) { $1 })
         XCTAssertTrue(service.gameAtHand(gameID: gameID) === known)
         XCTAssertNotEqual(known.gameName, "Saved later")

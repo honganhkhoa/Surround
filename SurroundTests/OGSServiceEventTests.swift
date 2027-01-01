@@ -3112,6 +3112,39 @@ final class OGSServiceEventTests: XCTestCase {
         XCTAssertEqual(socket.emissions.map(\.command), ["game/connect", "game/disconnect"])
     }
 
+    /// A game can end while the connection is away. Its data says so once it
+    /// is connected again, and OGS may send no `active_game` event for it. It
+    /// leaves Home's lists, and a page that shows it keeps it.
+    func testAGameThatEndedWhileTheConnectionWasAwayLeavesTheActiveGames() throws {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        let player = try makeEmptyGameData(id: 100).players.black
+        service.user = player
+        service.processOverview(overview: ["active_games": [
+            try makeOverviewGameData(id: 101, speed: "correspondence", currentPlayerID: player.id),
+            try makeOverviewGameData(id: 102, speed: "live", currentPlayerID: player.id),
+            try makeOverviewGameData(id: 103, speed: "correspondence", currentPlayerID: player.id),
+        ]])
+        let shown = try XCTUnwrap(service.activeGames[102])
+        service.connect(to: shown, withChat: true, owner: .detail(UUID()))
+        XCTAssertEqual(service.sortedActiveCorrespondenceGames.map(\.ogsID).sorted { $0! < $1! }, [101, 103])
+        XCTAssertEqual(service.liveGames.map(\.ogsID), [102])
+
+        socket.dropSocket()
+        socket.openSocket(authenticate: true)
+        socket.emissions.removeAll()
+        for (gameID, phase) in [(101, "finished"), (102, "finished"), (103, "play")] {
+            socket.deliver(name: "game/\(gameID)/gamedata",
+                           data: try makeEmptyGameDataPayload(id: gameID, phase: phase))
+        }
+        XCTAssertEqual(service.activeGames.keys.sorted(), [103])
+        XCTAssertEqual(service.sortedActiveCorrespondenceGames.map(\.ogsID), [103])
+        XCTAssertTrue((service.liveGames + service.unclassifiedActiveGames).isEmpty)
+        XCTAssertEqual(shown.gameData?.phase, .finished)
+        XCTAssertEqual(socket.emissions.filter { $0.command == "game/disconnect" }
+            .map { ($0.data as? [String: Any])?["game_id"] as? Int }, [101])
+    }
+
     func testFinishedActiveGameEventImmediatelyRemovesGameFromDerivedPresentationCollections() throws {
         let socket = FakeWebsocket()
         let service = makeService(socket: socket, installsObservers: false)
