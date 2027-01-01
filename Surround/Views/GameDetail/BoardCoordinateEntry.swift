@@ -143,15 +143,15 @@ struct BoardCoordinateEntry: View {
             instruction
                 .systemSecondaryText()
                 .fixedSize(horizontal: false, vertical: true)
-            ViewThatFits(in: .vertical) {
-                BoardView(boardPosition: board, showsCoordinate: true, highlightCoordinates: marker,
-                          markups: .constant(diagramMarks), showsEstimate: !request.isAnalysis)
-                    .frame(width: 300, height: 300)
-                    .frame(maxWidth: .infinity)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                EmptyView()
-            }
+            // On a landscape iPad the software keyboard can leave less
+            // than 300 points for the diagram. Keep both actions in reach.
+            BoardView(boardPosition: board, showsCoordinate: true, highlightCoordinates: marker,
+                      markups: .constant(diagramMarks), showsEstimate: !request.isAnalysis)
+                .aspectRatio(1, contentMode: .fit)
+                .frame(maxWidth: 300, minHeight: 0, idealHeight: 300, maxHeight: 300)
+                .frame(maxWidth: .infinity)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             CoordinateField(input: $input, message: status) {
                 guard legal else { return false }
                 choose(input)
