@@ -248,15 +248,40 @@ extension FocusedValues {
     @Entry var homeLayout: Binding<GameCell.CellDisplayMode>?
 }
 
+struct HostedPageDismiss {
+    let owner: UUID
+    let tab: RootView
+    let action: DismissAction
+}
+
+extension EnvironmentValues {
+    @Entry var hostedPageDismiss: Binding<HostedPageDismiss?>?
+}
+
 /// Unlike routes, direct-view destinations aren't in StackRouter.path.
 /// Publish the destination's own dismiss action until it leaves the window.
 struct DirectDestinationCommands: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.owningTabRoot) private var tab
+    @Environment(\.hostedPageDismiss) private var hosted
+    @State private var owner = UUID()
     @State private var active = false
 
     func body(content: Content) -> some View {
-        if WindowCommandHost.isSupported {
+        if let hosted {
+            // Publishing focused scene values from a UIKit-hosted page can
+            // make iPadOS 26 rebuild every tab on each layout pass. Let the
+            // enclosing scene publish Back once, like the game commands.
+            content
+                .onAppear {
+                    if let tab {
+                        hosted.wrappedValue = HostedPageDismiss(owner: owner, tab: tab, action: dismiss)
+                    }
+                }
+                .onDisappear {
+                    if hosted.wrappedValue?.owner == owner { hosted.wrappedValue = nil }
+                }
+        } else if WindowCommandHost.isSupported {
             content
                 .focusedSceneValue(\.windowDismiss, active && tab != nil ? dismiss : nil)
                 .onAppear { active = true }

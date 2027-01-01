@@ -122,6 +122,7 @@ extension EnvironmentValues {
 @available(iOS 18.0, *)
 struct IPadTabContainer: UIViewControllerRepresentable {
     @Environment(\.hostedGameCommands) private var gameCommands
+    @Environment(\.hostedPageDismiss) private var pageDismiss
     @Environment(\.tabCommandTarget) private var commandTarget
     @Binding var selection: RootView
     let isLoggedIn: Bool
@@ -382,6 +383,7 @@ struct IPadTabContainer: UIViewControllerRepresentable {
         private func hostedContent(_ root: RootView) -> AnyView {
             AnyView(parent.content(root)
                 .environment(\.iPadTabContext, contexts[root])
+                .environment(\.hostedPageDismiss, parent.pageDismiss)
                 .environment(\.hostedGameCommands, parent.gameCommands))
         }
 
