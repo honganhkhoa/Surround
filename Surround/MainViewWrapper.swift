@@ -296,7 +296,8 @@ private struct OfflineUITestRootView: View {
             .overlay(alignment: .topLeading) {
                 if ProcessInfo.processInfo.arguments.contains(SurroundUITestContract.sceneActivationLaunchArgument) {
                     SceneActivationUITestProbe()
-                        .frame(width: 8, height: 8).allowsHitTesting(false)
+                        .frame(width: 8, height: 8)
+                        .allowsHitTesting(UIDevice.current.userInterfaceIdiom == .pad && nav.gameWindow != nil)
                 }
             }
             #if targetEnvironment(macCatalyst)

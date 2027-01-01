@@ -1153,20 +1153,81 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
                              "The scene probe must report JSON.")
     }
 
+    struct OriginalScene {
+        let id: String
+        let openSessions: [String]
+    }
+
     /// Read this on Home before presenting a demo or editing a variation.
     /// The same iPad can run with or without multiple windows.
-    func sessionToPreserve(in app: XCUIApplication) throws -> String? {
+    func sessionToPreserve(in app: XCUIApplication) throws -> OriginalScene? {
         let scene = try sceneProbeValue(element("test.sceneActivation", in: app))
         guard try XCTUnwrap(scene["supportsMultipleScenes"] as? Bool) else { return nil }
-        return try XCTUnwrap(scene["sessionID"] as? String)
+        return OriginalScene(id: try XCTUnwrap(scene["sessionID"] as? String),
+                             openSessions: try XCTUnwrap(scene["sessionIDs"] as? [String]))
+    }
+
+    /// The probe can appear before it publishes its first snapshot.
+    /// A missed sample during polling should leave time for another.
+    private func sceneSample(_ probe: XCUIElement) -> [String: Any]? {
+        guard let text = listedSnapshot(of: probe)?.value as? String else { return nil }
+        return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+    }
+
+    private func newActiveSession(beside source: OriginalScene,
+                                  in app: XCUIApplication) -> (id: String, probe: XCUIElement)? {
+        let probes = app.descendants(matching: .any).matching(identifier: "test.sceneActivation")
+        for probe in probes.allElementsBoundByIndex {
+            guard let scene = sceneSample(probe), scene["isActive"] as? Bool == true,
+                  let id = scene["sessionID"] as? String, id != source.id,
+                  !source.openSessions.contains(id),
+                  (scene["sessionIDs"] as? [String])?.contains(source.id) == true else { continue }
+            return (id, probe)
+        }
+        return nil
+    }
+
+    /// Attaching the scene can take longer than loading the game,
+    /// especially on hosted iPadOS 18. Check each step separately.
+    @discardableResult
+    func waitForNewScene(beside source: OriginalScene, in app: XCUIApplication, focusGameWindow: Bool = false,
+                         file: StaticString = #filePath, line: UInt = #line) throws -> String {
+        var active: (id: String, probe: XCUIElement)?
+        _ = pollUntil(timeout: 30) {
+            active = newActiveSession(beside: source, in: app)
+            return active != nil
+        }
+        let (session, probe) = try XCTUnwrap(active, "The new window becomes active", file: file, line: line)
+        // With continueAfterFailure off the test can stop before Command-W.
+        // Retire only this new scene, before the registered app termination.
+        addTeardownBlock { [weak self] in
+            guard let self, (self.testRun?.totalFailureCount ?? 0) > 0, app.state == .runningForeground,
+                  let remaining = self.newActiveSession(beside: source, in: app),
+                  remaining.id == session else { return }
+            if focusGameWindow && remaining.probe.isHittable { remaining.probe.tap() }
+            app.typeKey("w", modifierFlags: [.command])
+            _ = self.pollUntil(timeout: 10) {
+                !app.descendants(matching: .any).matching(NSPredicate(
+                    format: "identifier == %@ AND value CONTAINS %@", "test.sceneActivation",
+                    "\"sessionID\":\"\(session)\""
+                )).firstMatch.exists
+            }
+        }
+        // A dedicated game needs keyboard focus for the first arrow.
+        // A linked game on a Home stack has Back in the same corner.
+        if focusGameWindow {
+            tap(probe, description: "Focus the new window", in: app, file: file, line: line)
+        }
+        return session
     }
 
     /// A single window clears the presentation before pushing the game. On
     /// iPad a link can open beside a demo or study. Both windows can expose
     /// the same controls, so exercise the one that received the link.
-    func checkLinkedGame(_ game: Int, over presentation: XCUIElement, preserving source: String?,
+    func checkLinkedGame(_ game: Int, over presentation: XCUIElement, preserving source: OriginalScene?,
                          in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line,
                          check: (XCUIElement) -> Void) throws {
+        let destination = try source.map { try waitForNewScene(beside: $0, in: app, file: file, line: line) }
         let detail = SurroundUITestContract.AccessibilityID.gameDetail(game)
         let receiver = app.windows.containing(.any, identifier: detail).firstMatch
         XCTAssertTrue(receiver.exists(within: 10), "The linked game opens", file: file, line: line)
@@ -1174,8 +1235,8 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
             let probe = receiver.descendants(matching: .any).matching(identifier: "test.sceneActivation").firstMatch
             XCTAssertTrue(probe.exists(within: 5), file: file, line: line)
             let scene = try sceneProbeValue(probe)
-            XCTAssertNotEqual(try XCTUnwrap(scene["sessionID"] as? String), source, file: file, line: line)
-            XCTAssertTrue(try XCTUnwrap(scene["sessionIDs"] as? [String]).contains(source), file: file, line: line)
+            XCTAssertEqual(try XCTUnwrap(scene["sessionID"] as? String), destination, file: file, line: line)
+            XCTAssertTrue(try XCTUnwrap(scene["sessionIDs"] as? [String]).contains(source.id), file: file, line: line)
         } else {
             XCTAssertTrue(pollUntil(timeout: 10) { !presentation.exists },
                           "The link clears the presentation", file: file, line: line)
@@ -1212,12 +1273,7 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         app.activate()
         var returned = [String: Any]()
         let reactivated = pollUntil(timeout: 20) {
-            // Read without assertions: a recorded failure would end the test
-            // even when the next poll would succeed.
-            guard let text = listedSnapshot(of: probe)?.value as? String,
-                  let value = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else {
-                return false
-            }
+            guard let value = sceneSample(probe) else { return false }
             returned = value
             return value["backgroundEntries"] as? Int == entries + 1 && value["isActive"] as? Bool == true
         }

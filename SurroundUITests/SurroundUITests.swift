@@ -1991,7 +1991,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let id = Contract.AccessibilityID.self
         let app = launchApp(additionalLaunchArguments: [
             Contract.homeStatesLaunchArgument, Contract.replayMainWindowLaunchArgument,
+            Contract.sceneActivationLaunchArgument,
         ], language: "en")
+        let source = try XCTUnwrap(sessionToPreserve(in: app))
         tap(id.homeGame(Contract.fixtureGameID), in: app)
         element(id.gameBoard, in: app)
         app.typeKey("a", modifierFlags: [.command, .option])
@@ -2001,9 +2003,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let before = studies.count
         XCTAssertGreaterThan(before, 0)
         app.typeKey("n", modifierFlags: [.command, .shift])
+        try waitForNewScene(beside: source, in: app)
         XCTAssertTrue(pollUntil(timeout: 12) { games.count > before }, "New Window restores the selected game.")
         XCTAssertTrue(pollUntil(timeout: 6) { studies.count > before }, "Its hosted tab restores Analysis too.")
         keepScreenshot("iPad restored game with Analysis", in: app)
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 10) { studies.count == before }, "The original study stays open")
+        let survivor = studies.firstMatch.descendants(matching: .any).matching(identifier: "test.sceneActivation").firstMatch
+        XCTAssertEqual(try sceneProbeValue(survivor)["sessionID"] as? String, source.id)
     }
 
     func testIPadGameShortcutsEnterAndLeaveZenInTheSelectedTab() throws {
@@ -2100,7 +2107,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let id = Contract.AccessibilityID.self
         let app = launchApp(additionalLaunchArguments: [
             Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument,
+            Contract.sceneActivationLaunchArgument,
         ], language: "en")
+        let source = try XCTUnwrap(sessionToPreserve(in: app))
         let game = Contract.fixtureGameID
         let row = element(id.homeGame(game), in: app)
         let open = openProfileContextMenu(for: row, expecting: id.gameMenuWindow(game),
@@ -2109,6 +2118,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(menuButton("game.menu.share", title: "Share…", in: app).exists)
         keepScreenshot("iPad game row menu", in: app)
         tap(open, description: "Open a dedicated game", in: app)
+        try waitForNewScene(beside: source, in: app, focusGameWindow: true)
         element(id.gameDetail(game), in: app)
         let board = element(id.gameBoard, in: app)
         let original = try XCTUnwrap(board.value as? String)
@@ -2120,6 +2130,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
         // iPadOS may restore the most recent game as the only window.
         // The next fixture must get its Home even in this launch order.
+        // Leave both windows open. Terminating a foreground Split View
+        // can make iPadOS relaunch it without the next test’s arguments.
+        XCUIDevice.shared.press(.home)
+        _ = app.wait(for: .runningBackground, timeout: 4)
         app.terminate()
         let fresh = launchApp(additionalLaunchArguments: [Contract.homeStatesLaunchArgument])
         element(id.screenHome, in: fresh)
