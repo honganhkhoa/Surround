@@ -2,7 +2,7 @@
 //  XCTestAnimationCount.swift
 //  Surround
 //
-//  Debug only, in UI-testing launches: corrects two faults in XCTest's count
+//  In Debug UI tests only, corrects XCTest's count
 //  of running animations, so that a UI test doesn't wait when nothing moves.
 //
 //  Before and after each action XCTest waits until no UIView animation runs,
@@ -18,10 +18,11 @@
 //  - Until XCTest has undone such an end, its count is below zero. If it asks
 //    in that moment whether the animations are idle, it gets no answer, and
 //    one action waits a minute.
+//  - A draggable row can hold two animations at speed zero until
+//    the next touch. Waiting for them keeps XCTest from sending it.
 //
-//  With this code, XCTest's counter hears only what it is told here: an
-//  animation counts from its first start to its end, and no end takes the
-//  count below zero. UIKit still hears everything as Core Animation tells it.
+//  Each running animation counts from its first start to its end.
+//  No end takes the count below zero. UIKit still hears every event.
 //
 #if DEBUG && (MAIN_APP || TESTING)
 import ObjectiveC
@@ -85,6 +86,16 @@ final class XCTestAnimationCount {
             if let animation {
                 if let counted = isCounted(animation, in: state) {
                     note(counted ? "start came twice" : "start came after its end", animation)
+                    return
+                }
+                // iPadOS 26.5 holds these two parts of the drag preview
+                // at the start while a context menu is open. They need
+                // the next touch to end. Waiting for them before sending
+                // that touch costs a minute on either side of the menu.
+                if let held = animation as? CABasicAnimation, held.speed == 0,
+                   held.timeOffset == 0, !held.isRemovedOnCompletion,
+                   held.keyPath == "opacity" || held.keyPath == "uiFractionalProgress" {
+                    setCounted(false, held, in: state)
                     return
                 }
                 setCounted(counter != nil, animation, in: state)

@@ -234,6 +234,36 @@ final class XCTestAnimationCountTests: XCTestCase {
         }
     }
 
+    func testHeldDragPreviewDoesNotKeepXCTestWaitingForTheNextTouch() {
+        whoeverComesFirst { which in
+            for path in ["opacity", "uiFractionalProgress"] {
+                let held = CABasicAnimation(keyPath: path)
+                held.speed = 0
+                held.isRemovedOnCompletion = false
+                state.didStart(held)
+                XCTAssertEqual(Counter.count, 0, which)
+                let moving = CABasicAnimation(keyPath: path)
+                moving.isRemovedOnCompletion = false
+                state.didStart(moving)
+                XCTAssertEqual(Counter.count, 1, which)
+                state.didStop(held, finished: false)
+                XCTAssertEqual(Counter.count, 1, which)
+                state.didStop(moving, finished: true)
+                XCTAssertEqual(Counter.count, 0, which)
+                XCTAssertEqual(Array(state.heard.suffix(4)),
+                               [path + "+", path + "+", path + "- unfinished", path + "-"], which)
+            }
+
+            let other = CABasicAnimation(keyPath: "position")
+            other.speed = 0
+            other.isRemovedOnCompletion = false
+            state.didStart(other)
+            XCTAssertEqual(Counter.count, 1, which)
+            state.didStop(other, finished: true)
+            XCTAssertEqual(Counter.count, 0, which)
+        }
+    }
+
     func testAnAnimationPassedOnToASecondStateCountsForEach() {
         whoeverComesFirst { which in
             let second = AnimationState()
