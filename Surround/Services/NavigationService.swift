@@ -342,7 +342,7 @@ class NavigationService: ObservableObject {
     private var stacks: [StackRouter] { tabStacks.values + presentedStacks.allObjects }
 
     /// Empties Messages' and Profile's stacks as the window's account
-    /// changes, and loads again each page whose game has not come
+    /// changes, and loads again each game's page but a public game's
     /// (`attach(_:)`).
     private var accountChanges: AnyCancellable?
     /// Shows a game that the socket brings on the page that waits for it
@@ -359,8 +359,8 @@ class NavigationService: ObservableObject {
     /// account set again changes nothing.
     ///
     /// The window's game pages load their games from `ogs`: a page opened
-    /// before then loads now, and a new account loads again each page whose
-    /// game has not come (`loadPagesAgain()`).
+    /// before then loads now, and a new account loads again each page but
+    /// those that show a public game (`loadPagesAgain()`).
     func attach(_ ogs: OGSService) {
         guard accountChanges == nil else { return }
         gameLoader = .service(ogs)
@@ -373,6 +373,13 @@ class NavigationService: ObservableObject {
                 guard let self else { return }
                 self.stack(for: .privateMessages).reset()
                 self.stack(for: .profile).reset()
+                for stack in self.stacks { stack.accountChanged(by: .window) }
+                // Left open, they would search, and save a setting, for the
+                // new account.
+                self.home.showingNewGameView = false
+                self.home.showingPreferredSettings = false
+                // An open that waits brings no game of the earlier account's.
+                if case .activeGame = self.heldInternalNavigation { self.heldInternalNavigation = nil }
                 self.loadPagesAgain()
             }
         gameArrivals = ogs.$activeGames.sink { [weak self] in self?.showArrivals(in: $0) }
@@ -431,9 +438,26 @@ class NavigationService: ObservableObject {
 
     /// A new account loads again each page whose game has not come, a sheet's
     /// too: the old account's request cannot finish, and a game it could not
-    /// load may be the new one's to see. A page that shows its game keeps it, as
-    /// when each page's load was its view's.
+    /// load may be the new one's to see. It also loads again each page that
+    /// shows a private game: OGS says whether the new account, or a guest, may
+    /// see it. Only a game known to be public stays, and with it what the
+    /// person did there.
+    ///
+    /// With a private game in front, whatever covers the window goes first, as
+    /// for an open (`waitsForTheWindow(_:)`): Game Detail's bars go with it.
     private func loadPagesAgain() {
+        let privatePages = stacks.flatMap { stack in
+            stack.pages.filter { $0.value.mayShowPrivateGame }.map { (stack: stack, route: $0.key) }
+        }
+        // A sheet's stack can outlive its views.
+        let isInFront = privatePages.contains { stack, route in
+            stack.isOnTop(route) && (stack.tabRoot.map { $0 == rootView } ?? stack.isActive)
+        }
+        pagesWaitForTheWindow = MainActor.assumeIsolated { (isInFront || clearing != nil) && clearsTheWindow() }
+        if pagesWaitForTheWindow { return }
+        // All of them before any loads again: a Game Detail that still connects
+        // one would have it at hand for the others.
+        for (stack, route) in privatePages { stack.giveUpGame(at: route, by: .window) }
         for stack in stacks {
             for route in stack.pages.keys { retryPage(at: route, in: stack) }
         }
@@ -460,8 +484,9 @@ class NavigationService: ObservableObject {
     /// where the app has it by now, as the socket can bring it meanwhile.
     /// VoiceOver hears how it ended if the person is on that page.
     ///
-    /// It waits while the window is being cleared for a later open, which
-    /// may put another page there: the earlier game would show for a moment.
+    /// It waits while the window is being cleared, for a later open or for a
+    /// new account, which may put another page there: the earlier game would
+    /// show for a moment.
     /// It also waits while a presentation is on its way in or out, as an open
     /// does. SwiftUI can make the bar items of a game put in place then more
     /// than once (`waitsForTheWindow`), and a sheet on its way out would still
@@ -546,14 +571,17 @@ class NavigationService: ObservableObject {
     /// Set by the window's root (`letsOpensClearItsWindow(of:)`); with none, as
     /// in most tests, every open runs at once.
     var windowPresentations: (any WindowPresentations)?
-    /// The clearing of the window that is under way, and that an open waits
-    /// for.
+    /// The clearing of the window that is under way, and that an open or a
+    /// new account's pages wait for.
     private var clearing: UUID?
     /// Nothing may come up by itself meanwhile, such as the review prompt.
     var isClearingTheWindow: Bool { clearing != nil }
-    /// Something would not leave the window, and the open that waited runs
-    /// all the same.
+    /// Something would not leave the window, and what waited goes on all the
+    /// same.
     private var runsOverTheWindow = false
+    /// A new account's pages load again once the window has been cleared
+    /// (`loadPagesAgain()`).
+    private var pagesWaitForTheWindow = false
     /// Puts off the next look at what is left in the window. Tests look when
     /// they like.
     var looksAgain: (@escaping () -> Void) -> Void = {
@@ -602,14 +630,7 @@ class NavigationService: ObservableObject {
     @MainActor
     private func waitsForTheWindow(_ navigation: Open) -> Bool {
         let screenLeaves = windowPresentations?.screenLeaves == true
-        if clearing == nil {
-            guard !runsOverTheWindow, let windowPresentations,
-                  screenLeaves || !windowPresentations.names.isEmpty else { return false }
-            let id = UUID()
-            clearing = id
-            clear(windowPresentations, for: id)
-            closeDemoGame()
-        }
+        guard clearsTheWindow() else { return false }
         // One that changes Home's game in place pushes and pops no screen, so
         // it runs at once, while the window is being cleared: a row of a
         // game's control's popover changes the game as the popover closes. Not
@@ -622,9 +643,24 @@ class NavigationService: ObservableObject {
         return !runsAtOnce
     }
 
+    /// Starts to clear the window, unless that is under way or there is
+    /// nothing to clear. Says whether there is something to wait for.
+    @MainActor
+    private func clearsTheWindow() -> Bool {
+        if clearing != nil { return true }
+        guard !runsOverTheWindow, let windowPresentations,
+              windowPresentations.screenLeaves || !windowPresentations.names.isEmpty else { return false }
+        let id = UUID()
+        clearing = id
+        clear(windowPresentations, for: id)
+        closeDemoGame()
+        return true
+    }
+
     /// Takes away everything that covers the window's screens, then runs the
     /// open that waited: once nothing is left and no screen slides away, or
-    /// after the longest clearing.
+    /// after the longest clearing. A new account's pages load again after it,
+    /// so that the open brings no game of the earlier account's back.
     @MainActor
     private func clear(_ window: any WindowPresentations, for id: UUID, look: Int = 1, dismissals: Int = 0,
                        emptyLooks: Int = 0) {
@@ -646,11 +682,12 @@ class NavigationService: ObservableObject {
                     // Every open that finds it there waits this long, so say
                     // what it is.
                     let names = left.isEmpty ? "a screen on its way out" : left.map { $0.prefix(60) }.joined(separator: ", ")
-                    Self.log.error("An open ran while the window still presented \(names, privacy: .public)")
+                    Self.log.error("An open or a new account's pages went on while the window still presented \(names, privacy: .public)")
                 }
                 self.clearing = nil
                 self.runsOverTheWindow = !isClear
                 self.replayHeldNavigation()
+                if self.pagesWaitForTheWindow { self.loadPagesAgain() }
                 self.runsOverTheWindow = false
             }
         }
@@ -714,6 +751,7 @@ class NavigationService: ObservableObject {
         heldInternalNavigation = nil
         clearing = nil
         for stack in stacks { stack.windowClosed() }
+        if pagesWaitForTheWindow { loadPagesAgain() }
         // Preferred Settings comes back on its list, not on an empty form.
         if home.preferredSettingsStartsWithNewSetting { home.preferredSettingsStartsWithNewSetting = false }
     }
@@ -865,7 +903,8 @@ class NavigationService: ObservableObject {
     /// stack: at once where the app has a copy of its own or the tab shows
     /// that game already, and otherwise on a page that loads it
     /// (`loadPage(at:in:)`). The app's own copy comes first: the tab can
-    /// show one that is no longer connected, as after signing in again.
+    /// show one that is no longer connected, as a public game after signing in
+    /// again.
     private func openGame(_ gameID: Int, in tab: RootView) {
         select(tab)
         guard let route = Self.gameRoute(of: tab) else { return }

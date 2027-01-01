@@ -16,6 +16,7 @@ struct PublicGamesList: View {
     private var gameThemeID = SurroundTheme.standard.rawValue
     @AppStorage(SettingKey<Bool>.themeAppliesToWholeApp.name, store: userDefaults)
     private var themeAppliesToWholeApp = true
+    @State private var isShown = false
 
     private var theme: SurroundTheme {
         SurroundTheme.current(storedID: gameThemeID, appliesToWholeApp: themeAppliesToWholeApp)
@@ -47,10 +48,21 @@ struct PublicGamesList: View {
             .surroundTheme(theme)
         }
         .onAppear {
-//            print("Appeared \(self)")
-            ogs.fetchPublicGames()
+            isShown = true
+            fetchGames()
         }
+        .onDisappear { isShown = false }
+        // The games' connections ended with the earlier account's.
+        .onChange(of: ogs.user?.id) { fetchGames() }
         .modifier(ThemeSceneNavigationTitle(title: Text("Public live games"), theme: theme))
+    }
+
+    /// Asks OGS once there is a connection. After a sign-in or a sign-out it
+    /// takes a moment, in which the person can leave.
+    private func fetchGames() {
+        ogs.ensureConnect {
+            if isShown { ogs.fetchPublicGames() }
+        }
     }
 }
 

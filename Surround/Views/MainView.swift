@@ -172,13 +172,7 @@ struct MainView: View {
         ogs.ensureConnect(thenExecute: {
             if ogs.isLoggedIn {
                 ogs.updateUIConfig()
-                if newLaunch {
-                    if let latestOverview = userDefaults[.latestOGSOverview] {
-                        if let overviewData = try? JSONSerialization.jsonObject(with: latestOverview) as? [String: Any] {
-                            ogs.processOverview(overview: overviewData)
-                        }
-                    }
-                }
+                if newLaunch { ogs.showStoredOverview() }
                 ogs.loadOverview(allowsCache: false, finishCallback: {
                     ogs.subscribeToSeekGraph()
                     DispatchQueue.main.asyncAfter(deadline: DispatchTime.now().advanced(by: .seconds(5)), execute: {

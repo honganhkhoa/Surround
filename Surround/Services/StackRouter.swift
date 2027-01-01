@@ -46,6 +46,16 @@ extension StackRoute {
         }
     }
 
+    /// Whether the screen is only for the account that opened it: a picker of an
+    /// opponent and a challenge's form send what that account chose, and a
+    /// conversation is with it.
+    var isAnAccountsOwn: Bool {
+        switch self {
+        case .opponentPicker, .challenge, .messagesConversation, .conversation: true
+        default: false
+        }
+    }
+
     /// Whether the screen draws Activity's custom bar where its window hosts
     /// one: every pushed screen but Game Detail's routes, a linked game's
     /// loading and error screens included, and conversations. Before iPadOS 26
@@ -634,6 +644,24 @@ final class StackRouter: ObservableObject {
         return true
     }
 
+    /// The window's account changes. The first screen that is only for the
+    /// earlier one goes, and what lies over it. What stays shows nothing that
+    /// OGS sent to that account alone; its pages of private games load again
+    /// (`giveUpGame(at:by:)`).
+    func accountChanged(by _: PageWriter) {
+        if let first = path.firstIndex(where: \.isAnAccountsOwn) { path.removeSubrange(first...) }
+        for games in activeGamesByPlayer.values { games.keepPublicGames() }
+        for page in pages.values { page.game?.removeChatOfEarlierAccount() }
+    }
+
+    /// The page at `route` lets its game go, as if the game could not be
+    /// loaded, for the window to load it again for a new account
+    /// (`NavigationService.loadPagesAgain()`).
+    func giveUpGame(at route: StackRoute, by _: PageWriter) {
+        guard let page = pages[route], page.game != nil, let gameID = page.gameID else { return }
+        pages[route]?.content = .failed(gameID: gameID)
+    }
+
     func openHistory(for user: OGSUser, opponentID: Int? = nil) {
         guard user.id > 0, opponentID.map({ $0 > 0 && $0 != user.id }) ?? true else { return }
         users[user.id] = user
@@ -811,6 +839,12 @@ struct GamePage {
     /// The game the page shows, once it has come.
     var game: Game? {
         if case .shown(let game) = content { game } else { nil }
+    }
+
+    /// Whether the page shows a game that another account, or a guest, may
+    /// not see: one that isn't known to be public.
+    var mayShowPrivateGame: Bool {
+        game.map { $0.gameData?.private != false } ?? false
     }
 
     var isLoading: Bool {

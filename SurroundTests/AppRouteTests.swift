@@ -1856,11 +1856,11 @@ final class AppRouteTests: XCTestCase {
     }
 
     /// A new account loads again each game page whose game has not come, in
-    /// every stack of the window, a sheet's too; a page that shows its game
-    /// keeps it. Messages' and Profile's stacks are emptied as before, and
-    /// their pages' loads end.
+    /// every stack of the window, a sheet's too; a page that shows a public
+    /// game keeps it. Messages' and Profile's stacks are emptied as before,
+    /// and their pages' loads end.
     @MainActor
-    func testANewAccountLoadsAgainEachPageWhoseGameHasNotCome() {
+    func testANewAccountLoadsAgainEachPageWhoseGameHasNotCome() throws {
         let navigation = NavigationService(), ogs = OGSService.previewInstance()
         ogs.user = OGSUser(username: "First", id: 101)
         navigation.attach(ogs)
@@ -1875,7 +1875,7 @@ final class AppRouteTests: XCTestCase {
             stack.openGame(gameID: gameID, using: navigation)
         }
         loads.fail(failed)
-        loads.answer(shown, with: NavigationProbe.game(shown))
+        loads.answer(shown, with: try game(shown, isPrivate: false))
         XCTAssertEqual(loads.started, [loading, failed, shown, inASheet, onProfile])
 
         ogs.user = OGSUser(username: "First", id: 101)
@@ -1885,7 +1885,7 @@ final class AppRouteTests: XCTestCase {
                        "Each page whose game has not come loads again")
         XCTAssertEqual(loads.cancelled.sorted(), [loading, inASheet, onProfile], "Their earlier loads end")
         XCTAssertEqual(home.pages[.game(failed)]?.isLoading, true, "A page that failed loads again")
-        XCTAssertEqual(home.pages[.game(shown)]?.game?.ogsID, shown, "A page that shows its game keeps it")
+        XCTAssertEqual(home.pages[.game(shown)]?.game?.ogsID, shown, "A page that shows a public game keeps it")
         XCTAssertTrue(profile.pages.isEmpty, "Profile's stack is emptied")
         let (homePath, sheetPath) = (home.path, sheet.path)
         loads.answer(loading, with: NavigationProbe.game(loading))
@@ -1894,6 +1894,172 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(sheet.pages[.game(inASheet)]?.game?.ogsID, inASheet)
         XCTAssertEqual(home.path, homePath, "A page is filled where it stands, under other screens")
         XCTAssertEqual(sheet.path, sheetPath)
+    }
+
+    /// The fixture's game with its data, private or public.
+    private func game(_ id: Int, isPrivate: Bool) throws -> Game {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "game-27053412", withExtension: "json"))
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        var data = try decoder.decode(OGSGame.self, from: Data(contentsOf: url))
+        data.gameId = id
+        data.private = isPrivate
+        return Game(ogsGame: data)
+    }
+
+    /// What only the earlier account can go on with goes as the account
+    /// changes, and what lies over it: a picker or a form left open would send
+    /// that account's choice for the new one. The screens below stay.
+    @MainActor
+    func testAnAccountChangeTakesPickersFormsAndConversationsAway() throws {
+        let player = OGSUser(username: "Player", id: 7)
+        var picks = 0
+        let opens: [(name: String, open: (StackRouter) -> Void)] = [
+            ("A picker for a saved setting", { $0.openSavedSettingsOpponentPicker { _ in picks += 1 } }),
+            ("A challenge's form", { $0.openChallenge(for: player) }),
+            ("A form's picker", { $0.openOpponentPicker(for: ChallengeDraft()) }),
+            ("A conversation", { $0.openConversation(player) }),
+        ]
+        for (name, open) in opens {
+            let navigation = NavigationService(), ogs = OGSService.previewInstance()
+            ogs.user = OGSUser(username: "First", id: 101)
+            navigation.attach(ogs)
+            let home = navigation.stack(for: .home)
+            home.put(.shown(try game(41, isPrivate: false)), showsCarousel: true, at: .homeGame, .alone, by: .test)
+            home.openProfile(playerID: player.id)
+            let below = home.path
+            open(home)
+            home.openHistory(for: player)
+            let opened = home.path, selection = home.selections.keys.first
+            XCTAssertEqual(opened.count, below.count + 2, name)
+
+            ogs.user = OGSUser(username: "First", id: 101)
+            XCTAssertEqual(home.path, opened, "\(name): the same account")
+            ogs.user = OGSUser(username: "Second", id: 102)
+            XCTAssertEqual(home.path, below, name)
+            XCTAssertEqual(home.pages[.homeGame]?.game?.ogsID, 41, name)
+            XCTAssertTrue(home.selections.isEmpty && home.drafts.isEmpty, name)
+            if let selection { home.selectOpponent(player, selectionID: selection, viewerID: 102) }
+        }
+        XCTAssertEqual(picks, 0)
+    }
+
+    /// New game and Preferred Settings close as the account changes, in any
+    /// window: they would search, and save a setting that the earlier account
+    /// was editing, for the new one.
+    @MainActor
+    func testAnAccountChangeClosesNewGameAndPreferredSettings() {
+        for accountID in [102, nil] as [Int?] {
+            let navigation = NavigationService(), ogs = OGSService.previewInstance()
+            ogs.user = OGSUser(username: "First", id: 101)
+            navigation.attach(ogs)
+            navigation.home.showingNewGameView = true
+            navigation.home.showingPreferredSettings = true
+            ogs.user = OGSUser(username: "First", id: 101)
+            XCTAssertTrue(navigation.home.showingNewGameView && navigation.home.showingPreferredSettings)
+            ogs.user = accountID.map { OGSUser(username: "Second", id: $0) }
+            XCTAssertFalse(navigation.home.showingNewGameView)
+            XCTAssertFalse(navigation.home.showingPreferredSettings)
+        }
+    }
+
+    /// A page that shows a private game starts again for a new account. In
+    /// front, a popover can hang from its Game Detail's bars, which go with
+    /// the page's game, so the window is cleared first, as for an open. Behind
+    /// another tab the page starts again at once.
+    @MainActor
+    func testAPrivateGamesPageStartsAgainOnceNothingHangsFromIt() throws {
+        let places: [(name: String, route: StackRoute, isInFront: Bool)] = [
+            ("In front", .homeGame, true), ("Behind another tab", .homeGame, false),
+            ("In a sheet", .game(41), true), ("In a sheet that has closed", .game(41), false),
+        ]
+        for (name, route, isInFront) in places {
+            let (navigation, covering) = coveredWindow(), ogs = OGSService.previewInstance()
+            ogs.user = OGSUser(username: "First", id: 101)
+            navigation.attach(ogs)
+            let loads = ControlledGameLoads(), sheet = StackRouter(), sheetsView = UUID()
+            navigation.gameLoader = loads.loader
+            let stack = route == .homeGame ? navigation.stack(for: .home) : sheet
+            stack.put(.shown(try game(41, isPrivate: true)), showsCarousel: true, at: route, .alone, by: .test)
+            if stack === sheet { navigation.hostAppeared(sheetsView, of: sheet, inSelectedTab: true) }
+            if !isInFront {
+                navigation.select(.publicGames)
+                // The stack can live on without its views.
+                sheet.hostDisappeared(sheetsView)
+            }
+
+            ogs.user = nil
+            XCTAssertEqual(covering.dismissals, isInFront ? [true] : [], name)
+            XCTAssertEqual(stack.pages[route]?.game?.ogsID, isInFront ? 41 : nil, name)
+            covering.goes()
+            XCTAssertEqual(stack.pages[route]?.isLoading, true, name)
+            XCTAssertEqual(loads.started, [41], name)
+            loads.fail(41)
+            XCTAssertNil(stack.pages[route]?.game, name)
+
+            // With nothing over it, it starts again at once.
+            ogs.user = OGSUser(username: "First", id: 101)
+            loads.answer(41, with: try game(41, isPrivate: true))
+            XCTAssertNotNil(stack.pages[route]?.game, name)
+            ogs.user = nil
+            XCTAssertEqual(stack.pages[route]?.isLoading, true, name)
+        }
+    }
+
+    /// An open can wait as the account changes, for the window to be cleared
+    /// or under a superchat's cover. One that brings a game of the earlier
+    /// account's doesn't run. A link does, and the game it finds on a page
+    /// starts again there.
+    @MainActor
+    func testAnOpenThatWaitedBringsNoPrivateGameBack() throws {
+        let opens: [(name: String, isUnderACover: Bool, isLink: Bool)] = [
+            ("The control's game", false, false), ("The control's game, under a superchat", true, false),
+            ("A link to the page's game", false, true),
+        ]
+        for (name, isUnderACover, isLink) in opens {
+            let (navigation, covering) = coveredWindow(), ogs = OGSService.previewInstance()
+            let cover = Cover(isRaised: isUnderACover)
+            navigation.navigationHold = NavigationHold(store: SuperchatStore(preferences: nil),
+                                                       isCovered: { cover.isRaised })
+            ogs.user = OGSUser(username: "First", id: 101)
+            navigation.attach(ogs)
+            let loads = ControlledGameLoads(), home = navigation.stack(for: .home)
+            navigation.gameLoader = loads.loader
+            showHomesGame(try game(41, isPrivate: true), in: navigation)
+            navigation.select(.publicGames)
+
+            if isLink {
+                navigation.handle(route: try route(.home, game: 41))
+            } else {
+                navigation.goToActiveGame(game: try game(42, isPrivate: true))
+            }
+            ogs.user = nil
+            cover.isRaised = false
+            navigation.replayHeldNavigation()
+            covering.goes()
+            XCTAssertEqual(navigation.rootView, isLink ? .home : .publicGames, name)
+            XCTAssertEqual(home.pages[.homeGame]?.isLoading, true, name)
+            XCTAssertEqual(loads.started, [41], name)
+            XCTAssertFalse(covering.isLookedAt(), "\(name): nothing more is waited for")
+        }
+    }
+
+    /// The window can close as a page waits for it to be cleared. Home keeps
+    /// the page for when the window comes back.
+    @MainActor
+    func testAClosedWindowKeepsNoPrivateGameOfAnEarlierAccount() throws {
+        let (navigation, covering) = coveredWindow(), ogs = OGSService.previewInstance()
+        ogs.user = OGSUser(username: "First", id: 101)
+        navigation.attach(ogs)
+        let loads = ControlledGameLoads(), home = navigation.stack(for: .home)
+        navigation.gameLoader = loads.loader
+        showHomesGame(try game(41, isPrivate: true), in: navigation)
+        ogs.user = nil
+        XCTAssertNotNil(home.pages[.homeGame]?.game)
+        navigation.windowClosed()
+        covering.goes()
+        XCTAssertEqual(home.path, [.homeGame])
+        XCTAssertNil(home.pages[.homeGame]?.game)
     }
 
     /// Every open takes away what covers the window, through UIKit, and

@@ -760,7 +760,7 @@ final class SuperchatStoreTests: XCTestCase {
         let store = makeStore()
         start(store, moderator)
         let live = try XCTUnwrap(store.covers[player])
-        // The window kept another account, while the stored sign-in is `player`.
+        // The stored sign-in is `player`'s, which the window has yet to follow.
         let staleWhileOn = try XCTUnwrap(SuperchatCoverPresentation(
             cover: live, selectedModeratorID: nil, windowUserID: otherPlayer, accountID: player))
         XCTAssertTrue(staleWhileOn.isStale)

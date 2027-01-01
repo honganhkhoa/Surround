@@ -2894,6 +2894,82 @@ final class OGSServiceEventTests: XCTestCase {
         }
     }
 
+    /// A public game's page stays as the account changes. The lines that OGS
+    /// sent for the earlier account alone go at once: the socket can be away,
+    /// or no longer connect that game. A game without a page loses them too.
+    func testAnAccountChangeTakesTheEarlierOnesChat() throws {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket, installsObservers: false)
+        service.preferences[.ogsSessionId] = "test-session"
+        service.ogsUIConfig = try makeUIConfig(jwt: "old-test-jwt", userID: 1)
+        XCTAssertEqual(service.user?.id, 1)
+        socket.authenticatedUserID = 1
+        socket.openSocket(authenticate: true)
+        let navigation = NavigationService(), home = navigation.stack(for: .home)
+        navigation.attach(service)
+        let owner = OGSService.GameConnectionOwner.explicit(UUID())
+        let games = try [55, 56, 57].map { id in
+            let game = Game(ogsGame: try makeEmptyGameData(id: id, phase: "finished"))
+            game.ogs = service
+            service.connect(to: game, withChat: true, owner: owner)
+            socket.deliver(name: "game/\(id)/reset-chats")
+            socket.deliver(name: "game/\(id)/chat", data: makePersonalChatLine())
+            if id != 57 { home.openGame(game, using: navigation) }
+            return game
+        }
+        service.disconnect(from: games[1], owner: owner)
+        socket.dropSocket()
+        XCTAssertEqual(games.map(\.visibleChatLog.count), [1, 1, 1])
+
+        service.logout()
+        XCTAssertEqual(games.map(\.visibleChatLog.count), [0, 0, 0])
+        XCTAssertEqual(games.map(\.chatUnreadCount), [0, 0, 0])
+        XCTAssertTrue(home.pages[.game(55)]?.game === games[0])
+        XCTAssertTrue(home.pages[.game(56)]?.game === games[1])
+    }
+
+    /// An account change ends all connections, those of the public games too,
+    /// and the list's are asked for again only once a screen shows it. A game
+    /// that is listed again stays the one it was, with what a page behind
+    /// another tab did in it. OGS may have listed a private game for one of its
+    /// players, which goes with the account.
+    func testAnAccountChangeLeavesThePublicGamesToTheirList() throws {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket, installsObservers: false)
+        service.ogsUIConfig = try makeUIConfig(jwt: "old-test-jwt", userID: 1)
+        socket.openSocket(authenticate: true)
+        socket.gamelistResults = [57, 58].map { makeShortGameData(id: $0, phase: "play") }
+        service.fetchPublicGames()
+        service.publicGames[58]?.gameData = try {
+            var data = try makeEmptyGameData(id: 58)
+            data.private = true
+            return data
+        }()
+        func count(_ command: String) -> Int { socket.emissions.filter { $0.command == command }.count }
+        XCTAssertEqual(service.sortedPublicGames.compactMap(\.ogsID), [57, 58])
+
+        socket.dropSocket()
+        socket.emissions.removeAll()
+        socket.openSocket(authenticate: true)
+        XCTAssertEqual(count("game/connect"), 2, "The same account's connections come back by themselves")
+        XCTAssertEqual(count("gamelist/query"), 0)
+
+        service.ogsUIConfig = try makeUIConfig(jwt: "new-test-jwt", userID: 2)
+        XCTAssertEqual(service.sortedPublicGames.compactMap(\.ogsID), [57])
+        XCTAssertNil(service.gameAtHand(gameID: 58))
+        let known = try XCTUnwrap(service.sortedPublicGames.first)
+        socket.emissions.removeAll()
+        socket.gamelistResults = [57, 59].map { makeShortGameData(id: $0, phase: "play") }
+        socket.openSocket(authenticate: true)
+        XCTAssertEqual(count("gamelist/query"), 0, "No screen shows them")
+        XCTAssertEqual(count("game/connect"), 0)
+
+        service.fetchPublicGames()
+        XCTAssertEqual(service.sortedPublicGames.compactMap(\.ogsID), [57, 59])
+        XCTAssertTrue(service.sortedPublicGames.first === known)
+        XCTAssertEqual(count("game/connect"), 2)
+    }
+
     /// A guest's first lines can come before the socket has its identity.
     func testAGuestsChatStaysOverAReconnect() throws {
         let socket = FakeWebsocket()

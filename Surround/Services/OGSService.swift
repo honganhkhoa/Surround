@@ -197,6 +197,15 @@ final class ProfileActiveGames: ObservableObject {
         return game
     }
 
+    /// The window's account changes, also to none. Only the games known to be
+    /// public stay, without their chat lines.
+    func keepPublicGames() {
+        entries.removeAll { $0.gameData.private != false }
+        let ids = Set(entries.map(\.id))
+        resolvedGames = resolvedGames.filter { ids.contains($0.key) }
+        resolvedGames.values.forEach { $0.removeChatOfEarlierAccount() }
+    }
+
     /// Returning from a game can reveal a finished game or changed Rengo team.
     /// Unseen rows remain cheap: only their decoded membership fields are read.
     func refreshMembership() {
@@ -1537,8 +1546,6 @@ class OGSService: ObservableObject {
     @Published private(set) var chatBlockedPlayerIDs = Set<Int>()
     private var blockedPlayersRequestID: UUID?
     private var blockedPlayersRequest: DataRequest?
-    /// The account the read in flight was sent for.
-    private var blockedPlayersRequestAccountID: Int?
     /// The account whose list `blockedPlayersByID` holds, or nil.
     private var blockedPlayersListAccountID: Int?
     /// The moderators whose superchat this window's connection has heard
@@ -1913,20 +1920,7 @@ class OGSService: ObservableObject {
                 guard let self,
                       let sourceID = notification.userInfo?["source"] as? UUID,
                       sourceID != self.privateMessageInstanceID else { return }
-                self.resetPrivateMessageState()
-                // So does its block list: the earlier account's goes, on a
-                // sign-out too, though the window still shows that account
-                // until it reads the sign-in again (`updateUIConfig`).
-                self.followBlockedPlayersAccount()
-                #if MAIN_APP || TESTING
-                // The stored sign-in changed: this window's cover follows it.
-                self.refreshSuperchatMirror()
-                // A wait this window's socket opened was for the earlier
-                // sign-in, which the window no longer hears for, so a re-send
-                // it drops could let that wait lift a cover still on. Ending
-                // a wait lifts nothing.
-                self.superchatStore?.connectionEnded(self.superchatConnection)
-                #endif
+                self.followStoredSignIn()
             }
         }
 
@@ -2561,54 +2555,13 @@ class OGSService: ObservableObject {
         set {
             let previousConfig = preferences[.ogsUIConfig]
             let accountIdentityChanged = newValue?.user.id != previousConfig?.user.id
-            let previousUserID = user?.id
             if accountIdentityChanged {
                 migrateLegacyPrivateMessageReadMarkers(for: previousConfig?.user.id)
-                resetPrivateMessageState()
                 if previousConfig == nil, newValue != nil {
                     // An unowned legacy marker cannot safely be assigned to a new login.
                     preferences.reset(.lastSeenPrivateMessageByOGSUserId)
                 }
-                advanceAuthenticationGeneration()
-                resetFriendships()
-                resetBlockedPlayers()
-                automatchAvailabilitySubscribed = false
-                automatchAvailableEntryByID.removeAll()
-                quickMatchPopularityGeneration = UUID()
-                quickMatchPopularityRequest?.cancel()
-                quickMatchPopularityRequest = nil
-                quickMatchPopularityStats = .empty
-                locallyRequestedLiveAutomatchUUID = nil
-                localAutomatchSubmissionTimingByUUID.removeAll()
-                handledGameStartedNotificationIDs.removeAll()
-                latestSocketAuthenticationTime = nil
-                hasFreshServerClockSample = false
-                socketAuthenticationGeneration = UUID()
-                orphanRealtimeGameStartedNotificationsByID.removeAll()
-                completedRealtimeGameIDsSinceAuthentication.removeAll()
-                isReconcilingAutomatches = false
-                automatchReconciliationGeneration = UUID()
-                automatchIDsAwaitingReplay.removeAll()
-                pendingRealtimeGameStartedNotifications = nil
-                unconfirmedAutomatchEntryIDs.removeAll()
-                automatchIDsPendingReconciliation.removeAll()
-                autoMatchEntryById.removeAll()
-                seekGraphConnected = false
-                seekGraphAwaitingInitialSnapshot = false
-                seekGraphReconnectRequiresSnapshot = false
-                clearSeekGraphSnapshot()
-                // An in-place account change is equivalent to destroying every
-                // game controller in the official client. Remove intent before
-                // the socket closes so its close/open cycle cannot repopulate
-                // finished-game or chat subscriptions under the new identity.
-                invalidateAllGameConnections()
-                activeGames.removeAll()
-                #if MAIN_APP || TESTING
-                // The socket no longer speaks for the previous account, so its
-                // wait can't show that a superchat ended. Ended before the
-                // socket reconnects below.
-                superchatStore?.connectionEnded(superchatConnection)
-                #endif
+                forgetShownAccount()
             }
 
             // Login requests have just established a fresh cookie session, so
@@ -2621,9 +2574,7 @@ class OGSService: ObservableObject {
             preferences[.ogsUIConfig] = newValue
             self.updateSessionId()
             checkLoginStatus()
-            // A window catching up with another window's sign-in reads the
-            // list that window may have stored since this one followed it.
-            followBlockedPlayersAccount(reloadsStoredList: user?.id != previousUserID)
+            followBlockedPlayersAccount()
             if accountIdentityChanged {
                 NotificationCenter.default.post(
                     name: Self.privateMessageAccountChanged,
@@ -2644,7 +2595,76 @@ class OGSService: ObservableObject {
             #endif
         }
     }
-    
+
+    /// Another window has signed the account out, or somebody else in. The
+    /// windows share the stored sign-in and OGS's cookies, so this one goes
+    /// the same way at once. It resets nothing that is stored: the other
+    /// window has seen to that, and a new sign-in may have stored more since.
+    private func followStoredSignIn() {
+        // It can be there already, by a sign-in of its own.
+        guard user?.id != ogsUIConfig?.user.id else { return }
+        forgetShownAccount()
+        checkLoginStatus()
+        followBlockedPlayersAccount()
+        ogsWebsocket.closeThenReconnect()
+        loadOverview()
+    }
+
+    /// Forgets what this window has in memory of the account it shows, as
+    /// another takes its place, or nobody. It comes before `user` changes, as
+    /// the window's pages look here for their games then
+    /// (`NavigationService.attach(_:)`), and before the socket reconnects.
+    private func forgetShownAccount() {
+        resetPrivateMessageState()
+        advanceAuthenticationGeneration()
+        resetFriendships()
+        resetBlockedPlayers()
+        automatchAvailabilitySubscribed = false
+        automatchAvailableEntryByID.removeAll()
+        quickMatchPopularityGeneration = UUID()
+        quickMatchPopularityRequest?.cancel()
+        quickMatchPopularityRequest = nil
+        quickMatchPopularityStats = .empty
+        locallyRequestedLiveAutomatchUUID = nil
+        localAutomatchSubmissionTimingByUUID.removeAll()
+        handledGameStartedNotificationIDs.removeAll()
+        latestSocketAuthenticationTime = nil
+        hasFreshServerClockSample = false
+        socketAuthenticationGeneration = UUID()
+        orphanRealtimeGameStartedNotificationsByID.removeAll()
+        completedRealtimeGameIDsSinceAuthentication.removeAll()
+        isReconcilingAutomatches = false
+        automatchReconciliationGeneration = UUID()
+        automatchIDsAwaitingReplay.removeAll()
+        pendingRealtimeGameStartedNotifications = nil
+        unconfirmedAutomatchEntryIDs.removeAll()
+        automatchIDsPendingReconciliation.removeAll()
+        autoMatchEntryById.removeAll()
+        seekGraphConnected = false
+        seekGraphAwaitingInitialSnapshot = false
+        seekGraphReconnectRequiresSnapshot = false
+        clearSeekGraphSnapshot()
+        challengesReceived.removeAll()
+        challengesSent.removeAll()
+        // An in-place account change is equivalent to destroying every
+        // game controller in the official client. Remove intent before
+        // the socket closes so its close/open cycle cannot repopulate
+        // finished-game or chat subscriptions under the new identity.
+        invalidateAllGameConnections()
+        activeGames.removeAll()
+        // The lists go with them, not a second later (`endActiveGame(_:)`).
+        sortActiveGames(activeGames: activeGames.values)
+        // OGS may have listed a private game for one of its players.
+        sortedPublicGames.removeAll { $0.gameData?.private == true }
+        publicGames = publicGames.filter { $0.value.gameData?.private != true }
+        #if MAIN_APP || TESTING
+        // The socket no longer speaks for the previous account, so its
+        // wait can't show that a superchat ended. Ended before the
+        // socket reconnects.
+        superchatStore?.connectionEnded(superchatConnection)
+        #endif
+    }
+
     var uiConfigCancellable: AnyCancellable?
     func updateUIConfig() {
         if uiConfigCancellable == nil {
@@ -2724,8 +2744,7 @@ class OGSService: ObservableObject {
 
     func logout() {
         // The account's stored games go first: as the account goes, this
-        // window loads its unfilled game pages again, and looks for a copy
-        // there.
+        // window loads game pages again, and looks for a copy there.
         forgetStoredGames()
         self.ogsUIConfig = nil
         if enablesAppSideEffects {
@@ -3201,17 +3220,11 @@ class OGSService: ObservableObject {
             self.overviewLoadingCancellable = nil
             if case .failure(let error) = result {
                 print(error)
-                if let error = error as? AFError, case .responseValidationFailed(.unacceptableStatusCode(403)) = error {
-                    if self.ogsUIConfig == nil {
-                        // Another window has signed the account out, maybe for
-                        // the same reason. This one still shows it, and can
-                        // have stored its games since. It follows, and leaves
-                        // what a sign-in there has stored.
-                        self.forgetStoredGames()
-                        self.checkLoginStatus()
-                    } else if self.requestAccount == account {
-                        self.logout()
-                    }
+                // Another window can have signed the account out for the same
+                // reason, and somebody else in since.
+                if let error = error as? AFError, case .responseValidationFailed(.unacceptableStatusCode(403)) = error,
+                   self.requestAccount == account {
+                    self.logout()
                 }
             }
             if let finishCallback = finishCallback {
@@ -3223,6 +3236,16 @@ class OGSService: ObservableObject {
         })
     }
     
+    /// Shows what the stored overview lists until OGS answers, for a launch.
+    /// The widget, or an earlier version of the app, can have stored an earlier
+    /// account's after its sign-out.
+    func showStoredOverview() {
+        guard let data = preferences[.latestOGSOverview],
+              let overview = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              preferences.isAccountsOverview(overview) == true else { return }
+        processOverview(overview: overview)
+    }
+
     /// Reconstructs a game from the same cached overview snapshot used by the
     /// correspondence widget. This gives deep links an immediate offline path
     /// while the canonical active-game collection and REST detail are loading.
@@ -4348,6 +4371,7 @@ class OGSService: ObservableObject {
                 return
             }
             game.clearConditionalMoves()
+            game.removeChatOfEarlierAccount()
         }
         desiredGameConnections.values.map(\.game).forEach(invalidate)
         connectedGames.values.forEach(invalidate)
@@ -4988,6 +5012,7 @@ class OGSService: ObservableObject {
                         newPublicGameIds.insert(gameId)
                         let candidate = self.desiredGameConnections[gameId]?.game
                             ?? self.connectedGames[gameId]
+                            ?? self.publicGames[gameId]
                             ?? newGame
                         let canonicalGame = self.connect(
                             to: candidate,
@@ -6100,9 +6125,7 @@ class OGSService: ObservableObject {
 
     /// The account whose block list this window holds, reads and stores:
     /// the sign-in every window shares, whose cookies a read goes out with.
-    /// Another window can change it before this window reads it again, and
-    /// the list follows it then (`followBlockedPlayersAccount`). A
-    /// deterministic client, with no stored sign-in, holds its user's.
+    /// A deterministic client, with no stored sign-in, holds its user's.
     private var blockedPlayersAccountID: Int? {
         let accountID = persistsRecentPrivateMessagePeers ? ogsUIConfig?.user.id : user?.id
         guard let accountID, accountID > 0 else { return nil }
@@ -6119,7 +6142,6 @@ class OGSService: ObservableObject {
         let authentication = authenticationGeneration
         let requestID = UUID()
         blockedPlayersRequestID = requestID
-        blockedPlayersRequestAccountID = accountID
         blockedPlayersRequest?.cancel()
         // A socket event starts this read, so a test's or a preview's service
         // can be released with it in flight. The answer's handler holds the
@@ -6134,12 +6156,10 @@ class OGSService: ObservableObject {
                 guard let self, self.blockedPlayersRequestID == requestID else { return }
                 self.blockedPlayersRequestID = nil
                 self.blockedPlayersRequest = nil
-                self.blockedPlayersRequestAccountID = nil
                 do {
                     let players = try OGSBlockedPlayer.list(from: response.result.get())
-                    // Another account's sign-in supersedes it too. Another
-                    // window can change it without this window's own
-                    // generation moving.
+                    // Another account's sign-in supersedes it too, also in
+                    // another window that this one is about to follow.
                     guard self.authenticationGeneration == authentication,
                           self.blockedPlayersAccountID == accountID else { return }
                     self.applyBlockedPlayers(players, for: accountID, persists: true)
@@ -6157,7 +6177,7 @@ class OGSService: ObservableObject {
     /// longer blocked. A list for an account this window no longer follows
     /// is only stored.
     private func applyBlockedPlayers(_ players: [OGSBlockedPlayer], for accountID: Int?, persists: Bool) {
-        var blocked = Dictionary(
+        let blocked = Dictionary(
             players.filter { $0.playerID > 0 && $0.playerID != accountID }.map { ($0.playerID, $0) },
             uniquingKeysWith: { first, _ in first }
         )
@@ -6171,9 +6191,6 @@ class OGSService: ObservableObject {
         }
         guard accountID == blockedPlayersAccountID else { return }
         blockedPlayersListAccountID = accountID
-        // Until this window reads the sign-in again it still shows the
-        // account it had, which hides nothing of its own.
-        if let shownID = user?.id, shownID != accountID { blocked.removeValue(forKey: shownID) }
         if blockedPlayersByID != blocked { blockedPlayersByID = blocked }
         let chatBlocked = Set(blocked.values.lazy.filter(\.blockChat).map(\.playerID))
         if chatBlockedPlayerIDs != chatBlocked { chatBlockedPlayerIDs = chatBlocked }
@@ -6190,16 +6207,11 @@ class OGSService: ObservableObject {
     /// account's sign-in, here or in another window, and a sign-out, leave
     /// nothing of the earlier account's list. Only a service that keeps its
     /// account's state in `preferences` has a stored list.
-    /// - Parameter reloadsStoredList: Reads the stored list again for the
-    ///   same account, which another window may have read since.
-    private func followBlockedPlayersAccount(reloadsStoredList: Bool = false) {
+    private func followBlockedPlayersAccount() {
         guard persistsRecentPrivateMessagePeers else { return }
         let accountID = blockedPlayersAccountID
-        let accountChanged = accountID != blockedPlayersListAccountID
-        guard accountChanged || reloadsStoredList else { return }
-        // A read this window sent with the new account's cookies before it
-        // heard of the change is that account's list: it is kept.
-        if accountChanged { resetBlockedPlayers(keepingReadFor: accountID) }
+        guard accountID != blockedPlayersListAccountID else { return }
+        resetBlockedPlayers()
         let stored = accountID.flatMap { preferences[.blockedPlayersByOGSAccountID]?[$0] } ?? []
         applyBlockedPlayers(stored, for: accountID, persists: false)
     }
@@ -6207,14 +6219,10 @@ class OGSService: ObservableObject {
     /// Forgets the list a sign-out or another account's sign-in leaves
     /// behind, and any read still under way. What was stored stays, by
     /// account, for that account's next sign-in.
-    /// - Parameter accountID: An account whose read in flight is kept.
-    private func resetBlockedPlayers(keepingReadFor accountID: Int? = nil) {
-        if accountID == nil || blockedPlayersRequestAccountID != accountID {
-            blockedPlayersRequestID = nil
-            blockedPlayersRequest?.cancel()
-            blockedPlayersRequest = nil
-            blockedPlayersRequestAccountID = nil
-        }
+    private func resetBlockedPlayers() {
+        blockedPlayersRequestID = nil
+        blockedPlayersRequest?.cancel()
+        blockedPlayersRequest = nil
         blockedPlayersListAccountID = nil
         superchatModeratorIDs.removeAll()
         if !blockedPlayersByID.isEmpty { blockedPlayersByID.removeAll() }
@@ -6867,9 +6875,8 @@ class OGSService: ObservableObject {
     }
 
     /// The account whose cover this window shows: the stored sign-in every
-    /// window shares, so a window that kept another account, or that is still
-    /// signed out after another window signed in, is covered too. A fixture
-    /// or preview service uses its own user, while it is signed in.
+    /// window shares, also before this one has followed a change of it. A
+    /// fixture or preview service uses its own user, while it is signed in.
     var superchatCoverAccountID: Int? {
         let id = persistsRecentPrivateMessagePeers ? ogsUIConfig?.user.id : (isLoggedIn ? user?.id : nil)
         return id.flatMap { $0 > 0 ? $0 : nil }
