@@ -79,11 +79,16 @@ readonly continuity_test_source="SurroundUITests/${continuity_test_class}.swift"
 readonly continuity_test_case="${test_target}/${continuity_test_class}"
 # CI runs main in three parts (see below). Besides its share of the
 # SurroundUITests class, part 2 runs these whole classes, so that the three
-# parts take similar time; main's other classes stay in part 1. Part 3 runs
-# only its share of SurroundUITests: that share holds the own-game navigation
-# journey, which took 9 to 14 minutes on hosted iPads at four cycles.
+# parts take similar time. Main's other classes stay in part 1.
 readonly main_part_classes=(
   ThemedScreensUITests:2
+)
+# Even a Mac-only declaration shifts the iPad rotation. Keep the two
+# long window and navigation journeys out of part 1, which also runs
+# ThemePickerUITests, and apart from each other.
+readonly main_part_tests=(
+  testIPadGameRowOffersShareAndOpensADedicatedGame:2
+  testOwnGameNavigationAndSwitchingRemainResponsive:3
 )
 readonly keyboard_preflight_test_name="testKeyboardPreflightSupportsComposerInput"
 
@@ -174,7 +179,7 @@ for class_and_source in "${classes_and_sources[@]}"; do
   fi
 done
 
-for test_name in "$keyboard_preflight_test_name" "${composer_test_names[@]}"; do
+for test_name in "$keyboard_preflight_test_name" "${composer_test_names[@]}" "${main_part_tests[@]%:*}"; do
   declaration_count="$(
     grep -Ec \
       "^[[:space:]]*func[[:space:]]+${test_name}[[:space:]]*\\([[:space:]]*\\)" \
@@ -240,7 +245,8 @@ readonly activity_phase_deadline_seconds=$((26 * 60))
 # so CI runs main and profile in three parts, Messages in four and continuity
 # in two. Of N parts, part K > 1 runs every Nth test declaration of the
 # phase's class, starting with the Kth (the SurroundUITests class for main,
-# less the tests main skips), plus, for main, its whole classes listed above;
+# less the skipped and explicitly assigned tests), plus main's assigned
+# tests and whole classes listed above;
 # part 1 runs the rest of the phase by skipping exactly those, so a test this
 # scan misses still runs in part 1. Alternating declarations keeps the parts
 # balanced as tests are added.
@@ -251,9 +257,10 @@ part_test_names() {
     | awk -v part="$part" -v part_count="$part_count" 'NR % part_count == part % part_count'
 }
 
-is_excluded_from_main() {
+# A pinned journey still counts toward the rotation of the other tests.
+is_excluded_from_main_rotation() {
   local excluded_name
-  for excluded_name in "$keyboard_preflight_test_name" "${composer_test_names[@]}"; do
+  for excluded_name in "$keyboard_preflight_test_name" "${composer_test_names[@]}" "${main_part_tests[@]%:*}"; do
     if [[ "$1" == "$excluded_name" ]]; then
       return 0
     fi
@@ -482,7 +489,7 @@ case "$phase" in
     for (( later_part = first_later_part; later_part <= last_later_part; later_part++ )); do
       later_part_names=()
       while IFS= read -r test_name; do
-        if [[ "$phase" == main-* ]] && is_excluded_from_main "$test_name"; then
+        if [[ "$phase" == main-* ]] && is_excluded_from_main_rotation "$test_name"; then
           continue
         fi
         later_part_names+=("$test_name")
@@ -495,6 +502,11 @@ case "$phase" in
         selection_arguments+=("${selector}:${part_test_case}/${test_name}")
       done
       if [[ "$phase" == main-* ]]; then
+        for test_and_part in "${main_part_tests[@]}"; do
+          if [[ "${test_and_part#*:}" == "$later_part" ]]; then
+            selection_arguments+=("${selector}:${test_case}/${test_and_part%%:*}")
+          fi
+        done
         for class_and_part in "${main_part_classes[@]}"; do
           if [[ "${class_and_part#*:}" == "$later_part" ]]; then
             selection_arguments+=("${selector}:${test_target}/${class_and_part%%:*}")
