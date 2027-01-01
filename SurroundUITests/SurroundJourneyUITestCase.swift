@@ -1151,6 +1151,43 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
                              "The scene probe must report JSON.")
     }
 
+    /// Read this on Home before presenting a demo or editing a variation.
+    /// The same iPad can run with or without multiple windows.
+    func sessionToPreserve(in app: XCUIApplication) throws -> String? {
+        let scene = try sceneProbeValue(element("test.sceneActivation", in: app))
+        guard try XCTUnwrap(scene["supportsMultipleScenes"] as? Bool) else { return nil }
+        return try XCTUnwrap(scene["sessionID"] as? String)
+    }
+
+    /// A single window clears the presentation before pushing the game. On
+    /// iPad a link can open beside a demo or study. Both windows can expose
+    /// the same controls, so exercise the one that received the link.
+    func checkLinkedGame(_ game: Int, over presentation: XCUIElement, preserving source: String?,
+                         in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line,
+                         check: (XCUIElement) -> Void) throws {
+        let detail = SurroundUITestContract.AccessibilityID.gameDetail(game)
+        let receiver = app.windows.containing(.any, identifier: detail).firstMatch
+        XCTAssertTrue(receiver.exists(within: 10), "The linked game opens", file: file, line: line)
+        if let source {
+            let probe = receiver.descendants(matching: .any).matching(identifier: "test.sceneActivation").firstMatch
+            XCTAssertTrue(probe.exists(within: 5), file: file, line: line)
+            let scene = try sceneProbeValue(probe)
+            XCTAssertNotEqual(try XCTUnwrap(scene["sessionID"] as? String), source, file: file, line: line)
+            XCTAssertTrue(try XCTUnwrap(scene["sessionIDs"] as? [String]).contains(source), file: file, line: line)
+        } else {
+            XCTAssertTrue(pollUntil(timeout: 10) { !presentation.exists },
+                          "The link clears the presentation", file: file, line: line)
+        }
+        check(receiver)
+        guard source != nil else { return }
+        // Leave the original window for the next launch. Otherwise iPadOS
+        // 18 can reopen the two scenes side by side in the next test.
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 10) { !receiver.exists && presentation.exists },
+                      "The original work remains after closing the linked game", file: file, line: line)
+        keepScreenshot("Original window after closing the linked game", in: app)
+    }
+
     /// Sends the app to the Home Screen and back after `seconds`, proven by
     /// its own scene probe: one more background entry and an active scene
     /// again. On iOS 18, RunningBoard can keep reporting the app as
@@ -1598,14 +1635,16 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     /// that the first hold works. One that switched games is no missed hold:
     /// it fails the journey.
     @discardableResult
-    func openGameControlPopover(in app: XCUIApplication, popover expectedPopover: XCUIElement? = nil,
+    func openGameControlPopover(in app: XCUIApplication, window: XCUIElement? = nil,
+                                popover expectedPopover: XCUIElement? = nil,
                                 retryMissedHold: Bool = true,
                                 file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let id = SurroundUITestContract.AccessibilityID.self
         let popover = expectedPopover ?? app.descendants(matching: .any)
             .matching(identifier: id.gameActiveGamesPopover).firstMatch
-        let control = app.buttons.matching(identifier: id.gameActiveGamesButton).firstMatch
-        let overflow = app.buttons.matching(NSPredicate(
+        let root = window ?? app
+        let control = root.buttons.matching(identifier: id.gameActiveGamesButton).firstMatch
+        let overflow = root.buttons.matching(NSPredicate(
             format: "identifier IN %@ OR label == %@",
             ["OverflowBarButtonItem", "BottomOverflowBarButtonItem", "More"], "More"
         )).firstMatch
@@ -1623,9 +1662,9 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
             control.click()
             #else
             XCTAssertTrue(pollUntil(timeout: 10) {
-                control.exists && !control.frame.isEmpty && windowFrame(in: app).contains(control.frame)
+                control.exists && !control.frame.isEmpty && (window?.frame ?? windowFrame(in: app)).contains(control.frame)
             }, "Expected the in-game control on screen", file: file, line: line)
-            let game = app.descendants(matching: .any)
+            let game = root.descendants(matching: .any)
                 .matching(NSPredicate(format: "identifier BEGINSWITH %@", id.gameDetailPrefix)).firstMatch
             let shown = retryMissedHold ? game.identifier : ""
             holdGameControl(control)
@@ -1668,24 +1707,28 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     }
 
     /// Closes a popover the way a person does: with a tap outside it.
-    func dismissPopover(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        let popover = app.popovers.firstMatch
+    func dismissPopover(in app: XCUIApplication, inWindowContaining identifier: String? = nil,
+                        file: StaticString = #filePath, line: UInt = #line) {
+        let host = identifier.map { app.windows.containing(.any, identifier: $0).firstMatch }
+        let root = host ?? app
+        let popover = root.popovers.firstMatch
         guard popover.exists else { return }
-        let dismissRegion = app.otherElements["PopoverDismissRegion"].firstMatch
+        let dismissRegion = root.otherElements["PopoverDismissRegion"].firstMatch
         if dismissRegion.exists && dismissRegion.isHittable {
             dismissRegion.tap()
         } else {
             // The window corner farthest from the popover. At the bottom, a
             // tap on the bottom chrome would reach it, so the tap goes above
             // the chrome over that corner, or 80 pt up where none is measured.
-            let window = app.windows.firstMatch.frame
+            let target = host ?? app.windows.firstMatch
+            let window = target.frame
             let frame = popover.frame
             let x = frame.midX < window.midX ? window.maxX - 24 : window.minX + 24
             let corner = CGRect(x: x - 1, y: window.midY, width: 2, height: window.height / 2)
             let y = frame.midY < window.midY
                 ? (bottomChromeTop(over: corner, in: app).map { max(window.midY, $0 - 24) } ?? window.maxY - 80)
                 : window.minY + 80
-            app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+            target.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: x - window.minX, dy: y - window.minY)).tap()
         }
         XCTAssertTrue(pollUntil(timeout: 5) { !popover.exists },

@@ -136,7 +136,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 XCTFail("Expected the native collection containing the Analyze menu item", file: file, line: line)
                 return
             }
-            let window = app.frame
+            // In Split View the application frame can begin at zero even
+            // when the menu belongs to the window on the right.
+            let host = app.windows.containing(.button, identifier: menuItem.identifier).firstMatch
+            let window = host.frame
             let covered = menu.frame.intersection(window)
                 .insetBy(dx: -8, dy: -8).intersection(window)
             let clearRegions = [
@@ -156,7 +159,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 XCTFail("Expected visible backdrop outside the native Analyze menu", file: file, line: line)
                 return
             }
-            app.coordinate(withNormalizedOffset: .zero)
+            host.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: region.midX - window.minX,
                                      dy: region.midY - window.minY)).tap()
         }
@@ -6504,19 +6507,22 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #endif
     }
 
-    /// A Home-to-Home link reuses Game Detail and its Analyze bar. The
-    /// confirmation must not follow the bar to the next game's main line.
+    /// A Home link can reuse Game Detail or open another window to keep
+    /// the study. The confirmation belongs only to the original branch.
     func testALinkReplacingHomesGameClosesDeleteBranch() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("This journey hands a link to the running app through iOS.")
         #else
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.widgetDeepLinkRoutingLaunchArgument,
+            SurroundUITestContract.sceneActivationLaunchArgument,
         ])
         let id = SurroundUITestContract.AccessibilityID.self
+        let source = try sessionToPreserve(in: app)
         openFixtureGameFromHome(in: app)
         setGameAnalyzing(true, in: app)
         let board = element(id.gameBoard, in: app)
+        waitForBoardToSettle(board)
         // A19 is empty in the first game.
         board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025)).tap()
         XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String)?.hasPrefix("variation:") == true })
@@ -6526,13 +6532,24 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
         let linked = SurroundUITestContract.widgetRoutingSecondGameID
         XCUIDevice.shared.system.open(URL(string: "surround://home/\(linked)")!)
-        XCTAssertTrue(pollUntil(timeout: 10) { !confirmation.exists },
-                      "Changing games closes the previous branch's confirmation.")
-        element(id.gameDetail(linked), in: app)
-        element(id.gameAnalyzeControlBar, in: app)
-        tap(id.gameAnalyzeActionsMenu, in: app)
-        XCTAssertFalse(analyzeMenuItem(id.gameAnalyzeDeleteBranch, catalystTitle: "Delete branch", in: app).isEnabled,
-                       "The new game's current move cannot be deleted.")
+        try checkLinkedGame(linked, over: confirmation, preserving: source, in: app) { receiver in
+            let elements = receiver.descendants(matching: .any)
+            XCTAssertFalse(elements.matching(identifier: id.gameAnalyzeConfirmDelete).firstMatch.exists,
+                           "The original confirmation must never cover the linked game.")
+            if source != nil {
+                // A separate window starts in Play. A replacement keeps Analyze.
+                tap(gameAnalyzeControl(in: app, window: receiver), description: "Analyze the linked game", in: app)
+            }
+            let bar = elements.matching(identifier: id.gameAnalyzeControlBar).firstMatch
+            XCTAssertTrue(bar.exists(within: 10))
+            tap(elements.matching(identifier: id.gameAnalyzeActionsMenu).firstMatch,
+                description: "Analysis actions in the linked game", in: app)
+            let delete = analyzeMenuItem(id.gameAnalyzeDeleteBranch, catalystTitle: "Delete branch", in: app)
+            XCTAssertFalse(delete.isEnabled, "The new game's current move cannot be deleted.")
+            if source != nil {
+                dismissAnalyzeActionsMenu(containing: delete, in: app, restoring: [id.gameAnalyzeControlBar])
+            }
+        }
         #endif
     }
 
@@ -8974,15 +8991,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                     }, "The window must adopt \(orientation.name) before checking board taps.")
                     #endif
                     XCTAssertTrue(waitForValue(baseline, in: board, timeout: 10))
-                    var previousFrame: CGRect?
-                    var stableFrames = 0
-                    XCTAssertTrue(pollUntil(timeout: 10) {
-                        let frame = board.frame
-                        guard frame.width > 1 && frame.height > 1 else { return false }
-                        stableFrames = frame == previousFrame ? stableFrames + 1 : 1
-                        previousFrame = frame
-                        return stableFrames >= 3
-                    }, "The board must settle before checking its inset playing face.")
+                    waitForBoardToSettle(board)
 
                     // A19, K10 and T1 are empty at move 46 in copperKoiOpening.
                     // Probe inside the first/last cells of the inset face.

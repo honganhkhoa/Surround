@@ -172,8 +172,12 @@ final class GameControlUITests: SurroundJourneyUITestCase {
     /// the new game's control could again open nothing. Such an open now
     /// closes what the screens present first, and runs once it has gone.
     ///
-    /// The link also pops the watched game as it opens the linked one in
-    /// another tab. On an iPhone before iOS 27 that used to leave the tab
+    /// With multiple windows, a local analysis branch protects the original
+    /// window. The link opens elsewhere and the confirmation stays with the
+    /// study. A clock or Settings alone does not protect the window.
+    ///
+    /// A link in the same window also pops the watched game as it opens the
+    /// other tab. On an iPhone before iOS 27 that used to leave the tab
     /// bar on screen, with or without anything presented: over the game's
     /// bottom bar on iOS 26, where the control then took no touch, and
     /// below it on iOS 18
@@ -184,7 +188,8 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         #else
         let linked = SurroundUITestContract.liveBannerCorrespondenceGameIDs[0]
         for presents in ["Settings", "a clock's details", "Delete branch?"] {
-            let app = launchLiveBanner()
+            let app = launchLiveBanner([SurroundUITestContract.sceneActivationLaunchArgument])
+            let source = presents == "Delete branch?" ? try sessionToPreserve(in: app) : nil
             openThePublicGame(in: app)
             let context = "A link over \(presents)"
             let presented: XCUIElement
@@ -199,7 +204,10 @@ final class GameControlUITests: SurroundJourneyUITestCase {
                 // A move of your own in Analyze makes a branch to delete.
                 tap(gameAnalyzeControl(in: app), description: "Analyze", in: app)
                 element(ID.gameAnalyzeControlBar, in: app)
-                element(ID.gameBoard, in: app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                let board = element(ID.gameBoard, in: app)
+                waitForBoardToSettle(board)
+                board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String)?.hasPrefix("variation:") == true })
                 tap(ID.gameAnalyzeActionsMenu, in: app)
                 tap(analyzeMenuItem(ID.gameAnalyzeDeleteBranch, catalystTitle: "Delete branch", in: app),
                     description: "Delete branch", in: app)
@@ -211,27 +219,27 @@ final class GameControlUITests: SurroundJourneyUITestCase {
             // XCUIApplication.open(_:) would launch the app again with it.
             XCUIDevice.shared.system.open(URL(string: "surround://home/\(linked)")!)
 
-            XCTAssertTrue(pollUntil(timeout: 10) { !presented.exists }, "\(context): the link closes it")
-            assertTheControlOpens(in: [linked], opened: "by a link", context: context, in: app)
+            try checkLinkedGame(linked, over: presented, preserving: source, in: app) { receiver in
+                assertTheControlOpens(in: [linked], opened: "by a link", context: context,
+                                      in: app, window: receiver)
+            }
             if presents == "Settings" { assertTheTabBarReturns(after: linked, context: context, in: app) }
             app.terminate()
         }
         #endif
     }
 
-    /// A link can also arrive while the demo game covers the window. Opened
-    /// from Settings in a sheet, as on an iPhone and an iPad, the demo went
-    /// with that sheet while the link's game was pushed; the link now closes
-    /// the sheet first, and its game is pushed once both have gone. Where
-    /// Settings is a tab's own screen, as on the Duo's open screen, the
-    /// window's root presented the demo again over the link's game; there
-    /// the link closes the demo first.
+    /// In one window the link closes the demo first. Otherwise the root
+    /// could present the demo again over the linked game, especially where
+    /// Settings has its own tab. With multiple windows the demo stays in
+    /// its own window and the control belongs to the linked game.
     func testTheControlOpensAfterALinkClosedTheDemoGame() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip(Self.iOSOnly)
         #else
         let linked = SurroundUITestContract.liveBannerCorrespondenceGameIDs[0]
-        let app = launchLiveBanner()
+        let app = launchLiveBanner([SurroundUITestContract.sceneActivationLaunchArgument])
+        let source = try sessionToPreserve(in: app)
         let context = "A link over the demo game"
         // Settings is in the account menu where the window is compact, and
         // among the window's own entries elsewhere: on an iPad, and on the
@@ -260,8 +268,10 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         // The link reaches the running app, as a notification's does.
         XCUIDevice.shared.system.open(URL(string: "surround://home/\(linked)")!)
 
-        XCTAssertTrue(pollUntil(timeout: 10) { !demo.exists }, "\(context): the link closes the demo")
-        assertTheControlOpens(in: [linked], opened: "by a link", context: context, in: app)
+        try checkLinkedGame(linked, over: demo, preserving: source, in: app) { receiver in
+            assertTheControlOpens(in: [linked], opened: "by a link", context: context,
+                                  in: app, window: receiver)
+        }
         #endif
     }
 
@@ -318,27 +328,29 @@ final class GameControlUITests: SurroundJourneyUITestCase {
     /// opens, stays, closes and opens again.
     private func assertTheControlOpens(
         in games: [Int], opened: String, context: String, in app: XCUIApplication,
-        file: StaticString = #filePath, line: UInt = #line
+        window: XCUIElement? = nil, file: StaticString = #filePath, line: UInt = #line
     ) {
         XCTAssertTrue(pollUntil(timeout: 10) { games.contains { query(ID.gameDetail($0), in: app).exists } },
                       "\(context): one of your games opens on Home's route", file: file, line: line)
         // The tab container clears the Activity bar as the game shows. A
         // clear asked for inside the bar's own set used to leave it drawn
         // over the game.
-        let bar = app.descendants(matching: .any).matching(identifier: ID.activityBar).firstMatch
+        let bar = (window ?? app).descendants(matching: .any).matching(identifier: ID.activityBar).firstMatch
         XCTAssertTrue(pollUntil(timeout: 5) { !bar.exists }, "\(context): the game shows no Activity bar",
                       file: file, line: line)
         assertTheGameShowsNoTabBar(context: context, in: app, file: file, line: line)
         keepScreenshot("\(context) – one of your games, \(opened)", in: app)
 
         for opening in 1...2 {
-            let popover = openGameControlPopover(in: app, file: file, line: line)
+            let popover = openGameControlPopover(in: app, window: window, file: file, line: line)
             XCTAssertFalse(pollUntil(timeout: 3) { !popover.exists },
                            "\(context), opening \(opening): the popover stays open", file: file, line: line)
             XCTAssertEqual(app.state, .runningForeground, "\(context), opening \(opening): the app keeps running",
                            file: file, line: line)
             if opening == 1 { keepScreenshot("\(context) – the control's popover in that game", in: app) }
-            dismissPopover(in: app, file: file, line: line)
+            // A Delete Branch popover in the original window can remain
+            // in the accessibility tree after Activity closes here.
+            dismissPopover(in: app, inWindowContaining: ID.gameActiveGamesPopover, file: file, line: line)
             XCTAssertTrue(pollUntil(timeout: 10) { !popover.exists },
                           "\(context), opening \(opening): the popover closes", file: file, line: line)
         }

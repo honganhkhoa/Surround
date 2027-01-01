@@ -94,14 +94,33 @@ class SurroundUITestCase: XCTestCase {
         hittableSegment.tap()
     }
 
-    func gameAnalyzeControl(in app: XCUIApplication) -> XCUIElement {
+    /// Verify the destination before tapping an intersection. The Analysis
+    /// controls can appear while the board is still sliding into place.
+    /// A press that spans a change of grid frame is deliberately cancelled.
+    func waitForBoardToSettle(_ board: XCUIElement,
+                              file: StaticString = #filePath, line: UInt = #line) {
+        var previousFrame: CGRect?
+        var stableFrames = 0
+        XCTAssertTrue(pollUntil(timeout: 10) {
+            let frame = board.frame
+            guard frame.width > 1 && frame.height > 1 else {
+                stableFrames = 0
+                return false
+            }
+            stableFrames = frame == previousFrame ? stableFrames + 1 : 1
+            previousFrame = frame
+            return stableFrames >= 3
+        }, "The board must settle before selecting an intersection.", file: file, line: line)
+    }
+
+    func gameAnalyzeControl(in app: XCUIApplication, window: XCUIElement? = nil) -> XCUIElement {
         #if targetEnvironment(macCatalyst)
         macToolbarItems(in: app).matching(NSPredicate(
             format: "identifier == %@ OR title IN %@ OR label IN %@",
             SurroundUITestContract.AccessibilityID.gameAnalyzeToggle, ["Analysis", "Playback"], ["Analysis", "Playback"]
         )).firstMatch
         #else
-        app.descendants(matching: .any).matching(NSPredicate(
+        (window ?? app).descendants(matching: .any).matching(NSPredicate(
             format: "identifier == %@ OR identifier == %@",
             SurroundUITestContract.AccessibilityID.gameAnalyzeToggle,
             SurroundUITestContract.AccessibilityID.gameDisplayModePicker + ".analyze"
