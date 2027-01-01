@@ -106,7 +106,7 @@ final class ActivityBarFitTests: XCTestCase {
         "en # open challenge", "en # search", "en # sent challenge", "en # started",
         "es # started", "fr # started",
         "id # open challenge", "id # search", "id # sent challenge", "id # started",
-        "ja # sent challenge", "ms # search", "ms # sent challenge", "ms # started",
+        "ms # search", "ms # sent challenge", "ms # started",
         "pt-BR # search", "pt-BR # started", "pt-PT # started",
     ])
     private static let iPadRowSymbols = bothRequests([
@@ -449,6 +449,11 @@ final class ActivityBarFitTests: XCTestCase {
         ]
         var report = [String]()
         var symbols = [String: Set<String>]()
+        #if targetEnvironment(macCatalyst)
+        var expectedMacSymbols = Self.macRowSymbols
+        #else
+        let expectedMacSymbols = Self.macRowSymbols
+        #endif
         var ranksDropped = [String]()
         for language in Self.languages {
             let words = try Words(language: language, bundle: try appBundle())
@@ -484,6 +489,21 @@ final class ActivityBarFitTests: XCTestCase {
                                                "\(label): only seven characters fit, so the case stays exact")
                             }
                             guard direction == .leftToRight else { continue }
+                            #if targetEnvironment(macCatalyst)
+                            // The Japanese name and Withdraw take 199 pt on macOS 26
+                            // and 201 pt on macOS 27. Measure the two required
+                            // parts separately and check the exact transition.
+                            if row.isMac && language == "ja" && item.name == "sent challenge" {
+                                let required = metrics.spacing.width(of: [.lineOne, .action(.withdraw)]) {
+                                    metrics.width(of: $0, text)
+                                }
+                                XCTAssertFalse(metrics.actionDrawsSymbol(parts, in: required, text: text), label)
+                                XCTAssertTrue(metrics.actionDrawsSymbol(parts, in: required - 1, text: text), label)
+                                if required > row.decidesAt {
+                                    expectedMacSymbols.insert("ja \(sizeName) sent challenge")
+                                }
+                            }
+                            #endif
                             if symbol {
                                 symbols[row.isMac ? "Mac" : "iPad", default: []]
                                     .insert("\(language) \(sizeName) \(item.name)")
@@ -503,7 +523,7 @@ final class ActivityBarFitTests: XCTestCase {
         }
         attach("Now rows", report.joined(separator: "\n"))
         attach("Now rows that drop the rank", ranksDropped.joined(separator: "\n"))
-        XCTAssertEqual(symbols["Mac"] ?? [], Self.macRowSymbols, "The Mac's 200 pt Now rows whose action is its symbol")
+        XCTAssertEqual(symbols["Mac"] ?? [], expectedMacSymbols, "The Mac's 200 pt Now rows whose action is its symbol")
         XCTAssertEqual(symbols["iPad"] ?? [], Self.iPadRowSymbols, "The iPad's Now rows whose action is its symbol")
     }
 
