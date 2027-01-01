@@ -1792,7 +1792,6 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 5) { !submit.exists })
         #endif
         func stageA19() {
-            app.typeKey("l", modifierFlags: [.command])
             XCTAssertTrue(field.exists(within: 5))
             field.typeText("D4") // White already occupies the point in the demo.
             XCTAssertTrue(select.exists(within: 5))
@@ -1809,14 +1808,19 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                     (board.value as? String)?.contains("move 10, pending stone at A19") == true
             })
         }
+        app.typeKey("l", modifierFlags: [.command])
         stageA19()
         keepScreenshot("The demo awaits Submit for a typed coordinate", in: app)
         #if targetEnvironment(macCatalyst)
         XCTAssertTrue(element("demo.pending", in: app).label.contains("A19"))
-        XCTAssertTrue(element("demo.clearPending", in: app).isHittable)
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(pollUntil(timeout: 5) { !submit.exists && board.value as? String == opening })
-        XCTAssertTrue(element("demo.coordinate", in: app).isHittable)
+        // Exercise the two buttons as well as Command-L and Escape.
+        click(element("demo.coordinate", in: app), name: "Enter Coordinate")
+        stageA19()
+        click(element("demo.clearPending", in: app), name: "Clear pending stone")
+        XCTAssertTrue(pollUntil(timeout: 5) { !submit.exists && board.value as? String == opening })
+        app.typeKey("l", modifierFlags: [.command])
         stageA19()
         #endif
         #if targetEnvironment(simulator)

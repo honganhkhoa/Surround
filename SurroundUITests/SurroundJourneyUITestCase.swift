@@ -325,9 +325,11 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
             click(gameAnalyzeControl(in: app), name: "Analysis", file: file, line: line)
             return
         }
-        if identifier == id.gameAnalyzeActionsMenu {
-            let actions = element(identifier, in: app, file: file, line: line)
-            click(actions, name: "More analysis actions", file: file, line: line)
+        if identifier == id.gameAnalyzeActionsMenu || identifier == id.gameAnalyzeMarkerMenu {
+            // Catalyst exposes both controls as pop-up buttons. Hit the
+            // centre and verify the menu that opens.
+            let menu = element(identifier, in: app, file: file, line: line)
+            click(menu, name: identifier, file: file, line: line)
             return
         }
         #endif
