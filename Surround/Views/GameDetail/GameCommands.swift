@@ -162,6 +162,14 @@ struct PublishedGameCommands {
         return { analysis.follow(step) }
     }
 
+    func panelAction(in scene: WindowCommandTarget?,
+                     _ perform: @escaping (GameCommandTarget) -> Void) -> (() -> Void)? {
+        guard let scene, scene.nav.gameWindow != nil, !selection.zen,
+              scene.state.accountID == selection.account,
+              target.accepts(selection, in: scene, needsBoardFocus: false) else { return nil }
+        return { perform(target) }
+    }
+
     func escapeAction(in scene: WindowCommandTarget?) -> (() -> Void)? {
         guard let scene, !selection.editing, scene.state.accountID == selection.account,
               selection.zen || selection.actions.contains(.clear),
@@ -187,12 +195,16 @@ final class IPadBoardKeys {
 
     private enum BoardKey: Hashable {
         case escape
+        case focusChat, toggleChat, toggleAnalysis
         case step(AnalysisNavigation.Step)
 
         @MainActor
         var input: String? {
             switch self {
             case .escape: UIKeyCommand.inputEscape
+            case .focusChat: "l"
+            case .toggleChat: "c"
+            case .toggleAnalysis: "a"
             case .step(.previous), .step(.first): UIKeyCommand.inputLeftArrow
             case .step(.next), .step(.live): UIKeyCommand.inputRightArrow
             case .step(.previousBranch): UIKeyCommand.inputUpArrow
@@ -203,6 +215,7 @@ final class IPadBoardKeys {
 
         var modifiers: UIKeyModifierFlags {
             switch self {
+            case .focusChat, .toggleChat, .toggleAnalysis: [.command, .alternate]
             case .step(.first), .step(.live): .command
             default: []
             }
@@ -230,6 +243,14 @@ final class IPadBoardKeys {
                 needed.insert(.step(step))
             }
         }
+        // In Split View on iPadOS 18 the Game menu can come from
+        // Home even while the other window receives the board keys.
+        // Route panel shortcuts through that window, including while
+        // Chat has the insertion point. Leave arrows to the editor.
+        if let scene, scene.nav.gameWindow != nil, game?.selection.zen == false {
+            needed.formUnion([.toggleChat, .toggleAnalysis])
+            if scene.state.signedIn { needed.insert(.focusChat) }
+        }
         for (key, command) in boardKeys where !needed.contains(key) {
             controller.removeKeyCommand(command)
             boardKeys.removeValue(forKey: key)
@@ -252,6 +273,13 @@ final class IPadBoardKeys {
               })?.key else { return nil }
         switch key {
         case .escape: return board.escapeAction(in: commandTarget)
+        case .focusChat:
+            guard commandTarget?.state.signedIn == true else { return nil }
+            return board.panelAction(in: commandTarget) { $0.focusChat() }
+        case .toggleChat:
+            return board.panelAction(in: commandTarget) { $0.toolbar.setChat(!$0.toolbar.chat) }
+        case .toggleAnalysis:
+            return board.panelAction(in: commandTarget) { $0.toolbar.setAnalysis(!$0.toolbar.analysis) }
         case .step(let step): return board.analysisAction(step, in: commandTarget)
         }
     }

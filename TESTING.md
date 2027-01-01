@@ -1517,10 +1517,12 @@ original board with no pending move. Playback must keep entry disabled.
 
 Run the iPad check in both a tab and a separate game window. In Analysis,
 press Left Arrow to step back, Command-Left to reach the initial position
-and Command-Right to return to the live move. Chat replaces Analysis on
-iPad. In the chat field, type `ab`, press Left Arrow and type `c`. Check for
-`acb` and an unchanged board. Close Chat and press Left Arrow. The board
-stays live. Reopen Analysis and press Left Arrow to step back one move.
+and Command-Right to return to the live move. Command-Option-L focuses
+Chat, replacing Analysis on iPad. In the chat field, type `ab`, press Left
+Arrow and type `c`. Check for `acb` and an unchanged board. Close Chat with
+Command-Option-C and press Left Arrow. The board stays live. Reopen
+Analysis with Command-Option-A and press Left Arrow to step back one move.
+On iPadOS 18, repeat with Home beside the game in Split View.
 On Mac both panels can stay open. While typing, the arrow keys belong to
 the field in either layout.
 
