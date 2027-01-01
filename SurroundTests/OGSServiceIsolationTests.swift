@@ -3509,30 +3509,31 @@ final class OGSServiceIsolationTests: XCTestCase {
     /// The app asks OGS for its sign-in again as it comes to the front. An
     /// answer that comes after a sign-out, in this window or in another, must
     /// not sign that account in again. A guest who has just signed in on OGS's
-    /// page asks for the first time.
+    /// page asks for the first time, and so does one who has only a session: OGS
+    /// gives it as a sign-in with another service begins.
     func testASignInThatAnswersAfterASignOutIsNotStored() throws {
         let service = makeService(
             environment: .production,
             httpClient: makeHTTPClient(responseUsername: "late-sign-in"),
             label: "late-sign-in"
         )
-        let answer = try JSONSerialization.data(withJSONObject: [
-            "csrf_token": "csrf", "user_jwt": "answered",
-            "user": ["username": "player-101", "id": 101, "anonymous": false],
-        ])
-        let cases: [(name: String, isSignedIn: Bool, change: (() throws -> Void)?, stored: String?)] = [
-            ("A guest signs in", false, nil, "answered"),
-            ("Still signed in", true, nil, "answered"),
-            ("Signed out", true, { service.logout() }, nil),
-            ("Signed out and in again", true, {
+        let cases: [(name: String, isSignedIn: Bool, isGuests: Bool, change: (() throws -> Void)?, stored: String?)] = [
+            ("A guest who has only a session", false, true, nil, nil),
+            ("A guest signs in", false, false, nil, "answered"),
+            ("Still signed in", true, false, nil, "answered"),
+            ("Signed out", true, false, { service.logout() }, nil),
+            ("Signed out and in again", true, false, {
                 service.logout()
                 try self.signInForPrivateMessageTest(service, userID: 101)
             }, "test-jwt-101"),
-            ("Signed out in another window", true, { try self.makeWindow(beside: service).logout() }, nil),
+            ("Signed out in another window", true, false, { try self.makeWindow(beside: service).logout() }, nil),
         ]
-        for (name, isSignedIn, change, stored) in cases {
+        for (name, isSignedIn, isGuests, change, stored) in cases {
             if isSignedIn { try signInForPrivateMessageTest(service, userID: 101) }
-            let held = holdAccountAnswer(answer, to: "late-sign-in")
+            let held = holdAccountAnswer(try JSONSerialization.data(withJSONObject: [
+                "csrf_token": "csrf", "user_jwt": "answered",
+                "user": ["username": "player-101", "id": 101, "anonymous": isGuests],
+            ]), to: "late-sign-in")
             if change == nil { held.gate.signal() }
             let answered = expectation(description: "\(name): the answer comes")
             let request = service.fetchUIConfig().sink { _ in answered.fulfill() } receiveValue: { _ in }

@@ -315,8 +315,9 @@ final class StackRouter: ObservableObject {
     @Published private(set) var screensHideTabBar = false
     /// What this stack last asked of the tab bar while its tab was selected.
     private var hidTabBarWhileSelected = false
-    /// Its screens have asked for something else since its tab was left, so
-    /// it asks for what the selected tab asks until it is selected again.
+    /// It asks for what the selected tab asks until it is selected: its view
+    /// was made while another tab was, or its screens have asked for something
+    /// else since its tab was left.
     private var followsSelectedTab = false
     /// The window's tab stacks in SwiftUI's `TabView`, which draw again as
     /// this one's screens start or stop asking for the tab bar to hide.
@@ -384,8 +385,14 @@ final class StackRouter: ObservableObject {
     /// they ask for that again, the change would be the latest, and could
     /// show the tab bar over the selected tab's game.
     ///
+    /// A new view's first request is the latest too. SwiftUI also makes the
+    /// views of tabs that nobody sees: as a tab is added or removed, for
+    /// example at a sign-in, and as a tab starts over for another account.
+    /// Such a view asks for what the selected tab asks from the start
+    /// (`viewIsNew()`).
+    ///
     /// Nothing such a tab says can differ from the selected tab, so when
-    /// it is selected again the request it holds is the one the tab bar
+    /// it is selected the request it holds is the one the tab bar
     /// already shows, and its screens' own follows as it draws. Kept
     /// instead, an old request would be applied first on its return, and
     /// the tab bar would hide and show again.
@@ -397,6 +404,11 @@ final class StackRouter: ObservableObject {
         }
         if screensHideTabBar != hidTabBarWhileSelected { followsSelectedTab = true }
         return followsSelectedTab ? selectedTabHidesTabBar : hidTabBarWhileSelected
+    }
+
+    /// A new view draws this stack, and has asked for nothing yet.
+    func viewIsNew() {
+        followsSelectedTab = true
     }
 
     /// Pushes the screen for `route`, unless the path holds it already. A
@@ -1191,6 +1203,12 @@ private struct SwiftUITabStackTabBar: ViewModifier {
     let router: StackRouter
     /// Draws the stack again as any tab's screens change what they ask.
     @ObservedObject var tabStacks: SwiftUITabStacks
+    /// Held by reference, so noting the first draw draws nothing again.
+    @State private var draws = Draws()
+
+    private final class Draws {
+        var isFirst = true
+    }
 
     func body(content: Content) -> some View {
         if let tab {
@@ -1204,6 +1222,8 @@ private struct SwiftUITabStackTabBar: ViewModifier {
     /// of its screens can ask, so every later change draws it again.
     private func hidesTabBar(for tab: RootView) -> Bool {
         tabStacks.add(router, for: tab)
+        if draws.isFirst { router.viewIsNew() }
+        draws.isFirst = false
         return router.hidesTabBar(
             tabIsSelected: tab == selectedTab,
             selectedTabHidesTabBar: tabStacks.screensHideTabBar(in: selectedTab)

@@ -212,9 +212,19 @@ struct MainView: View {
             .environment(\.gameControlWindowClass, environment.gameControlWindowClass)
     }
 
+    /// What a tab starts over for: another account, or another page of the
+    /// Web version.
+    private func identity(of root: RootView) -> Int? {
+        switch root {
+        case .privateMessages, .profile: ogs.user?.id
+        case .browser, .forums: nav.webPage
+        default: nil
+        }
+    }
+
     private func hostedTabContent(_ root: RootView, in window: EnvironmentValues?) -> AnyView {
         AnyView(windowEnvironment(root.navigationView(in: nav)
-            .id(root == .privateMessages || root == .profile ? ogs.user?.id : nil))
+            .id(identity(of: root)))
             .environment(\.windowEnvironment, window)
             .modifier(AppReviewHostedPresentation(root: root))
             .environment(\.appReviewCoordinator, environment.appReviewCoordinator)
@@ -336,7 +346,7 @@ struct MainView: View {
             }
             TabSection("OGS") {
                 Tab(value: RootView.browser) {
-                    RootView.browser.navigationView(in: nav)
+                    RootView.browser.navigationView(in: nav).id(identity(of: .browser))
                 } label: {
                     RootView.browser.label
                 }

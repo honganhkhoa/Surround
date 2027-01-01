@@ -38,7 +38,8 @@ struct WelcomeView: View {
         AppNavigationLink(
             destination: OGSBrowserView(
                 initialURL: URL(string: "\(OGSService.ogsRoot)/\(path)")!,
-                showsURLBar: true
+                showsURLBar: true,
+                closesOnSignIn: true
             )
             .navigationBarTitleDisplayMode(.inline)
         ) {
@@ -243,6 +244,7 @@ private func welcomePreview() -> some View {
             publicGames: games
         )
     )
+    .environmentObject(NavigationService())
     .environment(\.surroundAllowsRemoteActivity, false)
 }
 

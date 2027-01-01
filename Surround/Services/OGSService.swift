@@ -2762,6 +2762,10 @@ class OGSService: ObservableObject {
         preferences.reset(.lastSeenPrivateMessageByOGSUserId)
         preferences.reset(.ogsRemoteStorageLastSync)
         FinishedGameCache.shared.clear()
+        if enablesAppSideEffects {
+            // On a Mac's desktop they stand beside the app's window.
+            WidgetCenter.shared.reloadAllTimelines()
+        }
     }
 
     /// Empties what the app and its extensions store of an account's games.

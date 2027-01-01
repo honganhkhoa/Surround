@@ -89,7 +89,7 @@ final class StackRouterTests: XCTestCase {
         XCTAssertEqual(reports, [nil, .game(41), .profile(playerID: firstPlayer.id, selectionID: nil)],
                        "The old views' container hears nothing more")
         XCTAssertFalse(router.hidesTabBar(tabIsSelected: false, selectedTabHidesTabBar: true),
-                       "A new stack does not follow the selected tab")
+                       "It has forgotten what it asked, and that it followed the selected tab")
 
         router.hostAppeared(UUID(), inSelectedTab: true)
         XCTAssertTrue(router.isActive, "The views of a window that comes back count")
@@ -1379,8 +1379,8 @@ extension StackRouterTests {
         XCTAssertEqual(publications, 1)
         XCTAssertTrue(stacks.screensHideTabBar(in: .home))
         XCTAssertFalse(stacks.screensHideTabBar(in: .publicGames))
-        // The tab that isn't selected still shows its list, so it keeps
-        // asking for the tab bar, whatever Home asks.
+        // The tab that isn't selected still shows its list, and its view
+        // isn't new, so it keeps asking for the tab bar, whatever Home asks.
         XCTAssertFalse(publicGames.hidesTabBar(tabIsSelected: false,
                                                selectedTabHidesTabBar: stacks.screensHideTabBar(in: .home)))
 
@@ -1400,7 +1400,7 @@ extension StackRouterTests {
     /// iOS 18.6 and 26.5: each tab's stack gives its request to the one tab
     /// bar when that request changes, selected or not, and the latest wins;
     /// a tab that is selected has the request it holds applied first,
-    /// before it draws.
+    /// before it draws. A new view gives its first request.
     private final class TabBarWindow {
         private let stacks = SwiftUITabStacks()
         private let tabs: [RootView] = [.home, .publicGames, .privateMessages]
@@ -1417,7 +1417,7 @@ extension StackRouterTests {
                 let router = StackRouter()
                 routers[tab] = router
                 stacks.add(router, for: tab)
-                asked[tab] = false
+                router.viewIsNew()
             }
             draw()
         }
@@ -1445,11 +1445,44 @@ extension StackRouterTests {
             draw()
         }
 
+        /// SwiftUI makes `tab`'s view anew, whichever tab is in front.
+        func makeViewAnew(of tab: RootView) {
+            routers[tab]!.viewIsNew()
+            asked[tab] = nil
+            draw()
+        }
+
         private func give(_ hidden: Bool) {
             guard hidden != barHidden else { return }
             barHidden = hidden
             barChanges.append(hidden)
         }
+    }
+
+    /// SwiftUI also makes the view of a tab that isn't selected: as a tab is
+    /// added or removed, for example at a sign-in, and as the Web version
+    /// starts over. Its first request is the latest, so it asks for what the
+    /// tab in front asks. Else the tab bar could stand over a game there, or
+    /// be missing from a list.
+    func testANewViewBehindAnotherTabLeavesTheTabBarAsItIs() {
+        let window = TabBarWindow(selected: .publicGames), game = UUID()
+        window.select(.home)
+        window[.home].push(.homeGame)
+        window[.home].setTabBarHidden(true, at: .homeGame, owner: game)
+        window.draw()
+        XCTAssertEqual(window.barChanges, [true])
+        // One was left from its list, and one was never selected.
+        for tab in [RootView.publicGames, .privateMessages] {
+            window.makeViewAnew(of: tab)
+            XCTAssertEqual(window.barChanges, [true], "Home's game stands without the tab bar.")
+        }
+
+        window.select(.publicGames)
+        XCTAssertEqual(window.barChanges, [true, false])
+        window.makeViewAnew(of: .home)
+        XCTAssertEqual(window.barChanges, [true, false], "Home was left with its game. The list keeps the tab bar.")
+        window.select(.home)
+        XCTAssertEqual(window.barChanges, [true, false, true], "In front, Home asks for its own game.")
     }
 
     /// A tab that began to ask for what the selected tab asks goes on doing

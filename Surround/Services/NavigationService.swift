@@ -345,6 +345,13 @@ class NavigationService: ObservableObject {
     /// changes, and loads again each game's page but a public game's
     /// (`attach(_:)`).
     private var accountChanges: AnyCancellable?
+    /// The Web version's page, by number: its tab starts over with another
+    /// one as the account changes, since a page keeps its account's session.
+    /// A guest who signs in on the page itself stays there.
+    @Published private(set) var webPage = 0
+    /// Whether a tab's web page signs the app in just now
+    /// (`OGSBrowserWebView`).
+    var webPageSignsIn = false
     /// Shows a game that the socket brings on the page that waits for it
     /// (`attach(_:)`).
     private var gameArrivals: AnyCancellable?
@@ -368,8 +375,9 @@ class NavigationService: ObservableObject {
         accountChanges = ogs.$user
             .map { $0?.id }
             .removeDuplicates()
+            .scan((from: Int?.none, to: Int?.none)) { ($0.to, $1) }
             .dropFirst()
-            .sink { [weak self] _ in
+            .sink { [weak self] change in
                 guard let self else { return }
                 self.stack(for: .privateMessages).reset()
                 self.stack(for: .profile).reset()
@@ -378,6 +386,7 @@ class NavigationService: ObservableObject {
                 // new account.
                 self.home.showingNewGameView = false
                 self.home.showingPreferredSettings = false
+                if change.from != nil || !self.webPageSignsIn { self.webPage += 1 }
                 // An open that waits brings no game of the earlier account's.
                 if case .activeGame = self.heldInternalNavigation { self.heldInternalNavigation = nil }
                 self.loadPagesAgain()
