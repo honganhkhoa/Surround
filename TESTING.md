@@ -1499,7 +1499,8 @@ device and multitasking mode that can create a second scene.
 -only-testing:SurroundUITests/SurroundUITests/testIPadGameRowOffersShareAndOpensADedicatedGame
 ```
 
-Start moving the row as soon as the link lifts. Drop it on a different
+On the 11-inch iPad, turn to portrait so the centers of both boards are
+visible. Start moving the row as soon as the link lifts. Drop it on a different
 game and check that the board belongs to the row you picked up. Holding
 still for longer opens the context menu. Check Copy Game Link and Share
 there, then open the game in a separate window.

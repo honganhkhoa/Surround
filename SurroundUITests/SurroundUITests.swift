@@ -2063,10 +2063,16 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad game drag")
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
-        let app = launchApp(additionalLaunchArguments: [Contract.homeStatesLaunchArgument])
+        // In landscape on the 11-inch iPad, only the first 39 points of
+        // the destination were visible. XCTest still called it hittable.
+        let app = launchApp(additionalLaunchArguments: [Contract.homeStatesLaunchArgument], orientation: .portrait)
         let source = element(id.homeGame(Contract.fixtureGameID), in: app)
         let target = element(id.homeGame(Contract.homeStatesLowTimeGameID), in: app)
-        XCTAssertTrue(source.isHittable && target.isHittable)
+        for board in [source, target] {
+            let frame = board.frame
+            XCTAssertTrue(board.isHittable && app.frame.contains(CGPoint(x: frame.midX, y: frame.midY)),
+                          "The drag must start and end on screen. Board \(frame) in \(app.frame)")
+        }
         let center = CGVector(dx: 0.5, dy: 0.5)
         // Move as soon as the link lifts. A stationary long press opens the
         // context menu, where dragging down selects an action instead.
