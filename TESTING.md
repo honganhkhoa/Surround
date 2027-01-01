@@ -1540,8 +1540,9 @@ to VoiceOver. Launch without the board text probe for accessibility audits.
 
 During scoring, Command-L opens a review for either player. The scoring
 fixture gives White two marked stones at E2 and F2 and marks A1 as neutral.
-A second plain Return leaves the review open. Escape cancels. Send Change
-restores both stones and leaves the neutral point alone. The offline socket
+A second plain Return leaves the review open. Escape cancels. On Mac,
+Command-Return invokes Send Change from the review. This restores both
+stones and leaves the neutral point alone. The offline socket
 echoes the new set of marks locally so you can inspect it by reopening the
 sheet. On a simulator, use the visible Cancel and Send Change buttons.
 

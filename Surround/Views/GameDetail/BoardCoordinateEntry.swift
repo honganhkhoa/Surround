@@ -192,6 +192,9 @@ struct ScoringCoordinateEntry: View {
     @State private var option: StoneRemovalOption
     @State private var review: ScoringSelection?
     @AccessibilityFocusState private var readingReview: Bool
+    #if targetEnvironment(macCatalyst)
+    @FocusState private var reviewFocused: Bool
+    #endif
 
     init(board: BoardPosition, option: StoneRemovalOption, send: @escaping (ScoringSelection) -> Void) {
         self.board = board
@@ -246,6 +249,19 @@ struct ScoringCoordinateEntry: View {
         .accessibilityElement(children: .combine)
         .accessibilityFocused($readingReview)
         .accessibilityIdentifier("game.scoring.summary")
+        #if targetEnvironment(macCatalyst)
+        // The text field leaves the sheet when the review appears.
+        // Catalyst misses the button shortcut here. Handle it on the
+        // focused summary without making Send the default action.
+        .focusable()
+        .focused($reviewFocused)
+        .onAppear { reviewFocused = true }
+        .onKeyPress(.return, phases: .down) { key in
+            guard key.modifiers == .command, let review else { return .ignored }
+            send(review)
+            return .handled
+        }
+        #endif
         .onAppear { readingReview = true }
         ScrollView {
             Text(verbatim: change.coordinates(on: board))
