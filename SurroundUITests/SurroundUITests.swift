@@ -1832,6 +1832,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         stageA19()
         #endif
         #if targetEnvironment(simulator)
+        // The pending stone owns the board until Submit or Undo.
+        app.typeKey("l", modifierFlags: [.command])
+        XCTAssertFalse(field.exists(within: 1))
+        XCTAssertTrue(submit.exists && submit.isEnabled)
         tap(submit, description: "Play the reviewed coordinate", in: app)
         #else
         app.typeKey(.return, modifierFlags: [.command])

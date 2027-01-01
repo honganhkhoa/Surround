@@ -541,6 +541,83 @@ private struct DemoPushedPageLook: ViewModifier {
     }
 }
 
+#if !targetEnvironment(macCatalyst)
+/// On iPadOS 18 a full-screen demo receives taps on Enter Coordinate
+/// but does not receive the toolbar's SwiftUI keyboard shortcut. Install
+/// the same command on the visible page without taking keyboard focus.
+private struct DemoCoordinateKey: UIViewRepresentable {
+    let session: DemoGameSession?
+
+    final class Anchor: UIView {
+        static let owners = NSMapTable<UIWindow, Anchor>.weakToWeakObjects()
+        weak var session: DemoGameSession?
+        weak var host: UIViewController?
+        let command = UIKeyCommand(input: "l", modifierFlags: .command,
+                                   action: #selector(UIWindow.surroundDemoCoordinate(_:)))
+
+        override func willMove(toWindow newWindow: UIWindow?) {
+            if newWindow !== window { detach() }
+            super.willMove(toWindow: newWindow)
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            update()
+        }
+
+        func detach() {
+            host?.removeKeyCommand(command)
+            host = nil
+            if let window, Self.owners.object(forKey: window) === self {
+                Self.owners.removeObject(forKey: window)
+            }
+        }
+
+        func update() {
+            guard session != nil, let window else { detach(); return }
+            var responder = next
+            while let current = responder, !(current is UIViewController) { responder = current.next }
+            guard let controller = responder as? UIViewController else { detach(); return }
+            guard host !== controller else { return }
+            detach()
+            Self.owners.object(forKey: window)?.detach()
+            Self.owners.setObject(self, forKey: window)
+            host = controller
+            command.discoverabilityTitle = String(localized: "Enter Coordinate…")
+            command.wantsPriorityOverSystemBehavior = true
+            controller.addKeyCommand(command)
+        }
+    }
+
+    func makeUIView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.isUserInteractionEnabled = false
+        return anchor
+    }
+
+    func updateUIView(_ view: Anchor, context: Context) {
+        view.session = session
+        view.update()
+    }
+
+    static func dismantleUIView(_ view: Anchor, coordinator: Void) {
+        view.session = nil
+        view.detach()
+    }
+}
+
+private extension UIWindow {
+    @objc func surroundDemoCoordinate(_ sender: UIKeyCommand) {
+        guard isKeyWindow, windowScene?.activationState == .foregroundActive,
+              let anchor = DemoCoordinateKey.Anchor.owners.object(forKey: self),
+              anchor.command === sender, anchor.window === self,
+              let host = anchor.host, host.viewIfLoaded?.window === self,
+              host.presentedViewController == nil else { return }
+        anchor.session?.enterCoordinate()
+    }
+}
+#endif
+
 struct DemoGameView: View {
     /// This opening of the demo: its game, its tab and what it wears. It
     /// belongs to the window, so all three outlive this view.
@@ -647,6 +724,12 @@ struct DemoGameView: View {
             .macGameWindow(minimumGameWidth: MacDemoGameLayout.minimumWidth)
             .sheet(item: $session.coordinateRequest, content: coordinateEntry)
             #else
+            .background {
+                if #unavailable(iOS 26.0), WindowCommandHost.isSupported {
+                    DemoCoordinateKey(session: isVisible && session.canEnterCoordinate ? session : nil)
+                        .frame(width: 0, height: 0)
+                }
+            }
             .toolbar {
                 if WindowCommandHost.isSupported {
                     ToolbarItem(placement: .secondaryAction) {
