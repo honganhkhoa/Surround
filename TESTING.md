@@ -1565,12 +1565,16 @@ placed on Home must stay at A19 even if the player tries the previous
 game shortcut in Public Games. Escape clears the stone and allows the
 next game shortcut again.
 
-On the iPad simulator, XCTest can report Return, Escape and Control-Tab
-without delivering them to the app. The simulator journeys submit text
-with a newline, toggle Zen with Control-Command-Z, clear the stone through
-More actions and use the demo's Submit button. After clearing, they open
-the first waiting correspondence game through Active Games. Repeat the
-steps above with a hardware keyboard or direct simulator key events.
+On the iPad simulator, XCTest can report the named Return, Escape and
+Control-Tab keys without delivering them to the app. Use a newline for
+Return, including with Command held. In the demo, plain Return leaves A19
+pending and Command-Return plays it. Reopen Enter Coordinate, stage A18,
+tap K10 once to replace the preview and use Submit to play K10.
+
+The other simulator journeys toggle Zen with Control-Command-Z, clear a
+stone through More actions and open the first waiting correspondence
+game through Active Games. Repeat the steps above with a hardware
+keyboard or direct simulator key events.
 Control-Tab should open that same game, and Control-Shift-Tab should go back.
 After pressing Return on occupied D4, correct it to A19 without touching
 the field again. The Mac and physical iPad journeys use the actual keys.

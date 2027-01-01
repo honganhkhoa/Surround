@@ -1835,15 +1835,38 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         // The pending stone owns the board until Submit or Undo.
         app.typeKey("l", modifierFlags: [.command])
         XCTAssertFalse(field.exists(within: 1))
+        // XCTest drops the named Return key on iPad simulators. A
+        // newline delivers the same key, including its modifiers.
+        app.typeKey("\n", modifierFlags: [])
         XCTAssertTrue(submit.exists && submit.isEnabled)
-        tap(submit, description: "Play the reviewed coordinate", in: app)
+        XCTAssertTrue((board.value as? String)?.contains("move 10, pending stone at A19") == true)
+        app.typeKey("\n", modifierFlags: [.command])
         #else
         app.typeKey(.return, modifierFlags: [.command])
         #endif
         XCTAssertTrue(pollUntil(timeout: 8) {
             (board.value as? String)?.contains("move 11, last move at A19") == true
         })
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(simulator)
+        // The shortcut changes back to Enter Coordinate after Submit.
+        app.typeKey("l", modifierFlags: [.command])
+        XCTAssertTrue(field.exists(within: 5))
+        field.typeText("A18")
+        pressReturn(in: field, app: app)
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            !field.exists && (board.value as? String)?.contains("move 11, pending stone at A18") == true
+        })
+        // Changing the preview by touch must keep the board still from
+        // touch down through release, or the gesture will be cancelled.
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            (board.value as? String)?.contains("move 11, pending stone at K10") == true
+        })
+        tap(submit, description: "Play K10", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            !submit.exists && (board.value as? String)?.contains("move 12, last move at K10") == true
+        })
+        #elseif targetEnvironment(macCatalyst)
         board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
         XCTAssertTrue(pollUntil(timeout: 8) {
             !submit.exists && (board.value as? String)?.contains("move 12, last move at K10") == true

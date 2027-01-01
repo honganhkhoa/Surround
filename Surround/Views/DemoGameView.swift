@@ -541,19 +541,36 @@ private struct DemoPushedPageLook: ViewModifier {
     }
 }
 
+@MainActor
+private func demoShortcut(_ key: KeyEquivalent) -> KeyboardShortcut? {
+    #if !targetEnvironment(macCatalyst)
+    if #unavailable(iOS 26.0) { return nil }
+    #endif
+    return WindowCommandHost.isSupported ? KeyboardShortcut(key, modifiers: .command) : nil
+}
+
 #if !targetEnvironment(macCatalyst)
-/// On iPadOS 18 a full-screen demo receives taps on Enter Coordinate
-/// but does not receive the toolbar's SwiftUI keyboard shortcut. Install
-/// the same command on the visible page without taking keyboard focus.
-private struct DemoCoordinateKey: UIViewRepresentable {
+/// A full-screen demo on iPadOS 18 receives taps but misses SwiftUI's
+/// keyboard shortcuts. Install the visible action on its own controller
+/// without taking focus from a text field.
+private struct DemoBoardKey: UIViewRepresentable {
     let session: DemoGameSession?
+    let pending: BoardPosition?
+
+    // Snapshot the action here. The session keeps its identity across
+    // Submit and Undo, but the controller needs a different shortcut.
+    init(session: DemoGameSession?, autoSubmits: Bool) {
+        let pending = autoSubmits ? nil : session?.stoneForReview
+        self.session = session?.canEnterCoordinate == true || pending != nil ? session : nil
+        self.pending = pending
+    }
 
     final class Anchor: UIView {
         static let owners = NSMapTable<UIWindow, Anchor>.weakToWeakObjects()
         weak var session: DemoGameSession?
         weak var host: UIViewController?
-        let command = UIKeyCommand(input: "l", modifierFlags: .command,
-                                   action: #selector(UIWindow.surroundDemoCoordinate(_:)))
+        var pending: BoardPosition?
+        var command: UIKeyCommand?
 
         override func willMove(toWindow newWindow: UIWindow?) {
             if newWindow !== window { detach() }
@@ -566,7 +583,8 @@ private struct DemoCoordinateKey: UIViewRepresentable {
         }
 
         func detach() {
-            host?.removeKeyCommand(command)
+            if let command { host?.removeKeyCommand(command) }
+            command = nil
             host = nil
             if let window, Self.owners.object(forKey: window) === self {
                 Self.owners.removeObject(forKey: window)
@@ -583,9 +601,12 @@ private struct DemoCoordinateKey: UIViewRepresentable {
             Self.owners.object(forKey: window)?.detach()
             Self.owners.setObject(self, forKey: window)
             host = controller
-            command.discoverabilityTitle = String(localized: "Enter Coordinate…")
-            command.wantsPriorityOverSystemBehavior = true
-            controller.addKeyCommand(command)
+            let key = UIKeyCommand(input: pending == nil ? "l" : "\r", modifierFlags: .command,
+                                   action: #selector(UIWindow.surroundDemoKey(_:)))
+            key.discoverabilityTitle = pending == nil ? String(localized: "Enter Coordinate…") : String(localized: "Submit")
+            key.wantsPriorityOverSystemBehavior = true
+            command = key
+            controller.addKeyCommand(key)
         }
     }
 
@@ -596,24 +617,43 @@ private struct DemoCoordinateKey: UIViewRepresentable {
     }
 
     func updateUIView(_ view: Anchor, context: Context) {
+        // Replacing a stone also replaces its command. A late key event
+        // must never submit a newer choice.
+        if view.pending !== pending || view.session !== session { view.detach() }
         view.session = session
+        view.pending = pending
         view.update()
     }
 
     static func dismantleUIView(_ view: Anchor, coordinator: Void) {
         view.session = nil
+        view.pending = nil
         view.detach()
     }
 }
 
+private extension DemoGameSession {
+    var stoneForReview: BoardPosition? {
+        guard !isSubmitting, coordinateRequest == nil, let pendingMove, let pendingPosition,
+              pendingPosition.lastMove == pendingMove,
+              pendingPosition.previousPosition === game.currentPosition else { return nil }
+        return pendingPosition
+    }
+}
+
 private extension UIWindow {
-    @objc func surroundDemoCoordinate(_ sender: UIKeyCommand) {
+    @objc func surroundDemoKey(_ sender: UIKeyCommand) {
         guard isKeyWindow, windowScene?.activationState == .foregroundActive,
-              let anchor = DemoCoordinateKey.Anchor.owners.object(forKey: self),
+              let anchor = DemoBoardKey.Anchor.owners.object(forKey: self),
               anchor.command === sender, anchor.window === self,
               let host = anchor.host, host.viewIfLoaded?.window === self,
-              host.presentedViewController == nil else { return }
-        anchor.session?.enterCoordinate()
+              host.presentedViewController == nil, let session = anchor.session else { return }
+        if let pending = anchor.pending {
+            guard session.stoneForReview === pending else { return }
+            session.submit()
+        } else {
+            session.enterCoordinate()
+        }
     }
 }
 #endif
@@ -726,7 +766,7 @@ struct DemoGameView: View {
             #else
             .background {
                 if #unavailable(iOS 26.0), WindowCommandHost.isSupported {
-                    DemoCoordinateKey(session: isVisible && session.canEnterCoordinate ? session : nil)
+                    DemoBoardKey(session: isVisible ? session : nil, autoSubmits: autoSubmits)
                         .frame(width: 0, height: 0)
                 }
             }
@@ -734,7 +774,7 @@ struct DemoGameView: View {
                 if WindowCommandHost.isSupported {
                     ToolbarItem(placement: .secondaryAction) {
                         Button("Enter Coordinate…", systemImage: "keyboard", action: session.enterCoordinate)
-                            .keyboardShortcut("l")
+                            .keyboardShortcut(demoShortcut("l"))
                             .disabled(!session.canEnterCoordinate)
                             .accessibilityIdentifier("demo.coordinate")
                     }
@@ -930,32 +970,41 @@ private struct DemoGameContent: View {
     }
 
     private func actions(withBoardActions: Bool) -> some View {
-        HStack(spacing: 8) {
-            if session.pendingMove != nil, !autoSubmits, !session.isSubmitting {
-                Button {
-                    session.submit()
-                } label: {
-                    Text("Submit")
-                        .font(.headline)
-                        .foregroundStyle(onMark)
-                        .frame(maxWidth: .infinity, minHeight: 34)
+        let submit = Button {
+            session.submit()
+        } label: {
+            Text("Submit")
+                .font(.headline)
+                .foregroundStyle(onMark)
+                .frame(maxWidth: .infinity, minHeight: 34)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
+
+        // Keep the fixed size outside the frame so the hint can grow
+        // to two lines in English or three in German.
+        let hint = Text("Tap and drag to place a stone. Drag outside of the board to cancel.")
+            .font(.footnote)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .modifier(FloatingControlSurface(shape: RoundedRectangle(cornerRadius: 22)))
+
+        return HStack(spacing: 8) {
+            // Touching a second point clears the old preview on touch
+            // down. A height change here would resize the board and
+            // cancel the gesture before the new point can be selected.
+            ZStack {
+                if session.pendingMove != nil, !autoSubmits, !session.isSubmitting {
+                    hint.hidden()
+                    submit
+                        .keyboardShortcut(demoShortcut(.return))
+                        .accessibilityIdentifier(ID.demoSubmit)
+                } else {
+                    submit.hidden()
+                    hint
                 }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule)
-                .keyboardShortcut(WindowCommandHost.isSupported ? KeyboardShortcut(.return, modifiers: .command) : nil)
-                .accessibilityIdentifier(ID.demoSubmit)
-            } else {
-                // The hint is two lines in English and three in German. The
-                // row grows with it: a frame with only a minimum height
-                // takes no more than it is offered, so the fixed size goes
-                // outside the frame. At 44 pt the shape is a capsule.
-                Text("Tap and drag to place a stone. Drag outside of the board to cancel.")
-                    .font(.footnote)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .modifier(FloatingControlSurface(shape: RoundedRectangle(cornerRadius: 22)))
             }
             if withBoardActions {
                 roundButton("arrow.uturn.backward", label: Text("Undo", comment: "Button in the demo game that takes back the last stone"), id: ID.demoUndo) {
