@@ -2078,11 +2078,11 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad game drag")
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
-        // In landscape on the 11-inch iPad, only the first 39 points of
-        // the destination were visible. XCTest still called it hittable.
+        // Drag across one row. A vertical gesture can scroll Home
+        // instead, even when both boards are fully on screen.
         let app = launchApp(additionalLaunchArguments: [Contract.homeStatesLaunchArgument], orientation: .portrait)
-        let source = element(id.homeGame(Contract.fixtureGameID), in: app)
-        let target = element(id.homeGame(Contract.homeStatesLowTimeGameID), in: app)
+        let source = element(id.homeGame(Contract.homeStatesLowTimeGameID), in: app)
+        let target = element(id.homeGame(Contract.homeStatesStoneRemovalGameID), in: app)
         for board in [source, target] {
             let frame = board.frame
             XCTAssertTrue(board.isHittable && app.frame.contains(CGPoint(x: frame.midX, y: frame.midY)),
@@ -2092,12 +2092,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         // Move as soon as the link lifts. A stationary long press opens the
         // context menu, where dragging down selects an action instead.
         source.coordinate(withNormalizedOffset: center).press(
-            forDuration: 0.35, thenDragTo: target.coordinate(withNormalizedOffset: center),
+            forDuration: 0.45, thenDragTo: target.coordinate(withNormalizedOffset: center),
             withVelocity: .slow, thenHoldForDuration: 0.4)
-        element(id.gameDetail(Contract.fixtureGameID), in: app)
+        element(id.gameDetail(Contract.homeStatesLowTimeGameID), in: app)
         element(id.gameBoard, in: app)
         XCTAssertFalse(app.descendants(matching: .any)
-            .matching(identifier: id.gameDetail(Contract.homeStatesLowTimeGameID)).firstMatch.exists)
+            .matching(identifier: id.gameDetail(Contract.homeStatesStoneRemovalGameID)).firstMatch.exists)
         keepScreenshot("iPad game link drag destination", in: app)
     }
 
