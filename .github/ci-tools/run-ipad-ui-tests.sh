@@ -328,23 +328,11 @@ run_supervised_tests() {
     -resultBundlePath "$result_bundle"
 }
 
-# Two of the Activity bar's journeys need a docked software keyboard, and fail
-# rather than pass when none shows. CI prefers a connected hardware keyboard
-# (configure-ios-simulator-hardware-keyboard.sh), and iPadOS 18.6 keeps it
-# through XCTest's typing, so no software keyboard shows there. The
-# activity-bar phase detaches the hardware keyboard on every iPadOS.
-# The main and game-control phases also need one consistent source of
-# keyboard events. With Simulator.app's keyboard attached on the hosted
-# iPad, the first test using Command worked. Even Command-W then stopped
-# reaching the app. Let XCTest supply the keyboard for those phases too.
-# Detaching sets the booted simulator's
-# GSEventHardwareKeyboardAttached notify state, whose low byte says that a
-# hardware keyboard is attached, to 13369344, which clears that byte, and
-# posts it. When the phase ends, whatever its tests did, it sets back the
-# value it found and posts that. No preference changes, so the next boot
-# starts from Simulator's own again, and a test the supervisor reruns after a
-# simulator crash meets the keyboard of that boot. If the state can't be
-# read, the phase warns and leaves the keyboard as it found it.
+# The Activity bar needs the software keyboard. The main and game-control
+# phases use hardware shortcuts on CI. XCTest can detach that keyboard
+# after a key, so the test runner checks it before each new app launch.
+# Both use only the booted simulator's notification state. Save it once
+# per phase and restore it on exit. Never change Simulator preferences.
 readonly hardware_keyboard_notification="GSEventHardwareKeyboardAttached"
 readonly detached_hardware_keyboard_state=13369344
 hardware_keyboard_found=""
@@ -371,24 +359,33 @@ restore_hardware_keyboard() {
   fi
 }
 
-detach_hardware_keyboard() {
+save_hardware_keyboard() {
   local found
   found="$(hardware_keyboard_state || true)"
   if [[ -z "$found" ]]; then
     echo "Warning: could not read the simulator's hardware keyboard state, so it stays as found for ${phase}." >&2
-    return 0
+    return 1
   fi
   hardware_keyboard_found="$found"
   trap restore_hardware_keyboard EXIT
+}
+
+detach_hardware_keyboard() {
+  save_hardware_keyboard || return 0
   if set_hardware_keyboard_state "$detached_hardware_keyboard_state" >/dev/null 2>&1; then
-    echo "Detached the hardware keyboard for ${phase}: found ${found}, set to ${detached_hardware_keyboard_state}, now $(hardware_keyboard_state || true)."
+    echo "Detached the hardware keyboard for ${phase}: found ${hardware_keyboard_found}, set to ${detached_hardware_keyboard_state}, now $(hardware_keyboard_state || true)."
   else
-    echo "Warning: could not detach the simulator's hardware keyboard (found ${found}) for ${phase}." >&2
+    echo "Warning: could not detach the simulator's hardware keyboard (found ${hardware_keyboard_found}) for ${phase}." >&2
   fi
 }
 
 case "$phase" in
-  main|main-1|main-2|main-3|game-control|activity-bar)
+  main|main-1|main-2|main-3|game-control)
+    if [[ "${GITHUB_ACTIONS:-}" == true ]] && save_hardware_keyboard; then
+      export TEST_RUNNER_SURROUND_UI_IPAD_SHORTCUT_KEYBOARD=1
+    fi
+    ;;
+  activity-bar)
     detach_hardware_keyboard
     ;;
 esac

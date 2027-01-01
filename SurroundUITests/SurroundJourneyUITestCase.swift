@@ -9,6 +9,9 @@
 
 import XCTest
 import UIKit
+#if targetEnvironment(simulator)
+import notify
+#endif
 
 class SurroundJourneyUITestCase: SurroundUITestCase {
     enum ScrollRevealAxis {
@@ -41,6 +44,38 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
             return super.waitWithFinalCheck(for: expectations, timeout: timeout)
         }
     }
+
+    #if targetEnvironment(simulator)
+    /// Xcode 26 can detach the simulated keyboard after sending a
+    /// shortcut. A new app process then has no shortcuts registered with
+    /// the system. Restore the attachment before UIKit starts up again.
+    private func prepareShortcutKeyboard() {
+        guard ProcessInfo.processInfo.environment["SURROUND_UI_IPAD_SHORTCUT_KEYBOARD"] == "1",
+              UIDevice.current.userInterfaceIdiom == .pad else { return }
+
+        let name = "GSEventHardwareKeyboardAttached"
+        var token: Int32 = 0
+        guard notify_register_check(name, &token) == NOTIFY_STATUS_OK else {
+            print("Unable to check the iPad simulator keyboard before launch.")
+            return
+        }
+        defer { notify_cancel(token) }
+        var state: UInt64 = 0
+        guard notify_get_state(token, &state) == NOTIFY_STATUS_OK else {
+            print("Unable to read the iPad simulator keyboard before launch.")
+            return
+        }
+        guard state & 0xff == 0 else { return }
+        // Preserve the other flags. The shell runner puts back the
+        // original value on exit, including after an interrupted test.
+        let attached = state | 1
+        guard notify_set_state(token, attached) == NOTIFY_STATUS_OK, notify_post(name) == NOTIFY_STATUS_OK else {
+            print("Unable to reattach the iPad simulator keyboard from \(state).")
+            return
+        }
+        print("Restored the iPad simulator keyboard from \(state) to \(attached) before launch.")
+    }
+    #endif
 
     var animationDiagnosticsEnabled: Bool {
         ProcessInfo.processInfo.environment[
@@ -113,6 +148,9 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
             #endif
         }
         registerAppTermination(app)
+        #if targetEnvironment(simulator)
+        prepareShortcutKeyboard()
+        #endif
         app.launch()
         #if targetEnvironment(macCatalyst)
         app.activate()
