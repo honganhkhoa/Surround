@@ -602,10 +602,13 @@ final class SurroundThemeTests: XCTestCase {
                                     layout: layout, boardIsHidden: layout.hidesChatBoard,
                                     swimSession: session, isActive: false)
                 .frame(width: canvas.width, height: canvas.height)
+                .environment(\.colorScheme, .dark)
             return try nativeMaterialPixels(pond, scale: 1).pixels
         }
         let waiting = try render([])
-        let play = try render([board])
+        // Keep the crescent below the toolbar gradient in both crops on iOS 18.
+        let toolbar = CGRect(x: 0, y: 0, width: window.width, height: 120)
+        let play = try render([board], controls: [toolbar])
         XCTAssertFalse(play == waiting, "The measured game should have a moon")
         XCTAssertTrue(try render([]) == play, "Losing the board anchor briefly must not blink the moon")
         XCTAssertTrue(try render([], controls: [window], layout: .init(panel: .chat, hidesChatBoard: true)) == play)
@@ -617,7 +620,7 @@ final class SurroundThemeTests: XCTestCase {
         // Compare the bright crescent at the same physical points after the canvas moves.
         func crescent(_ pixels: [UInt8], in canvas: CGRect) -> Set<Int> {
             var points = Set<Int>()
-            for y in 45..<145 {
+            for y in 120..<205 {
                 for x in 202..<290 {
                     let i = ((y - Int(canvas.minY)) * Int(canvas.width) + x - Int(canvas.minX)) * 4
                     if pixels[i] > 110 && pixels[i + 2] > 160 { points.insert(y * 440 + x) }
@@ -626,6 +629,7 @@ final class SurroundThemeTests: XCTestCase {
             return points
         }
         let before = crescent(play, in: window), after = crescent(zen, in: crop)
+        XCTAssertTrue(crescent(waiting, in: window).isEmpty, "Only moonlight should pass the brightness test")
         XCTAssertGreaterThan(before.count, 100)
         XCTAssertGreaterThan(before.intersection(after).count, before.union(after).count * 9 / 10)
         XCTAssertTrue(try render([board]) == play)
