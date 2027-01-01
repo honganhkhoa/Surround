@@ -1022,11 +1022,22 @@ class NavigationService: ObservableObject {
     }
 
     /// The user's own live games that a Game Detail shows in front, as they
-    /// change: in the selected tab, or in a sheet, a cover or a popover.
+    /// change: on the page on top of the selected tab's stack, or in a sheet,
+    /// a cover or a popover. A tab's Game Detail can leave later than its
+    /// page, also as another game takes its place there.
     var ownLiveGameIDsInFront: AnyPublisher<Set<Int>, Never> {
-        tabInFront.combineLatest($gameDetailNotificationContexts)
-            .map { tab, contexts in
-                Self.ownLiveGameIDs(in: contexts.filter { $0.value.tab == nil || $0.value.tab == tab })
+        tabInFront
+            .map { [unowned self] tab in
+                let stack = stack(for: tab)
+                return stack.$path.combineLatest(stack.$pages) { path, pages in
+                    path.last.flatMap { pages[$0]?.game?.ogsID }
+                }
+            }
+            .switchToLatest()
+            .combineLatest($gameDetailNotificationContexts) { gameOnTop, contexts in
+                let onPages = Self.ownLiveGameIDs(in: contexts.filter { $0.value.tab != nil })
+                return Self.ownLiveGameIDs(in: contexts.filter { $0.value.tab == nil })
+                    .union(onPages.filter { $0 == gameOnTop })
             }
             .removeDuplicates()
             .eraseToAnyPublisher()

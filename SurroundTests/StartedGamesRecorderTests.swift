@@ -209,11 +209,21 @@ final class StartedGamesRecorderTests: XCTestCase {
         XCTAssertEqual(opened, [11], "Back takes Home's game away with its page. A game that was on screen stays.")
         XCTAssertEqual(nav.ownLiveGameIDsOnScreen, [])
 
+        // A profile's game page, on the tab's stack.
+        let profile = nav.stack(for: .profile)
+        profile.openGame(Game(width: 19, height: 19, blackName: "", whiteName: "", gameId: .OGS(15)), using: nav)
+        for gameID in [15, 16] {
+            nav.gameDetailNotificationContexts[UUID()] = GameDetailNotificationContext(
+                ownLiveGame: .OGS(gameID), showsLiveGameInPlay: true, tab: .profile)
+        }
+        XCTAssertEqual(opened, [11], "Game Details in a tab that isn't in front.")
+        nav.select(.profile)
+        XCTAssertEqual(opened, [11, 15], "Its tab is in front. The other leaves late: no page of the tab shows its game.")
+        profile.openGame(Game(width: 19, height: 19, blackName: "", whiteName: "", gameId: .OGS(17)), using: nav)
+        profile.openProfile(playerID: 7)
         nav.gameDetailNotificationContexts[UUID()] = GameDetailNotificationContext(
-            ownLiveGame: .OGS(15), showsLiveGameInPlay: true, tab: .publicGames)
-        XCTAssertEqual(opened, [11], "A Game Detail in a tab that isn't in front.")
-        nav.select(.publicGames)
-        XCTAssertEqual(opened, [11, 15], "Its tab is in front.")
+            ownLiveGame: .OGS(17), showsLiveGameInPlay: true, tab: .profile)
+        XCTAssertEqual(opened, [11, 15], "A profile covers its page.")
     }
 
     /// The list of live games can name a new one a second after its page
@@ -263,12 +273,15 @@ final class StartedGamesRecorderTests: XCTestCase {
                 XCTAssertEqual(nav.stack(for: .home).pages[.homeGame]?.gameID, 12, "Home keeps the page.")
                 window.live.send([12])
                 XCTAssertEqual(window.started, [12])
-                nav.gameDetailNotificationContexts.removeAll()
 
                 if opensAnother {
                     nav.requestGameOpen(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 13)))
                     XCTAssertEqual(window.started, [12], "Its page went without coming to the front.")
+                    // Its views leave later than its page.
+                    nav.gameDetailNotificationContexts.removeAll()
+                    XCTAssertEqual(window.started, [12])
                 } else {
+                    nav.gameDetailNotificationContexts.removeAll()
                     nav.select(.home)
                     XCTAssertEqual(window.started, [], "The person is on its page now.")
                 }
