@@ -1786,6 +1786,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #if targetEnvironment(macCatalyst)
         // These are the fixture's isolated preferences. The same clicks
         // must still play automatically once the typed stone is cleared.
+        let gameFrame = mainWindow(app).frame
         let tabs = element(id.demoTabs, in: app)
         tabs.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).click()
         click(element(id.demoSetting("autoSubmit"), in: app), name: "Automatically submit clicks")
@@ -1793,6 +1794,13 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #endif
         func stageA19() {
             XCTAssertTrue(field.exists(within: 5))
+            #if targetEnvironment(macCatalyst)
+            // Check every presentation. A later fitted sheet could put
+            // the field and actions below the original game window.
+            XCTAssertTrue(select.exists(within: 5))
+            XCTAssertTrue(gameFrame.contains(field.frame) && gameFrame.contains(select.frame),
+                          "Expected \(field.frame) and \(select.frame) inside \(gameFrame)")
+            #endif
             field.typeText("D4") // White already occupies the point in the demo.
             XCTAssertTrue(select.exists(within: 5))
             XCTAssertFalse(select.isEnabled)

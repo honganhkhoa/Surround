@@ -177,7 +177,14 @@ struct BoardCoordinateEntry: View {
             }
         }
         .padding(24)
+        #if targetEnvironment(macCatalyst)
+        // Measure the wrapping instructions at their final width. On
+        // reopening, a fitted Catalyst sheet could otherwise grow to
+        // 1,710 pt tall and push the game below the display.
+        .frame(width: 396)
+        #else
         .frame(idealWidth: 396, maxWidth: 460)
+        #endif
         .presentationSizing(.fitted)
     }
 }
