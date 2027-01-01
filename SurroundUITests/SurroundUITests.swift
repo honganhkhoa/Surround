@@ -2030,10 +2030,13 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let before = studies.count
         XCTAssertGreaterThan(before, 0)
         app.typeKey("n", modifierFlags: [.command, .shift])
-        try waitForNewScene(beside: source, in: app)
+        let restored = try waitForNewScene(beside: source, in: app)
         XCTAssertTrue(pollUntil(timeout: 12) { games.count > before }, "New Window restores the selected game.")
         XCTAssertTrue(pollUntil(timeout: 6) { studies.count > before }, "Its hosted tab restores Analysis too.")
         keepScreenshot("iPad restored game with Analysis", in: app)
+        if #unavailable(iOS 26.0) {
+            tap(sceneProbe(for: restored, in: app), description: "Focus the restored study", in: app)
+        }
         app.typeKey("w", modifierFlags: [.command])
         XCTAssertTrue(pollUntil(timeout: 10) { studies.count == before }, "The original study stays open")
         let survivor = studies.firstMatch.descendants(matching: .any).matching(identifier: "test.sceneActivation").firstMatch
@@ -2145,7 +2148,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(menuButton("game.menu.share", title: "Share…", in: app).exists)
         keepScreenshot("iPad game row menu", in: app)
         tap(open, description: "Open a dedicated game", in: app)
-        try waitForNewScene(beside: source, in: app, focusGameWindow: true)
+        let gameSession = try waitForNewScene(beside: source, in: app, focusGameWindow: true)
         element(id.gameDetail(game), in: app)
         let board = element(id.gameBoard, in: app)
         let original = try XCTUnwrap(board.value as? String)
@@ -2155,14 +2158,25 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertEqual(board.value as? String, original)
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: id.gameDetail(game)).firstMatch.exists)
 
-        // iPadOS may restore the most recent game as the only window.
-        // The next fixture must get its Home even in this launch order.
-        // Leave both windows open. Terminating a foreground Split View
-        // can make iPadOS relaunch it without the next test’s arguments.
+        // Leave only the game window on iPadOS 18. Restoring a Split
+        // View pair can relaunch the app without XCTest's arguments.
+        if #unavailable(iOS 26.0) {
+            let main = sceneProbe(for: source.id, in: app)
+            let dedicated = sceneProbe(for: gameSession, in: app)
+            if main.exists && main.isHittable {
+                tap(main, description: "Focus the original Home window", in: app)
+                app.typeKey("w", modifierFlags: [.command])
+                XCTAssertTrue(pollUntil(timeout: 10) { !main.exists && dedicated.exists })
+            }
+        }
+        // A new fixture must still get its own Home when the game was last.
         XCUIDevice.shared.press(.home)
         _ = app.wait(for: .runningBackground, timeout: 4)
         app.terminate()
-        let fresh = launchApp(additionalLaunchArguments: [Contract.homeStatesLaunchArgument])
+        let fresh = launchApp(additionalLaunchArguments: [
+            Contract.homeStatesLaunchArgument, Contract.sceneActivationLaunchArgument,
+        ])
+        element("test.sceneActivation", in: fresh)
         element(id.screenHome, in: fresh)
         element(id.homeGame(game), in: fresh)
     }

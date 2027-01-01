@@ -297,7 +297,9 @@ private struct OfflineUITestRootView: View {
                 if ProcessInfo.processInfo.arguments.contains(SurroundUITestContract.sceneActivationLaunchArgument) {
                     SceneActivationUITestProbe()
                         .frame(width: 8, height: 8)
-                        .allowsHitTesting(UIDevice.current.userInterfaceIdiom == .pad && nav.gameWindow != nil)
+                        // In Split View both scenes can be active. A tap on
+                        // this probe focuses either pane without navigating.
+                        .allowsHitTesting(UIDevice.current.userInterfaceIdiom == .pad)
                 }
             }
             #if targetEnvironment(macCatalyst)

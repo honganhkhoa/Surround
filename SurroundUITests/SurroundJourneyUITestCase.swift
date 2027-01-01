@@ -1225,6 +1225,14 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         return nil
     }
 
+    /// The same open sessions list can appear in several windows. Match only the window's own ID.
+    func sceneProbe(for session: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND value CONTAINS %@", "test.sceneActivation",
+            "\"sessionID\":\"\(session)\""
+        )).firstMatch
+    }
+
     /// Attaching the scene can take longer than loading the game,
     /// especially on hosted iPadOS 18. Check each step separately.
     @discardableResult
@@ -1244,12 +1252,7 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
                   remaining.id == session else { return }
             if focusGameWindow && remaining.probe.isHittable { remaining.probe.tap() }
             app.typeKey("w", modifierFlags: [.command])
-            _ = self.pollUntil(timeout: 10) {
-                !app.descendants(matching: .any).matching(NSPredicate(
-                    format: "identifier == %@ AND value CONTAINS %@", "test.sceneActivation",
-                    "\"sessionID\":\"\(session)\""
-                )).firstMatch.exists
-            }
+            _ = self.pollUntil(timeout: 10) { !self.sceneProbe(for: session, in: app).exists }
         }
         // A dedicated game needs keyboard focus for the first arrow.
         // A linked game on a Home stack has Back in the same corner.

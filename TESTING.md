@@ -1579,11 +1579,16 @@ Control-Tab should open that same game, and Control-Shift-Tab should go back.
 After pressing Return on occupied D4, correct it to A19 without touching
 the field again. The Mac and physical iPad journeys use the actual keys.
 
-The last journey relaunches after opening a dedicated game. A new
-offline test starts on its own requested main screen even if iPadOS hands
-it a game window from the previous test. The fixture marks its own game
-scenes so it can dismiss a restored one after the main screen appears.
-Signed-in app sessions use the normal restoration path.
+The dedicated game journey relaunches with a game window still open.
+On iPadOS 18, closing Home first leaves the game on its own. Restoring a
+Split View pair can otherwise start the app without XCTest’s launch
+arguments. The test checks the new launch’s scene probe and Home game.
+The fixture marks its own game scenes so it can dismiss an earlier one
+after the main screen appears. Signed-in sessions use normal restoration.
+
+Both sides of Split View can be active. Before pressing Command-W, tap
+the offline scene probe in the intended pane. The Analysis restoration
+check verifies the surviving study by its original session ID.
 
 Check the following behaviors when reviewing a change to game windows.
 
