@@ -277,8 +277,8 @@ private struct DemoGameHost: ViewModifier {
     /// The tab whose own stack holds this screen; a presented stack has none.
     @Environment(\.owningTabRoot) private var owningTabRoot
     @State private var id = UUID()
-    /// Takes this host off the list once its view state is gone. An
-    /// `onDisappear` would also run while the demo covers the host.
+    /// A host removed while its own demo covers it must still be released
+    /// when its view state goes away, for instance when folding the Duo.
     @StateObject private var lifetime = ViewLifetime()
 
     private var place: DemoGamePresenter.Place {
@@ -303,6 +303,14 @@ private struct DemoGameHost: ViewModifier {
             .onAppear { [coordinator] in
                 coordinator.add(.init(id: id, place: place, depth: depth ?? 0))
                 lifetime.release = { [weak coordinator, id] in coordinator?.removeHost(id) }
+            }
+            .onDisappear {
+                // A dismissed Settings sheet can keep its state long after
+                // the page underneath becomes visible. Stop claiming that
+                // page's next demo. Keep the host if the demo itself hid it.
+                guard place == .presented, coordinator.presentation == nil else { return }
+                lifetime.release?()
+                lifetime.release = nil
             }
     }
 }
