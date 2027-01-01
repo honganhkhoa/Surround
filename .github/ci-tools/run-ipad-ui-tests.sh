@@ -83,11 +83,12 @@ readonly continuity_test_case="${test_target}/${continuity_test_class}"
 readonly main_part_classes=(
   ThemedScreensUITests:2
 )
-# Even a Mac-only declaration shifts the iPad rotation. Keep the two
-# long window and navigation journeys out of part 1, which also runs
-# ThemePickerUITests, and apart from each other.
+# Even a Mac-only declaration shifts the iPad rotation. Part 1 runs
+# ThemePickerUITests. Put the three-appearance board check and dedicated
+# game window in part 2, leaving room for own-game navigation in part 3.
 readonly main_part_tests=(
   testIPadGameRowOffersShareAndOpensADedicatedGame:2
+  testThemedBoardDepthKeepsMovesAligned:2
   testOwnGameNavigationAndSwitchingRemainResponsive:3
 )
 readonly keyboard_preflight_test_name="testKeyboardPreflightSupportsComposerInput"
