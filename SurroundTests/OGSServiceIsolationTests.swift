@@ -273,6 +273,46 @@ final class OGSServiceIsolationTests: XCTestCase {
         ])
     }
 
+    func testAutomaticKomiIgnoresAStoredNumberForNoOpEditsAndDuplicates() throws {
+        for number in [nil, 5.5] as [Double?] {
+            let (service, socket) = try signedInForSettings()
+            var web = try preferredSettingRow("web")
+            var game = try XCTUnwrap(web["game"] as? [String: Any])
+            game["komi_auto"] = "automatic"
+            game["komi"] = number
+            game["extra_game_key"] = "keep"
+            web["game"] = game
+            web["extra_key"] = "keep"
+            let other = try preferredSettingRow("other")
+            applySettings([web, other], at: "2026-05-15T12:00:02.000Z", to: service)
+
+            let rows = try XCTUnwrap(service.remoteSettings[.preferredGameSettings])
+            let original = try XCTUnwrap(rows.first)
+            let draft = ChallengeDraft(initialChallenge: original).challenge
+            let observer = SettingObserver()
+            observer.observe(service.replacePreferredGameSetting(oldChallenge: original, newChallenge: draft))
+            observer.observe(service.addPreferredGameSetting(challenge: draft))
+            XCTAssertEqual(observer.successes, 2)
+            XCTAssertTrue(socket.settingWrites.isEmpty)
+
+            let second = try XCTUnwrap(rows.last)
+            observer.observe(service.replacePreferredGameSetting(oldChallenge: second, newChallenge: draft))
+            XCTAssertEqual(observer.failures.first as? OGSService.PreferredSettingError, .alreadySaved)
+            XCTAssertTrue(socket.settingWrites.isEmpty)
+
+            observer.observe(service.removePreferredGameSetting(challenge: second))
+            let write = try XCTUnwrap(socket.settingWrites.first)
+            let sent = try XCTUnwrap(write["value"] as? [[String: Any]])
+            XCTAssertEqual(sent.count, 1)
+            XCTAssertTrue(NSDictionary(dictionary: web).isEqual(to: try XCTUnwrap(sent.first)))
+            try XCTUnwrap(socket.settingCallbacks.last)(["success": true], nil)
+            XCTAssertEqual(observer.successes, 3)
+            observer.observe(service.replacePreferredGameSetting(oldChallenge: second, newChallenge: draft))
+            XCTAssertEqual(observer.failures.last as? OGSService.PreferredSettingError, .changed)
+            XCTAssertEqual(socket.settingWrites.count, 1)
+        }
+    }
+
     func testPreferredSettingsPreserveUntouchedWebFieldsWhenEditingOtherRows() throws {
         let (service, socket) = try signedInForSettings()
         var web = try preferredSettingRow("web")

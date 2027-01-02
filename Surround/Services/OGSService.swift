@@ -7096,10 +7096,17 @@ class OGSService: ObservableObject {
                 return value
             }
 
+            // An older row may retain a number with automatic komi.
+            // Normalize for comparison only. Keep the original JSON, with
+            // any fields this client does not understand, on a no-op.
+            func contains(_ setting: OGSChallengeTemplate) throws -> Bool {
+                try settings.contains { try stored($0) == setting }
+            }
+
             switch self {
             case .add(let challenge):
                 let setting = try stored(challenge)
-                guard !settings.contains(setting) else { return nil }
+                guard try !contains(setting) else { return nil }
                 settings.append(setting)
                 rows.append(try row(setting))
             case .remove(let original):
@@ -7112,8 +7119,8 @@ class OGSService: ObservableObject {
                     throw PreferredSettingError.changed
                 }
                 let replacement = try stored(challenge)
-                guard original != replacement else { return nil }
-                guard !settings.contains(replacement) else { throw PreferredSettingError.alreadySaved }
+                guard try stored(original) != replacement else { return nil }
+                guard try !contains(replacement) else { throw PreferredSettingError.alreadySaved }
                 settings[index] = replacement
                 rows[index] = try row(replacement)
             }
