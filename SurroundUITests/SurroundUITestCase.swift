@@ -676,21 +676,21 @@ class SurroundUITestCase: XCTestCase {
         in chatLog: XCUIElement, viewport: CGRect, appFrame: CGRect, gutterX: CGFloat
     ) -> CGPoint {
         let gutter = CGPoint(x: gutterX, y: viewport.midY)
-        guard !appFrame.insetBy(dx: chatScreenEdgeInset, dy: 0).contains(gutter) else {
-            return gutter
-        }
+        let interior = appFrame.insetBy(dx: chatScreenEdgeInset, dy: 0)
+        guard !interior.contains(gutter) else { return gutter }
 
         let prefix = SurroundUITestContract.AccessibilityID.gameChatLine("")
         let messages = chatLog.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
         for message in messages.allElementsBoundByIndex.reversed() {
             let line = message.frame.intersection(viewport)
             guard !line.isEmpty, line.height >= 44 else { continue }
-            // Leave at least 44 pt between the tap and either side of the gap.
+            // A 44 pt square fits even beside a variation on a 402 pt phone.
             let left = line.minX - viewport.minX
             let right = viewport.maxX - line.maxX
-            guard max(left, right) >= 88 else { continue }
+            guard max(left, right) >= 44 else { continue }
             let x = left > right ? viewport.minX + left / 2 : viewport.maxX - right / 2
-            return CGPoint(x: x, y: line.midY)
+            let point = CGPoint(x: x, y: line.midY)
+            if interior.contains(point) { return point }
         }
         return gutter
     }
