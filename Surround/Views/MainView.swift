@@ -396,7 +396,8 @@ struct MainView: View {
         // cover leaves it nothing to open, and signed out there is no
         // Activity.
         .focusedSceneValue(\.activityMenuTarget,
-                           ogs.superchatCover == nil && ogs.isLoggedIn ? activityMenuTarget : nil)
+                           ogs.superchatCover == nil && ogs.isLoggedIn
+                           && (nav.main.activity != nil || nav.canOfferMacPresentation) ? activityMenuTarget : nil)
         .modifier(MacHelpPresentation())
         .modifier(MacStorePresentation())
         .background(MacMainWindowAnchor(ogs: ogs, sgs: sgs, nav: nav))

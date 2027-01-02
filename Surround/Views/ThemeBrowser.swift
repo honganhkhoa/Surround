@@ -1054,9 +1054,9 @@ struct ThemeLapseCard: View {
     @AppStorage(SettingKey<LostTheme>.lostTheme.name, store: userDefaults)
     private var lostThemeData: Data?
     /// The card is gone once it has been answered, so its host shows the tiers.
-    let seeTiers: () -> Void
+    let seeTiers: () -> Bool
 
-    init(store: SurroundService = .active, seeTiers: @escaping () -> Void) {
+    init(store: SurroundService = .active, seeTiers: @escaping () -> Bool) {
         self.store = store
         self.seeTiers = seeTiers
     }
@@ -1077,8 +1077,7 @@ struct ThemeLapseCard: View {
     @ViewBuilder private func actions(_ lost: LostTheme) -> some View {
         if offersTiers(lost) {
             Button {
-                markAnnounced()
-                seeTiers()
+                if seeTiers() { markAnnounced() }
             } label: {
                 Text("See Supporter tiers", comment: "Button on the Home card after a Supporter tier ended")
                     .frame(minHeight: 30)
@@ -1087,9 +1086,7 @@ struct ThemeLapseCard: View {
             #if targetEnvironment(macCatalyst)
             if let theme = lost.theme {
                 Button {
-                    guard nav.canPresentMacSheet else { return }
-                    nav.showMacStore(.theme(theme.pickerTheme))
-                    markAnnounced()
+                    if nav.showMacStore(.theme(theme.pickerTheme)) { markAnnounced() }
                 } label: {
                     HStack(spacing: 4) {
                         Text(verbatim: theme.title)

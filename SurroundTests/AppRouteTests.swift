@@ -10,6 +10,52 @@ import XCTest
 final class AppRouteTests: XCTestCase {
     #if targetEnvironment(macCatalyst)
     @MainActor
+    func testMacPresentationCommandsCheckTheReceivingWindowAgain() throws {
+        let main = NavigationService()
+        let detached = NavigationService(gameWindow: .game(42))
+        let route = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 43))
+        for nav in [main, detached] {
+            let window = Covering()
+            nav.windowPresentations = window
+            XCTAssertFalse(nav.canPresentMacSheet)
+            XCTAssertFalse(nav.canToggleMacActivity)
+            XCTAssertFalse(nav.canShowDemoFromSettings)
+            XCTAssertEqual(nav.placement(forGameLink: route), .separate)
+            XCTAssertFalse(nav.showMacStore(.support), "Leave the lapse notice available.")
+            XCTAssertNil(nav.macStore)
+            XCTAssertTrue(window.dismissals.isEmpty)
+
+            window.goes()
+            window.isMoving = true
+            XCTAssertEqual(nav.placement(forGameLink: route), .separate)
+            XCTAssertFalse(nav.showMacStore(.themes))
+            window.goes()
+            nav.hasLocalMacPresentation = true
+            XCTAssertFalse(nav.canOfferMacPresentation)
+            XCTAssertFalse(nav.showMacStore(.themes))
+            nav.hasLocalMacPresentation = false
+
+            XCTAssertTrue(nav.showMacStore(.support))
+            XCTAssertFalse(nav.canUseWindowCommands)
+            XCTAssertFalse(nav.canToggleMacActivity)
+            XCTAssertFalse(nav.showMacStore(.themes))
+            XCTAssertEqual(nav.macStore, .support)
+            nav.macStore = nil
+        }
+        XCTAssertEqual(main.placement(forGameLink: route), .inTab)
+        XCTAssertTrue(main.canShowDemoFromSettings)
+        XCTAssertFalse(detached.canShowDemoFromSettings)
+        main.home.showingNewGameView = true
+        XCTAssertFalse(main.canShowDemoFromSettings)
+        XCTAssertFalse(main.canToggleMacActivity)
+        main.home.showingNewGameView = false
+        main.openActivityFromMenuCommand(allActivity: nil, top: .zero)
+        XCTAssertTrue(main.canToggleMacActivity)
+        XCTAssertFalse(main.canPresentMacSheet)
+        XCTAssertTrue(detached.canPresentMacSheet)
+    }
+
+    @MainActor
     func testMacSettingsAndAboutLinksPreserveTheCurrentGame() throws {
         let nav = NavigationService()
         nav.select(.publicGames)

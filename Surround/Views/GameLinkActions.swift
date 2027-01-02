@@ -184,6 +184,9 @@ struct GameLinkReceiver: ViewModifier {
     func body(content: Content) -> some View {
         content
             .appReviewPresentationBlocked(window.showsGameLink || invalid || replacement != nil)
+            #if targetEnvironment(macCatalyst)
+            .localMacPresentation(window.showsGameLink || invalid || replacement != nil)
+            #endif
             .onDrop(of: [.url, .plainText], isTargeted: $targeted, perform: receive)
             .task(id: drop.pending?.id) { [request = drop.pending] in
                 await readDrop(request)

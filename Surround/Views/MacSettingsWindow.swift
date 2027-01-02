@@ -33,6 +33,7 @@ struct MacWindowCommands: Commands {
         }
         MacHelpCommands(openDemo: demo.map { navigation in
             {
+                guard navigation.canShowDemoFromSettings else { return }
                 let coordinator = navigation.demoGames
                 guard !navigation.returnToMacDemo() else { return }
                 guard coordinator.presentation == nil else { return }

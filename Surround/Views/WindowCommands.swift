@@ -322,6 +322,9 @@ struct WindowCommandHost: ViewModifier {
         // Withdraw the menu shortcuts and the iPad's priority keys while
         // the link field owns editing. Rejecting the action is too late.
         guard !window.showsGameLink, ogs.superchatCover == nil, nav.canUseWindowCommands else { return nil }
+        #if targetEnvironment(macCatalyst)
+        guard !nav.hasLocalMacPresentation else { return nil }
+        #endif
         let current = stack.path.last.flatMap { stack.pages[$0]?.gameID }
         let canCycle = ogs.isLoggedIn && nav.canCycleTurns
         let turns = canCycle ? ogs.turnCycle(from: current) : GameTurnCycle(waiting: [], current: nil)

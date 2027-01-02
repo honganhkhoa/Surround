@@ -312,11 +312,10 @@ class NavigationService: ObservableObject {
 
     var canUseWindowCommands: Bool {
         #if targetEnvironment(macCatalyst)
-        canPresentMacSheet
-        #else
-        main.activity == nil && main.accountSheet == nil && !home.showingSupporterTiers
-            && !home.showingNewGameView && !home.showingPreferredSettings && !home.showingSettings
+        guard macStore == nil else { return false }
         #endif
+        return main.activity == nil && main.accountSheet == nil && !home.showingSupporterTiers
+            && !home.showingNewGameView && !home.showingPreferredSettings && !home.showingSettings
     }
 
     @MainActor
@@ -476,25 +475,40 @@ class NavigationService: ObservableObject {
 
     #if targetEnvironment(macCatalyst)
     @Published var macStore: MacStorePage?
+    @Published var hasLocalMacPresentation = false
 
-    var canPresentMacSheet: Bool {
-        macStore == nil && main.activity == nil && main.accountSheet == nil
-            && !home.showingSupporterTiers && !home.showingNewGameView && !home.showingPreferredSettings && !home.showingSettings
+    // The link editor must be able to finish its own dismissal. Keep
+    // eligibility for a new presentation separate from that handoff.
+    var canOfferMacPresentation: Bool {
+        canUseWindowCommands && !hasLocalMacPresentation && navigationHold?.isCovered != true
     }
 
-    /// Settings has its own scene and can still start a demo while a
-    /// sheet in the requesting window covers its tab stack.
+    /// Recheck UIKit when the action runs. A dialog can have appeared
+    /// since the menu was built, or still be on its way out.
     @MainActor
-    var canShowDemoFromSettings: Bool {
-        windowRole == .main && canPresentMacSheet && !isClearingTheWindow
+    var canPresentMacSheet: Bool {
+        canOfferMacPresentation && !isClearingTheWindow
             && windowPresentations?.names.isEmpty != false && windowPresentations?.isMoving != true
     }
 
-    func showMacStore(_ page: MacStorePage) {
-        guard canPresentMacSheet else { return }
+    @MainActor
+    var canShowDemoFromSettings: Bool {
+        windowRole == .main && canPresentMacSheet
+    }
+
+    // Activity can still act on the list it already owns.
+    @MainActor
+    var canToggleMacActivity: Bool {
+        main.activity != nil || canPresentMacSheet
+    }
+
+    @MainActor @discardableResult
+    func showMacStore(_ page: MacStorePage) -> Bool {
+        guard canPresentMacSheet else { return false }
         // In the same turn as the click, bring the sidebar and the
         // navigation bar under the sheet at its final size.
         withTransaction(\.disablesAnimations, true) { macStore = page }
+        return true
     }
 
     /// A Mac demo goes on the tab in front. The window still owns its
@@ -1023,6 +1037,7 @@ class NavigationService: ObservableObject {
         discardChallengeOpenings()
         reportAccountPhase(nil)
         #if targetEnvironment(macCatalyst)
+        if hasLocalMacPresentation { hasLocalMacPresentation = false }
         if macStore != nil { macStore = nil }
         #endif
         heldTap = nil
@@ -1107,7 +1122,10 @@ class NavigationService: ObservableObject {
         guard windowRole == .main else { return .separate }
         // Settings can send a pick to a window that is showing a sheet
         // or the local demo. The window itself would reject a drop there.
-        guard canUseWindowCommands, demoGames.presentation == nil, heldInternalNavigation == nil else {
+        #if targetEnvironment(macCatalyst)
+        guard !hasLocalMacPresentation else { return .separate }
+        #endif
+        guard canRevealGame else {
             return .separate
         }
         let selected = stack(for: rootView)

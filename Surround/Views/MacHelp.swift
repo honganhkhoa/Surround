@@ -14,12 +14,22 @@ private extension FocusedValues {
 /// About Surround itself, using the app icon, version and bundle copyright.
 struct MacHelpPresentation: ViewModifier {
     @EnvironmentObject private var ogs: OGSService
+    @EnvironmentObject private var nav: NavigationService
     @State private var page: MacHelpPage?
+
+    private var command: Binding<MacHelpPage?>? {
+        guard ogs.superchatCover == nil, nav.canOfferMacPresentation else { return nil }
+        return Binding(get: { page }, set: { newValue in
+            guard page == nil, ogs.superchatCover == nil, nav.canPresentMacSheet else { return }
+            page = newValue
+        })
+    }
 
     func body(content: Content) -> some View {
         content
             .appReviewPresentationBlocked(page != nil)
-            .focusedSceneValue(\.macHelpPage, ogs.superchatCover == nil ? $page : nil)
+            .localMacPresentation(page != nil)
+            .focusedSceneValue(\.macHelpPage, command)
             .sheet(item: $page) { destination in
                 switch destination {
                 case .shortcuts:

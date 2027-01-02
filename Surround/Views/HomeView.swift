@@ -623,9 +623,10 @@ struct HomeView: View {
     private var themeLapseNotice: some View {
         ThemeLapseCard {
             #if targetEnvironment(macCatalyst)
-            nav.showMacStore(.support)
+            return nav.showMacStore(.support)
             #else
             nav.home.showingSupporterTiers = true
+            return true
             #endif
         }
         .frame(maxWidth: usesBands ? HomeLayout.newGameMaximumWidth : .infinity, alignment: .leading)

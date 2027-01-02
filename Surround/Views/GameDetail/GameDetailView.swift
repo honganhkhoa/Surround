@@ -1239,6 +1239,9 @@ struct GameDetailView: View {
         .overlay(alignment: .topTrailing) { zenExitOverlay(in: geometry) }
         .overlay(alignment: .topLeading) { duoSidebarButton }
         .overlay(alignment: .topTrailing) { duoBackButton(in: geometry) }
+        #if targetEnvironment(macCatalyst)
+        .localMacPresentation(showSettings)
+        #endif
         .sheet(isPresented: self.$showSettings, onDismiss: optionsDismissed) {
             AppNavigationStack {
                 ScrollView {

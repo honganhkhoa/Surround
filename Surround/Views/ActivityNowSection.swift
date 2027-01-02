@@ -1208,7 +1208,7 @@ final class ActivityMenuTarget {
     }
 
     func open() {
-        guard let nav else { return }
+        guard let nav, nav.canToggleMacActivity else { return }
         // A hidden sidebar can keep the last measured row frame. Resolve
         // visibility at command time, including a manual sidebar toggle.
         let allActivity = gameWindow?.isSidebarVisible == true ? openers?.frames[ActivityNowOpeners.allActivity] : nil

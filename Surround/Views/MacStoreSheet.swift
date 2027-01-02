@@ -12,6 +12,23 @@ extension EnvironmentValues {
     @Entry var macStoreShowsSupport: Binding<Bool>?
 }
 
+/// Local sheets do not all have a route. Report them to their window so
+/// its menu can react on presentation and again on dismissal, including
+/// when the presenting page leaves the view hierarchy.
+private struct LocalMacPresentation: PreferenceKey {
+    static let defaultValue = false
+
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
+extension View {
+    func localMacPresentation(_ presented: Bool) -> some View {
+        transformPreference(LocalMacPresentation.self) { $0 = $0 || presented }
+    }
+}
+
 private extension FocusedValues {
     @Entry var macStoreWindow: NavigationService?
     @Entry var macRestoreRequest: Binding<Bool>?
@@ -28,8 +45,11 @@ struct MacStoreCommands: Commands {
                 .disabled(navigation == nil)
             Button("Support Surround…") { navigation?.showMacStore(.support) }
                 .disabled(navigation == nil)
-            Button("Restore Purchases") { restore = true }
-                .disabled(restore != false)
+            Button("Restore Purchases") {
+                guard restore == false, navigation?.canPresentMacSheet == true else { return }
+                restore = true
+            }
+            .disabled(restore != false)
         }
     }
 }
@@ -62,11 +82,15 @@ struct MacStorePresentation: ViewModifier {
     @State private var restoring = false
     @State private var foundNothing = false
 
-    private var canOpen: Bool { ogs.superchatCover == nil && nav.canPresentMacSheet }
+    private var canOpen: Bool { ogs.superchatCover == nil && nav.canOfferMacPresentation }
 
     func body(content: Content) -> some View {
         content
             .appReviewPresentationBlocked(nav.macStore != nil || restoring || foundNothing || pendingDemo != nil)
+            .localMacPresentation(restoring || foundNothing || pendingDemo != nil)
+            .onPreferenceChange(LocalMacPresentation.self) { presented in
+                if nav.hasLocalMacPresentation != presented { nav.hasLocalMacPresentation = presented }
+            }
             .focusedSceneValue(\.macStoreWindow, canOpen ? nav : nil)
             .focusedSceneValue(\.macRestoreRequest, canOpen && !store.processingTransaction
                                && !store.themePurchaseStates.values.contains(.buying) ? $restoring : nil)
