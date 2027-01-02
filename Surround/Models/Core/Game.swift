@@ -25,7 +25,7 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
             self.after = after
         }
 
-        private var soundClaimed = false
+        fileprivate private(set) var soundClaimed = false
 
         // Game events are delivered synchronously on the main queue.
         func claimSound() -> Bool {
@@ -35,11 +35,39 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         }
     }
 
+    /// A stone the user committed, kept until the board settles it. The echo
+    /// is a new position object, so it is matched by value.
+    struct CommittedStone: Equatable {
+        let moveNumber: Int
+        let move: Move?
+        let color: StoneColor?
+
+        init(_ position: BoardPosition) {
+            moveNumber = position.lastMoveNumber
+            move = position.lastMove
+            color = position.lastMoveColor
+        }
+
+        /// Whether `position` has this stone as its move with this number.
+        func isOnBoard(in position: BoardPosition) -> Bool {
+            var current: BoardPosition? = position
+            while let earlier = current, earlier.lastMoveNumber > moveNumber {
+                current = earlier.previousPosition
+            }
+            return current.map { CommittedStone($0) == self } ?? false
+        }
+    }
+
+    /// An echo belongs to this game, including for a board that missed the
+    /// commit and happens to receive the echo first. Keep only the stone,
+    /// never its chain of positions. A refusal removes just that request.
+    private var soundedCommits: [UUID: CommittedStone] = [:]
+
     /// Successful incremental main-line moves only. Snapshot reconstruction,
     /// analysis, undo and scoring can change positions without replaying audio.
     /// Passthrough delivery also keeps a newly opened game silent. The user's
-    /// own stone sounds earlier, on `moveCommits`, and each board skips the
-    /// matching move here, OGS's echo of it.
+    /// own stone can sound earlier, on `moveCommits`. The matching move
+    /// arrives here with its sound already claimed.
     let moveApplied = PassthroughSubject<AppliedMove, Never>()
 
     enum MoveCommit {
@@ -248,6 +276,13 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     @Published var currentPosition: BoardPosition {
         didSet {
             if currentPosition !== oldValue {
+                if !soundedCommits.isEmpty {
+                    // A snapshot can settle the turn without a move event.
+                    // An undo must let the same stone sound on a replay.
+                    let turn = currentPosition.lastMoveNumber
+                    soundedCommits = turn < oldValue.lastMoveNumber
+                        ? [:] : soundedCommits.filter { $0.value.moveNumber > turn }
+                }
                 // Estimates belong to the current position only. MoveTree can
                 // reuse an earlier or analyzed node after a move or undo.
                 if oldValue.estimatedScores != nil { oldValue.estimatedScores = nil }
@@ -670,9 +705,13 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         let newPosition = try position(after: move, from: fromPosition)
         if fromPosition === currentPosition && fromAnalyticsPosition == nil {
             let registeredPosition = self.moveTree.register(newPosition: newPosition, fromPosition: self.currentPosition, mainBranch: true)
+            let applied = AppliedMove(before: fromPosition, after: registeredPosition)
+            if soundedCommits.values.contains(CommittedStone(registeredPosition)) {
+                _ = applied.claimSound()
+            }
             self.currentPosition = registeredPosition
             self.undoRequest = nil
-            moveApplied.send(AppliedMove(before: fromPosition, after: registeredPosition))
+            moveApplied.send(applied)
             return registeredPosition
         }
         if fromPosition === fromAnalyticsPosition {
@@ -691,8 +730,15 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
               let after = try? self.position(after: move, from: position) else { return nil }
         let committed = AppliedMove(before: position, after: after)
         moveCommits.send(.committed(committed, id: id))
-        for game in otherWindowsGames {
+        let others = otherWindowsGames
+        for game in others {
             game.moveCommits.send(.committedElsewhere(committed, id: id))
+        }
+        if committed.soundClaimed {
+            let stone = CommittedStone(after)
+            for game in [self] + others where game.currentPosition.lastMoveNumber < stone.moveNumber {
+                game.soundedCommits[id] = stone
+            }
         }
         return committed
     }
@@ -701,6 +747,7 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     /// echo of it is coming.
     func withdrawMoveCommit(id: UUID) {
         for game in [self] + otherWindowsGames {
+            game.soundedCommits[id] = nil
             game.moveCommits.send(.withdrawn(id: id))
         }
     }

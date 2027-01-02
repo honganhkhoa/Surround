@@ -78,28 +78,7 @@ final class StonePlacementSoundPlayer: ObservableObject {
         let endTime: TimeInterval
     }
 
-    /// A stone the user committed, kept until the board settles it. The echo
-    /// is a new position object, so it is matched by value.
-    private struct CommittedStone: Equatable {
-        let moveNumber: Int
-        let move: Move?
-        let color: StoneColor?
-
-        init(_ position: BoardPosition) {
-            moveNumber = position.lastMoveNumber
-            move = position.lastMove
-            color = position.lastMoveColor
-        }
-
-        /// Whether `position` has this stone as its move with this number.
-        func isOnBoard(in position: BoardPosition) -> Bool {
-            var current: BoardPosition? = position
-            while let earlier = current, earlier.lastMoveNumber > moveNumber {
-                current = earlier.previousPosition
-            }
-            return current.map { CommittedStone($0) == self } ?? false
-        }
-    }
+    private typealias CommittedStone = Game.CommittedStone
 
     /// Independent services can each have a request waiting for OGS.
     /// Every window on the same service now follows the same request.
@@ -269,7 +248,8 @@ final class StonePlacementSoundPlayer: ObservableObject {
         // The echo of a stone already played: neither its placement nor its
         // capture plays again.
         guard !echo else {
-            // A new subscriber may have appeared after the original click.
+            // A local expectation also covers commits arriving from
+            // another board while this player's sounds were disabled.
             _ = move.claimSound()
             return
         }
