@@ -87,22 +87,6 @@ struct KoiPondScene: View {
                 }
             }
         }
-        .overlay {
-            if #unavailable(iOS 26.0, macCatalyst 26.0) {
-                // Earlier toolbars draw their title and icons directly over the scene.
-                GeometryReader { geometry in
-                    VStack(spacing: 0) {
-                        LinearGradient(colors: [KoiPond.page, KoiPond.page.opacity(0.88), .clear],
-                                       startPoint: .top, endPoint: .bottom)
-                            .frame(height: min(90, geometry.size.height * 0.22))
-                        Spacer(minLength: 0)
-                        LinearGradient(colors: [.clear, KoiPond.page.opacity(0.88), KoiPond.page],
-                                       startPoint: .top, endPoint: .bottom)
-                            .frame(height: min(76, geometry.size.height * 0.20))
-                    }
-                }
-            }
-        }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -175,25 +159,30 @@ final class KoiPondSwimSession: ObservableObject {
         let next = Habitat(gameID: gameID, window: window, layout: layout, regularWidth: regularWidth)
         planned.removeAll { !$0.isPresent(at: elapsed) }
         guard next != habitat || planned.isEmpty else { return planned }
-        let sameGame = habitat.map { $0.gameID == gameID } ?? false
+        // A tab can measure Home at a fraction of its final size before the
+        // first frame. Continuing those paths keeps tiny fish in one corner
+        // until they leave the full window. Recompose only before motion starts.
+        let continuesSchool = habitat.map { previous in
+            previous.gameID == gameID && !(isBoardlessPage && elapsed == 0 && previous.window != window)
+        } ?? false
         // Anchors can briefly disappear during layout. Keep the existing fish
         // until the board and window can guide their next pass.
         guard let board, !board.isEmpty, !window.isEmpty, !water.intersection(window).isEmpty else {
-            return sameGame ? planned : []
+            return continuesSchool ? planned : []
         }
-        if !sameGame {
+        if !continuesSchool {
             let gameSeed: UInt64 = if case let .OGS(number)? = gameID { UInt64(truncatingIfNeeded: number) } else { 0 }
             school = KoiPondSwimSchool(seed: seed ^ gameSeed)
         }
         let fitted = school.routes(in: window, gameArea: water, board: board, detailed: detailed,
                                    avoiding: reservations, regularWidth: regularWidth)
-        let previous = sameGame ? planned : []
+        let previous = continuesSchool ? planned : []
         // A still pond has no future animation frames for a new fish to swim
         // in or a retiring one to leave. Update its population on the resize.
-        let composeStillSchool = reduceMotion && (!sameGame || habitat?.regularWidth != regularWidth)
-        // Only a new game can start moving fish mid-passage. Later additions
-        // swim in from the edge, even if the clock is still at zero.
-        let residents = !sameGame && !reduceMotion ? openingResidents(in: fitted, regularWidth: regularWidth) : []
+        let composeStillSchool = reduceMotion && (!continuesSchool || habitat?.regularWidth != regularWidth)
+        // Only the opening school can start mid-passage. Later additions
+        // swim in from the edge.
+        let residents = !continuesSchool && !reduceMotion ? openingResidents(in: fitted, regularWidth: regularWidth) : []
         planned = school.drawingOrder.compactMap { id in
             let prior = previous.first { $0.id == id }
             guard var route = fitted.first(where: { $0.id == id }) else {
@@ -208,7 +197,7 @@ final class KoiPondSwimSession: ObservableObject {
             }
             return route
         }
-        habitat = sameGame || !planned.isEmpty ? next : nil
+        habitat = continuesSchool || !planned.isEmpty ? next : nil
         return planned
     }
 

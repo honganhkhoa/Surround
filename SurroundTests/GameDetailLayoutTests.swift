@@ -2,6 +2,23 @@ import XCTest
 import SwiftUI
 
 final class GameDetailLayoutTests: XCTestCase {
+    func testAnalysisTreeFitsThumbnailsAroundNumbersAndBranches() {
+        func side(_ span: CGFloat, level: Int = 0, numberHeight: CGFloat = 21, vertical: Bool = false) -> CGFloat? {
+            AnalysisTreeThumbnail.side(span: span, highestLevel: level, numberHeight: numberHeight, vertical: vertical)
+        }
+        XCTAssertEqual(side(178), 106, "Portrait iPad with the glass toolbar")
+        XCTAssertEqual(side(185), 110)
+        XCTAssertEqual(side(175), 103)
+        XCTAssertNil(side(172))
+        XCTAssertNil(side(178, level: 1))
+        XCTAssertEqual(side(218, level: 1), 106)
+        XCTAssertEqual(side(178, numberHeight: 25), 102, "The XXL fixture has room for a 96 pt board")
+        XCTAssertEqual(side(178, numberHeight: 26), 101, "The smallest board is 95 pt inside its ring")
+        XCTAssertNil(side(178, numberHeight: 27))
+        XCTAssertNil(side(178, vertical: true))
+        XCTAssertEqual(side(180, vertical: true), 110)
+    }
+
     // The logic-test target has no localization catalog. Match the visible
     // English app labels, including the catalog's short scoring action, and
     // the showing chip's two fixed captions.

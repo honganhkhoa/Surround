@@ -109,7 +109,7 @@ struct AnalyzeTreeSlice: View {
                                 .overlay {
                                     // Charcoal materials need a quiet edge on
                                     // their night panels, independently of marks.
-                                    if (theme == .feltMeadow || theme == .paperBlossoms
+                                    if (theme == .surroundStudio || theme == .feltMeadow || theme == .paperBlossoms
                                         || theme == .whittledWoodland || theme == .goldenCrumb),
                                        colorScheme == .dark, lastMoveColor == .black {
                                         (appearance.stoneImages?.outline ?? .circle)
@@ -188,40 +188,30 @@ struct AnalyzeTreeSlice: View {
 struct BackgroundSlice: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.surroundTheme) private var theme
+    @ScaledMetric(relativeTo: .body) private var numberHeight: CGFloat = 21
     var height: CGFloat
     var game: Game
     var lastMoveNumber: Int
     @Binding var selectedPosition: BoardPosition?
     var vertical = false
     
-    var shouldShowBoardThumbnail: Bool {
-        if height < 180 {
-            return false
-        }
+    private var thumbnailSide: CGFloat? {
         var highestLevel = 0
-        if let lastPosition = game.moveTree.positionsByLastMoveNumber[lastMoveNumber - 1]?.last, let position = lastPosition {
-            highestLevel = max(highestLevel, game.moveTree.levelByBoardPosition[ObjectIdentifier(position)] ?? 0)
+        for number in (lastMoveNumber - 1)...(lastMoveNumber + 1) {
+            if let positions = game.moveTree.positionsByLastMoveNumber[number] {
+                for case let position? in positions {
+                    highestLevel = max(highestLevel, game.moveTree.levelByBoardPosition[ObjectIdentifier(position)] ?? 0)
+                }
+            }
         }
-        if let lastPosition = game.moveTree.positionsByLastMoveNumber[lastMoveNumber]?.last, let position = lastPosition {
-            highestLevel = max(highestLevel, game.moveTree.levelByBoardPosition[ObjectIdentifier(position)] ?? 0)
-        }
-        if let lastPosition = game.moveTree.positionsByLastMoveNumber[lastMoveNumber + 1]?.last, let position = lastPosition {
-            highestLevel = max(highestLevel, game.moveTree.levelByBoardPosition[ObjectIdentifier(position)] ?? 0)
-        }
-        if CGFloat(highestLevel * 40 + 60 + 120) > height {
-            return false
-        }
-        return true
+        return AnalysisTreeThumbnail.side(span: height, highestLevel: highestLevel,
+                                          numberHeight: numberHeight, vertical: vertical)
     }
     
     var shouldShowAxis: Bool {
         return lastMoveNumber > 0 && lastMoveNumber % 5 == 0
     }
     
-    var centerX: CGFloat {
-        return shouldShowBoardThumbnail ? 55 : 15
-    }
-
     var body: some View {
         if shouldShowAxis {
             ZStack(alignment: .bottom) {
@@ -229,22 +219,19 @@ struct BackgroundSlice: View {
                     path.move(to: vertical ? CGPoint(x: 30, y: 15) : CGPoint(x: 15, y: 30))
                     path.addLine(to: vertical ? CGPoint(x: height, y: 15) : CGPoint(x: 15, y: 800))
                 }.stroke(theme.treeGuide(scheme: colorScheme))
-                if shouldShowBoardThumbnail {
-                    if let position = game.positionByLastMoveNumber[lastMoveNumber] {
-                        ZStack {
-                            if selectedPosition === position {
-                                theme.selectionMark
-                                    .cornerRadius(3)
-                                    .frame(width: 110, height: 110)
-                            }
-                            BoardView(boardPosition: position)
-                                .frame(width: 104, height: 104)
+                if let side = thumbnailSide, let position = game.positionByLastMoveNumber[lastMoveNumber] {
+                    let center = height - AnalysisTreeThumbnail.endMargin - side / 2
+                    ZStack {
+                        if selectedPosition === position {
+                            theme.selectionMark.cornerRadius(AnalysisTreeThumbnail.inset)
                         }
-                        .frame(width: 110, height: 110)
-                        .position(vertical ? CGPoint(x: height - 60, y: 15) : CGPoint(x: 15, y: height - 60))
-                        .onTapGesture {
-                            self.selectedPosition = position
-                        }
+                        BoardView(boardPosition: position)
+                            .padding(AnalysisTreeThumbnail.inset)
+                    }
+                    .frame(width: side, height: side)
+                    .position(vertical ? CGPoint(x: center, y: 15) : CGPoint(x: 15, y: center))
+                    .onTapGesture {
+                        self.selectedPosition = position
                     }
                 }
             }.frame(width: vertical ? nil : 30, height: vertical ? 30 : nil)

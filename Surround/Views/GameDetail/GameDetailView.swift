@@ -1224,6 +1224,13 @@ struct GameDetailView: View {
         .navigationBarHidden(hidesZenChrome || hidesNavigationBarInDuoWide)
         .navigationBarBackButtonHidden(zenMode)
         .navigationBarTitleDisplayMode(.inline)
+        .background {
+            if theme.usesLegacyToolbarSurface {
+                ThemeNavigationItemStyle(theme: theme, colorScheme: colorScheme, stylesLargeTitle: false)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .modifier(GameDetailNotificationRegistration(game: currentGame, contextID: notificationContextID))
         .onAppear {
             restoreChatPanelIfNeeded(contentWidth: geometry.size.width)
@@ -1719,6 +1726,11 @@ private struct GameToolbarLayout: ViewModifier {
                 selectedConditionalVariation = $0
             }
             .modifier(GameToolbarMinimumTouchTarget())
+            .background {
+                // The envelope grows with Dynamic Type. Keep its lower
+                // corners on the backing without widening the toolbar item.
+                LegacySceneToolbarSurface(diameter: dynamicTypeSize > .large ? 44 : 36)
+            }
         }
         Toggle(isOn: Binding(
             get: { analyzingIsPresented },
@@ -1735,8 +1747,9 @@ private struct GameToolbarLayout: ViewModifier {
         }
         .toggleStyle(.button)
         .labelStyle(.iconOnly)
-        .modifier(GameDetailLegacyTint(color: theme.usesCustomDetailTint && !analyzingIsPresented
-            ? theme.foreground : .accentColor))
+        .modifier(GameDetailLegacyTint(color: analyzingIsPresented && !theme.usesLegacyToolbarSurface
+            ? .accentColor : theme.legacyToolbarTint ?? .accentColor))
+        .modifier(GameAnalyzeButtonSurface(isBottomBar: usesBottomChatToolbar, isSelected: analyzingIsPresented))
         .accessibilityIdentifier(
             compact
                 ? SurroundUITestContract.AccessibilityID.gameDisplayModePicker + ".analyze"
@@ -2336,6 +2349,36 @@ private struct GameToolbarMinimumTouchTarget: ViewModifier {
     }
 }
 
+/// Only the bottom bar needs a local background. On the navigation bar,
+/// keep the native toggle so it can move into More on a narrow iPad.
+private struct GameAnalyzeButtonSurface: ViewModifier {
+    @Environment(\.surroundTheme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+    var isBottomBar: Bool
+    var isSelected: Bool
+
+    func body(content: Content) -> some View {
+        if isBottomBar && theme.usesLegacyToolbarSurface {
+            ZStack {
+                content
+                    .buttonStyle(.plain)
+                    .foregroundStyle(isSelected ? (colorScheme == .dark ? Color.black : .white) : theme.foreground)
+                    .frame(width: 44, height: 44)
+                    .background {
+                        if isSelected {
+                            Capsule().fill(theme.foreground).frame(width: 42, height: 38)
+                        } else {
+                            LegacySceneToolbarSurface()
+                        }
+                    }
+            }
+            .accessibilityElement(children: .contain)
+        } else {
+            content
+        }
+    }
+}
+
 /// Keep the badge and action inside one custom toolbar view. Native toolbar
 /// Toggle extraction drops bottom-bar badge preferences and label overlays.
 private struct GameToolbarChatButton: View {
@@ -2350,7 +2393,7 @@ private struct GameToolbarChatButton: View {
     private var iconColor: Color {
         if isSelected { return colorScheme == .dark ? .black : .white }
         if #available(iOS 26.0, macCatalyst 26.0, *) { return .primary }
-        return theme.usesCustomDetailTint ? theme.foreground : .accentColor
+        return theme.legacyToolbarTint ?? .accentColor
     }
 
     var body: some View {
@@ -2368,6 +2411,8 @@ private struct GameToolbarChatButton: View {
                             if isSelected {
                                 Capsule().fill(Color.accentColor)
                                     .frame(width: 42, height: 38)
+                            } else {
+                                LegacySceneToolbarSurface()
                             }
                         }
                     if unreadCount > 0 {

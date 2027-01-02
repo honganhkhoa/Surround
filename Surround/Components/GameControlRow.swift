@@ -296,7 +296,10 @@ struct GameControlRow: View {
     private var moreForeground: Color {
         if theme == .festivalDeck { return theme.identityForeground(.white) }
         if theme.isFlowingInk || theme == .paperBlossoms || theme == .whittledWoodland { return theme.homeActionForeground }
-        guard theme == .nightGarden || theme == .christmasKeepsakes || theme == .sakuraStream || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb || theme == .summitMist || theme == .dahliaNursery else {
+        // Studio's clear glass can put the dots directly over the wooden rail.
+        guard theme == .surroundStudio || theme == .nightGarden || theme == .christmasKeepsakes
+            || theme == .sakuraStream || theme == .reefLight || theme == .koiPond
+            || theme == .goldenCrumb || theme == .summitMist || theme == .dahliaNursery else {
             return theme == .feltMeadow ? theme.foreground : .accentColor
         }
         // Glass can choose its own content appearance over the scene. Keep
