@@ -745,7 +745,13 @@ final class SurroundThemeTests: XCTestCase {
             session.setRunning(false, at: time)
             let scene = KoiPondScene(scheme: scheme, boards: [], swimSession: session)
                 .frame(width: 320, height: 480)
+            #if targetEnvironment(macCatalyst)
+            // Redrawing ImageRenderer's CGImage can shift RGB by two levels
+            // even at the same instant. Compare the drawing itself byte for byte.
+            return try nativeMaterialPixelsUsingDirectContext(scene, scale: 1).pixels
+            #else
             return try nativeMaterialPixels(scene, scale: 1).pixels
+            #endif
         }
         for scheme in [ColorScheme.light, .dark] {
             let before = try pixels(at: 15.95, scheme: scheme)
