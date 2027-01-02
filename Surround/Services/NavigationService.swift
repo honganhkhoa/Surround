@@ -372,6 +372,7 @@ class NavigationService: ObservableObject {
         guard accountChanges == nil else { return }
         gameLoader = .service(ogs)
         isSignedIn = { [weak ogs] in ogs?.isLoggedIn == true }
+        for stack in stacks { stack.endLoads(by: .window) }
         loadPagesAgain()
         accountChanges = ogs.$user
             .map { $0?.id }
@@ -462,6 +463,8 @@ class NavigationService: ObservableObject {
     ///
     /// With a private game in front, whatever covers the window goes first, as
     /// for an open (`waitsForTheWindow(_:)`): Game Detail's bars go with it.
+    /// An open that waited too runs before, and the load that it has begun is
+    /// the new account's already, so it goes on.
     private func loadPagesAgain() {
         let privatePages = stacks.flatMap { stack in
             stack.pages.filter { $0.value.mayShowPrivateGame }.map { (stack: stack, route: $0.key) }
@@ -476,7 +479,7 @@ class NavigationService: ObservableObject {
         // one would have it at hand for the others.
         for (stack, route) in privatePages { stack.giveUpGame(at: route, by: .window) }
         for stack in stacks {
-            for route in stack.pages.keys { retryPage(at: route, in: stack) }
+            for (route, page) in stack.pages where !stack.hasLoad(for: page.ticket) { retryPage(at: route, in: stack) }
         }
     }
 

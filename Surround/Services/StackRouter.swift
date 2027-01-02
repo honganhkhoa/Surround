@@ -659,12 +659,18 @@ final class StackRouter: ObservableObject {
     /// The window's account changes. The first screen that is only for the
     /// earlier one goes, and what lies over it. What stays shows nothing that
     /// OGS sent to that account alone; its pages of private games load again
-    /// (`giveUpGame(at:by:)`).
-    func accountChanged(by _: PageWriter) {
+    /// (`giveUpGame(at:by:)`), and so do those that still load (`endLoads(by:)`).
+    func accountChanged(by writer: PageWriter) {
         if let first = path.firstIndex(where: \.isAnAccountsOwn) { path.removeSubrange(first...) }
         for games in activeGamesByPlayer.values { games.keepPublicGames() }
         for page in pages.values { page.game?.removeChatOfEarlierAccount() }
+        endLoads(by: writer)
     }
+
+    /// The loads of this stack's pages end, with their requests: they were for
+    /// an earlier account, or had no service to ask. Those pages show loading
+    /// until the window loads them again (`NavigationService.loadPagesAgain()`).
+    func endLoads(by _: PageWriter) { pageLoads.removeAll() }
 
     /// The page at `route` lets its game go, as if the game could not be
     /// loaded, for the window to load it again for a new account
