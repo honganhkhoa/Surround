@@ -2094,11 +2094,11 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                           "The drag must start and end on screen. Board \(frame) in \(app.frame)")
         }
         let center = CGVector(dx: 0.5, dy: 0.5)
-        // Move as soon as the link lifts. On hosted iPadOS 18 the menu
-        // can still be dismissing as the drag reaches the second board.
-        // Hold there long enough for the drop target to settle.
+        // With delayed touch delivery, moving after 0.45 s can cancel
+        // the press before the link lifts. Give it time to lift, then
+        // let the context menu close before releasing over the target.
         source.coordinate(withNormalizedOffset: center).press(
-            forDuration: 0.45, thenDragTo: target.coordinate(withNormalizedOffset: center),
+            forDuration: 1.5, thenDragTo: target.coordinate(withNormalizedOffset: center),
             withVelocity: .slow, thenHoldForDuration: 1.5)
         element(id.gameDetail(Contract.homeStatesLowTimeGameID), in: app)
         element(id.gameBoard, in: app)
