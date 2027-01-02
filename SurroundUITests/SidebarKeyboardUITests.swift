@@ -102,22 +102,6 @@ final class SidebarKeyboardUITests: SurroundJourneyUITestCase {
             ?? candidates.firstMatch
     }
 
-    private func dockedKeyboardFrame(in app: XCUIApplication) -> CGRect? {
-        let keyboard = app.keyboards.firstMatch
-        guard keyboard.exists else { return nil }
-        let frame = keyboard.frame
-        let viewport = app.windows.firstMatch.frame
-        guard frame.height > 100,
-              frame.minX >= viewport.minX - 1,
-              frame.maxX <= viewport.maxX + 1,
-              frame.width >= viewport.width * 0.6,
-              // XCTest reports the key grid, excluding the home-indicator
-              // and dictation strip on modern phones.
-              viewport.maxY - frame.maxY >= -1,
-              viewport.maxY - frame.maxY <= 100 else { return nil }
-        return frame
-    }
-
     private func assertComposerAboveKeyboard(
         _ composer: XCUIElement, in app: XCUIApplication,
         file: StaticString = #filePath, line: UInt = #line

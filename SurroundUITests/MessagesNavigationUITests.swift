@@ -115,7 +115,9 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         assertMessagesLoadingStatus("Searching…", in: app)
         XCTAssertTrue(app.keyboards.firstMatch.exists)
         let keyboardFrames = anchors.mapValues(\.frame)
-        tap(SurroundUITestContract.AccessibilityID.messagesLoadingReleaseSearch, in: app, matching: .button)
+        // Not by its row's button, which a docked keyboard covers on iPads and
+        // on iOS 27 iPhones.
+        post(.answerPlayerSearches)
         assertMessagesLoadingFixture("friends:0;requests:0;errors:0;search:0", in: app)
         assertMessagesLoadingStatus(nil, in: app)
         let emptyHeading = app.staticTexts.matching(NSPredicate(
@@ -151,7 +153,9 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         assertMessagesLoadingStatus("Searching…", in: app)
         XCTAssertTrue(app.keyboards.firstMatch.exists)
         let frames = anchors.mapValues(\.frame)
-        tap(SurroundUITestContract.AccessibilityID.messagesLoadingReleaseSearch, in: app, matching: .button)
+        // Not by its row's button, which a docked keyboard covers on iPads and
+        // on iOS 27 iPhones.
+        post(.answerPlayerSearches)
         assertMessagesLoadingFixture("friends:0;requests:0;errors:0;search:0", in: app)
         assertMessagesLoadingStatus(nil, in: app)
         XCTAssertTrue(app.staticTexts["Couldn’t search players"].exists(within: 10))
@@ -161,7 +165,7 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         assertMessagesLoadingFixture("friends:0;requests:0;errors:0;search:1", in: app)
         assertMessagesLoadingStatus("Searching…", in: app)
         assertMessagesLoadingFrames(anchors, equalTo: frames, in: app)
-        tap(SurroundUITestContract.AccessibilityID.messagesLoadingReleaseSearch, in: app, matching: .button)
+        post(.answerPlayerSearches)
         assertMessagesLoadingFixture("friends:0;requests:0;errors:0;search:0", in: app)
         assertMessagesLoadingStatus(nil, in: app)
         assertSearch("Copper", playerID: searchPlayerID, in: app)
@@ -771,7 +775,9 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         keepScreenshot("Expanded Messages with held Copper search", in: app)
         try assertRenderedMessagesTitle(in: app, navigationBar: navigationBar, stage: "Held Copper search")
 
-        tap(SurroundUITestContract.AccessibilityID.messagesLoadingReleaseSearch, in: app, matching: .button)
+        // Not by its row's button, which a docked keyboard covers on iPads and
+        // on iOS 27 iPhones.
+        post(.answerPlayerSearches)
         assertMessagesLoadingFixture("friends:0;requests:0;errors:0;search:0", in: app)
         assertMessagesLoadingStatus(nil, in: app)
         assertSearch("Copper", playerID: searchPlayerID, in: app)
@@ -1218,10 +1224,10 @@ final class MessagesNavigationUITests: SurroundJourneyUITestCase {
         openAbout(in: app)
         waitForInitialBiographyText(in: biographyWebView(in: app), app: app)
         tapBiographyLink("Unavailable game", in: app)
-        element("profile.linkedGame.error", in: app)
+        element(SurroundUITestContract.AccessibilityID.gamePageError, in: app)
         XCTAssertTrue(app.staticTexts["Unable to load game"].exists)
-        tap("profile.linkedGame.retry", in: app, matching: .button)
-        element("profile.linkedGame.error", in: app)
+        tap(SurroundUITestContract.AccessibilityID.gamePageRetry, in: app, matching: .button)
+        element(SurroundUITestContract.AccessibilityID.gamePageError, in: app)
         back(from: "Game", to: SurroundUITestContract.AccessibilityID.screenPlayerAbout, in: app)
         biographyLink("Unavailable game", in: app)
         back(from: "About", to: SurroundUITestContract.AccessibilityID.screenPlayerProfile, in: app)

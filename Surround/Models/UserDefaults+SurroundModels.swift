@@ -196,6 +196,48 @@ extension UserDefaults {
 }
 #endif
 
+extension UserDefaults {
+    /// Whether an overview, which doesn't say whose it is, lists the signed-in
+    /// account's games and challenges; nil if it lists none, and false for any
+    /// while nobody is signed in.
+    ///
+    /// The account is one of the two in each game but a Rengo game, and in
+    /// each challenge to a player. OGS also lists Rengo games that the account
+    /// was dropped from. Beside its own they tell nothing; alone they count as
+    /// another's.
+    func isAccountsOverview(_ overview: [String: Any]) -> Bool? {
+        guard let accountID = self[.ogsUIConfig]?.user.id else { return false }
+        func ids(_ users: [Any?]) -> [Int] { users.compactMap { ($0 as? [String: Any])?["id"] as? Int } }
+        func entries(_ name: String) -> [[String: Any]] { overview[name] as? [[String: Any]] ?? [] }
+        let games = entries("active_games").map { entry in
+            let game = entry["json"] as? [String: Any]
+            let teams = (game?["rengo_teams"] as? [String: Any] ?? [:]).values.flatMap { $0 as? [Any] ?? [] }
+            return (players: ids([entry["black"], entry["white"]]) + ids(teams), isRengo: game?["rengo"] as? Bool == true)
+        }
+        let challenges = entries("challenges").map { entry in
+            (players: ids([entry["challenger"], entry["challenged"]]), isRengo: false)
+        }
+        let all = games + challenges
+        if all.isEmpty { return nil }
+        let isAnothers = all.contains { !$0.isRengo && $0.players.count == 2 && !$0.players.contains(accountID) }
+        return !isAnothers && all.contains { $0.players.contains(accountID) }
+    }
+
+    /// Saves a game that a notification is about, from OGS's answer about it:
+    /// for the board that the notification shows, and for the app, which
+    /// opens a finished game from here (`OGSService.gameAtHand(gameID:)`), as
+    /// no overview lists it any more.
+    func saveNotifiedGame(_ gameID: Int, from detail: [String: Any]) {
+        guard var game = detail["gamedata"] as? [String: Any] else { return }
+        // OGS tells this beside the game.
+        if let annulled = detail["annulled"] as? Bool { game["annulled"] = annulled }
+        guard let data = try? JSONSerialization.data(withJSONObject: game) else { return }
+        var games = self[.cachedOGSGames] ?? [:]
+        games[gameID] = data
+        self[.cachedOGSGames] = games
+    }
+}
+
 extension SettingKey {
 #if DEBUG
     static var appStoreScreenshotWidgetFixture: SettingKey<AppStoreScreenshotWidgetFixture> {

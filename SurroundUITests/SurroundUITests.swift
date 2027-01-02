@@ -26,31 +26,6 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         case requireExistingFocus
     }
 
-    private func openGameFailureAlert(
-        in app: XCUIApplication,
-        timeout: TimeInterval = 10,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) -> XCUIElement {
-        let alert = app.alerts["Unable to open game"].firstMatch
-        let retry = alert.buttons["Retry"].firstMatch
-        let appeared = retry.exists(within: timeout)
-        if !appeared {
-            let hierarchy = XCTAttachment(string: app.debugDescription)
-            hierarchy.name =
-                "Accessibility hierarchy – missing open-game failure alert"
-            hierarchy.lifetime = .keepAlways
-            add(hierarchy)
-        }
-        XCTAssertTrue(
-            appeared,
-            "Expected the open-game failure alert with a Retry action",
-            file: file,
-            line: line
-        )
-        return alert
-    }
-
     private func tapAnalyzeMenuItem(
         _ accessibilityIdentifier: String,
         catalystTitle: String,
@@ -3409,16 +3384,15 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         )
         XCTAssertEqual(waitWithFinalCheck(for: [profileWasPopped], timeout: 10), .completed)
 
-        // A REST-only route fails deterministically, then returns to the
-        // existing Home context. Do not assert the transient loading overlay:
-        // app.open may reconnect after the route has already reached its alert.
+        // A game the app has no copy of has its page all the same, which
+        // says that it could not be loaded, and Back leads to Home. Do not
+        // assert the loading page: app.open may reconnect after the fetch,
+        // which fails at once offline.
         app.open(URL(string: "surround://home")!)
         element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
         app.open(URL(string: "surround://home/\(missingGameID)")!)
-        let failureAlert = openGameFailureAlert(in: app)
-        let cancel = failureAlert.buttons["Cancel"].firstMatch
-        XCTAssertTrue(cancel.exists(within: 10))
-        cancel.tap()
+        element(SurroundUITestContract.AccessibilityID.gamePageError, in: app)
+        tapBackFromGame(to: "Active games", in: app)
         element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
 
         // Tracked sheets must not block a subsequent game route.
@@ -3516,8 +3490,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #else
         let app = launchApp()
         let id = SurroundUITestContract.AccessibilityID.self
-        // Public games resolves a link from the user's games too, so the
-        // user's own game stands in for a second public game.
+        // A Public games link shows the user's own games too, so one of them
+        // stands in for a second public game.
         let linkedGameID = SurroundUITestContract.fixtureGameID
         func gameDetail(_ gameID: Int) -> XCUIElement {
             app.descendants(matching: .any).matching(identifier: id.gameDetail(gameID)).firstMatch
@@ -6167,7 +6141,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     /// to leave first, and the game was pushed a moment later: over a game
     /// opened from Game history, iOS 18 could then let go of the link's game
     /// and keep its page, with nothing in it. A game that has to be fetched
-    /// shows Home's list meanwhile, where a failure is told.
+    /// has its page there just the same.
     func testALinksGameTakesThePlaceOfGameHistory() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("iOS only: it hands a link over through the iOS system; on the Mac, links are checked by hand.")
@@ -6195,12 +6169,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
         openGameHistory()
         openLink(to: SurroundUITestContract.widgetRoutingMissingGameID)
-        // On a busy iOS 26 simulator, Home showed “Opening game…” while
-        // History closed. Retry appeared nearly a minute into this wait.
-        let failure = openGameFailureAlert(in: app, timeout: 75)
-        XCTAssertFalse(history.exists, "Home's list shows while the link's game is fetched.")
-        tap(failure.buttons["Cancel"].firstMatch, description: "Cancel", in: app)
+        // On a busy hosted iOS 26 simulator the offline request once took
+        // 12.7 s to fail.
+        let failure = app.descendants(matching: .any).matching(identifier: id.gamePageError).firstMatch
+        XCTAssertTrue(failure.exists(within: 75), "The page says that the game could not be loaded.")
+        XCTAssertTrue(pollUntil(timeout: 10) { !history.exists }, "The page of the link's game takes its place.")
+        tapBackFromGame(to: "Active games", in: app)
         element(id.screenHome, in: app)
+        XCTAssertFalse(history.exists, "Back leads to Home.")
 
         openGameHistory()
         let row = history.descendants(matching: .any).matching(identifier: id.homeHistoryGame(finishedGameID)).firstMatch
@@ -6266,39 +6242,149 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #endif
     }
 
-    /// A link's game that has to be fetched can come just after another tab
-    /// was chosen, while UIKit still takes Home away. Pushed there at once,
-    /// it ended the app in most runs of this test on iOS 18.6 and 26.5 and
-    /// in none on 27.2; a run can also pass without the wait, by chance.
-    /// The app itself times the game (`HomeView`).
-    func testAGameThatComesAsHomeIsLeftShowsThereLater() throws {
+    #if !targetEnvironment(macCatalyst)
+    /// A launch whose game fetches wait for `post(.answerGameFetches)`, with
+    /// the fixture game 26268404 open from Home's list, which it covers. A
+    /// phone is held upright: sideways a swipe on Home's list starts on the
+    /// bars under it, and doesn't scroll.
+    private func launchWithAGameOpenAndFetchesHeld() -> XCUIApplication {
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.liveGameBannerNavigationLaunchArgument,
+            SurroundUITestContract.heldGameFetchesLaunchArgument,
+        ], orientation: UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .landscapeLeft)
+        let id = SurroundUITestContract.AccessibilityID.self
+        tap(id.homeGame(SurroundUITestContract.fixtureGameID), in: app)
+        element(id.gameDetail(SurroundUITestContract.fixtureGameID), in: app)
+        return app
+    }
+
+    /// A link to a game the app has to ask OGS for shows that game's page
+    /// at once, in the place of what was there.
+    private func openLinkToAGameThatIsFetched(_ gameID: Int, in app: XCUIApplication) {
+        let id = SurroundUITestContract.AccessibilityID.self
+        let shown = app.descendants(matching: .any)
+            .matching(identifier: id.gameDetail(SurroundUITestContract.fixtureGameID)).firstMatch
+        XCUIDevice.shared.system.open(URL(string: "surround://home/\(gameID)")!)
+        element(id.gamePageLoading, in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !shown.exists }, "The page takes the place of the game that was showing.")
+    }
+    #endif
+
+    /// A linked game that has to be fetched used to come only once OGS had
+    /// answered, and over a game on screen nothing said so until then. Its
+    /// page shows at once, and the game comes there.
+    func testALinkedGameLoadsOnItsOwnPageOverAGame() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("iOS only: it hands a link over through the iOS system; on the Mac, links are checked by hand.")
         #else
-        let app = launchApp(additionalLaunchArguments: [
-            SurroundUITestContract.liveGameBannerNavigationLaunchArgument,
-            SurroundUITestContract.widgetDeepLinkRoutingLaunchArgument,
-        ], orientation: UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .landscapeLeft)
+        let app = launchWithAGameOpenAndFetchesHeld()
         let id = SurroundUITestContract.AccessibilityID.self
-        let gameID = SurroundUITestContract.liveBannerHistoryGameID
-        element(id.screenHome, in: app)
-        XCUIDevice.shared.system.open(URL(string: "surround://home/\(gameID)")!)
-        let openingGame = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "Opening game")).firstMatch
-        XCTAssertTrue(openingGame.exists(within: 10), "Home waits for the link's game")
+        let linkedGameID = SurroundUITestContract.liveBannerHistoryGameID
+        let linkedGame = app.descendants(matching: .any).matching(identifier: id.gameDetail(linkedGameID)).firstMatch
+        openLinkToAGameThatIsFetched(linkedGameID, in: app)
+        keepScreenshot("A linked game's page while it loads", in: app)
 
-        selectMainNavigation(id.navigationPublicGames, in: app)
-        element(id.screenPublicGames, in: app)
-        // The game has come by then.
-        Thread.sleep(forTimeInterval: 2)
-        XCTAssertEqual(app.state, .runningForeground, "The game that came as Home was left ended the app")
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: id.screenPublicGames).firstMatch.exists,
-                      "The window stays in the tab that the person chose")
-
-        selectMainNavigation(id.navigationHome, in: app)
-        element(id.gameDetail(gameID), in: app)
+        post(.answerGameFetches)
+        element(id.gameDetail(linkedGameID), in: app)
         tapBackFromGame(to: "Active games", in: app)
         element(id.screenHome, in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !linkedGame.exists }, "Back closes the link's game.")
+        #endif
+    }
+
+    /// A linked game that can't be loaded says so on its own page, which
+    /// loads it once more on Try again and goes with Back. Nothing is left
+    /// to tell on Home.
+    func testAFailedLinkedGameGoesWithBack() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("iOS only: it hands a link over through the iOS system; on the Mac, links are checked by hand.")
+        #else
+        let app = launchWithAGameOpenAndFetchesHeld()
+        let id = SurroundUITestContract.AccessibilityID.self
+        // Where SwiftUI's TabView draws the tab bar, on an iPhone before iOS
+        // 27, the page hides it, as Game Detail does.
+        var readsTheTabBar = UIDevice.current.userInterfaceIdiom == .phone
+        if #available(iOS 27.0, *) { readsTheTabBar = false }
+        openLinkToAGameThatIsFetched(SurroundUITestContract.widgetRoutingMissingGameID, in: app)
+        if readsTheTabBar {
+            XCTAssertTrue(pollUntil(timeout: 5) { !tabBarShows(in: app) }, "The page that loads shows no tab bar.")
+        }
+        post(.answerGameFetches)
+        element(id.gamePageError, in: app)
+        if readsTheTabBar {
+            XCTAssertFalse(pollUntil(timeout: 2) { tabBarShows(in: app) }, "Nor does the page that failed.")
+        }
+        keepScreenshot("A linked game's page after its load failed", in: app)
+        tap(id.gamePageRetry, in: app, matching: .button)
+        element(id.gamePageLoading, in: app)
+        post(.answerGameFetches)
+        let error = element(id.gamePageError, in: app)
+
+        tapBackFromGame(to: "Active games", in: app)
+        element(id.screenHome, in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !error.exists }, "Back closes the page.")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        if readsTheTabBar {
+            XCTAssertTrue(pollUntil(timeout: 5) { tabBarShows(in: app) }, "Home's list shows the tab bar again.")
+        }
+        #endif
+    }
+
+    /// A game's page without its game says the window's connection status,
+    /// since it hides what says it elsewhere, and its Retry reconnects.
+    func testALinkedGamesPageSaysThatOGSCantBeReached() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("iOS only: it hands a link over through the iOS system; on the Mac, links are checked by hand.")
+        #else
+        let app = launchWithAGameOpenAndFetchesHeld()
+        let id = SurroundUITestContract.AccessibilityID.self
+        openLinkToAGameThatIsFetched(SurroundUITestContract.liveBannerHistoryGameID, in: app)
+        let status = app.descendants(matching: .any).matching(identifier: id.gamePageStatus).firstMatch
+        XCTAssertFalse(status.exists, "Online, the page says nothing about the connection.")
+        post(.drop)
+        XCTAssertTrue(status.exists(within: 10), "The page says that the app reconnects.")
+        keepScreenshot("A linked game's page while the app reconnects", in: app)
+        post(.passUnreachableDelay)
+        let retry = element(id.gamePageStatusRetry, in: app, matching: .button)
+        keepScreenshot("A linked game's page while OGS can't be reached", in: app)
+        tap(retry, description: "Retry on the game's page", in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !retry.exists }, "Retry tries again, and says so.")
+        XCTAssertTrue(status.exists, "The line stays until the app is connected.")
+        post(.restore)
+        XCTAssertTrue(pollUntil(timeout: 10) { !status.exists }, "Connected again, the line goes.")
+        element(id.gamePageLoading, in: app)
+        #endif
+    }
+
+    /// A game that comes changes its own page only: once that page is left,
+    /// it takes nothing from what the person opened meanwhile. A link's game
+    /// used to push Game history away as it came. The link followed again
+    /// loads the game once more, and then it shows.
+    func testAGameThatComesLateLeavesWhatWasOpenedMeanwhile() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("iOS only: it hands a link over through the iOS system; on the Mac, links are checked by hand.")
+        #else
+        let app = launchWithAGameOpenAndFetchesHeld()
+        let id = SurroundUITestContract.AccessibilityID.self
+        let linkedGameID = SurroundUITestContract.liveBannerHistoryGameID
+        let linkedGame = app.descendants(matching: .any).matching(identifier: id.gameDetail(linkedGameID)).firstMatch
+        openLinkToAGameThatIsFetched(linkedGameID, in: app)
+        tapBackFromGame(to: "Active games", in: app)
+        let viewAll = elementAfterScrolling(id.homeHistoryViewAll, in: app,
+                                            within: element(id.screenHome, in: app, matching: .scrollView),
+                                            matching: .button)
+        scrollIntoTappableArea(viewAll, in: app)
+        tap(viewAll, description: "Open Game history", in: app)
+        element(id.screenGameHistory, in: app)
+
+        post(.answerGameFetches)
+        XCTAssertFalse(pollUntil(timeout: 3) { linkedGame.exists }, "The link's game takes nothing over.")
+        element(id.screenGameHistory, in: app)
+
+        XCUIDevice.shared.system.open(URL(string: "surround://home/\(linkedGameID)")!)
+        element(id.gamePageLoading, in: app)
+        post(.answerGameFetches)
+        element(id.gameDetail(linkedGameID), in: app)
         #endif
     }
 
@@ -6354,6 +6440,55 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         keepScreenshot("New game's advanced rules after the app was away", in: app)
         goBack()
         XCTAssertTrue(rule.exists(within: 10), "New game's form still has the chosen rules")
+        #endif
+    }
+
+    /// A link to a game of yours leaves the game you watch in Public games
+    /// open in its tab, and Back from each leads to its own list.
+    func testTheGameInAnotherTabStaysOpenAfterALink() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("iOS only: it hands a link over through the iOS system; on the Mac, links are checked by hand.")
+        #else
+        let app = launchApp(orientation: UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .landscapeLeft)
+        let id = SurroundUITestContract.AccessibilityID.self
+        let ownGameID = SurroundUITestContract.fixtureGameID
+
+        selectMainNavigation(id.navigationPublicGames, in: app)
+        element(id.screenPublicGames, in: app)
+        let prefix = String(id.publicGame(0).dropLast())   // publicGame(_:) ends with the game's id
+        let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).firstMatch
+        XCTAssertTrue(card.exists(within: 10), "Public games lists the fixture's public game.")
+        let watchedGameID = try XCTUnwrap(Int(card.identifier.dropFirst(prefix.count)))
+        tap(card, description: "Open the public game", in: app)
+        element(id.gameDetail(watchedGameID), in: app)
+
+        XCUIDevice.shared.system.open(URL(string: "surround://home/\(ownGameID)")!)
+        element(id.gameDetail(ownGameID), in: app)
+        keepScreenshot("Your game, by a link from another tab", in: app)
+        tapBackFromGame(to: "Active games", in: app)
+        element(id.screenHome, in: app)
+
+        selectMainNavigation(id.navigationPublicGames, in: app)
+        let watched = element(id.gameDetail(watchedGameID), in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { watched.isHittable }, "Public games still shows the watched game.")
+        // Where SwiftUI's TabView draws the tab bar, on an iPhone before iOS
+        // 27, the game shows none, and a tab bar that came back would stay.
+        var readsTheTabBar = UIDevice.current.userInterfaceIdiom == .phone
+        if #available(iOS 27.0, *) { readsTheTabBar = false }
+        if readsTheTabBar {
+            XCTAssertTrue(pollUntil(timeout: 5) { !tabBarShows(in: app) }, "The watched game shows no tab bar.")
+            XCTAssertFalse(pollUntil(timeout: 2) { tabBarShows(in: app) }, "The tab bar stays away.")
+        } else if UIDevice.current.userInterfaceIdiom == .phone {
+            // From iOS 27 on the app names the tabs itself (DuoTabContainer).
+            let tab = app.descendants(matching: .any).matching(identifier: id.navigationPublicGames).firstMatch
+            XCTAssertTrue(pollUntil(timeout: 10) { !tab.exists || !tab.isHittable }, "A game hides the tab bar.")
+        }
+        keepScreenshot("The watched game again", in: app)
+        tapBackFromGame(to: "Public live games", in: app)
+        element(id.screenPublicGames, in: app)
+        if readsTheTabBar {
+            XCTAssertTrue(pollUntil(timeout: 5) { tabBarShows(in: app) }, "Public games' list shows the tab bar again.")
+        }
         #endif
     }
 }

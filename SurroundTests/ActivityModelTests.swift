@@ -724,7 +724,7 @@ final class ActivityModelTests: XCTestCase {
     }
 
     private final class SilentNavigator: ActivityNavigating {
-        func openGame(_ gameID: Int, closesNewGame: Bool) {}
+        func openGame(_ gameID: Int) {}
         func announce(_ announcement: AppAnnouncement) {}
     }
 
@@ -966,6 +966,8 @@ final class ActivityModelTests: XCTestCase {
                        .game(id: id, isOwnGame: false, isLive: false, isOver: false))
 
         XCTAssertFalse(Model.Place.root(isMessagesTab: true).hidesBar)
+        XCTAssertTrue(Model.Place.unloadedGame.hidesBar, "A game's page hides the bar before its game comes")
+        XCTAssertNil(Model.Place.unloadedGame.gameID, "but shows no game, so Activity still lists it")
     }
 
     func testAChallengeWithoutASpeedTagIsClassifiedFromItsClock() throws {

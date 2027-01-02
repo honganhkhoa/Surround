@@ -20,9 +20,9 @@ import Foundation
 
 /// What the results store asks of its window.
 protocol ActivityNavigating: AnyObject {
-    /// Opens a game, which closes the window's Activity list with it.
-    /// `closesNewGame` closes New game too.
-    func openGame(_ gameID: Int, closesNewGame: Bool)
+    /// Opens a game, which closes the window's sheets, the Activity list
+    /// among them.
+    func openGame(_ gameID: Int)
     /// Speaks once per app, on behalf of this window.
     func announce(_ announcement: AppAnnouncement)
 }
@@ -583,7 +583,7 @@ final class ActivityResults: ObservableObject {
             // The user's own action, so the game opens even after the list
             // closed; the open itself says what happened. The list closes
             // with the open, so while the window is covered both wait.
-            navigator?.openGame(gameID, closesNewGame: true)
+            navigator?.openGame(gameID)
         case .succeeded(let outcome):
             // The announcement waits before the result publishes, so a row
             // that takes VoiceOver focus as it publishes can claim it.

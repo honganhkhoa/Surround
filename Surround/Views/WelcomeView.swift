@@ -12,6 +12,7 @@ struct WelcomeView: View {
     @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     @EnvironmentObject var ogs: OGSService
     @State var publicGames = [Game]()
+    @State private var isShown = false
     private let animatesPublicGameChanges: Bool
 
     init(
@@ -37,7 +38,8 @@ struct WelcomeView: View {
         AppNavigationLink(
             destination: OGSBrowserView(
                 initialURL: URL(string: "\(OGSService.ogsRoot)/\(path)")!,
-                showsURLBar: true
+                showsURLBar: true,
+                closesOnSignIn: true
             )
             .navigationBarTitleDisplayMode(.inline)
         ) {
@@ -191,13 +193,17 @@ struct WelcomeView: View {
             }
             #endif
             guard allowsRemoteActivity else { return }
+            isShown = true
             ogs.ensureConnect {
+                // It can take a while, and the person can have left.
+                guard isShown else { return }
                 ogs.subscribeToGameCount()
                 ogs.cyclePublicGames()
             }
         }
         .onDisappear {
             guard allowsRemoteActivity else { return }
+            isShown = false
             ogs.unsubscribeFromGameCount()
             ogs.cancelPublicGamesCycling()
         }
@@ -238,6 +244,7 @@ private func welcomePreview() -> some View {
             publicGames: games
         )
     )
+    .environmentObject(NavigationService())
     .environment(\.surroundAllowsRemoteActivity, false)
 }
 

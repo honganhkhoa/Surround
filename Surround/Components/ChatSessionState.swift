@@ -101,8 +101,7 @@ final class ChatSessionState: ObservableObject {
     /// over its own page, and, for a moment, on a page that a link or a change
     /// of tabs leaves and on the one that shows the game next. The page that
     /// is left can go after the other has come. The last one has the chat: the
-    /// field and its alert. It gives them back as it goes. The reader's place
-    /// in the chat is one for all.
+    /// field, its alert and the reader's place. It gives them back as it goes.
     private var pages = [Page(id: nil, isPresented: false)]
     private var isGamePresentationActive: Bool { !pages.isEmpty }
     /// Each page's field. A page that is hidden or covered can draw its next
@@ -237,6 +236,12 @@ final class ChatSessionState: ObservableObject {
 
     func isActiveComposer(_ id: UUID) -> Bool {
         isGamePresentationActive && activeComposerID == id
+    }
+
+    /// Whether another page of the game than `page` has the chat, as a
+    /// sheet's page has it while it lies over `page`.
+    func isWithAnotherPage(than page: UUID?) -> Bool {
+        pages.last.map { $0.id != nil && $0.id != page } ?? false
     }
 
     /// A failure's alert shows over the page with the chat only, never over

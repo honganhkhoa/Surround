@@ -32,9 +32,19 @@ final class OGSWebsocketTests: XCTestCase {
 
         var activeWorkCount: Int { workByID.count }
         var scheduledDelays: [TimeInterval] { workByID.values.map(\.delay) }
+        /// Set, `async` keeps its work for `runWaiting()`, as the main queue
+        /// does until its next turn.
+        var waiting: [() -> Void]?
 
         func async(_ block: @escaping () -> Void) {
-            block()
+            guard waiting != nil else { return block() }
+            waiting?.append(block)
+        }
+
+        func runWaiting() {
+            let work = waiting ?? []
+            waiting = nil
+            work.forEach { $0() }
         }
 
         func schedule(after delay: TimeInterval, _ block: @escaping () -> Void) -> Cancellable {
@@ -451,6 +461,56 @@ final class OGSWebsocketTests: XCTestCase {
         socket.closeThenReconnect()
         XCTAssertEqual(factory.transports.count, 2)
         XCTAssertEqual(socket.status, .disconnected)
+    }
+
+    /// Another account closes the connection. It goes at once, though the
+    /// rest waits for the main queue's next turn: nothing that it brought and
+    /// that still waits is taken, and a task that waits for a connection runs
+    /// with the next one.
+    func testAClosingConnectionBringsNothingMore() throws {
+        let scheduler = Scheduler()
+        let factory = TransportFactory()
+        let socket = OGSWebsocket(
+            rootURL: URL(string: "https://ogs.test")!,
+            authenticationConfigProvider: { try? self.makeConfig(jwt: "jwt", anonymous: false) },
+            transportFactory: factory.make,
+            scheduler: scheduler,
+            connectTimeout: 15,
+            maxReconnectDelay: 30,
+            callbackTimeout: 5,
+            logger: { _ in }
+        )
+        var events = [String]()
+        socket.serverEventCallback = { name, _ in events.append(name) }
+        socket.connect()
+        let first = try XCTUnwrap(factory.transports.last)
+        first.open()
+        XCTAssertNotNil(socket.authenticatedUserID)
+        events = []
+
+        scheduler.waiting = []
+        first.receive(#"["active_game",{"id":1}]"#)
+        socket.closeThenReconnect()
+        XCTAssertFalse(socket.opened)
+        XCTAssertFalse(socket.authenticated)
+        XCTAssertNil(socket.authenticatedUserID)
+        XCTAssertEqual(first.disconnectCount, 1)
+        first.receive(#"["active_game",{"id":2}]"#)
+        var ran = 0
+        socket.onConnectTasks.append { ran += 1 }
+        scheduler.runWaiting()
+        XCTAssertEqual(events, ["surround/socketClosed"])
+        XCTAssertEqual(socket.status, .reconnecting)
+
+        XCTAssertTrue(scheduler.runNext(after: 1))
+        let second = try XCTUnwrap(factory.transports.last)
+        XCTAssertFalse(second === first)
+        XCTAssertEqual(ran, 0)
+        second.open()
+        XCTAssertEqual(ran, 1)
+        second.receive(#"["active_game",{"id":3}]"#)
+        XCTAssertEqual(events.last, "active_game")
+        socket.close()
     }
 
     /// Retry and a network that came back use connect(): it restarts the

@@ -118,6 +118,13 @@ final class OGSServiceIsolationTests: XCTestCase {
         static var gameDetailStopped: (() -> Void)?
         static var gameDetailReleased: (() -> Void)?
         static var gameHistoryBody: Data?
+        /// What the account of one client asks for: its overview and its
+        /// sign-in. Any other client's answer is empty and comes at once.
+        static var accountUsername: String?
+        static var accountBody: Data?
+        static var accountStatusCode = 200
+        static var accountGate: DispatchSemaphore?
+        static var accountStarted: (() -> Void)?
 
         private let deliveryLock = NSRecursiveLock()
         private var isStopped = false
@@ -168,8 +175,18 @@ final class OGSServiceIsolationTests: XCTestCase {
                 }
             case "/api/v1/ui/friends":
                 body = Data(#"{"friends":[]}"#.utf8)
-            case "/api/v1/ui/overview":
-                body = Data("{}".utf8)
+            case "/api/v1/ui/overview", "/api/v1/ui/config":
+                let username = request.value(forHTTPHeaderField: "X-Surround-Test-Username")
+                Self.lock.lock()
+                if let accountBody = Self.accountBody, username == Self.accountUsername {
+                    body = accountBody
+                    statusCode = Self.accountStatusCode
+                    responseGate = Self.accountGate
+                    responseStarted = Self.accountStarted
+                } else {
+                    body = Data("{}".utf8)
+                }
+                Self.lock.unlock()
             case _ where path.hasPrefix("/api/v1/players/")
                 && path.hasSuffix("/game_history"):
                 Self.lock.lock()
@@ -201,9 +218,10 @@ final class OGSServiceIsolationTests: XCTestCase {
             if let responseGate {
                 // Keep the URL loading thread free to deliver stopLoading().
                 // A bounded wait also prevents a failed test from leaking a worker.
+                // It is long, as a hosted simulator can stand still for a while.
                 let released = responseReleased
                 DispatchQueue.global(qos: .userInitiated).async {
-                    if responseGate.wait(timeout: .now() + 10) == .success {
+                    if responseGate.wait(timeout: .now() + 60) == .success {
                         self.deliver(response: response, body: body)
                     } else {
                         self.deliveryLock.lock()
@@ -261,6 +279,11 @@ final class OGSServiceIsolationTests: XCTestCase {
         StubURLProtocol.gameDetailStopped = nil
         StubURLProtocol.gameDetailReleased = nil
         StubURLProtocol.gameHistoryBody = nil
+        StubURLProtocol.accountUsername = nil
+        StubURLProtocol.accountBody = nil
+        StubURLProtocol.accountStatusCode = 200
+        StubURLProtocol.accountGate = nil
+        StubURLProtocol.accountStarted = nil
         StubURLProtocol.lock.unlock()
     }
     override func tearDown() {
@@ -566,11 +589,12 @@ final class OGSServiceIsolationTests: XCTestCase {
         canonicalGame.$ogsRawData.dropFirst().sink { _ in lateModelMutation.fulfill() }
             .store(in: &cancellables)
 
-        // The service already has the game, so a link would open it at once.
-        // Here the page has no game, and loads it as after Retry, through the
-        // service that the window is attached to.
+        // The service already has the game, so a link would open it at once,
+        // and so would Retry. Here the window finds no copy, and the page
+        // loads the game through the service that the window is attached to.
         let navigation = NavigationService()
         navigation.attach(service)
+        navigation.gameLoader.atHand = { _ in nil }
         let router = StackRouter()
         router.present(.playerAbout(101))
         router.put(.failed(gameID: gameID), at: .game(gameID), .onTop, by: .test)
@@ -2164,7 +2188,7 @@ final class OGSServiceIsolationTests: XCTestCase {
             .sink { _ in secondSceneUpdated.fulfill() }
             .store(in: &cancellables)
         first.markPrivateMessageThreadAsRead(peerId: 42)
-        wait(for: [secondSceneUpdated], timeout: 2)
+        wait(for: [secondSceneUpdated], timeout: 60)
         XCTAssertTrue(second.privateMessagesUnreadPeerIds.isEmpty)
 
         let secondSceneCleared = expectation(description: "second scene clears old account messages")
@@ -2186,7 +2210,7 @@ final class OGSServiceIsolationTests: XCTestCase {
                 receiveValue: { _ in XCTFail("Stale account must not send a private message") }
             )
             .store(in: &cancellables)
-        wait(for: [secondSceneCleared], timeout: 2)
+        wait(for: [secondSceneCleared], timeout: 60)
         XCTAssertTrue(second.privateMessagesByPeerId.isEmpty)
         XCTAssertTrue(staleSendFailed)
         XCTAssertFalse(secondSocket.emittedCommands.contains("chat/pm"))
@@ -2338,13 +2362,17 @@ final class OGSServiceIsolationTests: XCTestCase {
         XCTAssertEqual(service.superchatCover?.isOn, true)
     }
 
-    func testAStaleWindowNeitherCoversNorLiftsButIsCovered() throws {
+    /// A window that has followed another's change of account is covered as
+    /// the other is. Until its socket has reconnected it hears for no account.
+    /// The stub keeps the earlier account's id, and nothing that it brings
+    /// covers or lifts.
+    func testAWindowThatFollowedAnotherNeitherCoversNorLiftsUntilItReconnects() throws {
         let saved = makeSuperchatPreferences(label: "superchat-stale-saved")
         let (store, scheduler) = makeSuperchatStore(preferences: saved)
         let (first, firstSocket) = try makeSuperchatWindow(
             userID: superchatPlayer, store: store, label: "superchat-stale"
         )
-        let (stale, staleSocket) = try makeSuperchatWindow(userID: superchatPlayer, store: store, sharing: first)
+        let (second, secondSocket) = try makeSuperchatWindow(userID: superchatPlayer, store: store, sharing: first)
         let (third, thirdSocket) = try makeSuperchatWindow(userID: superchatPlayer, store: store, sharing: first)
 
         // Before the switch, windows 2 and 3 wait for the first account's
@@ -2359,22 +2387,25 @@ final class OGSServiceIsolationTests: XCTestCase {
                 OGSWebsocketAuthenticationAnswer(userID: superchatPlayer, outcome: outcome)
             )
         }
-        authenticate(staleSocket, answered: .confirmed)
+        authenticate(secondSocket, answered: .confirmed)
         authenticate(thirdSocket, answered: .unanswered)
         XCTAssertEqual(scheduler.pendingDelays, [SuperchatStore.resendWindow])
 
-        // Window 1 signs in as another account; windows 2 and 3 keep the first one.
+        // Window 1 signs in as another account, and windows 2 and 3 follow.
         try signInForPrivateMessageTest(first, userID: otherPlayer)
         firstSocket.authenticatedUserID = otherPlayer
         drainMainQueue()
-        XCTAssertEqual(stale.user?.id, superchatPlayer)
-        XCTAssertEqual(stale.superchatCoverAccountID, otherPlayer, "Its cover follows the stored sign-in.")
-        XCTAssertNil(stale.superchatAccountID, "It hears for no account.")
+        for (window, socket) in [(second, secondSocket), (third, thirdSocket)] {
+            XCTAssertEqual(window.user?.id, otherPlayer)
+            XCTAssertEqual(window.superchatCoverAccountID, otherPlayer)
+            XCTAssertNil(window.superchatAccountID, "It hears for no account until its socket is the new one's.")
+            XCTAssertEqual(socket.reconnectCount, 1)
+        }
 
         // So they drop the first account's re-send, and the change ended both
         // waits: no deadline runs or starts, and that account keeps its cover.
         XCTAssertEqual(scheduler.pendingDelays, [], "The change ended window 2's wait.")
-        for socket in [staleSocket, thirdSocket] {
+        for socket in [secondSocket, thirdSocket] {
             socket.serverEventCallback?("private-superchat", superchat(moderator, player: superchatPlayer))
             socket.serverEventCallback?("net/pong", pong)
         }
@@ -2386,37 +2417,31 @@ final class OGSServiceIsolationTests: XCTestCase {
         firstSocket.serverEventCallback?("private-superchat", superchat(moderator, player: otherPlayer))
         let cover = try XCTUnwrap(store.covers[otherPlayer])
         XCTAssertEqual(first.superchatCover, cover)
-        XCTAssertEqual(stale.superchatCover, cover, "The stale window is covered.")
+        XCTAssertEqual(second.superchatCover, cover, "Window 2 is covered.")
 
-        // Window 2's socket hears superchats as its own account, or as the
-        // stored one after reconnecting with the shared sign-in. None of
-        // them counts, and its authentications open no wait.
-        for identity in [superchatPlayer, otherPlayer] {
-            staleSocket.authenticatedUserID = identity
-            staleSocket.serverEventCallback?("private-superchat", superchat(secondModerator, player: identity))
-            staleSocket.serverEventCallback?(
-                "private-superchat", superchat(moderator, enable: false, player: identity)
-            )
-            staleSocket.serverEventCallback?("surround/socketAuthenticated", nil)
-            staleSocket.serverEventCallback?(
-                "surround/socketAuthenticationAnswered",
-                OGSWebsocketAuthenticationAnswer(userID: identity, outcome: .confirmed)
-            )
-            staleSocket.serverEventCallback?("net/pong", pong)
-        }
+        // The stub of window 2's socket is still the first account's. Nothing
+        // it hears counts, and its authentication opens no wait.
+        secondSocket.serverEventCallback?("private-superchat", superchat(secondModerator, player: superchatPlayer))
+        secondSocket.serverEventCallback?(
+            "private-superchat", superchat(moderator, enable: false, player: superchatPlayer)
+        )
+        authenticate(secondSocket, answered: .confirmed)
+        secondSocket.serverEventCallback?("net/pong", pong)
         XCTAssertEqual(
             store.covers, [superchatPlayer: firstCover, otherPlayer: cover], "Window 2's events changed nothing."
         )
         XCTAssertTrue(store.endings.isEmpty)
-        XCTAssertEqual(scheduler.pendingDelays, [], "Its authentications opened no wait.")
+        XCTAssertEqual(scheduler.pendingDelays, [], "Its authentication opened no wait.")
         scheduler.advance()
-        XCTAssertEqual(stale.superchatCover, cover, "So nothing lifts.")
+        XCTAssertEqual(second.superchatCover, cover, "So nothing lifts.")
 
-        // A live end heard by window 1 gives windows 2 and 3 Done.
-        firstSocket.serverEventCallback?(
+        // Reconnected, it hears for the new account: a live end gives every
+        // window Done.
+        secondSocket.authenticatedUserID = otherPlayer
+        secondSocket.serverEventCallback?(
             "private-superchat", superchat(moderator, enable: false, player: otherPlayer)
         )
-        for window in [stale, third] {
+        for window in [first, second, third] {
             XCTAssertEqual(window.superchatCover?.awaitsDone, true)
             XCTAssertEqual(window.superchatEndings, [moderator: SuperchatEnding(at: 1_000, wasMissed: false)])
         }
@@ -2640,25 +2665,25 @@ final class OGSServiceIsolationTests: XCTestCase {
         XCTAssertFalse(second.isLoggedIn)
         XCTAssertNil(second.superchatCoverAccountID)
 
-        // Window 1 signs in. Window 2 hasn't checked its own sign-in since,
-        // but its cover follows the stored one, which it hears for no account.
+        // Window 1 signs in, and window 2 with it. Its socket has yet to
+        // reconnect, so it hears for no account.
         try signInForPrivateMessageTest(first, userID: superchatPlayer)
         firstSocket.authenticatedUserID = superchatPlayer
         drainMainQueue()
-        XCTAssertFalse(second.isLoggedIn)
+        XCTAssertTrue(second.isLoggedIn)
         XCTAssertEqual(second.superchatCoverAccountID, superchatPlayer)
         XCTAssertNil(second.superchatAccountID)
 
         firstSocket.serverEventCallback?("private-superchat", superchat(moderator, player: superchatPlayer))
         let cover = try XCTUnwrap(store.covers[superchatPlayer])
         XCTAssertEqual(first.superchatCover, cover)
-        XCTAssertEqual(second.superchatCover, cover, "The signed-out window is covered too.")
+        XCTAssertEqual(second.superchatCover, cover, "Window 2 is covered too.")
         let presentation = try XCTUnwrap(SuperchatCoverPresentation(
             cover: cover, selectedModeratorID: nil, windowUserID: second.user?.id, accountID: superchatPlayer
         ))
-        XCTAssertTrue(presentation.isStale, "It shows the header and the end card, not the conversation.")
-        XCTAssertFalse(presentation.showsReplyField)
-        XCTAssertFalse(presentation.showsLiveGames)
+        XCTAssertFalse(presentation.isStale, "It shows the conversation, as window 1 does.")
+        XCTAssertTrue(presentation.showsReplyField)
+        XCTAssertTrue(presentation.showsLiveGames)
 
         // Window 1 signs out: with no stored sign-in, neither window is covered.
         first.logout()
@@ -2844,6 +2869,7 @@ final class OGSServiceIsolationTests: XCTestCase {
             httpClient: makeHTTPClient(responseUsername: "overview-cache"),
             label: "overview-cache"
         )
+        try signInForPrivateMessageTest(service, userID: detail.ogsGame.players.white.id)
         service.preferences[.latestOGSOverview] = try JSONSerialization.data(
             withJSONObject: [
                 "active_games": [["json": gameJSON]],
@@ -2860,12 +2886,521 @@ final class OGSServiceIsolationTests: XCTestCase {
         // A biography's link to it shows it at once, and loads nothing.
         let navigation = NavigationService()
         let loads = ControlledGameLoads()
-        navigation.gameLoader = loads.loader
+        navigation.gameLoader = GameLoader(atHand: GameLoader.service(service).atHand, fetch: loads.loader.fetch)
         let stack = StackRouter()
-        stack.openGame(gameID: gameID, using: navigation, service: service)
+        stack.openGame(gameID: gameID, using: navigation)
         XCTAssertEqual(stack.path, [.game(gameID)])
         XCTAssertEqual(stack.pages[.game(gameID)]?.game?.ogsID, gameID)
         XCTAssertEqual(loads.started, [])
+    }
+
+    /// The app's own copy of a game, for a page that opens it by its number:
+    /// a model it knows comes first, and takes the stored overview's data if
+    /// it has none, since a page can't show a game without it.
+    func testTheAppsOwnCopyIsAKnownGameAndThenTheStoredOverviews() throws {
+        let gameID = 845_002
+        let entry = try overviewEntryInPlay(gameID: gameID)
+        let service = makeService(
+            environment: .production,
+            httpClient: makeHTTPClient(responseUsername: "own-copy"),
+            label: "own-copy"
+        )
+        try signInForPrivateMessageTest(
+            service, userID: makeFinishedGameDetail(gameID: gameID).ogsGame.players.white.id)
+        let atHand = GameLoader.service(service).atHand
+        XCTAssertNil(atHand(gameID))
+        let overview = try JSONSerialization.data(withJSONObject: ["active_games": [entry]])
+        service.preferences[.latestOGSOverview] = overview
+        let known = try XCTUnwrap(atHand(gameID), "The stored overview's copy, with no other")
+
+        let owner = OGSService.GameConnectionOwner.explicit(UUID())
+        XCTAssertTrue(service.connect(to: known, owner: owner) === known)
+        defer { service.releaseConnection(gameID: gameID, owner: owner) }
+        let otherJSON = try XCTUnwrap(entry["json"] as? [String: Any]).merging(["game_name": "Stored"]) { $1 }
+        service.preferences[.latestOGSOverview] = try JSONSerialization.data(
+            withJSONObject: ["active_games": [["json": otherJSON]]]
+        )
+        XCTAssertTrue(atHand(gameID) === known, "The model the app knows comes first")
+        XCTAssertNotEqual(known.gameName, "Stored", "It keeps its data: nothing says which copy in play is newer")
+        service.preferences[.latestOGSOverview] = overview
+        known.gameData = nil
+        XCTAssertTrue(atHand(gameID) === known, "Its connection would put it in the place of any other")
+        XCTAssertNotNil(known.gameData)
+        XCTAssertEqual(known.clock?.blackTime.thinkingTimeLeft, 10, "Its clock is worked out, as an overview's is")
+
+        known.gameData = nil
+        known.gamePhase = .finished
+        XCTAssertNil(atHand(gameID), "The socket has said that it is over: that overview is older")
+        known.gamePhase = .play
+        service.preferences.reset(.latestOGSOverview)
+        XCTAssertNil(atHand(gameID), "A model without its data is no copy to show")
+    }
+
+    /// A game that has just ended is in no overview. Its notification saved
+    /// it, so a tap on that notification need not wait for OGS.
+    func testAFinishedGameThatItsNotificationSavedIsAtHand() throws {
+        let gameID = 845_003
+        let service = makeService(
+            environment: .production,
+            httpClient: makeHTTPClient(responseUsername: "notification-cache"),
+            label: "notification-cache"
+        )
+        try signInForPrivateMessageTest(
+            service, userID: makeFinishedGameDetail(gameID: gameID).ogsGame.players.white.id)
+        // As the notification service extension and the widget do.
+        func save(
+            _ gameID: Int = gameID, annulled: Bool? = nil, _ modify: (inout [String: Any]) -> Void = { _ in }
+        ) throws {
+            var detail = try makeFinishedGameDetail(gameID: gameID, modifyingGameData: modify).rawData
+            detail["annulled"] = annulled
+            service.preferences.saveNotifiedGame(gameID, from: detail)
+        }
+        XCTAssertNil(service.gameAtHand(gameID: gameID))
+
+        try save()
+        let game = try XCTUnwrap(service.gameAtHand(gameID: gameID))
+        XCTAssertEqual(game.ogsID, gameID)
+        XCTAssertEqual(game.gamePhase, .finished)
+        XCTAssertNil(game.historyAnnulled, "OGS's own answer tells, when it comes.")
+        XCTAssertTrue(game.ogs === service)
+        XCTAssertNil(service.gameAtHand(gameID: gameID + 1))
+        try save(gameID + 1)
+        XCTAssertNotNil(service.gameAtHand(gameID: gameID + 1))
+        XCTAssertNotNil(service.gameAtHand(gameID: gameID), "Another notification's game leaves it")
+
+        try save(annulled: true)
+        XCTAssertEqual(service.gameAtHand(gameID: gameID)?.historyAnnulled, true, "An annulled game is no win.")
+        try save(annulled: false)
+        XCTAssertNil(try XCTUnwrap(service.gameAtHand(gameID: gameID)).historyAnnulled, "It can still be annulled.")
+        try save { $0["phase"] = "play" }
+        XCTAssertNil(service.gameAtHand(gameID: gameID), "A game in play has moved on since.")
+        service.preferences[.cachedOGSGames] = [gameID: Data("not-json".utf8)]
+        XCTAssertNil(service.gameAtHand(gameID: gameID))
+    }
+
+    /// The app can still have the game in play, if it was suspended when the
+    /// game ended. Its page shows that model, which its connection keeps, so
+    /// the model takes the end that the notification saved.
+    func testAGameTheAppStillHasTakesTheEndThatItsNotificationSaved() throws {
+        let gameID = 845_006
+        let detail = try makeFinishedGameDetail(gameID: gameID)
+        let ended = try XCTUnwrap(detail.rawData["gamedata"] as? [String: Any])
+        let service = makeService(
+            environment: .production,
+            httpClient: makeHTTPClient(responseUsername: "known-in-play"),
+            label: "known-in-play"
+        )
+        try signInForPrivateMessageTest(service, userID: detail.ogsGame.players.white.id)
+        func save(_ gameJSON: [String: Any], of gameID: Int = gameID) throws {
+            service.preferences[.cachedOGSGames] = [gameID: try JSONSerialization.data(withJSONObject: gameJSON)]
+        }
+        service.processOverview(overview: ["active_games": [try overviewEntryInPlay(gameID: gameID)]])
+        let known = try XCTUnwrap(service.activeGames[gameID])
+        let listed = { service.sortedActiveCorrespondenceGames + service.liveGames + service.unclassifiedActiveGames }
+        XCTAssertEqual(listed().map(\.ogsID), [gameID])
+        XCTAssertTrue(service.gameAtHand(gameID: gameID) === known)
+        XCTAssertEqual(known.gamePhase, .play, "Nothing was saved")
+
+        var changes = 0
+        let list = service.$activeGames.dropFirst().sink { _ in changes += 1 }
+        let snapshots = service.scoringSnapshots(game: known).sink { _ in } receiveValue: {
+            XCTFail("What waits for OGS's own snapshot still waits")
+        }
+        defer {
+            list.cancel()
+            snapshots.cancel()
+        }
+        try save(ended.merging(["annulled": true]) { $1 })
+        XCTAssertTrue(service.gameAtHand(gameID: gameID) === known, "Lists and other pages share this model")
+        XCTAssertEqual(known.gamePhase, .finished)
+        XCTAssertEqual(known.gameData?.outcome, detail.ogsGame.outcome)
+        XCTAssertEqual(known.currentPosition.lastMoveNumber, detail.ogsGame.moves.count)
+        XCTAssertEqual(known.historyAnnulled, true)
+        XCTAssertNil(service.activeGames[gameID], "It is over, as when the socket says so")
+        XCTAssertEqual(listed().map(\.ogsID), [], "Back finds it in no list")
+        XCTAssertEqual(changes, 1, "What reads who must act reads it anew")
+
+        // A model that has the end already keeps it: the copy would add
+        // nothing to the board. Only its page's connection knows it now.
+        let page = OGSService.GameConnectionOwner.detail(UUID())
+        XCTAssertTrue(service.connect(to: known, owner: page) === known)
+        defer { service.releaseConnection(gameID: gameID, owner: page) }
+        try save(ended.merging(["game_name": "Saved later"]) { $1 })
+        XCTAssertTrue(service.gameAtHand(gameID: gameID) === known)
+        XCTAssertNotEqual(known.gameName, "Saved later")
+
+        // A model whose data has not come takes it too.
+        let unloaded = Game(width: 9, height: 9, blackName: "", whiteName: "", gameId: .OGS(gameID + 1))
+        unloaded.ogs = service
+        let owner = OGSService.GameConnectionOwner.explicit(UUID())
+        XCTAssertTrue(service.connect(to: unloaded, owner: owner) === unloaded)
+        defer { service.releaseConnection(gameID: gameID + 1, owner: owner) }
+        XCTAssertNil(service.gameAtHand(gameID: gameID + 1))
+        try save(ended.merging(["game_id": gameID + 1]) { $1 }, of: gameID + 1)
+        XCTAssertTrue(service.gameAtHand(gameID: gameID + 1) === unloaded)
+        XCTAssertEqual(unloaded.gamePhase, .finished)
+        XCTAssertEqual(unloaded.currentPosition.lastMoveNumber, detail.ogsGame.moves.count)
+    }
+
+    /// The user's own game can come by the socket before its page's load
+    /// answers, or after that failed. Each page that waits for it shows it as
+    /// soon as it has its data.
+    func testAPageShowsItsGameAsSoonAsTheSocketBringsIt() throws {
+        let (loading, failed, inASheet) = (845_010, 845_011, 845_012)
+        let entries = try [loading, failed, inASheet].map { try overviewEntryInPlay(gameID: $0) }
+        let socket = StubWebsocket()
+        socket.opened = true
+        let service = makeService(
+            environment: .production,
+            httpClient: makeHTTPClient(responseUsername: "arrivals"),
+            socket: socket,
+            label: "arrivals"
+        )
+        let navigation = NavigationService(), loads = ControlledGameLoads()
+        navigation.attach(service)
+        navigation.gameLoader = loads.loader
+        let home = navigation.stack(for: .home), sheet = StackRouter()
+        navigation.hostAppeared(UUID(), of: sheet, inSelectedTab: true)
+        navigation.requestGameOpen(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: failed)))
+        loads.fail(failed)
+        sheet.openGame(gameID: inASheet, using: navigation)
+        let publicGames = navigation.stack(for: .publicGames)
+        publicGames.openGame(gameID: loading, using: navigation)
+        let pages = { [home.pages[.homeGame], publicGames.pages[.game(loading)], sheet.pages[.game(inASheet)]] }
+
+        // OGS says that the games started. Their data comes later.
+        for entry in entries { socket.serverEventCallback?("active_game", entry.merging(["json": [:]]) { $1 }) }
+        XCTAssertEqual(service.activeGames.count, 3)
+        XCTAssertEqual(pages().map { $0?.isLoading }, [false, true, true])
+
+        for (entry, gameID) in zip(entries, [loading, failed, inASheet]) {
+            socket.serverEventCallback?("game/\(gameID)/gamedata", entry["json"])
+        }
+        for (page, gameID) in zip(pages(), [failed, loading, inASheet]) {
+            XCTAssertNotNil(page?.game)
+            XCTAssertTrue(page?.game === service.activeGames[gameID])
+        }
+        XCTAssertEqual(loads.started, [failed, inASheet, loading], "Nothing is asked again")
+        XCTAssertEqual(Set(loads.cancelled), [loading, inASheet])
+    }
+
+    /// The stores don't say whose games they hold, and the notification's
+    /// extension or the widget can write an account's there after it signed
+    /// out. A copy counts only for a player of that game.
+    func testAStoredGameIsAtHandOnlyForItsPlayers() throws {
+        let (listed, saved) = (845_008, 845_009)
+        let player = try makeFinishedGameDetail(gameID: saved).ogsGame.players.white.id
+        let service = makeService(
+            environment: .production,
+            httpClient: makeHTTPClient(responseUsername: "stored-games"),
+            label: "stored-games"
+        )
+        try signInForPrivateMessageTest(service, userID: player)
+        try storeGames(listed: listed, saved: saved, for: service)
+        for gameID in [listed, saved] { XCTAssertEqual(service.gameAtHand(gameID: gameID)?.ogsID, gameID) }
+
+        service.logout()
+        // The answer to a request from before the sign-out.
+        try storeGames(listed: listed, saved: saved, for: service)
+        for gameID in [listed, saved] { XCTAssertNil(service.gameAtHand(gameID: gameID), "A guest asks OGS") }
+        // Another window has signed in again. This one still shows a guest.
+        service.preferences[.ogsUIConfig] = try makeUIConfig(jwt: "other-window", userID: player)
+        for gameID in [listed, saved] { XCTAssertNil(service.gameAtHand(gameID: gameID)) }
+        try signInForPrivateMessageTest(service, userID: player + 1)
+        for gameID in [listed, saved] { XCTAssertNil(service.gameAtHand(gameID: gameID), "So does another account") }
+
+        // A member of a Rengo team plays, also while it isn't their turn.
+        try storeGames(listed: listed, saved: saved, for: service) {
+            $0["rengo"] = true
+            $0["rengo_teams"] = [
+                "black": [["id": player + 1, "username": "teammate"]],
+                "white": [["id": player, "username": "opponent"]],
+            ]
+        }
+        for gameID in [listed, saved] { XCTAssertEqual(service.gameAtHand(gameID: gameID)?.ogsID, gameID) }
+    }
+
+    /// A link to another tab leaves a game's page on Home, also through a
+    /// sign-out. The account that opened the page could see a private game.
+    /// OGS says whether a guest or another account may, so each page with one
+    /// asks again, and no link finds the game on it. A public game stays.
+    func testAPageWithAPrivateGameAsksOGSAgainForANewAccount() throws {
+        let (onHome, inASheet, open) = (845_020, 845_021, 845_022)
+        let player = try makeFinishedGameDetail(gameID: onHome).ogsGame.players.white.id
+        let service = makeService(
+            environment: .production,
+            httpClient: makeHTTPClient(responseUsername: "private-pages"),
+            label: "private-pages"
+        )
+        let navigation = NavigationService(), loads = ControlledGameLoads()
+        navigation.attach(service)
+        navigation.gameLoader = GameLoader(atHand: GameLoader.service(service).atHand, fetch: loads.loader.fetch)
+        let home = navigation.stack(for: .home), sheet = StackRouter()
+        let publicGames = navigation.stack(for: .publicGames)
+        navigation.hostAppeared(UUID(), of: sheet, inSelectedTab: true)
+        let link = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: onHome))
+        let changes: [(name: String, change: () throws -> Void)] = [
+            ("Signed out", { service.logout() }),
+            ("Another account", { try self.signInForPrivateMessageTest(service, userID: player + 1) }),
+        ]
+        for (name, change) in changes {
+            try signInForPrivateMessageTest(service, userID: player)
+            service.processOverview(overview: ["active_games": try [onHome, inASheet, open].map { gameID in
+                try overviewEntryInPlay(gameID: gameID) { $0["private"] = gameID != open }
+            }])
+            navigation.handle(route: link)
+            publicGames.openGame(gameID: open, using: navigation)
+            sheet.openGame(gameID: inASheet, using: navigation)
+            navigation.handle(route: try XCTUnwrap(AppRoute(rootView: .settings)))
+            let games = [home.pages[.homeGame], sheet.pages[.game(inASheet)], publicGames.pages[.game(open)]]
+                .map { $0?.game }
+            XCTAssertEqual(games.map { $0?.ogsID }, [onHome, inASheet, open], name)
+            let asked = [onHome, inASheet].map(loads.loads(of:))
+
+            try change()
+            XCTAssertEqual(home.pages[.homeGame]?.isLoading, true, name)
+            XCTAssertEqual(sheet.pages[.game(inASheet)]?.isLoading, true, name)
+            XCTAssertEqual([onHome, inASheet].map(loads.loads(of:)), asked.map { $0 + 1 }, name)
+            XCTAssertTrue(publicGames.pages[.game(open)]?.game === games[2], "\(name): anybody may see it")
+            XCTAssertEqual(loads.loads(of: open), 0, name)
+
+            loads.fail(onHome)
+            loads.fail(inASheet)
+            navigation.handle(route: link)
+            XCTAssertNil(home.pages[.homeGame]?.game, "\(name): the page had kept the earlier account's game")
+            XCTAssertEqual(loads.loads(of: onHome), asked[0] + 2, name)
+            for stack in [home, sheet, publicGames] { stack.reset() }
+        }
+    }
+
+    /// The list of another player's active games holds its games itself, a
+    /// private one that the account could see among them.
+    func testAListOfAPlayersGamesKeepsThePublicOnesForANewAccount() throws {
+        let (hidden, open) = (845_027, 845_028)
+        let service = makeService(
+            environment: .production,
+            httpClient: makeHTTPClient(responseUsername: "players-games"),
+            label: "players-games"
+        )
+        try signInForPrivateMessageTest(service, userID: 5)
+        let navigation = NavigationService(), home = navigation.stack(for: .home)
+        navigation.attach(service)
+        let entries = try [hidden, open].map { gameID in
+            OGSProfileActiveGame(gameData: try makeFinishedGameDetail(gameID: gameID) {
+                $0["phase"] = "play"
+                $0["private"] = gameID == hidden
+            }.ogsGame)
+        }
+        let player = entries[0].gameData.players.white
+        let games = try XCTUnwrap(service.profileActiveGames(from: .init(user: player, activeGames: entries)))
+        home.openActiveGames(games, for: player)
+        XCTAssertEqual(games.entries.map(\.id), [hidden, open])
+        for entry in entries { _ = games.game(for: entry) }
+
+        service.logout()
+        XCTAssertEqual(home.path, [.playerActiveGames(player.id)], "The list stays")
+        XCTAssertEqual(games.entries.map(\.id), [open])
+        XCTAssertEqual(Array(games.resolvedGames.keys), [open])
+    }
+
+    /// The app's windows share the sign-in. As the account signs out in one,
+    /// or somebody signs in, the others follow at once. The earlier account's
+    /// games and challenges go, with their connections, and a page with a
+    /// private game asks OGS. The new account's overview comes. Nothing that
+    /// its sign-in has stored is lost.
+    func testAWindowFollowsASignOutAndASignInInAnother() throws {
+        let (listed, watched, next) = (845_023, 845_024, 845_025)
+        let game = try makeFinishedGameDetail(gameID: watched).ogsGame, player = game.players.white.id
+        let changes: [(name: String, from: Int?, to: Int?)] = [
+            ("A sign-out", player, nil), ("Somebody else's sign-in", player, player + 1), ("A guest's sign-in", nil, player),
+        ]
+        for (name, from, to) in changes {
+            let socket = StubWebsocket(), client = makeHTTPClient(responseUsername: "changes")
+            let other = makeService(environment: .production, httpClient: client, label: "changes")
+            let service = makeService(
+                environment: .production, httpClient: makeHTTPClient(responseUsername: "follows"),
+                socket: socket, sharing: other, label: "follows"
+            )
+            let navigation = NavigationService(), loads = ControlledGameLoads()
+            navigation.attach(service)
+            navigation.gameLoader = GameLoader(atHand: GameLoader.service(service).atHand, fetch: loads.loader.fetch)
+            if let from {
+                for window in [other, service] { try signInForPrivateMessageTest(window, userID: from) }
+                service.processOverview(overview: [
+                    "active_games": [try overviewEntryInPlay(gameID: listed) { $0["private"] = true }],
+                    "challenges": [directChallenge(1, from: player, to: 9), directChallenge(2, from: 9, to: player)],
+                ])
+                let game = Game(ogsGame: game)
+                game.ogs = service
+                service.connect(to: game, owner: .detail(UUID()))
+                for gameID in [listed, watched] { XCTAssertNotNil(service.gameAtHand(gameID: gameID), name) }
+                XCTAssertEqual(service.challengesSent.count + service.challengesReceived.count, 2, name)
+            }
+            navigation.handle(route: try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: listed)))
+            let home = navigation.stack(for: .home), asked = loads.started.count, reconnects = socket.reconnectCount
+            XCTAssertEqual(home.pages[.homeGame]?.game == nil, from == nil, name)
+
+            if let to {
+                // A sign-in begins without the earlier account's cookies.
+                client.cookieStorage?.removeCookies(since: .distantPast)
+                try signInForPrivateMessageTest(other, userID: to)
+            } else {
+                other.logout()
+            }
+            let overview = try JSONSerialization.data(
+                withJSONObject: ["active_games": [overviewEntryInPlay(gameID: next)]]
+            )
+            let held = to.map { _ in holdAccountAnswer(overview, to: "follows") }
+            drainMainQueue()
+            XCTAssertEqual(service.user?.id, to, name)
+            XCTAssertTrue(service.activeGames.isEmpty, name)
+            XCTAssertTrue(service.sortedActiveCorrespondenceGames.isEmpty && service.liveGames.isEmpty
+                          && service.unclassifiedActiveGames.isEmpty, "\(name): the lists don't wait for their next look")
+            XCTAssertTrue(service.challengesSent.isEmpty && service.challengesReceived.isEmpty, name)
+            for gameID in [listed, watched] { XCTAssertNil(service.gameAtHand(gameID: gameID), name) }
+            XCTAssertEqual(home.pages[.homeGame]?.isLoading, true, name)
+            XCTAssertEqual(loads.started.count, asked + 1, "\(name): the page asks OGS")
+            XCTAssertEqual(socket.reconnectCount, reconnects + 1, "\(name): the socket was the earlier account's")
+
+            if let held {
+                let came = expectation(description: "\(name): the new account's games")
+                let games = service.$activeGames.filter { $0[next] != nil }.first().sink { _ in came.fulfill() }
+                held.gate.signal()
+                wait(for: [held.asked, came], timeout: 60)
+                games.cancel()
+            }
+            XCTAssertEqual(service.preferences[.ogsUIConfig]?.user.id, to, name)
+            XCTAssertEqual(service.preferences[.ogsSessionId], to.map { "test-session-\($0)" }, name)
+        }
+    }
+
+    /// Until OGS answers, a launch shows what the stored overview lists. The
+    /// widget, or an earlier version of the app, can have stored an earlier
+    /// account's after its sign-out, and that doesn't say whose it is. One game
+    /// or challenge between two others tells, and then nothing of it counts.
+    func testALaunchShowsOnlyTheAccountsOwnStoredOverview() throws {
+        let gameID = 845_026
+        let player = try makeFinishedGameDetail(gameID: gameID).ogsGame.players.white.id
+        func entry(_ gameID: Int, _ black: Int, _ white: Int, teams: [Int] = []) throws -> [String: Any] {
+            func user(_ id: Int) -> [String: Any] { ["id": id, "username": "player-\(id)"] }
+            return try overviewEntryInPlay(gameID: gameID) {
+                $0["private"] = true
+                $0["players"] = ["black": user(black), "white": user(white)]
+                guard !teams.isEmpty else { return }
+                $0["rengo"] = true
+                $0["rengo_teams"] = ["black": [user(black)] + teams.map(user), "white": [user(white)]]
+            }
+        }
+        let own = try entry(gameID, 9, player), droppedFrom = try entry(845_029, 8, 9, teams: [7])
+        let cases: [(name: String, games: [[String: Any]], challenges: [[String: Any]], isOwn: Bool?)] = [
+            ("Its own", [own], [directChallenge(1, from: player, to: 9), directChallenge(2, from: 9, to: player)], true),
+            ("In a Rengo team", [try entry(gameID, 8, 9, teams: [player])], [], true),
+            ("With a Rengo game it was dropped from", [own, droppedFrom], [], true),
+            ("Another account's", [try entry(gameID, 8, 9)], [], false),
+            ("Another account's that plays this one", [own, try entry(845_029, 8, 9)], [], false),
+            ("Another account's challenge", [own], [directChallenge(1, from: 8, to: 9)], false),
+            ("Only a Rengo game without it", [droppedFrom], [], false),
+            ("Nothing", [], [], nil),
+        ]
+        for (name, games, challenges, isOwn) in cases {
+            let service = makeService(
+                environment: .production,
+                httpClient: makeHTTPClient(responseUsername: "stored-overview"),
+                label: "stored-overview"
+            )
+            let navigation = NavigationService(), loads = ControlledGameLoads()
+            navigation.attach(service)
+            navigation.gameLoader = loads.loader
+            try signInForPrivateMessageTest(service, userID: player)
+            navigation.handle(route: try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: gameID)))
+            service.preferences[.lastSeenChatIdByOGSGameId] = [6: "seen"]
+            let overview = try JSONSerialization.data(withJSONObject: ["active_games": games, "challenges": challenges])
+            let isShown = isOwn == true
+            service.preferences[.latestOGSOverview] = overview
+            // The companion server's answer counts too, unless it is another's.
+            let answer = try? SurroundService.overview(in: overview, for: service.preferences)
+            XCTAssertEqual(answer != nil, isOwn != false, name)
+
+            service.showStoredOverview()
+            XCTAssertEqual(service.activeGames.count, isShown ? games.count : 0, name)
+            XCTAssertEqual([service.challengesSent, service.challengesReceived].map { $0.map(\.id) },
+                           name == "Its own" ? [[1], [2]] : [[], []], name)
+            XCTAssertEqual(navigation.stack(for: .home).pages[.homeGame]?.isLoading, !isShown, name)
+            XCTAssertEqual(service.preferences[.lastSeenChatIdByOGSGameId], isShown ? [:] : [6: "seen"], name)
+        }
+    }
+
+    /// A challenge from one account to another, as an overview lists it.
+    private func directChallenge(_ id: Int, from challenger: Int, to challenged: Int) -> [String: Any] {
+        func user(_ id: Int) -> [String: Any] { ["id": id, "username": "player-\(id)"] }
+        return [
+            "id": id, "challenger": user(challenger), "challenged": user(challenged), "challenger_color": "black",
+            "game": [
+                "id": id + 1_000, "width": 9, "height": 9, "ranked": false, "handicap": 0, "disable_analysis": false,
+                "name": "Challenge \(id)", "rules": "japanese",
+                "time_control_parameters": #"{"system":"fischer","time_control":"fischer","speed":"correspondence","pause_on_weekends":true,"time_increment":86400,"initial_time":259200,"max_time":604800}"#,
+            ] as [String: Any],
+        ]
+    }
+
+    /// Fills the stores that the app shares with its extensions: `listed` is
+    /// in the stored overview, and a notification saved `saved`.
+    private func storeGames(
+        listed: Int, saved: Int, for service: OGSService, modifying: (inout [String: Any]) -> Void = { _ in }
+    ) throws {
+        func gameJSON(_ gameID: Int) throws -> [String: Any] {
+            let detail = try makeFinishedGameDetail(gameID: gameID, modifyingGameData: modifying)
+            return try XCTUnwrap(detail.rawData["gamedata"] as? [String: Any])
+        }
+        service.preferences[.latestOGSOverview] = try JSONSerialization.data(
+            withJSONObject: ["active_games": [["json": gameJSON(listed)]]]
+        )
+        service.preferences[.cachedOGSGames] = [saved: try JSONSerialization.data(withJSONObject: gameJSON(saved))]
+    }
+
+    /// Signing out loads each game page whose game has not come once more, and
+    /// so does another account. That must not fill one with a copy that the
+    /// earlier account left: its overview's, or one that a notification saved.
+    func testNoPageTakesAnEarlierAccountsStoredCopy() throws {
+        let (listed, saved) = (845_004, 845_005)
+        let player = try makeFinishedGameDetail(gameID: listed).ogsGame.players.white.id
+        let service = makeService(
+            environment: .production,
+            httpClient: makeHTTPClient(responseUsername: "signed-out-copies"),
+            label: "signed-out-copies"
+        )
+        try signInForPrivateMessageTest(service, userID: player)
+        let navigation = NavigationService(), loads = ControlledGameLoads()
+        navigation.attach(service)
+        navigation.gameLoader = GameLoader(atHand: GameLoader.service(service).atHand, fetch: loads.loader.fetch)
+        let stack = navigation.stack(for: .home)
+        for gameID in [listed, saved] {
+            stack.openGame(gameID: gameID, using: navigation)
+            loads.fail(gameID)
+        }
+        // The copies came after the pages had failed.
+        try storeGames(listed: listed, saved: saved, for: service)
+        for gameID in [listed, saved] { XCTAssertNotNil(service.gameAtHand(gameID: gameID)) }
+
+        // Somebody else signs in in another window, and this one follows.
+        // `user` is still the earlier account as its pages load again.
+        try signInForPrivateMessageTest(makeWindow(beside: service), userID: player + 1)
+        drainMainQueue()
+        XCTAssertEqual(service.user?.id, player + 1)
+        for gameID in [listed, saved] {
+            XCTAssertEqual(stack.pages[.game(gameID)]?.isLoading, true, "The page asks OGS for the new account")
+            XCTAssertEqual(loads.loads(of: gameID), 2)
+            loads.fail(gameID)
+        }
+
+        service.logout()
+        XCTAssertNil(service.preferences[.latestOGSOverview])
+        XCTAssertEqual(service.preferences[.cachedOGSGames], [:])
+        for gameID in [listed, saved] {
+            XCTAssertNil(service.gameAtHand(gameID: gameID))
+            XCTAssertEqual(stack.pages[.game(gameID)]?.isLoading, true, "The page asks OGS again, now signed out")
+            XCTAssertEqual(loads.loads(of: gameID), 3)
+        }
     }
 
     func testCachedOverviewGameRejectsMalformedOrNonpositiveRequests() {
@@ -2931,6 +3466,153 @@ final class OGSServiceIsolationTests: XCTestCase {
         StubURLProtocol.lock.unlock()
 
         return detail.ogsGame
+    }
+
+    /// An overview can answer after the account that asked for it has gone,
+    /// signed out in this window or in another. It lists that account's games,
+    /// so nothing of it is shown or stored. A refusal signs out the account
+    /// that asked, and nobody who has signed in since.
+    func testAnOverviewThatAnEarlierAccountAskedForChangesNothing() throws {
+        let gameID = 845_013
+        let earlier = try makeFinishedGameDetail(gameID: gameID).ogsGame.players.white.id
+        let overview = try JSONSerialization.data(
+            withJSONObject: ["active_games": [overviewEntryInPlay(gameID: gameID)]]
+        )
+        let service = makeService(
+            environment: .production,
+            httpClient: makeHTTPClient(responseUsername: "late-overview"),
+            label: "late-overview"
+        )
+        let changes: [(name: String, statusCode: Int, change: () throws -> Void, account: Int?)] = [
+            ("Signed out", 200, { service.logout() }, nil),
+            ("Another account", 200, {
+                service.logout()
+                try self.signInForPrivateMessageTest(service, userID: 555)
+            }, 555),
+            ("A refusal", 403, {}, nil),
+            ("A refusal, signed out and in again", 403, {
+                service.logout()
+                try self.signInForPrivateMessageTest(service, userID: earlier)
+            }, earlier),
+            ("Signed out in another window", 200, { try self.makeWindow(beside: service).logout() }, nil),
+            ("A refusal, while somebody signs in in another window", 403, {
+                try self.makeWindow(beside: service).logout()
+                service.preferences[.ogsSessionId] = "signing-in"
+            }, nil),
+        ]
+        for (name, statusCode, change, account) in changes {
+            try signInForPrivateMessageTest(service, userID: earlier)
+            let held = holdAccountAnswer(overview, statusCode: statusCode, to: "late-overview")
+            let answered = expectation(description: "\(name): the answer comes")
+            service.loadOverview { answered.fulfill() }
+            wait(for: [held.asked], timeout: 60)
+            try change()
+            held.gate.signal()
+            wait(for: [answered], timeout: 60)
+
+            XCTAssertEqual(service.user?.id, account, name)
+            XCTAssertTrue(service.activeGames.isEmpty, name)
+            XCTAssertNil(service.preferences[.latestOGSOverview], name)
+            XCTAssertNil(service.gameAtHand(gameID: gameID), name)
+            XCTAssertFalse(service.isLoadingOverview, name)
+        }
+        XCTAssertEqual(service.preferences[.ogsSessionId], "signing-in", "The late refusal signs nobody out")
+
+        try signInForPrivateMessageTest(service, userID: earlier)
+        let held = holdAccountAnswer(overview, to: "late-overview")
+        held.gate.signal()
+        let answered = expectation(description: "The answer comes")
+        service.loadOverview { answered.fulfill() }
+        wait(for: [held.asked, answered], timeout: 60)
+        XCTAssertEqual(service.appliedOverviewCount, 1, "None of those before it counted")
+        XCTAssertNotNil(service.activeGames[gameID], "The account is still the one that asked")
+        XCTAssertNotNil(service.preferences[.latestOGSOverview])
+    }
+
+    /// The app asks OGS for its sign-in again as it comes to the front. An
+    /// answer that comes after a sign-out, in this window or in another, must
+    /// not sign that account in again. A guest who has just signed in on OGS's
+    /// page asks for the first time, and so does one who has only a session: OGS
+    /// gives it as a sign-in with another service begins.
+    func testASignInThatAnswersAfterASignOutIsNotStored() throws {
+        let service = makeService(
+            environment: .production,
+            httpClient: makeHTTPClient(responseUsername: "late-sign-in"),
+            label: "late-sign-in"
+        )
+        let cases: [(name: String, isSignedIn: Bool, isGuests: Bool, change: (() throws -> Void)?, stored: String?)] = [
+            ("A guest who has only a session", false, true, nil, nil),
+            ("A guest signs in", false, false, nil, "answered"),
+            ("Still signed in", true, false, nil, "answered"),
+            ("Signed out", true, false, { service.logout() }, nil),
+            ("Signed out and in again", true, false, {
+                service.logout()
+                try self.signInForPrivateMessageTest(service, userID: 101)
+            }, "test-jwt-101"),
+            ("Signed out in another window", true, false, { try self.makeWindow(beside: service).logout() }, nil),
+        ]
+        for (name, isSignedIn, isGuests, change, stored) in cases {
+            if isSignedIn { try signInForPrivateMessageTest(service, userID: 101) }
+            let held = holdAccountAnswer(try JSONSerialization.data(withJSONObject: [
+                "csrf_token": "csrf", "user_jwt": "answered",
+                "user": ["username": "player-101", "id": 101, "anonymous": isGuests],
+            ]), to: "late-sign-in")
+            if change == nil { held.gate.signal() }
+            let answered = expectation(description: "\(name): the answer comes")
+            let request = service.fetchUIConfig().sink { _ in answered.fulfill() } receiveValue: { _ in }
+            defer { request.cancel() }
+            wait(for: [held.asked], timeout: 60)
+            if let change {
+                try change()
+                held.gate.signal()
+            }
+            wait(for: [answered], timeout: 60)
+            XCTAssertEqual(service.preferences[.ogsUIConfig]?.userJwt, stored, name)
+        }
+    }
+
+    /// The app's next window, signed in as `service` is.
+    private func makeWindow(beside service: OGSService) throws -> OGSService {
+        let window = makeService(
+            environment: .production,
+            httpClient: makeHTTPClient(responseUsername: "next-window"),
+            sharing: service, label: "next-window"
+        )
+        try signInForPrivateMessageTest(window, userID: XCTUnwrap(service.user).id)
+        return window
+    }
+
+    /// Holds OGS's answer to what the account asks for by the client
+    /// `username` until `gate` is signalled.
+    private func holdAccountAnswer(
+        _ body: Data, statusCode: Int = 200, to username: String
+    ) -> (asked: XCTestExpectation, gate: DispatchSemaphore) {
+        let asked = expectation(description: "The account asks OGS"), gate = DispatchSemaphore(value: 0)
+        StubURLProtocol.lock.withLock {
+            StubURLProtocol.accountUsername = username
+            StubURLProtocol.accountBody = body
+            StubURLProtocol.accountStatusCode = statusCode
+            StubURLProtocol.accountGate = gate
+            StubURLProtocol.accountStarted = { asked.fulfill() }
+        }
+        return (asked, gate)
+    }
+
+    /// The fixture's game as OGS's overview lists it, a few moves before its
+    /// end.
+    private func overviewEntryInPlay(
+        gameID: Int, modifying: (inout [String: Any]) -> Void = { _ in }
+    ) throws -> [String: Any] {
+        let detail = try makeFinishedGameDetail(gameID: gameID) {
+            $0["phase"] = "play"
+            for key in ["outcome", "winner", "end_time"] { $0[key] = nil }
+            $0["moves"] = ($0["moves"] as? [Any])?.dropLast(3).map { $0 }
+            modifying(&$0)
+        }
+        let json = try XCTUnwrap(detail.rawData["gamedata"] as? [String: Any])
+        var entry = try XCTUnwrap(json["players"] as? [String: Any])
+        entry.merge(["id": gameID, "width": 9, "height": 9, "json": json]) { $1 }
+        return entry
     }
 
     private func makeFinishedGameDetail(
@@ -3060,28 +3742,12 @@ final class OGSServiceIsolationTests: XCTestCase {
         isSuperuser: Bool? = nil, uiClass: String? = nil, isModerator: Bool? = nil,
         label: String = "superchat-window", currentTime clock: @escaping () -> TimeInterval = { 1_000 }
     ) throws -> (OGSService, StubWebsocket) {
-        let environment = OGSEnvironment(rootURL: URL(string: "https://ogs.test")!)
-        let httpClient = makeHTTPClient(responseUsername: label)
         let socket = StubWebsocket()
-        let service: OGSService
-        if let other {
-            service = OGSService(
-                environment: environment,
-                httpClient: httpClient,
-                preferences: other.preferences,
-                ogsWebsocket: socket,
-                connectsAutomatically: false,
-                usesSurroundOverviewService: false,
-                enablesAppSideEffects: false,
-                startsTimers: false,
-                installsObservers: false,
-                currentTime: clock
-            )
-        } else {
-            service = makeService(
-                environment: environment, httpClient: httpClient, socket: socket, label: label, currentTime: clock
-            )
-        }
+        let service = makeService(
+            environment: OGSEnvironment(rootURL: URL(string: "https://ogs.test")!),
+            httpClient: makeHTTPClient(responseUsername: label),
+            socket: socket, sharing: other, label: label, currentTime: clock
+        )
         if let userID {
             try signInForPrivateMessageTest(
                 service, userID: userID, isSuperuser: isSuperuser, uiClass: uiClass, isModerator: isModerator
@@ -3112,13 +3778,17 @@ final class OGSServiceIsolationTests: XCTestCase {
     private func drainMainQueue() {
         let drained = expectation(description: "the main queue ran its earlier work")
         DispatchQueue.main.async { drained.fulfill() }
-        wait(for: [drained], timeout: 1)
+        // A hosted simulator can stand still for a while.
+        wait(for: [drained], timeout: 60)
     }
 
+    /// A service with preferences of its own. One made `sharing` another's is
+    /// the app's next window: the two share the stored sign-in.
     private func makeService(
         environment: OGSEnvironment,
         httpClient: AlamofireOGSHTTPClient,
         socket: OGSWebsocketProtocol = StubWebsocket(),
+        sharing other: OGSService? = nil,
         label: String,
         currentTime: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 }
     ) -> OGSService {
@@ -3127,7 +3797,7 @@ final class OGSServiceIsolationTests: XCTestCase {
         return OGSService(
             environment: environment,
             httpClient: httpClient,
-            preferences: UserDefaults(suiteName: suite)!,
+            preferences: other?.preferences ?? UserDefaults(suiteName: suite)!,
             ogsWebsocket: socket,
             connectsAutomatically: false,
             usesSurroundOverviewService: false,

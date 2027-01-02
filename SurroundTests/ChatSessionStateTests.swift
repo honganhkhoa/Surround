@@ -566,6 +566,31 @@ final class ChatSessionStateTests: XCTestCase {
         XCTAssertFalse(session.wantsInputFocus, "No page is left to take the keyboard.")
     }
 
+    /// The place in the chat is the reader's in the sheet, until the sheet's
+    /// page goes. Then the list under it learns that it has the reader again.
+    /// A page that is alone has the reader, before it says that it shows too.
+    func testTheReadersPlaceIsWithThePageThatHasTheChat() {
+        let session = ChatSessionState(), under = UUID(), sheet = UUID()
+        XCTAssertFalse(session.isWithAnotherPage(than: nil), "A preview's list")
+        XCTAssertFalse(session.isWithAnotherPage(than: under), "Its list appears before it says that it shows.")
+        session.setGamePresentationActive(true, on: under)
+        XCTAssertFalse(session.isWithAnotherPage(than: under))
+
+        session.setGamePresentationActive(true, on: sheet, isPresented: true)
+        XCTAssertTrue(session.isWithAnotherPage(than: under))
+        XCTAssertFalse(session.isWithAnotherPage(than: sheet))
+
+        var changes = 0
+        let changing = session.objectWillChange.sink { changes += 1 }
+        session.gamePresentationDisappeared(from: sheet)
+        XCTAssertFalse(session.isWithAnotherPage(than: under))
+        XCTAssertGreaterThan(changes, 0, "The list under the sheet is drawn again.")
+        changing.cancel()
+
+        session.gamePresentationDisappeared(from: under)
+        XCTAssertFalse(session.isWithAnotherPage(than: under), "A page that covers the game has no place in its chat.")
+    }
+
     /// A variation that is shared asks for the keyboard once, also while
     /// another one waits on another page of the game: each page draws its
     /// field anew as it gets the chat back, and asks again.

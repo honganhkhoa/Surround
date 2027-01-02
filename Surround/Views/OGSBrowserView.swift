@@ -19,8 +19,11 @@ struct OGSBrowserView: View {
     var initialURL: URL
     @State var url: URL?
     var showsURLBar = false
+    /// For the sign-in and register pages, which are pushed: they close once
+    /// the app is signed in, there or elsewhere. The Web version is a tab's
+    /// first page, where `dismiss` can close an iPad's window.
+    var closesOnSignIn = false
     @State var showsUnsupportedGoogleLogin = false
-    @State var requestedURL: URL? = nil
     @State var hasError = false
 
     private var resolvedTitle: String {
@@ -45,7 +48,7 @@ struct OGSBrowserView: View {
                     .padding(.horizontal, 5)
                     .padding(.vertical, 5)
             }
-            OGSBrowserWebView(isLoading: $isLoading, isLoggingIn: $isLoggingIn, title: $title, webView: $webView, initialURL: initialURL, url: $url, showsUnsupportedGoogleLogin: $showsUnsupportedGoogleLogin, requestedURL: requestedURL)
+            OGSBrowserWebView(isLoading: $isLoading, isLoggingIn: $isLoggingIn, title: $title, webView: $webView, initialURL: initialURL, url: $url, showsUnsupportedGoogleLogin: $showsUnsupportedGoogleLogin, closesOnSignIn: closesOnSignIn)
                 .opacity(isLoggingIn ? 0 : 1)
         }
 //        .navigationBarTitleDisplayMode(.inline)   // Using a different mode than other root views leads to a strange crash on iPad, related to switching sidebar away from NavigationLink
@@ -58,11 +61,6 @@ struct OGSBrowserView: View {
         .navigationTitle(resolvedTitle)
         .appNavigationDestination(isPresented: $showsUnsupportedGoogleLogin) {
             UnsupportedGoogleLoginView()
-        }
-        .onChange(of: url, initial: true) { _, newURL in
-            if newURL?.absoluteString.hasPrefix("\(OGSService.ogsRoot)/login-error") ?? false {
-                requestedURL = initialURL
-            }
         }
     }
 }
@@ -91,6 +89,7 @@ struct UnsupportedGoogleLoginView: View {
 struct OGSBrowserWebView: UIViewRepresentable {
     typealias UIViewType = WKWebView
     @EnvironmentObject var ogs: OGSService
+    @EnvironmentObject var nav: NavigationService
     @Environment(\.dismiss) var dismiss
 
     @Binding var isLoading: Bool
@@ -100,8 +99,7 @@ struct OGSBrowserWebView: UIViewRepresentable {
     var initialURL: URL
     @Binding var url: URL?
     @Binding var showsUnsupportedGoogleLogin: Bool
-    var requestedURL: URL?
-    @State var previousRequestedURL: URL? = nil
+    let closesOnSignIn: Bool
 
     func makeCoordinator() -> Coordinator {
         return Coordinator(self)
@@ -111,6 +109,7 @@ struct OGSBrowserWebView: UIViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = WKWebsiteDataStore.nonPersistent()
 
+        context.coordinator.hasSession = ogs.isLoggedIn
         if ogs.isLoggedIn {
             let script = WKUserScript(
                 source: """
@@ -138,6 +137,14 @@ if (localStorage.getItem('ogs.config.user')==null) {
             DispatchQueue.main.async {
                 isLoggingIn = true
             }
+        }
+
+        // Not by `onChange` in `OGSBrowserView`: it pushes a page itself, and
+        // its body would run each time the app's data changes (`PushedPage`).
+        if closesOnSignIn, !ogs.isLoggedIn {
+            context.coordinator.signInCancellable = ogs.$isLoggedIn
+                .first { $0 }
+                .sink { [dismiss] _ in dismiss() }
         }
 
         let webView = WKWebView(frame: CGRect.zero, configuration: configuration)
@@ -189,6 +196,7 @@ if (localStorage.getItem('ogs.config.user')==null) {
                 request.url = URL(string: OGSService.ogsRoot)
             }
         }
+        context.coordinator.initialRequest = request
                         
         if context.coordinator.cookiesToSet.count == 0 {
             context.coordinator.initialRequestLoaded = true
@@ -225,24 +233,32 @@ if (localStorage.getItem('ogs.config.user')==null) {
         }
     }
     
-    func updateUIView(_ uiView: WKWebView, context: Context) {
-        if requestedURL?.absoluteString != previousRequestedURL?.absoluteString {
-            DispatchQueue.main.async {
-                previousRequestedURL = requestedURL
-                if let url = requestedURL {
-                    webView?.load(URLRequest(url: url))
-                }
-            }
-        }
-    }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
     
+    /// The page goes for good, as the tab's does with its account. A signed-in
+    /// page's web view holds the coordinator as its script's handler, and the
+    /// coordinator holds the web view, which would stay signed in unseen.
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        // Nothing waits any longer for its cookies, or for a sign-in.
+        coordinator.initialRequestLoaded = true
+        coordinator.signInCancellable = nil
+        uiView.stopLoading()
+        uiView.navigationDelegate = nil
+        uiView.configuration.userContentController.removeAllScriptMessageHandlers()
+    }
+
     class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var parent: OGSBrowserWebView
         var loginCancellable: AnyCancellable?
+        var signInCancellable: AnyCancellable?
         var loadingObservation: NSKeyValueObservation?
         var titleObservation: NSKeyValueObservation?
         var urlObservation: NSKeyValueObservation?
         var cookiesToSet: [HTTPCookie] = []
+        /// Whether the page has an account's session: the app's, or that of a
+        /// sign-in here. It outlasts the app's sign-out.
+        var hasSession = false
+        var initialRequest: URLRequest?
         var initialRequestLoaded = false
         var loginAttemptCount = 0
         
@@ -265,8 +281,8 @@ if (localStorage.getItem('ogs.config.user')==null) {
         }
         
         func loginUsingWebviewCredentialsIfNecessary(_ webView: WKWebView) {
-            let ogs = parent.ogs
-            guard !ogs.isLoggedIn else {
+            let ogs = parent.ogs, nav = parent.nav
+            guard !ogs.isLoggedIn, !hasSession else {
                 return
             }
 
@@ -274,14 +290,18 @@ if (localStorage.getItem('ogs.config.user')==null) {
             cookieStore.getAllCookies { cookies in
                 for cookie in cookies {
                     if ogs.isOGSDomain(cookie: cookie) && cookie.name == "sessionid" {
+                        nav.webPageSignsIn = !self.parent.closesOnSignIn
                         self.loginCancellable = ogs.thirdPartyLogin(cookieStore: cookieStore)
                             .sink(receiveCompletion: { completion in
+                                nav.webPageSignsIn = false
                                 if case .failure(let error) = completion {
                                     print(error)
                                 }
                             }, receiveValue: { _ in
+                                // A guest has a session too, once they have
+                                // begun to sign in with another service.
+                                self.hasSession = ogs.isLoggedIn
                                 ogs.loadOverview()
-                                self.parent.dismiss()
                             })
                     }
                 }
@@ -303,6 +323,11 @@ if (localStorage.getItem('ogs.config.user')==null) {
             if let url = url, url.host == "accounts.google.com" {
                 decisionHandler(.cancel)
                 parent.showsUnsupportedGoogleLogin = true
+            } else if let url = url, url.absoluteString.hasPrefix("\(OGSService.ogsRoot)/login-error"),
+                      let initialRequest {
+                // A sign-in with another service failed: back to the first page.
+                decisionHandler(.cancel)
+                webView.load(initialRequest)
             } else {
                 decisionHandler(.allow)
             }

@@ -1267,6 +1267,9 @@ struct GameDetailView: View {
             closeGameControlPopover()
             variationShareDraft = nil
             selectedChatChannel = .main
+            // The service let go of every game for the new account, and only
+            // asks for those that somebody wants.
+            updateDetailOfCurrentGameIfNecessary()
         }
         .onReceive(ogs.$sortedActiveCorrespondenceGames) { _ in
             DispatchQueue.main.async {
@@ -1358,10 +1361,11 @@ private struct GameDetailNotificationRegistration: ViewModifier {
     @EnvironmentObject private var nav: NavigationService
     // Whether the user plays this game follows the signed-in account.
     @EnvironmentObject private var ogs: OGSService
+    @Environment(\.owningTabRoot) private var owningTabRoot
     @StateObject private var lifetime = ViewLifetime()
 
     private var context: GameDetailNotificationContext {
-        GameDetailNotificationContext(showing: game)
+        GameDetailNotificationContext(showing: game, in: owningTabRoot)
     }
 
     func body(content: Content) -> some View {
@@ -1478,11 +1482,7 @@ private struct GameDetailWindowGeometryReader: UIViewControllerRepresentable {
         /// view it hosts. Its other regions are kept, and Game Detail hosted
         /// any other way is left alone.
         private func removeHostKeyboardRegion() {
-            var ancestor = parent
-            while let controller = ancestor, !(controller is any SafeAreaRegionsHost) {
-                ancestor = controller.parent
-            }
-            guard let host = ancestor as? any SafeAreaRegionsHost,
+            guard let host = enclosingSwiftUIHost,
                   host.parent is UINavigationController,
                   host.safeAreaRegions.contains(.keyboard) else { return }
             host.safeAreaRegions.remove(.keyboard)
@@ -1549,11 +1549,22 @@ private struct GameDetailWindowGeometryReader: UIViewControllerRepresentable {
 /// A UIHostingController, whatever view it hosts: SwiftUI hosts each level of
 /// a navigation stack in a private subclass.
 @MainActor
-private protocol SafeAreaRegionsHost: UIViewController {
+protocol SafeAreaRegionsHost: UIViewController {
     var safeAreaRegions: SafeAreaRegions { get set }
 }
 
 extension UIHostingController: SafeAreaRegionsHost {}
+
+extension UIViewController {
+    /// The closest SwiftUI host above this controller.
+    var enclosingSwiftUIHost: (any SafeAreaRegionsHost)? {
+        var ancestor = parent
+        while let controller = ancestor, !(controller is any SafeAreaRegionsHost) {
+            ancestor = controller.parent
+        }
+        return ancestor as? any SafeAreaRegionsHost
+    }
+}
 #endif
 
 private struct CompactGameModesInToolbarKey: EnvironmentKey {
@@ -1575,7 +1586,6 @@ private struct GameToolbarLayout: ViewModifier {
     private var gameThemeID = SurroundTheme.standard.rawValue
     @EnvironmentObject private var ogs: OGSService
     @EnvironmentObject private var nav: NavigationService
-    @Environment(\.iPadTabContext) private var iPadTabContext
     @Environment(\.isVerticalToolbar) private var isVerticalToolbar
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.dismiss) private var dismiss
@@ -1934,26 +1944,6 @@ private struct GameToolbarLayout: ViewModifier {
         return .none
     }
 
-    /// The game hides iPad's tab bar, which holds the sidebar toggle before
-    /// iPadOS 27; iPadOS 27 adds its own to the navigation bar instead.
-    private var showsIPadSidebarButton: Bool {
-        guard !zenMode, iPadTabContext?.sidebarAvailable == true else { return false }
-        if #available(iOS 27.0, *) { return false }
-        return true
-    }
-
-    @ToolbarContentBuilder private var iPadSidebarItems: some ToolbarContent {
-        if showsIPadSidebarButton, let iPadTabContext {
-            ToolbarItem(placement: .topBarLeading) {
-                Button { gameControl.toolbarAction { iPadTabContext.toggleSidebar() } } label: {
-                    Label("Toggle sidebar", systemImage: "sidebar.left")
-                        .modifier(GameToolbarMinimumTouchTarget())
-                }
-                .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameSidebarToggle)
-            }
-        }
-    }
-
     @ToolbarContentBuilder private var principalItems: some ToolbarContent {
         // Independent conditions (one is true at most): Xcode 26.2 cannot
         // type-check nested conditions inside an else-if chain here.
@@ -2267,7 +2257,7 @@ private struct GameToolbarLayout: ViewModifier {
                     controlItems(control.slot)
                 }
             }
-            .toolbar { iPadSidebarItems }
+            .iPadSidebarToggle(isShown: !zenMode, tap: gameControl.toolbarAction)
             .overlay {
                 GameControlPopoverPresenter(
                     placement: control.slot.placement, form: control.form, anchors: gameControlAnchors,

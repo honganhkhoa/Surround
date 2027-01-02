@@ -433,9 +433,8 @@ final class OGSBlockedPlayersTests: XCTestCase {
 
     /// Two windows share the stored sign-in, and each has its own service.
     /// One window's read for the first account is still out when the other
-    /// signs in as another account. The first window then takes the stored
-    /// sign-in as `fetchUIConfig` gives it, which it does not see as an
-    /// account change of its own.
+    /// signs in as another account. The first window follows, and that read's
+    /// answer counts for neither account.
     func testAnotherWindowsAccountChangeDropsThisWindowsEarlierRead() throws {
         let preferences = makePreferences()
         let other = makeService(preferences: preferences, socket: FakeWebsocket())
@@ -448,40 +447,15 @@ final class OGSBlockedPlayersTests: XCTestCase {
         socket.deliverBlocksChanged()
         waitUntil("the window's read was sent") { BlocksURLProtocol.heldCount == 1 }
 
+        BlocksURLProtocol.answer(.status(500))
         try signIn(other, as: otherAccountID)
-        XCTAssertEqual(window.user?.id, viewerID, "The window keeps its account until it reads the sign-in again.")
-        try restoreSignIn(window, as: otherAccountID)
+        waitUntil("the window follows") { window.user?.id == self.otherAccountID }
 
         BlocksURLProtocol.releaseHeld(with: blocks(chat: [ignoredID]))
         settle()
-        XCTAssertNil(preferences[.blockedPlayersByOGSAccountID]?[otherAccountID],
-                     "The first account's list must not be stored as the second's.")
+        XCTAssertEqual(preferences[.blockedPlayersByOGSAccountID] ?? [:], [:],
+                       "The first account's list must not be stored, least of all as the second's.")
         XCTAssertTrue(window.chatBlockedPlayerIDs.isEmpty, "The first account's list must not block for the second.")
-        withExtendedLifetime(other) {}
-    }
-
-    /// The order the app runs when a window comes back after another one
-    /// changed the account: it starts a read while it still has the old
-    /// account, with the new account's cookies, then takes the stored
-    /// sign-in. That answer is the new account's, and is kept.
-    func testAReadSentAfterAnotherWindowChangedTheAccountIsKept() throws {
-        let preferences = makePreferences()
-        let other = makeService(preferences: preferences, socket: FakeWebsocket())
-        try signIn(other, as: viewerID)
-        let socket = FakeWebsocket()
-        let window = makeService(preferences: preferences, socket: socket)
-        try restoreSignIn(window, as: viewerID)
-        try signIn(other, as: otherAccountID)
-        XCTAssertEqual(window.user?.id, viewerID)
-
-        BlocksURLProtocol.answer(.hold)
-        socket.deliverBlocksChanged()
-        waitUntil("the window's read was sent") { BlocksURLProtocol.heldCount == 1 }
-        try restoreSignIn(window, as: otherAccountID)
-        BlocksURLProtocol.releaseHeld(with: blocks(chat: [strangerID]))
-        waitUntil("the second account's list") { window.chatBlockedPlayerIDs == [self.strangerID] }
-        XCTAssertEqual(preferences[.blockedPlayersByOGSAccountID]?[otherAccountID],
-                       [OGSBlockedPlayer(playerID: strangerID, blockChat: true)])
         withExtendedLifetime(other) {}
     }
 
@@ -961,7 +935,7 @@ final class OGSBlockedPlayersTests: XCTestCase {
         XCTAssertEqual(Set(service.eligibleOpenChallengeById.keys), [51, 52])
     }
 
-    func testSwitchingAccountsRechecksAlreadyListedOpenChallenges() throws {
+    func testAnotherWindowsAccountChangeListsOpenChallengesAnew() throws {
         let preferences = makePreferences()
         let other = makeService(preferences: preferences, socket: FakeWebsocket())
         try signIn(other, as: viewerID)
@@ -978,10 +952,18 @@ final class OGSBlockedPlayersTests: XCTestCase {
         ])
         XCTAssertEqual(Set(window.eligibleOpenChallengeById.keys), [52])
 
+        // The window follows. The first account's challenges go with it, and
+        // OGS lists them again for the second one.
+        BlocksURLProtocol.answer(.body(blocks(games: [strangerID])))
         try signIn(other, as: otherAccountID)
-        waitUntil("the first window releases the old block") { window.eligibleOpenChallengeById[51] != nil }
-        try restoreSignIn(window, as: otherAccountID)
-        XCTAssertEqual(Set(window.eligibleOpenChallengeById.keys), [52, 53])
+        waitUntil("the second account's block") { window.blockedPlayersByID[self.strangerID]?.blockGames == true }
+        XCTAssertTrue(window.eligibleOpenChallengeById.isEmpty)
+        socket.deliver("seekgraph/global", [
+            seekGraphChallenge(51, challengerID: otherAccountID),
+            seekGraphChallenge(52, challengerID: strangerID),
+            seekGraphChallenge(53, challengerID: viewerID),
+        ])
+        XCTAssertEqual(Set(window.eligibleOpenChallengeById.keys), [53])
     }
 
     func testAFixtureServicesOpenChallengesAreFilteredAndDirectChallengesAreNot() throws {
@@ -1005,88 +987,36 @@ final class OGSBlockedPlayersTests: XCTestCase {
     // MARK: A second window, another account
 
     /// Another window signs in with a second account, which blocks the
-    /// first. This window still shows the first account when its read of the
-    /// list (sent on its return, with the second account's cookies) is
-    /// answered. The list is the second account's, whole, once the window
-    /// has read the sign-in again: the first account was dropped from it as
-    /// a block of itself.
-    func testAListReadBeforeTheWindowCaughtUpIsTheAccountsThatAskedForIt() throws {
+    /// first. This window follows, and reads that account's list, whole.
+    func testAWindowThatFollowsAnotherReadsTheNewAccountsList() throws {
         let preferences = makePreferences()
         let other = makeService(preferences: preferences, socket: FakeWebsocket())
         try signIn(other, as: viewerID)
         let window = makeService(preferences: preferences, socket: FakeWebsocket())
         try restoreSignIn(window, as: viewerID)
-        BlocksURLProtocol.answer(.hold)
+        BlocksURLProtocol.answer(.body(blocks(chat: [viewerID, strangerID])))
         try signIn(other, as: otherAccountID)
-        settle()
-        XCTAssertEqual(window.user?.id, viewerID, "The window keeps its account until it reads the sign-in again.")
-
-        window.loadOverview()
-        waitUntil("the window's read was sent") { BlocksURLProtocol.heldCount >= 1 }
-        BlocksURLProtocol.releaseHeld(with: blocks(chat: [viewerID, strangerID]))
         waitUntil("the list") { !window.chatBlockedPlayerIDs.isEmpty }
-        XCTAssertEqual(window.chatBlockedPlayerIDs, [strangerID],
-                       "Until the window catches up it hides nothing of the account it still shows.")
+        XCTAssertEqual(window.user?.id, otherAccountID)
+        XCTAssertEqual(window.chatBlockedPlayerIDs, [viewerID, strangerID],
+                       "The second account's block of the first must not be dropped as a block of itself.")
         XCTAssertEqual(preferences[.blockedPlayersByOGSAccountID]?[otherAccountID]?.map(\.playerID),
                        [viewerID, strangerID], "Stored under the account that asked for it.")
         XCTAssertNil(preferences[.blockedPlayersByOGSAccountID]?[viewerID])
-        try restoreSignIn(window, as: otherAccountID)
-
-        XCTAssertEqual(window.chatBlockedPlayerIDs, [viewerID, strangerID],
-                       "The second account's block of the first must not be dropped as a block of itself.")
         withExtendedLifetime(other) {}
     }
 
-    /// The same read answered after the window has read the sign-in again.
-    func testAListReadAnsweredAfterTheWindowCaughtUpIsWhole() throws {
-        let preferences = makePreferences()
-        let other = makeService(preferences: preferences, socket: FakeWebsocket())
-        try signIn(other, as: viewerID)
-        let window = makeService(preferences: preferences, socket: FakeWebsocket())
-        try restoreSignIn(window, as: viewerID)
-        BlocksURLProtocol.answer(.hold)
-        try signIn(other, as: otherAccountID)
-        settle()
-
-        window.loadOverview()
-        waitUntil("the window's read was sent") { BlocksURLProtocol.heldCount >= 1 }
-        try restoreSignIn(window, as: otherAccountID)
-        BlocksURLProtocol.releaseHeld(with: blocks(chat: [viewerID, strangerID]))
-        waitUntil("the list") { !window.chatBlockedPlayerIDs.isEmpty }
-        XCTAssertEqual(window.chatBlockedPlayerIDs, [viewerID, strangerID])
-        withExtendedLifetime(other) {}
-    }
-
-    /// A read the window sent for the first account, answered after another
-    /// window signed in with a second: the first account's list is not
-    /// applied, nor stored under either account.
-    func testAListReadForTheEarlierAccountIsNotApplied() throws {
-        let preferences = makePreferences()
-        let other = makeService(preferences: preferences, socket: FakeWebsocket())
-        try signIn(other, as: viewerID)
-        let window = makeService(preferences: preferences, socket: FakeWebsocket())
-        try restoreSignIn(window, as: viewerID)
-        BlocksURLProtocol.answer(.hold)
-        window.loadOverview()
-        waitUntil("the window's read was sent") { BlocksURLProtocol.heldCount >= 1 }
-        try signIn(other, as: otherAccountID)
-        settle()
-
-        BlocksURLProtocol.releaseHeld(with: blocks(chat: [ignoredID]))
-        settle()
-        XCTAssertTrue(window.chatBlockedPlayerIDs.isEmpty)
-        XCTAssertNil(preferences[.blockedPlayersByOGSAccountID]?[viewerID])
-        XCTAssertNil(preferences[.blockedPlayersByOGSAccountID]?[otherAccountID])
-        withExtendedLifetime(other) {}
-    }
-
-    /// Another window signs in with a second account. This window drops the
-    /// first account's list when it hears of it, and takes the list the
-    /// other window stored for the second account when it catches up.
-    func testAWindowWhoseAccountAnotherWindowChangedDropsTheEarlierAccountsList() throws {
+    /// Another window signs in with a second account, whose list is stored.
+    /// This window follows: that list takes the place of the first account's,
+    /// until its own read is answered.
+    func testAWindowWhoseAccountAnotherWindowChangedTakesTheStoredList() throws {
         let preferences = makePreferences()
         let otherSocket = FakeWebsocket()
         let other = makeService(preferences: preferences, socket: otherSocket)
+        try signIn(other, as: otherAccountID)
+        BlocksURLProtocol.answer(.body(blocks(chat: [strangerID])))
+        otherSocket.authenticate()
+        waitUntil("the second account's list") { other.chatBlockedPlayerIDs == [self.strangerID] }
         try signIn(other, as: viewerID)
         BlocksURLProtocol.answer(.body(blocks(chat: [ignoredID])))
         otherSocket.authenticate()
@@ -1095,21 +1025,9 @@ final class OGSBlockedPlayersTests: XCTestCase {
         try restoreSignIn(window, as: viewerID)
         XCTAssertEqual(window.chatBlockedPlayerIDs, [ignoredID], "The window starts with the stored list.")
 
-        try signIn(other, as: otherAccountID)
-        BlocksURLProtocol.answer(.body(blocks(chat: [strangerID])))
-        otherSocket.authenticate()
-        waitUntil("the second account's list") { other.chatBlockedPlayerIDs == [self.strangerID] }
-        XCTAssertEqual(preferences[.blockedPlayersByOGSAccountID]?[otherAccountID],
-                       [OGSBlockedPlayer(playerID: strangerID, blockChat: true)])
-        settle()
-        XCTAssertFalse(window.chatBlockedPlayerIDs.contains(ignoredID),
-                       "The first account's list must not hide for the second.")
-
-        // The window comes back, and its own read is not answered yet.
         BlocksURLProtocol.answer(.hold)
-        window.loadOverview()
+        try signIn(other, as: otherAccountID)
         waitUntil("the window's read was sent") { BlocksURLProtocol.heldCount >= 1 }
-        try restoreSignIn(window, as: otherAccountID)
         XCTAssertEqual(window.user?.id, otherAccountID)
         XCTAssertEqual(window.chatBlockedPlayerIDs, [strangerID],
                        "The second account's stored list stands in until its list is read.")
@@ -1119,9 +1037,7 @@ final class OGSBlockedPlayersTests: XCTestCase {
         withExtendedLifetime(other) {}
     }
 
-    /// Another window signs out. This window still shows the account until
-    /// it reads the sign-in again (older than the block list, and wider),
-    /// but its block list goes at once.
+    /// Another window signs out, and this one with it.
     func testAnotherWindowsSignOutTakesThisWindowsList() throws {
         let preferences = makePreferences()
         let otherSocket = FakeWebsocket()
@@ -1135,7 +1051,7 @@ final class OGSBlockedPlayersTests: XCTestCase {
         XCTAssertEqual(window.chatBlockedPlayerIDs, [ignoredID])
 
         other.logout()
-        settle()
+        waitUntil("the window follows") { window.user == nil }
         XCTAssertNil(preferences[.ogsUIConfig], "The stored sign-in is gone.")
         XCTAssertTrue(window.chatBlockedPlayerIDs.isEmpty, "Signed out, nothing is blocked.")
         XCTAssertEqual(preferences[.blockedPlayersByOGSAccountID]?[viewerID]?.map(\.playerID), [ignoredID],
@@ -1797,9 +1713,9 @@ final class OGSBlockedPlayersTests: XCTestCase {
     // MARK: Waiting
 
     /// Runs the main run loop, where the service hears its answers, until
-    /// `condition` holds.
+    /// `condition` holds. A hosted simulator can stand still for a while.
     private func waitUntil(
-        _ what: String, timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line,
+        _ what: String, timeout: TimeInterval = 60, file: StaticString = #filePath, line: UInt = #line,
         _ condition: () -> Bool
     ) {
         let deadline = Date().addingTimeInterval(timeout)

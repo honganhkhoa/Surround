@@ -48,18 +48,21 @@ derived_data_path="${derived_data_root%/}/Surround-iPhoneUITests-${simulator_id}
 
 readonly test_target="SurroundUITests"
 # The navigation step: the compact account journey, Messages' two, a link over
-# Game history, a link's game that comes as Home is left, the turns with a long
-# chat open, which used to hang an iPhone, and a second sheet over Settings.
+# Game history, a linked game's page, which hides the tab bar while it loads and
+# after its load failed, a game that stays open in its tab as a link opens
+# another, the turns with a long chat open, which used to hang an iPhone, and a
+# second sheet over Settings.
 readonly navigation_test_cases=(
   ProfileUITests/testCompactAccountMenuPushesOwnProfileAndOpensSettings
   SurroundUITests/testMessagesNavigationIsHiddenWhenSignedOut
   SurroundUITests/testMessagesNavigationRemainsAvailableWithoutThreads
   SurroundUITests/testALinksGameTakesThePlaceOfGameHistory
-  SurroundUITests/testAGameThatComesAsHomeIsLeftShowsThereLater
+  SurroundUITests/testAFailedLinkedGameGoesWithBack
+  SurroundUITests/testTheGameInAnotherTabStaysOpenAfterALink
   GameContinuityUITests/testALongChatKeepsItsPlaceAcrossNativeRotation
   SupportSurroundUITests/testASheetOverSettingsKeepsItsPageWhileTheAppIsAway
 )
-# The game control step: the own-game freeze regression and nine journeys of
+# The game control step: the own-game freeze regression and ten journeys of
 # the in-game control in a phone's bars.
 readonly game_control_test_cases=(
   SurroundUITests/testCompactBottomBarKeepsActiveGamesBeforeTheModes
@@ -69,6 +72,7 @@ readonly game_control_test_cases=(
   GameControlUITests/testAHoldThatTheAppSeesLateOpensThePopover
   GameControlUITests/testTheControlOpensAfterActivitysRowLeftAWatchedGame
   GameControlUITests/testALinkClosesWhateverCoversTheWindow
+  GameControlUITests/testTheControlOpensInAGameThatComesAsItsPageSlidesIn
   DemoGameUITests/testGameTakesTouchesAfterLinkOverLockedThemeDemo
   DemoGameUITests/testGameTakesTouchesAfterLinkOverHomeAppearanceDemo
   DemoGameUITests/testGameTakesTouchesAfterLinkOverHomeAllThemesDemo
@@ -125,7 +129,7 @@ common_arguments=(
   -enableCodeCoverage NO
 )
 
-# CI gives the navigation step 31 minutes, the game control step 45 and the
+# CI gives the navigation step 33 minutes, the game control step 45 and the
 # Activity bar step 30. The supervisor interrupts xcodebuild four minutes
 # before each limit, which leaves xcodebuild the time to write its result
 # bundle and the supervisor the time to keep its evidence: at most 1:45 of
@@ -138,13 +142,19 @@ common_arguments=(
 # December 25 to 27, 2026, the others from November 20 to 30. The navigation
 # step took up to 18 minutes with six journeys, its wait for the boot
 # included, and the long chat journey up to five. The second sheet's journey
-# came after that. It takes half a minute on a local simulator, so up to two
-# and a half on a hosted iOS 26 iPhone, going by the other six. The game
+# and the one of a game that stays open in its tab came after that. They take
+# half a minute and about 20 seconds on a local simulator, so up to two and a
+# half minutes and two on a hosted iOS 26 iPhone, going by those six. The game
 # control step took 17 minutes at the median and up to 23, and the own-game
 # navigation journey nine and a half at the median and up to eleven and a
-# half. The Activity bar step took up to 19 minutes, and its journeys about
-# one each and up to three and a half.
-readonly navigation_deadline_seconds=$((27 * 60))
+# half. With the five journeys that had joined it by then the step took 16 to
+# 19 minutes from December 27 to 29. Two journeys came after that: the one of
+# a hold that the app sees late, and the one of a linked game that comes as
+# its page slides in. They take up to 18 and 27 seconds on a local simulator,
+# so up to four minutes together on a hosted iOS 26 iPhone. The Activity bar
+# step took up to 19 minutes, and its journeys about one each and up to three
+# and a half.
+readonly navigation_deadline_seconds=$((29 * 60))
 readonly game_control_deadline_seconds=$((41 * 60))
 readonly activity_bar_deadline_seconds=$((26 * 60))
 

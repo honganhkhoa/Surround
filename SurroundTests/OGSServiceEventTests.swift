@@ -2593,6 +2593,97 @@ final class OGSServiceEventTests: XCTestCase {
         XCTAssertFalse(socket.emissions.contains { $0.command == "game/connect" || $0.command == "chat/join" })
     }
 
+    /// An open whose game has to be fetched puts a page that loads it at the
+    /// route of the game on screen: that game lets go of its connection at
+    /// once, though its views may be kept for a while, and takes it no more.
+    func testAGameWhosePageLoadsAnotherLetsGoOfItsConnection() throws {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        let game = Game(ogsGame: try makeEmptyGameData(id: 64))
+        let router = StackRouter()
+        router.push(.homeGame, showing: game)
+        router.setActive(true)
+        let coordinator = GameDetailConnectionCoordinator()
+        coordinator.observeLifetime(in: router, route: .homeGame) { _ in }
+        coordinator.connect(to: game, using: service)
+        XCTAssertEqual(coordinator.connectedGameID, 64)
+        socket.emissions.removeAll()
+
+        router.put(.loading(gameID: 65), showsCarousel: false, at: .homeGame, .alone, by: .test)
+
+        XCTAssertNil(coordinator.connectedGameID)
+        XCTAssertEqual(socket.emissions.map(\.command), ["game/disconnect", "chat/part"])
+        socket.emissions.removeAll()
+        let ticket = try XCTUnwrap(router.pages[.homeGame]?.ticket)
+        XCTAssertTrue(router.fill(ticket, with: Game(ogsGame: try makeEmptyGameData(id: 65)), by: .test))
+        router.setActive(false)
+        router.setActive(true)
+        XCTAssertTrue(socket.emissions.isEmpty, "Its views have no route any more, also once the other game came")
+        XCTAssertNil(coordinator.connectedGameID)
+    }
+
+    /// Connecting a game can answer with the service's own copy of it, which
+    /// takes the place of the page's copy: that is no news for the
+    /// connection, which is asked for once.
+    func testTheServicesCopyTakesThePagesPlaceWithoutConnectingAgain() throws {
+        let service = makeService(socket: FakeWebsocket())
+        let gameData = try makeEmptyGameData(id: 66)
+        let connected = Game(ogsGame: gameData), opened = Game(ogsGame: gameData)
+        service.connect(to: connected, owner: .publicGames)
+        let router = StackRouter()
+        router.push(.homeGame, showing: opened)
+        router.setActive(true)
+        let coordinator = GameDetailConnectionCoordinator()
+        var answers: [Game] = []
+        coordinator.observeLifetime(in: router, route: .homeGame) { game in
+            answers.append(game)
+            router.updateShownGame(game, at: .homeGame)
+        }
+
+        XCTAssertTrue(coordinator.connect(to: opened, using: service) === connected)
+
+        XCTAssertTrue(router.pages[.homeGame]?.game === connected)
+        XCTAssertEqual(answers.count, 1)
+        XCTAssertEqual(coordinator.connectedGameID, 66)
+    }
+
+    /// An account change lets go of every game, and the new account's socket
+    /// asks for none by itself. A game that stays on screen asks again
+    /// (`GameDetailView`, on a change of the account) while that socket is
+    /// still on its way, and has its connection back once it is there. The
+    /// test asks in the page's place: it checks the service and the page's
+    /// connection, not that Game Detail asks.
+    func testAGameOnScreenGetsItsConnectionBackAfterAnAccountChange() throws {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        service.ogsUIConfig = try makeUIConfig(jwt: "old", userID: 1)
+        socket.openSocket(authenticate: true)
+        let game = Game(ogsGame: try makeEmptyGameData(id: 67))
+        let router = StackRouter()
+        router.push(.homeGame, showing: game)
+        router.setActive(true)
+        let coordinator = GameDetailConnectionCoordinator()
+        coordinator.observeLifetime(in: router, route: .homeGame) { _ in }
+        coordinator.connect(to: game, using: service)
+
+        service.ogsUIConfig = try makeUIConfig(jwt: "new", userID: 2)
+        socket.emissions.removeAll()
+        socket.openSocket(authenticate: true)
+        func asked() -> [String] {
+            socket.emissions.map(\.command).filter { $0 == "game/connect" || $0 == "chat/join" }
+        }
+        XCTAssertEqual(asked(), [], "The service asks for no game by itself.")
+        socket.dropSocket()
+
+        XCTAssertTrue(coordinator.connect(to: game, using: service) === game, "The page keeps its copy of the game.")
+
+        XCTAssertEqual(asked(), [])
+        socket.openSocket(authenticate: true)
+        XCTAssertEqual(asked(), ["game/connect", "chat/join"])
+        router.setActive(false)
+        XCTAssertNil(coordinator.connectedGameID)
+    }
+
     /// A closed window's screens can outlive it, and a window that comes back
     /// uses the same stacks. The old ones never connect their games there again.
     func testAClosedWindowsScreenNeverConnectsItsGameAgain() throws {
@@ -2600,7 +2691,7 @@ final class OGSServiceEventTests: XCTestCase {
         let service = makeService(socket: socket)
         let game = Game(ogsGame: try makeEmptyGameData(id: 64))
         let router = StackRouter(tab: .home)
-        router.push(.homeGame)
+        router.push(.homeGame, showing: game)
         router.hostAppeared(UUID(), inSelectedTab: true)
         let old = GameDetailConnectionCoordinator()
         old.observeLifetime(in: router, route: .homeGame) { _ in }
@@ -2801,6 +2892,82 @@ final class OGSServiceEventTests: XCTestCase {
             socket.deliver(name: "game/51/reset-chats")
             XCTAssertEqual(game.visibleChatLog.map(\.id), ["note 1", "note 3"], "They are for this account.")
         }
+    }
+
+    /// A public game's page stays as the account changes. The lines that OGS
+    /// sent for the earlier account alone go at once: the socket can be away,
+    /// or no longer connect that game. A game without a page loses them too.
+    func testAnAccountChangeTakesTheEarlierOnesChat() throws {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket, installsObservers: false)
+        service.preferences[.ogsSessionId] = "test-session"
+        service.ogsUIConfig = try makeUIConfig(jwt: "old-test-jwt", userID: 1)
+        XCTAssertEqual(service.user?.id, 1)
+        socket.authenticatedUserID = 1
+        socket.openSocket(authenticate: true)
+        let navigation = NavigationService(), home = navigation.stack(for: .home)
+        navigation.attach(service)
+        let owner = OGSService.GameConnectionOwner.explicit(UUID())
+        let games = try [55, 56, 57].map { id in
+            let game = Game(ogsGame: try makeEmptyGameData(id: id, phase: "finished"))
+            game.ogs = service
+            service.connect(to: game, withChat: true, owner: owner)
+            socket.deliver(name: "game/\(id)/reset-chats")
+            socket.deliver(name: "game/\(id)/chat", data: makePersonalChatLine())
+            if id != 57 { home.openGame(game, using: navigation) }
+            return game
+        }
+        service.disconnect(from: games[1], owner: owner)
+        socket.dropSocket()
+        XCTAssertEqual(games.map(\.visibleChatLog.count), [1, 1, 1])
+
+        service.logout()
+        XCTAssertEqual(games.map(\.visibleChatLog.count), [0, 0, 0])
+        XCTAssertEqual(games.map(\.chatUnreadCount), [0, 0, 0])
+        XCTAssertTrue(home.pages[.game(55)]?.game === games[0])
+        XCTAssertTrue(home.pages[.game(56)]?.game === games[1])
+    }
+
+    /// An account change ends all connections, those of the public games too,
+    /// and the list's are asked for again only once a screen shows it. A game
+    /// that is listed again stays the one it was, with what a page behind
+    /// another tab did in it. OGS may have listed a private game for one of its
+    /// players, which goes with the account.
+    func testAnAccountChangeLeavesThePublicGamesToTheirList() throws {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket, installsObservers: false)
+        service.ogsUIConfig = try makeUIConfig(jwt: "old-test-jwt", userID: 1)
+        socket.openSocket(authenticate: true)
+        socket.gamelistResults = [57, 58].map { makeShortGameData(id: $0, phase: "play") }
+        service.fetchPublicGames()
+        service.publicGames[58]?.gameData = try {
+            var data = try makeEmptyGameData(id: 58)
+            data.private = true
+            return data
+        }()
+        func count(_ command: String) -> Int { socket.emissions.filter { $0.command == command }.count }
+        XCTAssertEqual(service.sortedPublicGames.compactMap(\.ogsID), [57, 58])
+
+        socket.dropSocket()
+        socket.emissions.removeAll()
+        socket.openSocket(authenticate: true)
+        XCTAssertEqual(count("game/connect"), 2, "The same account's connections come back by themselves")
+        XCTAssertEqual(count("gamelist/query"), 0)
+
+        service.ogsUIConfig = try makeUIConfig(jwt: "new-test-jwt", userID: 2)
+        XCTAssertEqual(service.sortedPublicGames.compactMap(\.ogsID), [57])
+        XCTAssertNil(service.gameAtHand(gameID: 58))
+        let known = try XCTUnwrap(service.sortedPublicGames.first)
+        socket.emissions.removeAll()
+        socket.gamelistResults = [57, 59].map { makeShortGameData(id: $0, phase: "play") }
+        socket.openSocket(authenticate: true)
+        XCTAssertEqual(count("gamelist/query"), 0, "No screen shows them")
+        XCTAssertEqual(count("game/connect"), 0)
+
+        service.fetchPublicGames()
+        XCTAssertEqual(service.sortedPublicGames.compactMap(\.ogsID), [57, 59])
+        XCTAssertTrue(service.sortedPublicGames.first === known)
+        XCTAssertEqual(count("game/connect"), 2)
     }
 
     /// A guest's first lines can come before the socket has its identity.
@@ -3019,6 +3186,39 @@ final class OGSServiceEventTests: XCTestCase {
         socket.deliver(name: "active_game", data: event)
         XCTAssertNil(service.activeGames[101])
         XCTAssertEqual(socket.emissions.map(\.command), ["game/connect", "game/disconnect"])
+    }
+
+    /// A game can end while the connection is away. Its data says so once it
+    /// is connected again, and OGS may send no `active_game` event for it. It
+    /// leaves Home's lists, and a page that shows it keeps it.
+    func testAGameThatEndedWhileTheConnectionWasAwayLeavesTheActiveGames() throws {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        let player = try makeEmptyGameData(id: 100).players.black
+        service.user = player
+        service.processOverview(overview: ["active_games": [
+            try makeOverviewGameData(id: 101, speed: "correspondence", currentPlayerID: player.id),
+            try makeOverviewGameData(id: 102, speed: "live", currentPlayerID: player.id),
+            try makeOverviewGameData(id: 103, speed: "correspondence", currentPlayerID: player.id),
+        ]])
+        let shown = try XCTUnwrap(service.activeGames[102])
+        service.connect(to: shown, withChat: true, owner: .detail(UUID()))
+        XCTAssertEqual(service.sortedActiveCorrespondenceGames.map(\.ogsID).sorted { $0! < $1! }, [101, 103])
+        XCTAssertEqual(service.liveGames.map(\.ogsID), [102])
+
+        socket.dropSocket()
+        socket.openSocket(authenticate: true)
+        socket.emissions.removeAll()
+        for (gameID, phase) in [(101, "finished"), (102, "finished"), (103, "play")] {
+            socket.deliver(name: "game/\(gameID)/gamedata",
+                           data: try makeEmptyGameDataPayload(id: gameID, phase: phase))
+        }
+        XCTAssertEqual(service.activeGames.keys.sorted(), [103])
+        XCTAssertEqual(service.sortedActiveCorrespondenceGames.map(\.ogsID), [103])
+        XCTAssertTrue((service.liveGames + service.unclassifiedActiveGames).isEmpty)
+        XCTAssertEqual(shown.gameData?.phase, .finished)
+        XCTAssertEqual(socket.emissions.filter { $0.command == "game/disconnect" }
+            .map { ($0.data as? [String: Any])?["game_id"] as? Int }, [101])
     }
 
     func testFinishedActiveGameEventImmediatelyRemovesGameFromDerivedPresentationCollections() throws {

@@ -250,7 +250,6 @@ private func appReviewContext(
     let home = homeVisible && nav.rootView == .home
         && !homesListIsCovered
     let blocked = presentationBlocked
-        || nav.pendingGameOpen != nil
         || nav.isClearingTheWindow
         || nav.home.showingNewGameView
         || nav.home.showingPreferredSettings

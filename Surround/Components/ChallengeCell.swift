@@ -309,7 +309,7 @@ struct RengoActions: View {
                         rootView: .home,
                         ogsGameID: newGameId
                     ) {
-                        nav.requestGameOpen(route, closesNewGame: challenge.challenged == nil)
+                        nav.requestGameOpen(route)
                     }
                 }
             })
@@ -495,7 +495,7 @@ struct ChallengeCell: View {
                         rootView: .home,
                         ogsGameID: newGameId
                     ) {
-                        nav.requestGameOpen(route, closesNewGame: challenge.challenged == nil)
+                        nav.requestGameOpen(route)
                     }
                 }
             })

@@ -172,13 +172,7 @@ struct MainView: View {
         ogs.ensureConnect(thenExecute: {
             if ogs.isLoggedIn {
                 ogs.updateUIConfig()
-                if newLaunch {
-                    if let latestOverview = userDefaults[.latestOGSOverview] {
-                        if let overviewData = try? JSONSerialization.jsonObject(with: latestOverview) as? [String: Any] {
-                            ogs.processOverview(overview: overviewData)
-                        }
-                    }
-                }
+                if newLaunch { ogs.showStoredOverview() }
                 ogs.loadOverview(allowsCache: false, finishCallback: {
                     ogs.subscribeToSeekGraph()
                     DispatchQueue.main.asyncAfter(deadline: DispatchTime.now().advanced(by: .seconds(5)), execute: {
@@ -218,9 +212,19 @@ struct MainView: View {
             .environment(\.gameControlWindowClass, environment.gameControlWindowClass)
     }
 
+    /// What a tab starts over for: another account, or another page of the
+    /// Web version.
+    private func identity(of root: RootView) -> Int? {
+        switch root {
+        case .privateMessages, .profile: ogs.user?.id
+        case .browser, .forums: nav.webPage
+        default: nil
+        }
+    }
+
     private func hostedTabContent(_ root: RootView, in window: EnvironmentValues?) -> AnyView {
         AnyView(windowEnvironment(root.navigationView(in: nav)
-            .id(root == .privateMessages || root == .profile ? ogs.user?.id : nil))
+            .id(identity(of: root)))
             .environment(\.windowEnvironment, window)
             .modifier(AppReviewHostedPresentation(root: root))
             .environment(\.appReviewCoordinator, environment.appReviewCoordinator)
@@ -243,6 +247,7 @@ struct MainView: View {
                 isLoggedIn: ogs.isLoggedIn,
                 messagesBadgeCount: messagesBadgeCount,
                 onAccountSheet: { nav.main.accountSheet = $0 },
+                reportTopRoute: nav.reportTopRoute(of:to:),
                 content: { hostedTabContent($0, in: window) },
                 activityPlaces: nav.activityPlaces,
                 activityBar: nav.activityBar,
@@ -341,7 +346,7 @@ struct MainView: View {
             }
             TabSection("OGS") {
                 Tab(value: RootView.browser) {
-                    RootView.browser.navigationView(in: nav)
+                    RootView.browser.navigationView(in: nav).id(identity(of: .browser))
                 } label: {
                     RootView.browser.label
                 }
@@ -364,7 +369,7 @@ struct MainView: View {
         }
         #else
         .modifier(ActivityBottomAccessoryHost(bar: nav.activityBar, places: nav.activityPlaces,
-                                              root: nav.rootView))
+                                              tabStacks: nav.swiftUITabStacks, root: nav.rootView))
         // Each tab's stack asks this tab bar for its screens, and only the
         // selected tab's screens count
         // (`StackRouter.hidesTabBar(tabIsSelected:selectedTabHidesTabBar:)`).
@@ -428,7 +433,7 @@ struct MainView: View {
                 dismiss: { [weak ogs] in ogs?.dismissFriendshipNotice(id: notice.id) }
             )
         }
-        .onChange(of: scenePhase, initial: true) { _, phase in
+        .onChange(of: scenePhase, initial: true) { oldPhase, phase in
             guard allowsRemoteActivity else { return }
             if phase == .active {
                 self.onAppActive(newLaunch: false)
@@ -436,7 +441,9 @@ struct MainView: View {
                 self.backgroundTask = SystemPlatformServices.shared.beginBackgroundTask {
                     self.endBackgroundTask()
                 }
-                userDefaults[.cachedOGSGames] = [Int: Data]()
+                // Not for a window that starts in the background: the tap on
+                // a notification that makes it can be for one of these games.
+                if oldPhase != phase { userDefaults[.cachedOGSGames] = [Int: Data]() }
                 if self.widgetInfos.count > 0 {
                     WidgetCenter.shared.reloadAllTimelines()
                     self.endBackgroundTask()

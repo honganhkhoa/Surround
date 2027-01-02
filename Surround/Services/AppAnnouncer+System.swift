@@ -53,6 +53,23 @@ extension NavigationService {
         AppAnnouncer.shared.post(announcement, from: announcerWindow)
         #endif
     }
+
+    /// Says how the load of the page on screen ended: in words where the game
+    /// could not be loaded, and as a new screen where it came, since what
+    /// VoiceOver was on has gone with the page's words. UIKit says neither:
+    /// nothing is pushed or presented then.
+    func sayPageEnded(_ ending: PageEnding) {
+        switch ending {
+        case .failed:
+            // The change of screen that a push makes can cut a normal one short.
+            announce(AppAnnouncement(.gamePageFailed(UUID()), audience: .anyWindow,
+                                     speech: String(localized: "Unable to load game"), priority: .high))
+        case .shown:
+            guard AppAnnouncer.shared.isFrontmost(announcerWindow) else { return }
+            // Once SwiftUI has drawn the game.
+            DispatchQueue.main.async { UIAccessibility.post(notification: .screenChanged, argument: nil) }
+        }
+    }
 }
 
 /// VoiceOver and haptics, as the app posted them before AppAnnouncer.

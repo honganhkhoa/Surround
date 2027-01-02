@@ -5,9 +5,9 @@
 //  Debug-only stand-ins for OGS's moderator superchats in offline UI-test
 //  runs: Darwin notifications, a launch-time script and the Superchat
 //  (Debug) menu, which every window's service hears (TESTING.md). Two more
-//  Darwin notifications take the sockets down and bring them back, and a
-//  third passes a held outage's 30 s. Every string is verbatim: no
-//  localization keys.
+//  Darwin notifications take the sockets down and bring them back, a third
+//  passes a held outage's 30 s, and two more let held game fetches and held
+//  player searches answer. Every string is verbatim: no localization keys.
 //
 
 #if DEBUG && MAIN_APP
@@ -48,10 +48,18 @@ enum SuperchatDebugCommands {
         if !registrations.contains(where: { $0.service === service }) {
             registrations.append(Registration(service: service))
         }
-        guard !isListening else { return }
+        if startListening() { scheduleLaunchScript() }
+    }
+
+    /// Starts the Darwin observers, once, and says whether it did. The runs
+    /// that hold player searches launch as captures do, and only listen:
+    /// that command needs no service.
+    @discardableResult
+    static func startListening() -> Bool {
+        guard !isListening else { return false }
         isListening = true
         startDarwinObservers()
-        scheduleLaunchScript()
+        return true
     }
 
     /// Every live registered service, for the other Debug drivers too.
@@ -84,7 +92,7 @@ enum SuperchatDebugCommands {
     /// Every live registered service's socket goes down, as a lost
     /// connection takes it, which freezes the clocks its games show, or
     /// comes back. Or a held outage's wait passes at once, in every window
-    /// on the held clock.
+    /// on the held clock, or every held game fetch or player search answers.
     static func perform(_ command: SurroundUITestContract.ConnectionCommand) {
         let services = registeredServices
         switch command {
@@ -94,6 +102,10 @@ enum SuperchatDebugCommands {
             }
         case .passUnreachableDelay:
             HeldOutageClock.shared.passUnreachableDelay()
+        case .answerGameFetches:
+            services.forEach { $0.answerHeldFetchesForUITests() }
+        case .answerPlayerSearches:
+            MainActor.assumeIsolated { answerHeldPlayerSearchesForUITests() }
         }
         log.notice("CONNECTION-DEBUG \(command.rawValue, privacy: .public) services=\(services.count, privacy: .public)")
     }

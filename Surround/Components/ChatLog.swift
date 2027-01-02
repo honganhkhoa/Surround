@@ -201,6 +201,9 @@ struct ChatLog: View {
     @Setting(.hidesRank) private var hidesRank: Bool
     @ObservedObject var game: Game
     @ObservedObject var session: ChatSessionState
+    /// The page the list is on, to a chat that another page of its game can
+    /// share.
+    var page: UUID? = nil
     @EnvironmentObject var ogs: OGSService
     var selection: Binding<ChatLogSelection?> = .constant(nil)
     var selectedChannel: Binding<OGSChatSendChannel> = .constant(.main)
@@ -227,6 +230,14 @@ struct ChatLog: View {
     private var window: ChatLogWindow {
         get { windowByGameID[game.ID] ?? ChatLogWindow() }
         nonmutating set { windowByGameID = [game.ID: newValue] }
+    }
+
+    /// Whether the list is on screen and its page has the chat. Under a sheet
+    /// that shows the same game, other than in Zen, it has not: the place in
+    /// the chat, and what is read of it, are then the other page's to say,
+    /// whatever the keyboard or a turn does here.
+    private var hasReader: Bool {
+        isVisible && !session.isWithAnotherPage(than: page)
     }
 
     /// The line the reader was last at, away from the latest message.
@@ -262,7 +273,7 @@ struct ChatLog: View {
 
     /// Asked of the list itself: SwiftUI's geometry can be a step behind it.
     private func rememberUserPositionWhereTheListIs() {
-        guard isVisible, let end = placeKeeper.listEnd else { return }
+        guard hasReader, let end = placeKeeper.listEnd else { return }
         rememberUserPosition(atEnd: end.isReached)
     }
 
@@ -291,7 +302,7 @@ struct ChatLog: View {
     /// the reader leaves it, Chat follows the latest message or not, also
     /// after a move it took for another's.
     private func listMoved(_ move: ChatLogPlaceKeeper.Move) {
-        guard isVisible else { return }
+        guard hasReader else { return }
         let isReached = move.end.isReached, wasReached = move.old?.isReached
         if isReadersMove(move) {
             if isReached != wasReached || isReached != followsLatestMessages {
@@ -315,7 +326,7 @@ struct ChatLog: View {
     /// and not before it is there.
     private func firstVisibleLineChanged(whileSettling wasSettling: Bool) {
         let readingLineID = readingLineID
-        guard isVisible, !followsLatestMessages, scrollPhase != .tracking,
+        guard hasReader, !followsLatestMessages, scrollPhase != .tracking,
               let first = firstVisibleLine?.id, first != readingLineID else { return }
         if !pinsReadingAnchor || readingAnchor == nil {
             rememberUserPosition(atEnd: false)
@@ -407,7 +418,7 @@ struct ChatLog: View {
             // The new row joins the layout after this model emission.
             DispatchQueue.main.async {
                 scrollToLatestMessageIfFollowing(forNewLines: true)
-                if isVisible && session.isAtEndOfChat {
+                if hasReader && session.isAtEndOfChat {
                     game.markAllChatAsRead()
                 }
             }
@@ -427,12 +438,38 @@ struct ChatLog: View {
     /// with many messages of one player. The chat then ends before them, and
     /// the reader is at its end.
     private func followIfTheRestIsHidden() {
-        guard let readingAnchor, readingLineID == nil,
+        guard !session.isWithAnotherPage(than: page), let readingAnchor, readingLineID == nil,
               readingAnchor.index(in: game.chatLog) != nil else { return }
         window = ChatLogWindow()
         pinsReadingAnchor = false
         session.recordScrollPosition(atEnd: true, anchor: nil, userInitiated: true)
         setFollowsLatestMessages(true)
+    }
+
+    /// The page that had the chat has gone from over this list. The list goes
+    /// to where the reader was there, unless it is there already or the reader
+    /// moves it.
+    private func readerCameBack() {
+        guard isVisible, !Self.isUserScrolling(scrollPhase) else { return }
+        let isThere = !followsLatestMessages && readingLineID != nil && firstVisibleLine?.id == readingLineID
+        if !isThere { showReadersPlace() }
+    }
+
+    /// The list goes to where the reader is.
+    private func showReadersPlace() {
+        followIfTheRestIsHidden()
+        if let readingAnchor {
+            // The window waits for a line that is not there yet.
+            if followsLatestMessages { followsLatestMessages = false }
+            window.keep(readingAnchor, in: game.visibleChatLog)
+            placeReadingAnchor()
+        } else {
+            setFollowsLatestMessages(session.isAtEndOfChat)
+            scrollToLatestMessageIfFollowing()
+            if hasReader { game.markAllChatAsRead() }
+        }
+        // Once more when they are laid out, as after new lines.
+        transcriptChanged(from: game.visibleChatLog)
     }
 
     private func clearSelectionAndDismissInput() {
@@ -612,19 +649,10 @@ struct ChatLog: View {
                 )
                 .onAppear {
                     isVisible = true
-                    followIfTheRestIsHidden()
-                    if let readingAnchor {
-                        // The window waits for a line that is not there yet.
-                        if followsLatestMessages { followsLatestMessages = false }
-                        window.keep(readingAnchor, in: game.visibleChatLog)
-                        placeReadingAnchor()
-                    } else {
-                        setFollowsLatestMessages(session.isAtEndOfChat)
-                        scrollToLatestMessageIfFollowing()
-                        game.markAllChatAsRead()
-                    }
-                    // Once more when they are laid out, as after new lines.
-                    transcriptChanged(from: game.visibleChatLog)
+                    showReadersPlace()
+                }
+                .onChange(of: session.isWithAnotherPage(than: page)) { _, isElsewhere in
+                    if !isElsewhere { readerCameBack() }
                 }
                 .onDisappear {
                     isVisible = false
@@ -641,7 +669,7 @@ struct ChatLog: View {
                     visibleLineIDs = []
                     placeKeeper.listWillSettle(then: addEarlierLinesIfNear)
                     scrollPosition.scrollTo(edge: .bottom)
-                    if isVisible { game.markAllChatAsRead() }
+                    if hasReader { game.markAllChatAsRead() }
                 }
                 .onChange(of: ObjectIdentifier(game)) { _, _ in
                     // Another object can also come for the same game, with
