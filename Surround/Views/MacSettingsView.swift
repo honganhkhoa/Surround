@@ -11,7 +11,7 @@ private extension AppStorage where Value == Bool {
 }
 
 enum MacSettingsDestination {
-    case demo(DemoGamePresentation)
+    case demo(DemoGamePresentation, themeTrial: Bool)
     case game(Int, board: Game?, account: Int)
 }
 
@@ -174,7 +174,7 @@ struct MacSettingsView: View {
             }
             .environmentObject(ogs)
             .environmentObject(sgs)
-            .environment(\.openMacDemo, { dismissAndOpen(.demo($0)) })
+            .environment(\.openMacDemo, { dismissAndOpen(.demo($0, themeTrial: true)) })
             .takesNavigation(of: nav)
         }
         .onChange(of: ogs.user?.id) { _, _ in
@@ -360,7 +360,7 @@ struct MacSettingsView: View {
                 Text("When this is off, choose Submit Move to play the stone you placed.")
             }
             Button("Try It in a Demo Game…") {
-                openInMain(.demo(DemoGamePresentation(initialTheme: theme, tab: .gameplay, store: sgs)))
+                openInMain(.demo(DemoGamePresentation(initialTheme: theme, tab: .gameplay, store: sgs), themeTrial: false))
             }
             .accessibilityIdentifier(ID.settingsTryDemo)
             .frame(maxWidth: .infinity, alignment: .trailing)

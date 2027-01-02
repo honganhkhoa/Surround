@@ -511,6 +511,22 @@ class NavigationService: ObservableObject {
         return true
     }
 
+    /// Only the tab that is showing a demo suppresses a nested trial.
+    /// A demo parked in another tab keeps its position and its own theme.
+    var storeIsInMacDemo: Bool {
+        if case .game(.demo) = windowRole { return true }
+        return stack(for: rootView).path.contains(.macDemo)
+    }
+
+    enum MacDemoPlacement { case currentTab, existingDemo, separateWindow }
+
+    @MainActor
+    func placementForSettingsDemo(themeTrial: Bool) -> MacDemoPlacement {
+        guard canShowDemoFromSettings else { return .separateWindow }
+        guard demoGames.presentation != nil else { return .currentTab }
+        return themeTrial ? .separateWindow : .existingDemo
+    }
+
     /// A Mac demo goes on the tab in front. The window still owns its
     /// session, so switching tabs and returning keeps the same board.
     @MainActor

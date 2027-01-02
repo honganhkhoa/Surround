@@ -180,14 +180,15 @@ final class MacSettingsWindow {
                 UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(session: scene.session))
             }
             switch destination {
-            case .demo(let demo):
-                guard source.nav.canShowDemoFromSettings else {
+            case .demo(let demo, let themeTrial):
+                switch source.nav.placementForSettingsDemo(themeTrial: themeTrial) {
+                case .separateWindow:
                     source.nav.openThemeTrial(demo, using: openWindow, separately: true)
-                    return
-                }
-                activate()
-                // Never replace a demo the user is already playing.
-                if !source.nav.returnToMacDemo(), source.nav.demoGames.presentation == nil {
+                case .existingDemo:
+                    activate()
+                    source.nav.returnToMacDemo()
+                case .currentTab:
+                    activate()
                     source.nav.demoGames.open(demo)
                 }
             case .game(let id, let board, let account):

@@ -56,6 +56,26 @@ final class AppRouteTests: XCTestCase {
     }
 
     @MainActor
+    func testMacThemeTrialLeavesAParkedDemoAlone() {
+        let nav = NavigationService()
+        XCTAssertEqual(nav.placementForSettingsDemo(themeTrial: true), .currentTab)
+        let existing = NSObject()
+        nav.demoGames.open(existing)
+        nav.updateMacDemoRoute()
+        XCTAssertTrue(nav.storeIsInMacDemo)
+        nav.select(.publicGames)
+        XCTAssertFalse(nav.storeIsInMacDemo)
+        XCTAssertEqual(nav.placementForSettingsDemo(themeTrial: false), .existingDemo)
+        XCTAssertEqual(nav.placementForSettingsDemo(themeTrial: true), .separateWindow)
+        XCTAssertEqual(nav.rootView, .publicGames)
+        XCTAssertTrue(nav.demoGames.presentation === existing)
+        XCTAssertTrue(nav.returnToMacDemo())
+        XCTAssertEqual(nav.rootView, .home)
+        XCTAssertTrue(nav.storeIsInMacDemo)
+        XCTAssertTrue(NavigationService(gameWindow: .demo(UUID())).storeIsInMacDemo)
+    }
+
+    @MainActor
     func testMacSettingsAndAboutLinksPreserveTheCurrentGame() throws {
         let nav = NavigationService()
         nav.select(.publicGames)

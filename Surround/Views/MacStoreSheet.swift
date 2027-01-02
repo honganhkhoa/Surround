@@ -95,7 +95,7 @@ struct MacStorePresentation: ViewModifier {
             .focusedSceneValue(\.macRestoreRequest, canOpen && !store.processingTransaction
                                && !store.themePurchaseStates.values.contains(.buying) ? $restoring : nil)
             .sheet(item: $nav.macStore, onDismiss: finish) { page in
-                MacStoreSheet(page: page, store: store, fromDemo: nav.demoGames.presentation != nil) {
+                MacStoreSheet(page: page, store: store, fromDemo: nav.storeIsInMacDemo) {
                     nav.macStore = nil
                 }
                 .environment(\.openMacDemo, { demo in
