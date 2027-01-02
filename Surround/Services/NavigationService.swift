@@ -349,9 +349,11 @@ class NavigationService: ObservableObject {
     /// one as the account changes, since a page keeps its account's session.
     /// A guest who signs in on the page itself stays there.
     @Published private(set) var webPage = 0
-    /// Whether a tab's web page signs the app in just now
-    /// (`OGSBrowserWebView`).
-    var webPageSignsIn = false
+    /// OGS's session on that page, once the page signs the app in with it
+    /// (`OGSBrowserWebView`). The page stays only if the app gets signed in
+    /// with that very session: somebody can sign in elsewhere before OGS has
+    /// answered the page.
+    var webPageSession: String?
     /// Shows a game that the socket brings on the page that waits for it
     /// (`attach(_:)`).
     private var gameArrivals: AnyCancellable?
@@ -379,7 +381,7 @@ class NavigationService: ObservableObject {
             .removeDuplicates()
             .scan((from: Int?.none, to: Int?.none)) { ($0.to, $1) }
             .dropFirst()
-            .sink { [weak self] change in
+            .sink { [weak self, weak ogs] change in
                 guard let self else { return }
                 self.stack(for: .privateMessages).reset()
                 self.stack(for: .profile).reset()
@@ -388,7 +390,9 @@ class NavigationService: ObservableObject {
                 // new account.
                 self.home.showingNewGameView = false
                 self.home.showingPreferredSettings = false
-                if change.from != nil || !self.webPageSignsIn { self.webPage += 1 }
+                let signedInOnPage = change.from == nil && self.webPageSession != nil
+                    && self.webPageSession == ogs?.preferences[.ogsSessionId]
+                if !signedInOnPage { self.webPage += 1 }
                 // An open that waits brings no game and no messages of the
                 // earlier account's.
                 switch self.heldInternalNavigation {

@@ -1197,12 +1197,13 @@ class OGSService: ObservableObject {
     /// The account a request is for, as this window knows it and as the
     /// sign-in that all windows share does: another window can sign out too.
     /// An answer that finds another one was for an earlier account, and
-    /// nothing it holds is taken.
-    private struct RequestAccount: Equatable {
-        let generation: UInt
-        let storedID: Int?
+    /// nothing it holds is taken. A web page keeps the one it was made for
+    /// (`thirdPartyLogin(cookies:onPageMadeFor:)`).
+    struct RequestAccount: Equatable {
+        fileprivate let generation: UInt
+        fileprivate let storedID: Int?
     }
-    private var requestAccount: RequestAccount {
+    var requestAccount: RequestAccount {
         RequestAccount(generation: authenticationGeneration, storedID: ogsUIConfig?.user.id)
     }
 
@@ -5073,32 +5074,40 @@ class OGSService: ObservableObject {
         return cookie.domain == URL(string: ogsRoot)!.host
     }
     
-    func thirdPartyLogin(cookieStore: WKHTTPCookieStore) -> AnyPublisher<OGSUIConfig, Error> {
-        return Future<[HTTPCookie], Error> { promise in
-            cookieStore.getAllCookies { cookies in
-                promise(.success(cookies))
+    /// Signs the app in with the session in a web page's cookies, if OGS says
+    /// that it is an account's. A guest has one too, once they have begun to
+    /// sign in with another service.
+    ///
+    /// Somebody can sign in in another window before OGS has answered. So the
+    /// app asks with the page's cookies without storing them, and takes them
+    /// in one step with their account, if nobody has signed in or out since
+    /// the page was made for `account`. What the answer sets goes with them.
+    /// A page that has signed the app in once doesn't do so again after a
+    /// sign-out, either.
+    func thirdPartyLogin(
+        cookies: [HTTPCookie], onPageMadeFor account: RequestAccount
+    ) -> AnyPublisher<OGSUIConfig, Error> {
+        let cookies = cookies.filter(isOGSDomain(cookie:))
+        let jsonDecoder = JSONDecoder()
+        jsonDecoder.keyDecodingStrategy = .convertFromSnakeCase
+        return httpClient.session.request(
+            "\(ogsRoot)/api/v1/ui/config",
+            headers: HTTPHeaders(HTTPCookie.requestHeaderFields(with: cookies)),
+            requestModifier: { $0.httpShouldHandleCookies = false }
+        ).validate().publishData().tryMap { response in
+            let config = try jsonDecoder.decode(OGSUIConfig.self, from: response.result.get())
+            guard !self.isLoggedIn, self.requestAccount == account else {
+                throw OGSServiceError.staleAuthenticationContext
             }
-        }.map { cookies -> AnyPublisher<OGSUIConfig, Error> in
-            let host = URL(string: self.ogsRoot)!.host
-            for cookie in cookies {
-                if cookie.domain == host {
-                    self.httpClient.cookieStorage?.setCookie(cookie)
-                    if cookie.name == "sessionid" {
-                        self.preferences[.ogsSessionId] = cookie.value
-                    }
-                    if cookie.name == "csrftoken" {
-                        self.preferences[.ogsCsrfCookie] = cookie.value
-                    }
-                }
+            if config.user.anonymous == false {
+                let answer = response.response?.headers.dictionary ?? [:]
+                let renewed = HTTPCookie.cookies(withResponseHeaderFields: answer, for: self.environment.rootURL)
+                for cookie in cookies + renewed { self.httpClient.cookieStorage?.setCookie(cookie) }
+                self.ogsUIConfig = config
+                self.loadOverview()
             }
-            return self.fetchUIConfig()
-        }
-        .switchToLatest()
-        .map { config in
-            self.loadOverview()
             return config
-        }
-        .eraseToAnyPublisher()
+        }.eraseToAnyPublisher()
     }
     
     #if MAIN_APP

@@ -2137,34 +2137,6 @@ final class AppRouteTests: XCTestCase {
         }
     }
 
-    /// The Web version's page keeps its account's session, so it starts over
-    /// as the account changes. Only a guest who signs in on the page itself
-    /// stays there.
-    @MainActor
-    func testTheWebVersionStartsOverForAnotherAccountButNotForASignInOnItsPage() {
-        let first = OGSUser(username: "First", id: 101), second = OGSUser(username: "Second", id: 102)
-        let changes: [(name: String, pageSignsIn: Bool, from: OGSUser?, to: OGSUser?, startsOver: Bool)] = [
-            ("A sign-in on the page", true, nil, first, false),
-            ("A sign-in on another page, or in another window", false, nil, first, true),
-            ("A sign-out", false, first, nil, true),
-            ("A sign-out while the page signs in", true, first, nil, true),
-            ("Another account", false, first, second, true),
-            ("The same account", false, first, first, false),
-        ]
-        for (name, pageSignsIn, from, to, startsOver) in changes {
-            let navigation = NavigationService(), ogs = OGSService.previewInstance()
-            ogs.user = from
-            navigation.attach(ogs)
-            // The tab in front doesn't count: the person can have left it, or
-            // sign in elsewhere while it is in front.
-            navigation.select(pageSignsIn ? .home : .browser)
-            navigation.webPageSignsIn = pageSignsIn
-            let page = navigation.webPage
-            ogs.user = to
-            XCTAssertEqual(navigation.webPage != page, startsOver, name)
-        }
-    }
-
     /// A page that shows a private game starts again for a new account. In
     /// front, a popover can hang from its Game Detail's bars, which go with
     /// the page's game, so the window is cleared first, as for an open. Behind

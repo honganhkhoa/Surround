@@ -91,6 +91,7 @@ struct OGSBrowserWebView: UIViewRepresentable {
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject var nav: NavigationService
     @Environment(\.dismiss) var dismiss
+    @Environment(\.owningTabRoot) var owningTabRoot
 
     @Binding var isLoading: Bool
     @Binding var isLoggingIn: Bool
@@ -109,7 +110,11 @@ struct OGSBrowserWebView: UIViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = WKWebsiteDataStore.nonPersistent()
 
-        context.coordinator.hasSession = ogs.isLoggedIn
+        context.coordinator.account = ogs.requestAccount
+        if owningTabRoot == .browser || owningTabRoot == .forums {
+            context.coordinator.isTabsPage = true
+            nav.webPageSession = nil
+        }
         if ogs.isLoggedIn {
             let script = WKUserScript(
                 source: """
@@ -239,9 +244,11 @@ if (localStorage.getItem('ogs.config.user')==null) {
     /// page's web view holds the coordinator as its script's handler, and the
     /// coordinator holds the web view, which would stay signed in unseen.
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
-        // Nothing waits any longer for its cookies, or for a sign-in.
+        // Nothing waits any longer for its cookies, or for a sign-in. One that
+        // the page has begun goes on, as the person may go back at once.
         coordinator.initialRequestLoaded = true
         coordinator.signInCancellable = nil
+        coordinator.isTabsPage = false
         uiView.stopLoading()
         uiView.navigationDelegate = nil
         uiView.configuration.userContentController.removeAllScriptMessageHandlers()
@@ -255,9 +262,13 @@ if (localStorage.getItem('ogs.config.user')==null) {
         var titleObservation: NSKeyValueObservation?
         var urlObservation: NSKeyValueObservation?
         var cookiesToSet: [HTTPCookie] = []
-        /// Whether the page has an account's session: the app's, or that of a
-        /// sign-in here. It outlasts the app's sign-out.
-        var hasSession = false
+        /// The app's account as the page was made. The page signs the app in
+        /// only while nobody has signed in or out since, itself included: its
+        /// session outlasts the app's sign-out.
+        var account: OGSService.RequestAccount?
+        /// Whether this is the page that a tab shows first, and has not gone
+        /// (`NavigationService.webPage`).
+        var isTabsPage = false
         var initialRequest: URLRequest?
         var initialRequestLoaded = false
         var loginAttemptCount = 0
@@ -282,29 +293,24 @@ if (localStorage.getItem('ogs.config.user')==null) {
         
         func loginUsingWebviewCredentialsIfNecessary(_ webView: WKWebView) {
             let ogs = parent.ogs, nav = parent.nav
-            guard !ogs.isLoggedIn, !hasSession else {
+            guard !ogs.isLoggedIn, let account, account == ogs.requestAccount else {
                 return
             }
 
-            let cookieStore = webView.configuration.websiteDataStore.httpCookieStore
-            cookieStore.getAllCookies { cookies in
-                for cookie in cookies {
-                    if ogs.isOGSDomain(cookie: cookie) && cookie.name == "sessionid" {
-                        nav.webPageSignsIn = !self.parent.closesOnSignIn
-                        self.loginCancellable = ogs.thirdPartyLogin(cookieStore: cookieStore)
-                            .sink(receiveCompletion: { completion in
-                                nav.webPageSignsIn = false
-                                if case .failure(let error) = completion {
-                                    print(error)
-                                }
-                            }, receiveValue: { _ in
-                                // A guest has a session too, once they have
-                                // begun to sign in with another service.
-                                self.hasSession = ogs.isLoggedIn
-                                ogs.loadOverview()
-                            })
-                    }
-                }
+            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                guard let session = cookies.first(where: {
+                    ogs.isOGSDomain(cookie: $0) && $0.name == "sessionid"
+                }) else { return }
+                if self.isTabsPage { nav.webPageSession = session.value }
+                self.loginCancellable = ogs.thirdPartyLogin(cookies: cookies, onPageMadeFor: account)
+                    .sink(receiveCompletion: { completion in
+                        // This has kept the coordinator, and so the sign-in,
+                        // if the page has gone meanwhile.
+                        self.loginCancellable = nil
+                        if case .failure(let error) = completion {
+                            print(error)
+                        }
+                    }, receiveValue: { _ in })
             }
         }
         
