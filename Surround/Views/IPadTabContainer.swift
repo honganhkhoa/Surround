@@ -955,6 +955,15 @@ struct IPadTabContainer: UIViewControllerRepresentable {
         /// layout. Nothing sets it again while that tab's top route shows a
         /// game, so a clear that lands inside a layout can't flip back; if
         /// the route goes before the tab bar hides, the bar comes back.
+        ///
+        /// An open chooses its tab and writes that tab's stack before SwiftUI
+        /// has updated this container. If the person left the tab less than
+        /// about a second ago, UIKit still has it in the window, on its way
+        /// out. The clear lays the container out at once. When the open came
+        /// with an answer from OGS, as after Accept, SwiftUI drew the stack
+        /// in that layout, and a game pushed in a tab on its way out ended
+        /// the app (iPadOS 26.5); after a tap or a link the push waits. So
+        /// UIKit selects such a tab first.
         private func gameAskedForDidChange(_ root: RootView) {
             let asked = contexts[root]?.isGameAskedFor ?? false
             #if DEBUG && MAIN_APP
@@ -966,6 +975,10 @@ struct IPadTabContainer: UIViewControllerRepresentable {
             ])
             #endif
             guard root == selectedRoot else { return }
+            if asked, let controller, controller.selectedTab !== tabs[root],
+               hosts[root]?.viewIfLoaded?.window != nil {
+                applyTabs(regularWidth: regularWidth)
+            }
             recomputeAccessory(reason: asked ? "gameAskedFor" : "gameAskedFor.ended")
         }
 

@@ -2615,7 +2615,8 @@ final class AppRouteTests: XCTestCase {
     }
 
     /// The iPad's tab container takes the Activity bar away as soon as the
-    /// chosen tab asks for a game, before that tab comes on screen
+    /// chosen tab asks for a game: before that tab comes on screen, or, if the
+    /// person has only just left the tab, once UIKit has selected it again
     /// (`IPadTabContainer`). So an open chooses its tab first and writes the
     /// tab's stack after it, also where the tab was never shown.
     @MainActor
